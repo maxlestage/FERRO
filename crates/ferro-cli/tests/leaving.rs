@@ -195,6 +195,9 @@ impl World {
         let file = self.index();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         Index::write(&file, catalog, &self.tag()).unwrap();
+        // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+        let last = Store::new(&self.home().join("homebrew"), &self.tag()).last_file();
+        Index::write(&last, &Catalog::default(), &self.tag()).unwrap();
         std::fs::write(file.with_extension("etag"), "\"one\"").unwrap();
     }
 
@@ -815,6 +818,9 @@ fn what_is_told_takes_no_request_more() {
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 3600);
     let file = std::fs::File::options().write(true).open(&record).unwrap();
     file.set_modified(old).unwrap();
+    let tag = world.tag();
+    let path = format!("/internal/packages.{tag}.jws.json");
+    world.server.refuse(&path, 403);
     for (args, requests) in [
         ("doctor", 0),
         ("graph", 0),

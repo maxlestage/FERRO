@@ -88,6 +88,10 @@ pub enum Command {
         /// Accept the builds from source without asking
         #[arg(short, long)]
         yes: bool,
+        /// On an Intel Mac, also take from Homebrew what it no longer compiles for these
+        /// Macs, at the last version it compiled: nothing corrects it any more
+        #[arg(long, requires = "packages", conflicts_with_all = ["side_by_side", "build_from_source"])]
+        last_intel: bool,
         /// Install the versions named (`node@22.11.0`) beside the active ones:
         /// their commands are `<command>@<version>`
         #[arg(long, requires = "packages", conflicts_with_all = ["force", "no_dependencies", "dry_run"])]
@@ -1151,6 +1155,10 @@ pub enum BrewCommand {
         /// Show what would be installed, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
+        /// On an Intel Mac, also take what Homebrew no longer compiles for these Macs, at
+        /// the last version it compiled: nothing corrects it any more
+        #[arg(long)]
+        last_intel: bool,
         #[command(flatten)]
         casks: CaskArgs,
     },
@@ -1159,6 +1167,9 @@ pub enum BrewCommand {
     Reinstall {
         #[arg(required = true)]
         packages: Vec<String>,
+        /// Also those that are the last ones Homebrew compiled for Intel Macs
+        #[arg(long)]
+        last_intel: bool,
         #[command(flatten)]
         casks: CaskArgs,
     },

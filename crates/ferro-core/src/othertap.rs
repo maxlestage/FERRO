@@ -222,6 +222,7 @@ impl Ferro {
         let index = self.brew_known().ok().flatten();
         let found = index.and_then(|index| index.resolve(&here.keg.name).ok());
         Ok(Some(BrewInfo {
+            last_intel: None,
             formula: BrewFormula {
                 name: here.keg.name.clone(),
                 version: here.keg.version.clone(),

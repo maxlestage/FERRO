@@ -28,7 +28,7 @@ use ferro_registry::OFFICIAL_REGISTRY;
 use serde::Serialize;
 
 use crate::graph::{self, Graph, GraphPackage, Names, Ways, reach};
-use crate::{Error, Ferro, full_name};
+use crate::{Error, Ferro, brewlast, full_name};
 use bounds::plain;
 use entry::Entry;
 use ferro_security::printable;
@@ -483,7 +483,15 @@ impl Ferro {
         for package in brewed.into_iter().filter(|p| p.other_homebrew.is_none()) {
             let name = &package.name;
             let pinned = place.prefix.installed(name).and_then(|here| here.pinned);
-            package.held = if pinned.is_some() {
+            let here = place.prefix.installed(name);
+            let last = here.map(|here| brewlast::is_last(&index, &here, &today));
+            package.held = if last.transpose()?.unwrap_or_default() {
+                let newer = package.available.as_deref().unwrap_or_default();
+                Some(format!(
+                    "it is the last one Homebrew compiled for Intel Macs, and {newer} is not \
+                     compiled for them"
+                ))
+            } else if pinned.is_some() {
                 Some(format!(
                     "it is pinned: `ferro unpin {}` first",
                     package.called

@@ -10,6 +10,7 @@ use ferro_brew::{BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, cask
 use ferro_model::{ReplacementState, RetiredState, Retirement};
 
 use crate::brew::{made_on, today};
+use crate::brewlast::{is_last, last_intel_told};
 use crate::doctor::{Check, Status};
 use crate::graph::{self, Kind, Names};
 use crate::{Error, Ferro};
@@ -162,6 +163,11 @@ impl Ferro {
         let prefix = self.brew_place()?.prefix;
         let (installed, casks) = (prefix.all(), Self::casks_in(&prefix));
         let today = today();
+        // An empty one takes the place of the catalog that Homebrew no longer publishes for
+        // Intel Macs: it says nothing of anything.
+        if index.last().is_some() && index.is_empty()? {
+            return Ok(Vec::new());
+        }
         let former = [former(&prefix, Kind::Package), former(&prefix, Kind::Cask)];
         // What cannot be read of one of them does not cost the others.
         let retired = |source: Option<&str>, kind: Kind, name: &str, time: Option<i64>| {
@@ -191,7 +197,11 @@ impl Ferro {
         for package in &installed {
             let (name, source) = (&package.keg.name, source(package));
             let time = package.receipt.time();
-            if let Some(retired) = retired(source.as_deref(), Kind::Package, name, time) {
+            // The last one compiled for Intel Macs, which is said of it.
+            let last = || is_last(index, package, &today).unwrap_or(false);
+            if let Some(retired) = retired(source.as_deref(), Kind::Package, name, time)
+                && (retired.state != RetiredState::Gone || !last())
+            {
                 found.push(Leaving {
                     name: name.clone(),
                     called: format!("homebrew/{name}"),
@@ -267,6 +277,15 @@ impl Ferro {
             package.kind == Kind::Cask || !behind.iter().any(|b| b.name == package.name)
         });
         Ok(leaving.into_iter().map(|package| package.called).collect())
+    }
+
+    /// What gets nothing newer any more, being what was last compiled for Intel Macs.
+    pub(crate) fn check_last_intel(&self) -> Option<Check> {
+        if !self.brew_adopted().ok()? {
+            return None;
+        }
+        let told = last_intel_told(&self.brew_lasts().ok()?)?;
+        Some(Check::new("last-intel", Status::Warning, told))
     }
 
     /// What is on its way out, if anything. It works all the same: there is nothing for

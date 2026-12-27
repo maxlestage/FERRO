@@ -868,6 +868,13 @@ impl Ferro {
             if let Some(warning) = data_warning(&place, formula, here.get(name)) {
                 back.warnings.push(warning);
             }
+            if formula.last.is_some() {
+                back.warnings.push(format!(
+                    "{name} {} is the last one Homebrew compiled for Intel Macs: it gets no \
+                     corrections any more",
+                    formula.version
+                ));
+            }
             let wanted = todo.wanted.packages[name].as_ref();
             let linked = wanted.is_none_or(|wanted| wanted.linked);
             let (mut unlink, mut linking) = (Vec::new(), Linking::OptOnly);
@@ -998,6 +1005,8 @@ impl Ferro {
         if let Some(why) = without.get(name) {
             return Err(why.clone());
         }
+        // Not what was last compiled for Intel Macs, but where it was here: a snapshot can be
+        // that of another machine.
         let current = index.and_then(|index| index.get(name).ok().flatten());
         let (formula, kept, old) = match self.brew_kept::<BrewFormula>(name, version) {
             Some(kept) => {
@@ -1029,6 +1038,7 @@ impl Ferro {
         }
         let asked = Asked {
             others: &self.brew_other_names(&self.policies(), name, false),
+            last_intel: formula.last.is_some(),
             ..Asked::brewed(name, version, !wanted.explicit)
         };
         if let Some(why) = self.brew_refusal(asked) {

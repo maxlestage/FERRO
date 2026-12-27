@@ -39,7 +39,10 @@ pub(crate) trait Described: Serialize + DeserializeOwned {
     fn version(&self) -> &str;
     /// Takes off what would command the terminal.
     fn clean(&mut self);
-    fn find(index: &Index, name: &str) -> Result<Option<Self>, BrewError>;
+    /// What `index` says of this version, if it is one it has.
+    fn find(index: &Index, name: &str, version: &str) -> Result<Option<Self>, BrewError>;
+    /// The catalog it is of, when `index` gave it.
+    fn catalog<'a>(&self, index: &'a Index) -> &'a Index;
 }
 
 impl Described for BrewFormula {
@@ -54,8 +57,11 @@ impl Described for BrewFormula {
     fn clean(&mut self) {
         BrewFormula::clean(self);
     }
-    fn find(index: &Index, name: &str) -> Result<Option<BrewFormula>, BrewError> {
-        index.get(name)
+    fn find(index: &Index, name: &str, version: &str) -> Result<Option<BrewFormula>, BrewError> {
+        index.describes(name, version)
+    }
+    fn catalog<'a>(&self, index: &'a Index) -> &'a Index {
+        index.source_of(self)
     }
 }
 
@@ -71,8 +77,11 @@ impl Described for CaskEntry {
     fn clean(&mut self) {
         CaskEntry::clean(self);
     }
-    fn find(index: &Index, name: &str) -> Result<Option<CaskEntry>, BrewError> {
-        index.cask(name)
+    fn find(index: &Index, name: &str, version: &str) -> Result<Option<CaskEntry>, BrewError> {
+        Ok(index.cask(name)?.filter(|cask| cask.version == version))
+    }
+    fn catalog<'a>(&self, index: &'a Index) -> &'a Index {
+        index
     }
 }
 
@@ -304,10 +313,11 @@ impl Ferro {
     pub(crate) fn brew_keep<T: Described>(&self, index: &Index, entries: Vec<T>) {
         let Ok(tag) = self.brew_tag() else { return };
         for entry in entries {
+            let catalog = entry.catalog(index);
             let entry = Entry {
                 tag: tag.as_str().to_owned(),
-                made: index.generated_at(),
-                homebrew_version: index.homebrew_version().to_owned(),
+                made: catalog.generated_at(),
+                homebrew_version: catalog.homebrew_version().to_owned(),
                 prefixes: Vec::new(),
                 kept: ferro_db::now(),
                 entry,
@@ -416,8 +426,8 @@ impl Ferro {
             Ok(Some(there)) => since.is_some_and(|since| since > there.kept),
             _ => true,
         };
-        match (T::find(index, name), there) {
-            (Ok(Some(entry)), _) if replaced && entry.version() == version => {
+        match (T::find(index, name, version), there) {
+            (Ok(Some(entry)), _) if replaced => {
                 self.brew_keep(index, vec![entry]);
             }
             (_, Ok(Some(there))) => {
@@ -511,10 +521,10 @@ impl Ferro {
         index: Option<&Index>,
         keg: &Keg,
     ) -> Result<Option<(BrewFormula, Option<String>)>, Error> {
-        if let Some(formula) = index.map(|i| i.get(&keg.name)).transpose()?.flatten()
-            && formula.version == keg.version
-        {
-            return Ok(Some((formula, None)));
+        let known = index.map(|i| i.describes(&keg.name, &keg.version));
+        if let Some(formula) = known.transpose()?.flatten() {
+            let day = formula.last.clone();
+            return Ok(Some((formula, day)));
         }
         let kept = self.brew_kept::<BrewFormula>(&keg.name, &keg.version);
         Ok(kept.map(|kept| {
@@ -690,6 +700,10 @@ impl Ferro {
         let Some(kept) = self.brew_kept::<BrewFormula>(name, version) else {
             return Ok(None);
         };
+        // As for any other installation of it, it is asked for.
+        if kept.entry.last.is_some() && index.is_none_or(|index| !index.takes_last()) {
+            return Ok(None);
+        }
         let now = match (&current, problem) {
             (Some(formula), _) if formula.is_disabled(system.today) => {
                 "Homebrew has disabled it since".to_owned()

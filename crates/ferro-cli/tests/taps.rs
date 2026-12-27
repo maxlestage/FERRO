@@ -121,6 +121,8 @@ impl World {
         let file = store.index_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         Index::write(&file, &catalog(), &world.tag()).unwrap();
+        // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+        Index::write(&store.last_file(), &Catalog::default(), &world.tag()).unwrap();
         std::fs::write(file.with_extension("etag"), "\"one\"").unwrap();
 
         let theirs = json!({ "tap": "acme/tools", "spec": "stable" });

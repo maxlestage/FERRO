@@ -144,7 +144,10 @@ impl Ferro {
                             .map(|e| e.to_string()),
                     };
                     if let Some(refusal) = refusal {
-                        gap(entry.line, format!("{name}: {refusal}"), false);
+                        let name = &[name.to_owned()];
+                        let last = self.brew_last_instead(name, Mode::Install);
+                        let last = last.map(|last| format!(". {last}")).unwrap_or_default();
+                        gap(entry.line, format!("{}: {refusal}{last}", name[0]), false);
                         continue;
                     }
                     gap(entry.line, format!("{name} is not installed"), true);

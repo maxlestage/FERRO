@@ -57,6 +57,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             dry_run,
             build_from_source,
             yes,
+            last_intel,
             side_by_side,
         } if !packages.is_empty() => {
             let (own, theirs) = split(packages, |name| takes(ferro, name, out))?;
@@ -79,6 +80,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 dry_run: *dry_run,
                 build_from_source: false,
                 yes: *yes,
+                last_intel: false,
                 side_by_side: false,
             };
             let own = (!matches!(&own, Command::Install { packages, .. } if packages.is_empty()))
@@ -92,6 +94,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 force: *force,
                 dry_run: *dry_run || cli.explain,
                 yes: *yes,
+                last_intel: *last_intel,
                 ..Asked::default()
             };
             check(ferro, own.is_some(), &theirs, mode, &asked, out)?;
@@ -289,8 +292,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let elsewhere = othertap::compared(ferro, &BrewKind::default(), false, None)?;
             othertap::say(&elsewhere, out);
             brew::mirrored(ferro, out);
+            let lasts = ferro.brew_lasts()?;
+            brew::say_lasts(&lasts, out);
             let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
-            if none && leaving.is_empty() && elsewhere.rest.is_empty() {
+            if none && leaving.is_empty() && elsewhere.rest.is_empty() && lasts.is_empty() {
                 return Ok(None);
             }
             // That there is nothing newer is said by the part of FERRO's own packages.
@@ -301,7 +306,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let over = leaving.iter().any(|package| package.retired.is_over());
             out.split();
             let shown = match own {
-                true => withdrawn::own_outdated(ferro, over || !elsewhere.is_empty(), out),
+                true => {
+                    let over = over || !elsewhere.is_empty() || !lasts.is_empty();
+                    withdrawn::own_outdated(ferro, over, out)
+                }
                 false => Ok(()),
             };
             if shown.is_ok() {
@@ -309,7 +317,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                     let rows = brew::outdated_json(&outdated, &casks, &leaving);
                     out.json(&othertap::with_all_rows(rows, &elsewhere));
                 } else if !none {
-                    brew::show_outdated(&outdated, &casks, &elsewhere, out);
+                    brew::show_outdated(&outdated, &casks, &elsewhere, &lasts, out);
                 }
                 if !leaving.is_empty() {
                     graph::on_their_way_out(&leaving, out);
@@ -697,7 +705,7 @@ fn check(
     };
     // Without any name, all of them would be planned.
     if !packages.is_empty() {
-        ferro.brew_plan(&packages, mode)?;
+        brew::planned(ferro, &packages, mode, asked)?;
     }
     if !casks.is_empty() {
         ferro.cask_plan(&casks, mode, &cask::options(asked, out))?;

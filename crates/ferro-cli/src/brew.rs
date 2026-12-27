@@ -11,8 +11,8 @@ use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
-    CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, Leaving, RetiredState, Retirement,
-    ServiceAction,
+    CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, LastIntel, Leaving, RetiredState,
+    Retirement, ServiceAction, last_intel_told,
 };
 use serde_json::{Value, json};
 
@@ -112,17 +112,26 @@ pub fn run(
             packages,
             force,
             dry_run,
+            last_intel,
             casks,
         } => {
             let options = Asked {
                 force: *force,
                 dry_run: *dry_run,
+                last_intel: *last_intel,
                 ..Asked::of(casks)
             };
             install(ferro, packages, Mode::Install, kind, &options, out)?;
         }
-        BrewCommand::Reinstall { packages, casks } => {
-            let options = Asked::of(casks);
+        BrewCommand::Reinstall {
+            packages,
+            last_intel,
+            casks,
+        } => {
+            let options = Asked {
+                last_intel: *last_intel,
+                ..Asked::of(casks)
+            };
             if as_brew() {
                 return reinstall_as_brew(ferro, packages, kind, &options, out);
             }
@@ -329,7 +338,13 @@ pub fn run(
             if out.json && (format.is_some() || as_brew()) {
                 out.json(&brewjson::outdated(ferro, &outdated, &casks, &elsewhere)?);
             } else {
-                show_outdated(&outdated, &casks, &elsewhere, out);
+                let mut lasts = match kind.cask {
+                    true => Vec::new(),
+                    false => ferro.brew_lasts()?,
+                };
+                lasts.retain(|l| packages.is_empty() || is_named(Kind::Package, &l.name));
+                show_outdated(&outdated, &casks, &elsewhere, &lasts, out);
+                say_lasts(&lasts, out);
                 othertap::say(&elsewhere, out);
                 mirrored(ferro, out);
             }
@@ -558,6 +573,8 @@ pub struct Asked {
     pub force: bool,
     pub dry_run: bool,
     pub yes: bool,
+    /// What Homebrew last compiled for Intel Macs too.
+    pub last_intel: bool,
     pub greedy: bool,
     pub adopt: bool,
     pub appdir: Option<String>,
@@ -626,6 +643,51 @@ fn put_right(ferro: &mut Ferro, dry_run: bool, out: &Output) -> Result<(), Error
     Ok(())
 }
 
+/// What it comes to, with what Homebrew last compiled for Intel Macs when that is asked for.
+pub fn planned(ferro: &Ferro, names: &[String], mode: Mode, asked: &Asked) -> Result<Plan, Error> {
+    match asked.last_intel {
+        true => ferro.brew_plan_last(names, mode),
+        false => ferro.brew_plan(names, mode),
+    }
+}
+
+/// Says what of a plan was last compiled for Intel Macs, and has it accepted, whoever asked
+/// for it: what comes with it is not known before.
+fn accept_lasts(plan: &Plan, asked: &Asked, out: &Output) -> Result<(), Error> {
+    let lasts = ferro_core::lasts(plan);
+    let Some(day) = lasts.first().and_then(|formula| formula.last.as_ref()) else {
+        return Ok(());
+    };
+    let are = match (lasts.len(), plan.steps.len()) {
+        (1, 1) => "It is the last one".to_owned(),
+        (1, all) => format!("1 of these {all} packages is the last one"),
+        (some, all) if some == all => format!("These {all} packages are the last ones"),
+        (some, all) => format!("{some} of these {all} packages are the last ones"),
+    };
+    let (get, them) = match lasts.len() {
+        1 => ("it gets", "it"),
+        _ => ("they get", "them"),
+    };
+    out.warning(&format!(
+        "{are} Homebrew compiled for Intel Macs, as of {day}: {get} no corrections any more, \
+         not even of security. Once installed, `ferro audit --vulnerabilities` says what is \
+         known against {them}"
+    ));
+    out.note(
+        "Each file comes from Homebrew, and is checked by the SHA-256 its formula gave that day. \
+         FERRO made this list from these formulas: it is not signed by Homebrew.",
+    );
+    if asked.dry_run || asked.yes || out.ask("Install all the same?") {
+        return Ok(());
+    }
+    Err(BrewError::Refused(
+        "nothing was installed: what was last compiled for Intel Macs is to be accepted (`--yes` \
+         accepts)"
+            .to_owned(),
+    )
+    .into())
+}
+
 /// Installs, installs again or upgrades, and shows it.
 pub fn install(
     ferro: &mut Ferro,
@@ -658,8 +720,9 @@ pub fn install(
         });
     }
     if any {
-        let plan = ferro.brew_plan(&packages, mode)?;
+        let plan = planned(ferro, &packages, mode, asked)?;
         show_plan(ferro, &plan, asked.dry_run, out)?;
+        accept_lasts(&plan, asked, out)?;
         let done = if asked.dry_run {
             Vec::new()
         } else {
@@ -686,7 +749,12 @@ pub fn install(
                 && match all {
                     // A warning told of those that stay as they are.
                     true => !plan.warnings.is_empty() || gets_nothing_newer(ferro),
-                    false => !plan.over.is_empty() || !next.over.is_empty(),
+                    false => {
+                        let lasts = ferro.brew_lasts()?;
+                        let is_last = |name: &String| lasts.iter().any(|last| last.name == *name);
+                        let last = plan.already.iter().any(|(name, _)| is_last(name));
+                        last || !plan.over.is_empty() || !next.over.is_empty()
+                    }
                 };
             // Not even that there is nothing: another one has it, which is said below.
             if next.steps.is_empty() && !(nothing && !elsewhere.newer.is_empty()) {
@@ -731,6 +799,9 @@ pub fn search(
 
 /// The state of a package that still installs, but will not for long.
 fn state(hit: &Hit) -> Option<&'static str> {
+    if hit.last.is_some() {
+        return Some("the last one for Intel Macs");
+    }
     // The others are not found.
     hit.retired.as_ref().map(|_| "deprecated")
 }
@@ -809,7 +880,11 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
     }
     for step in &plan.steps {
         let formula = &step.formula;
-        let mut line = format!("  {} {} (homebrew)", formula.name, formula.version);
+        let from = match formula.last {
+            Some(_) => "homebrew, the last one for Intel Macs",
+            None => "homebrew",
+        };
+        let mut line = format!("  {} {} ({from})", formula.name, formula.version);
         if !step.on_request {
             line.push_str(", dependency");
         }
@@ -871,6 +946,7 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
                 "replaces": step.replaces,
                 "on_request": step.on_request,
                 "described_on": step.kept.as_ref().map(|kept| kept.day()),
+                "last_intel": step.formula.last,
             })
         })
         .collect();
@@ -1222,6 +1298,7 @@ pub fn show_outdated(
     outdated: &[BrewOutdated],
     casks: &[CaskOutdated],
     elsewhere: &Elsewhere,
+    lasts: &[LastIntel],
     out: &Output,
 ) {
     if out.json {
@@ -1236,6 +1313,9 @@ pub fn show_outdated(
             "{:<14} {} → {}",
             package.name, package.installed, package.available
         );
+        if package.last_intel {
+            line.push_str("  (not compiled for Intel Macs)");
+        }
         if package.pinned {
             line.push_str("  (pinned)");
         }
@@ -1246,7 +1326,18 @@ pub fn show_outdated(
     }
     othertap::show_newer(elsewhere, out);
     if outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty() {
-        out.hint(othertap::nothing_newer(&elsewhere.rest));
+        out.hint(match lasts.is_empty() {
+            true => othertap::nothing_newer(&elsewhere.rest),
+            false => NOTHING_NEWER,
+        });
+    }
+}
+
+/// Says which installed packages get nothing newer, being the last ones for Intel Macs: they
+/// are never up to date.
+pub fn say_lasts(lasts: &[LastIntel], out: &Output) {
+    if let Some(told) = last_intel_told(lasts).filter(|_| !out.json) {
+        out.warning(&told);
     }
 }
 
@@ -1298,11 +1389,13 @@ pub fn outdated_json(
 pub fn gets_nothing_newer(ferro: &Ferro) -> bool {
     let leaving = ferro.on_their_way_out().unwrap_or_default();
     leaving.iter().any(|package| package.retired.is_over())
+        || ferro.brew_lasts().is_ok_and(|lasts| !lasts.is_empty())
 }
 
 /// `ferro upgrade`: those that get nothing newer any more, unless the plan named them. The
 /// upgrade is done: that this cannot be known is not a failure.
 pub fn say_over(ferro: &Ferro, out: &Output) {
+    say_lasts(&ferro.brew_lasts().unwrap_or_default(), out);
     let over = ferro.over().unwrap_or_default();
     if !over.is_empty() {
         let get = match over.len() {
@@ -1324,6 +1417,10 @@ pub fn info_json(info: &BrewInfo) -> Value {
         "refusal": info.refusal,
         "needs": info.closure,
     });
+    let mut said = said;
+    if let Some((version, day)) = &info.last_intel {
+        said["last_intel"] = json!({ "version": version, "day": day });
+    }
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
     let said = with_kept(said, info.kept.as_deref());
     with_retired(said, info.retired.as_ref())
@@ -1430,6 +1527,18 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
     );
     row("State", &state);
     row("Described", &kept_row(info.kept.as_deref()));
+    if let Some((version, day)) = &info.last_intel {
+        let here = info.installed.as_ref();
+        let here = here.is_some_and(|here| here.keg.version == *version);
+        let have = match here {
+            true => "it is the one here, and gets no corrections any more".to_owned(),
+            false => format!("`ferro brew install --last-intel {}`", formula.name),
+        };
+        row(
+            "Intel Macs",
+            &format!("{version} is the last one compiled for them ({day}): {have}"),
+        );
+    }
     if let Some(refusal) = refusal {
         out.warning(refusal);
     }
@@ -1567,6 +1676,9 @@ pub fn hit_json(hit: &Hit) -> Value {
     });
     if let Some(retired) = &hit.retired {
         said["retired"] = json!(retired);
+    }
+    if let Some(day) = &hit.last {
+        said["last_intel"] = json!(day);
     }
     said
 }
@@ -1932,6 +2044,7 @@ mod tests {
             installed: "1".into(),
             available: "2".into(),
             pinned: false,
+            last_intel: false,
         }];
         let casks = [CaskOutdated {
             name: "app".into(),

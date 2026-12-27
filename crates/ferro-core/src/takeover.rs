@@ -183,7 +183,11 @@ impl Ferro {
             return Ok(None);
         }
         Ok(match self.brew_index()?.resolve(text)? {
-            Lookup::Unknown if !self.cask_has(text)? => None,
+            Lookup::Unknown if !self.cask_has(text)? => {
+                // Gone since, it may be the last one compiled for Intel Macs that is meant.
+                let last = self.brew_index()?.last_of(text, &today())?;
+                last.map(|_| text.to_owned())
+            }
             _ => Some(text.to_owned()),
         })
     }
@@ -278,13 +282,31 @@ impl Ferro {
         mut error: BrewError,
         planner: &Planner<'_>,
         names: &[String],
+        mode: Mode,
     ) -> BrewError {
+        // Homebrew does not have it any more, and may have compiled it for Intel Macs before.
+        if let BrewError::Missing {
+            name,
+            needed_by: None,
+        } = &error
+            && !planner.takes_last()
+            && let Some(last) = self.brew_last_instead(names, mode)
+        {
+            return BrewError::Unavailable {
+                name: name.clone(),
+                reason: format!("Homebrew no longer has it. {last}"),
+            };
+        }
         if !planner.is_impossible(&error) {
             return error;
         }
         let stuck = |name: &&String| planner.is_stuck(name).unwrap_or(false);
         let stuck: Vec<String> = names.iter().filter(stuck).cloned().collect();
-        if let Some(ours) = self.ours_instead(&stuck)
+        let last = || match planner.takes_last() {
+            true => None,
+            false => self.brew_last_instead(names, mode),
+        };
+        if let Some(ours) = self.ours_instead(&stuck).or_else(last)
             && let BrewError::Unavailable { reason, .. } | BrewError::Dependency { reason, .. } =
                 &mut error
         {

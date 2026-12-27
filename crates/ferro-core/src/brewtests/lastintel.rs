@@ -1,0 +1,386 @@
+//! What Homebrew last compiled for Intel Macs: only for who asks, each time.
+
+use super::*;
+use crate::{LastIntel, Policy};
+
+/// The day of the last catalog, and one of today.
+const LAST: i64 = 1_787_864_664;
+const TODAY: i64 = 1_797_000_000;
+
+impl World {
+    /// Homebrew goes on with this package, and compiles it no more for this machine.
+    fn drops(&mut self, name: &str, version: &str) {
+        let formula = self.catalog.formulas.iter_mut().find(|f| f.name == name);
+        let formula = formula.unwrap();
+        formula.bottle = None;
+        version.clone_into(&mut formula.version);
+    }
+
+    /// Opened on an Intel Mac: the catalog as it is now is the last one for these Macs, and
+    /// what `since` does is what came after.
+    fn intel(&mut self, since: impl FnOnce(&mut World)) -> Ferro {
+        let mut last = self.catalog.clone();
+        last.generated_at = LAST;
+        last.homebrew_version = "6.0.20".to_owned();
+        for formula in &mut last.formulas {
+            formula.last = Some("2026-08-27".to_owned());
+        }
+        since(self);
+        self.catalog.generated_at = TODAY;
+        let ferro = self.ferro();
+        let tag = ferro.brew_tag().unwrap();
+        Index::write(&ferro.brew_store(&tag).last_file(), &last, &tag).unwrap();
+        ferro
+    }
+}
+
+/// `app` needs `base` and `data`; only `data` still is compiled.
+fn world() -> World {
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("data", "1.0", &[]);
+    world.publish("app", "1.0", &["base", "data"]);
+    world
+}
+
+fn since(world: &mut World) {
+    world.drops("base", "2.0");
+    world.drops("app", "2.0");
+    world.publish("data", "2.0", &[]);
+}
+
+fn there(ferro: &Ferro) -> Vec<String> {
+    let all = ferro.brew_list().unwrap().into_iter();
+    all.map(|p| format!("{} {}", p.keg.name, p.keg.version))
+        .collect()
+}
+
+fn install_last(ferro: &mut Ferro, names: &[&str], mode: Mode) -> Result<Vec<String>, Error> {
+    let names: Vec<String> = names.iter().map(|&n| n.to_owned()).collect();
+    let plan = ferro.brew_plan_last(&names, mode)?;
+    let done = ferro.brew_install(&plan, false, &mut Silent)?;
+    Ok(done.into_iter().map(|d| d.name).collect())
+}
+
+fn refusal<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
+    result.unwrap_err().to_string()
+}
+
+#[test]
+fn nothing_of_the_last_catalog_comes_without_being_asked_for() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(since);
+    let error = refusal(install(&mut ferro, &["app"], Mode::Install));
+    let hint = "The last one it compiled for Intel Macs, 1.0 of 2026-08-27, is still there: neither it \
+                nor the other package it needs gets corrections any more. To have it all the \
+                same: `ferro brew install --last-intel app`";
+    assert!(error.ends_with(hint), "{error}");
+    let error = refusal(install(&mut ferro, &["base"], Mode::Install));
+    assert!(
+        error.contains("it gets no corrections any more. To have it"),
+        "{error}"
+    );
+    let error = refusal(install(&mut ferro, &["app", "base", "data"], Mode::Install));
+    let both = "ones it compiled for Intel Macs, base 1.0, app 1.0 of 2026-08-27, are still there: \
+                they get no corrections any more. To have them all the same: `ferro brew install \
+                --last-intel app base data`";
+    assert!(error.contains(both), "{error}");
+    // Nor as what a package of FERRO needs.
+    let index = ferro.brew_index().unwrap();
+    let needed = ferro.brew_plan_for(&index, &["app".to_owned()], Mode::Install, true);
+    assert!(refusal(needed).contains("cannot be installed"));
+    assert!(there(&ferro).is_empty());
+
+    // What still is compiled is what it was, and there is nothing to accept.
+    let plan = ferro
+        .brew_plan_last(&["data".to_owned()], Mode::Install)
+        .unwrap();
+    assert!(crate::lasts(&plan).is_empty());
+    assert_eq!(plan.steps[0].formula.version, "2.0");
+}
+
+#[test]
+fn who_asks_has_all_of_that_day_but_what_still_is_compiled() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(since);
+    let names = install_last(&mut ferro, &["app"], Mode::Install).unwrap();
+    assert_eq!(names, ["base", "data", "app"]);
+    assert_eq!(there(&ferro), ["app 1.0", "base 1.0", "data 2.0"]);
+    assert!(run(&world.root(), "app").starts_with("app 1.0 "));
+    // As Homebrew writes it, with the version that had these.
+    let receipt = |name: &str| ferro.brew_installed(name).unwrap().unwrap().receipt;
+    let written = |name: &str| receipt(name).as_value()["homebrew_version"].clone();
+    assert!(written("app").as_str().unwrap().starts_with("6.0.20"));
+    assert!(written("data").as_str().unwrap().starts_with("7.0.0"));
+    let needs = receipt("app").needs();
+    let needs: Vec<_> = needs.iter().map(|n| (&*n.name, &*n.version)).collect();
+    assert_eq!(needs, [("base", "1.0"), ("data", "2.0")]);
+
+    // They are not up to date, and nothing upgrades them.
+    let outdated = ferro.brew_outdated().unwrap();
+    let outdated: Vec<_> = outdated.iter().map(|o| (&*o.name, o.last_intel)).collect();
+    assert_eq!(outdated, [("app", true), ("base", true)]);
+    let last = |name: &str| LastIntel {
+        name: name.to_owned(),
+        version: "1.0".to_owned(),
+        day: "2026-08-27".to_owned(),
+    };
+    assert_eq!(ferro.brew_lasts().unwrap(), [last("app"), last("base")]);
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    assert!(
+        plan.steps.is_empty() && plan.warnings.len() == 2,
+        "{plan:?}"
+    );
+    let info = ferro.brew_info("app").unwrap();
+    let day = Some(("1.0".to_owned(), "2026-08-27".to_owned()));
+    assert_eq!(
+        (info.formula.version.as_str(), info.last_intel),
+        ("2.0", day)
+    );
+
+    // Each time: to install it again too, with its archive or without a catalog.
+    let error = refusal(install(&mut ferro, &["app"], Mode::Reinstall));
+    assert!(
+        error.contains("`ferro brew reinstall --last-intel app`"),
+        "{error}"
+    );
+    let names = install_last(&mut ferro, &["app"], Mode::Reinstall).unwrap();
+    assert_eq!(names, ["app"]);
+    let tag = ferro.brew_tag().unwrap();
+    std::fs::remove_file(ferro.brew_store(&tag).index_file()).unwrap();
+    ferro
+        .set_config("homebrew.api", "http://127.0.0.1:9/none")
+        .unwrap();
+    ferro.set_config("download.retries", "0").unwrap();
+    assert!(install(&mut ferro, &["app"], Mode::Reinstall).is_err());
+}
+
+#[test]
+fn one_that_was_removed_comes_back_by_a_rollback_which_says_what_it_is() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(since);
+    install_last(&mut ferro, &["app"], Mode::Install).unwrap();
+    let taken = ferro.snapshot_take().unwrap().homebrew.unwrap();
+    let state = ferro.brew_installed("app").unwrap().unwrap();
+    ferro.db.end_batch();
+    ferro.db.start_batch();
+    ferro.brew_uninstall(&["app".to_owned()], false).unwrap();
+    ferro.db.end_batch();
+    ferro.db.start_batch();
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let said = "app 1.0 is the last one Homebrew compiled for Intel Macs: it gets no \
+                corrections any more";
+    assert!(back.warnings.iter().any(|w| w == said), "{back:?}");
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    let here = ferro.brew_installed("app").unwrap().unwrap();
+    assert_eq!(here.receipt.needs(), state.receipt.needs());
+    drop(ferro);
+
+    // On a machine that never had it, no list of packages brings it.
+    let mut other = self::world();
+    let ferro = other.intel(since);
+    let back = ferro.brew_plan_restore(&taken).unwrap();
+    let left: Vec<_> = back.left.iter().map(|l| (&*l.name, &*l.why)).collect();
+    let why = "nothing is kept of 1.0, and Homebrew has 2.0 now";
+    assert!(
+        left.contains(&("app", why)) && left.contains(&("base", why)),
+        "{left:?}"
+    );
+}
+
+#[test]
+fn a_policy_can_forbid_them() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(since);
+    let policy = |text: &str| Policy::parse(text, "test").unwrap();
+    let names = ["app".to_owned()];
+    ferro
+        .policy_apply(&policy("[versions]\nallow_last_intel = false"))
+        .unwrap();
+    let error = refusal(ferro.brew_plan_last(&names, Mode::Install));
+    assert!(
+        error.contains("does not allow what Homebrew last compiled for Intel Macs"),
+        "{error}"
+    );
+    // It would be of no use to say how to ask for it.
+    let error = refusal(ferro.brew_plan(&names, Mode::Install));
+    assert!(!error.contains("--last-intel"), "{error}");
+    ferro
+        .policy_apply(&policy("[security]\nrequire_signed_registry = true"))
+        .unwrap();
+    let error = refusal(ferro.brew_plan_last(&names, Mode::Install));
+    assert!(
+        error.contains("did not sign the last catalog for Intel Macs"),
+        "{error}"
+    );
+    ferro
+        .brew_plan(&["data".to_owned()], Mode::Install)
+        .unwrap();
+
+    // What is installed breaks the first one, whoever installed it.
+    ferro.policy_clear().unwrap();
+    install_last(&mut ferro, &["app"], Mode::Install).unwrap();
+    let strict = policy("[versions]\nallow_last_intel = false");
+    let check = ferro.policy_check(Some(&strict)).unwrap();
+    let names: Vec<_> = check
+        .violations
+        .iter()
+        .map(|v| v.package.as_str())
+        .collect();
+    assert_eq!(names, ["app", "base"]);
+}
+
+#[test]
+fn a_file_that_is_not_the_one_of_that_day_is_refused_in_true_words() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let digest = world.catalog.formulas[0].bottle.clone().unwrap().sha256;
+    world
+        .server
+        .serve(&format!("/bottles/base/blobs/sha256:{digest}"), "other");
+    let mut ferro = world.intel(since);
+    let error = refusal(install_last(&mut ferro, &["base"], Mode::Install));
+    assert!(
+        error.contains(&format!("the formula Homebrew had of it said {digest}")),
+        "{error}"
+    );
+    assert!(there(&ferro).is_empty());
+}
+
+#[test]
+fn what_ferro_has_itself_is_what_is_proposed() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("ripgrep", "1.0", &[]);
+    let ferro = world.intel(|world| world.drops("ripgrep", "2.0"));
+    let names = ["ripgrep".to_owned()];
+    let error = refusal(ferro.brew_plan(&names, Mode::Install));
+    assert!(
+        error.contains("`ferro install official/ripgrep`"),
+        "{error}"
+    );
+    assert!(!error.contains("--last-intel"), "{error}");
+    let plan = ferro.brew_plan_last(&names, Mode::Install).unwrap();
+    assert!(
+        plan.warnings[0].contains("`ferro install official/ripgrep`"),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn one_that_homebrew_no_longer_has_is_the_last_one_too() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(|world| world.catalog.formulas.clear());
+    let error = refusal(install(&mut ferro, &["app"], Mode::Install));
+    assert!(error.contains("app cannot be installed: Homebrew no longer has it. The last one"));
+    assert!(
+        error.contains("nor the 2 other packages needed get corrections"),
+        "{error}"
+    );
+    assert_eq!(ferro.brew_takes("app").unwrap().as_deref(), Some("app"));
+    assert_eq!(ferro.brew_takes("nothing").unwrap(), None);
+    let info = ferro.brew_info("app").unwrap();
+    assert_eq!(
+        (info.formula.version.as_str(), info.closure.len()),
+        ("1.0", 2)
+    );
+    install_last(&mut ferro, &["app"], Mode::Install).unwrap();
+    assert_eq!(ferro.brew_lasts().unwrap().len(), 3);
+    let error = refusal(ferro.brew_plan_last(&["nothing".to_owned()], Mode::Install));
+    assert!(error.contains("does not have `nothing`"), "{error}");
+}
+
+/// What Homebrew no longer publishes is on its way out; one of the last is what it is.
+#[test]
+fn it_is_not_said_to_be_on_its_way_out_as_well() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.intel(|world| world.catalog.formulas.retain(|f| f.name == "data"));
+    install_last(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    // Installed before that catalog; and `other` is older than the last one.
+    for package in ferro.brew_list().unwrap() {
+        let receipt = package.keg.path.join("INSTALL_RECEIPT.json");
+        let mut written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&receipt).unwrap()).unwrap();
+        written["time"] = 1_700_000_000.into();
+        std::fs::write(&receipt, written.to_string()).unwrap();
+        if package.keg.name == "other" {
+            let older = package.keg.path.with_file_name("0.9");
+            std::fs::rename(&package.keg.path, older).unwrap();
+        }
+    }
+    let leaving = |ferro: &Ferro| -> Vec<String> {
+        let leaving = ferro.on_their_way_out().unwrap().into_iter();
+        leaving.map(|package| package.name).collect()
+    };
+    assert_eq!(leaving(&ferro), ["other"]);
+
+    // Without any catalog of Homebrew, an empty one is in its place, and says nothing.
+    let tag = ferro.brew_tag().unwrap();
+    let empty = Catalog {
+        generated_at: LAST,
+        ..Catalog::default()
+    };
+    Index::write(&ferro.brew_store(&tag).index_file(), &empty, &tag).unwrap();
+    assert!(leaving(&ferro).is_empty());
+    assert_eq!(ferro.brew_lasts().unwrap().len(), 3);
+}
+
+/// Nothing newer came since: it is as old, and an upgrade does not say it is right.
+#[test]
+fn the_same_version_as_that_of_today_is_not_up_to_date_either() {
+    if !ready() {
+        return;
+    }
+    let mut world = world();
+    let mut ferro = world.intel(|world| world.drops("base", "1.0"));
+    install_last(&mut ferro, &["base"], Mode::Install).unwrap();
+    assert_eq!(ferro.brew_lasts().unwrap().len(), 1);
+    assert!(ferro.brew_outdated().unwrap().is_empty());
+    for names in [vec![], vec!["base".to_owned()]] {
+        let plan = ferro.brew_plan(&names, Mode::Upgrade).unwrap();
+        println!("{plan:?}");
+        assert!(plan.steps.is_empty());
+    }
+    assert!(
+        ferro
+            .brew_plan(&["base".to_owned()], Mode::Install)
+            .unwrap()
+            .steps
+            .is_empty()
+    );
+}
+
+/// Everywhere else there is nothing of the kind.
+#[test]
+fn the_option_is_refused_where_homebrew_goes_on() {
+    let mut world = world();
+    let ferro = world.ferro();
+    let error = refusal(ferro.brew_plan_last(&["app".to_owned()], Mode::Install));
+    assert!(error.contains("this machine is not one of them"), "{error}");
+    world.catalog.formulas.clear();
+    let error = refusal(world.ferro().brew_plan(&["app".to_owned()], Mode::Install));
+    assert!(!error.contains("Intel"), "{error}");
+}

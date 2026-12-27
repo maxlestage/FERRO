@@ -298,6 +298,13 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
         let text = package.retired.to_string();
         add(kind, package.name, note(What::Leaving, text));
     }
+    for last in ferro.brew_lasts()? {
+        let text = format!(
+            "the last one Homebrew compiled for Intel Macs ({}): it gets no corrections any more",
+            last.day
+        );
+        add(Kind::Package, last.name, note(What::Leaving, text));
+    }
     // As far as it is known already: nothing waits for the taps here.
     let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
     let newer = elsewhere.newer.into_iter().map(|one| {
@@ -389,7 +396,10 @@ fn newer(ferro: &Ferro, rows: &mut [Row]) -> Result<(), Error> {
         rows.position(|row| row.id.kind == kind && row.id.name == name)
     };
     for package in ferro.brew_outdated()? {
-        if let Some(at) = find(rows, Kind::Package, &package.name) {
+        // The last one compiled for Intel Macs has a newer version, and none to go to.
+        if let Some(at) = find(rows, Kind::Package, &package.name)
+            && !package.last_intel
+        {
             rows[at].newer = Some(package.available);
         }
     }
@@ -491,7 +501,13 @@ fn search_homebrew(ferro: &Ferro, text: &str, found: &mut Found) -> Result<(), E
     let mut add = |hits: Vec<Hit>, kind, installed: &BTreeSet<String>| {
         found.more |= hits.len() == MOST;
         found.rows.extend(hits.into_iter().map(|hit| {
+            let last = hit.last.map(|day| {
+                let how = format!("`ferro brew install --last-intel {}` installs it", hit.name);
+                let text = format!("the last one compiled for Intel Macs ({day}): {how}");
+                note(What::Leaving, text)
+            });
             let retired = hit.retired.map(|r| note(What::Leaving, r.to_string()));
+            let retired = last.or(retired);
             // Another one has its name here.
             let mut others = others.iter();
             let other = others.find(|other| {

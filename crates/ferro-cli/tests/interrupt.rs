@@ -486,6 +486,9 @@ fn homebrew(world: &World) {
     let file = Store::new(&world.home().join("homebrew"), &tag).index_file();
     std::fs::create_dir_all(Path::new(&file).parent().unwrap()).unwrap();
     Index::write(&file, &catalog, &tag).unwrap();
+    // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+    let last = Store::new(&world.home().join("homebrew"), &tag).last_file();
+    Index::write(&last, &Catalog::default(), &tag).unwrap();
     std::fs::write(file.with_extension("etag"), "\"one\"").unwrap();
 }
 
