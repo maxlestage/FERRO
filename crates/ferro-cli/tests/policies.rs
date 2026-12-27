@@ -3,8 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use ferro_testkit::{
     Entry, TempDir, TestServer, publish_source_tool, publish_tool, sha256, tar_gz,
@@ -520,12 +521,14 @@ enum Asks {
     Refused(&'static [&'static str]),
     /// These do what else they do, say what the policy keeps back, and succeed.
     Said(&'static [&'static str]),
+    /// So are these changes, asked of `ferro session` and agreed to.
+    Asked(&'static [&'static str]),
     /// It installs and starts nothing.
     Nothing,
     /// It could seem to, and why the policy is not asked, or is and cannot be seen here.
     Not(&'static str),
 }
-use Asks::{Not, Nothing, Refused, Said};
+use Asks::{Asked, Not, Nothing, Refused, Said};
 
 /// Every command of FERRO. A new one does not pass the test until it is here: does it install,
 /// put back, switch or start something? Then it must ask the policy, and is run here.
@@ -742,10 +745,28 @@ const COMMANDS: &[(&str, Asks)] = &[
         "ui",
         Not("it asks for the plans of `install`, `upgrade` and `services`"),
     ),
+    (
+        "session",
+        Asked(&[
+            r#"{"install": {"name": "new", "source": "ferro", "kind": "package"}}"#,
+            r#"{"install": {"name": "built", "source": "ferro", "kind": "package"}}"#,
+            r#"{"install": {"name": "DIR/file.toml", "source": "ferro", "kind": "package"}}"#,
+            r#"{"install": {"name": "brewed", "source": "homebrew", "kind": "package"}}"#,
+            r#"{"install": {"name": "font-test", "source": "homebrew", "kind": "application"}}"#,
+            r#"{"upgrade": {"name": "old", "source": "ferro", "kind": "package"}}"#,
+            r#"{"upgrade": {"name": "wget", "source": "homebrew", "kind": "package"}}"#,
+            r#""upgrade_all""#,
+            r#"{"start": {"name": "daemon", "source": "ferro", "kind": "package"}}"#,
+            r#"{"start": {"name": "wget", "source": "homebrew", "kind": "package"}}"#,
+        ]),
+    ),
     ("self update", Not("FERRO itself, which no rule is about")),
     ("version", Nothing),
     ("completions", Nothing),
 ];
+
+/// Those that no help lists, and that are in the table all the same.
+const HIDDEN: [&str; 1] = ["session"];
 
 /// The commands that `ferro <of> --help` lists, those of each in turn.
 fn commands(world: &World, of: &str) -> Vec<String> {
@@ -802,14 +823,54 @@ impl World {
 
     /// `ferro`, with the packages of a made-up Homebrew and a manager of services that
     /// notes what it is asked.
-    fn whole_ferro(&self, args: &[&str]) -> Output {
+    fn whole_command(&self, args: &[&str]) -> Command {
         let bin = self.dir.path().join("bin");
         let path = std::env::var("PATH").unwrap_or_default();
         let mut command = self.command(args);
         command
             .env_remove("FERRO_HOMEBREW")
             .env("PATH", format!("{}:{path}", bin.display()));
-        self.output(&mut command)
+        command
+    }
+
+    fn whole_ferro(&self, args: &[&str]) -> Output {
+        self.output(&mut self.whole_command(args))
+    }
+
+    /// Has `ferro session` do this change; returns whether it did something of it, and all it
+    /// told.
+    fn whole_session(&self, want: &str) -> (bool, String) {
+        let mut command = self.whole_command(&["session"]);
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut session = command.spawn().unwrap();
+        let mut asks = session.stdin.take().unwrap();
+        let told = BufReader::new(session.stdout.take().unwrap());
+        let mut told = told.lines().map(Result::unwrap);
+        if self.has_machine {
+            told.find(|line| line == BEGINS).unwrap();
+        }
+        writeln!(asks, "{{\"plan\": {want}}}").unwrap();
+        let mut said = String::new();
+        let did = loop {
+            let line = told.next().unwrap();
+            said.push_str(&line);
+            let tell: Value = serde_json::from_str(&line).unwrap();
+            let some = |list: &Value| !list.as_array().unwrap().is_empty();
+            if let Some(plan) = tell.get("plan") {
+                if !some(&plan["card"]["changes"]) {
+                    break false;
+                }
+                let go = json!({ "go": { "plan": plan["number"] } });
+                writeln!(asks, "{go}").unwrap();
+            } else if let Some(end) = tell.get("end") {
+                break some(&end["done"]);
+            } else if tell.get("trouble").is_some() {
+                break false;
+            }
+        };
+        drop(asks);
+        assert!(session.wait().unwrap().success(), "{said}");
+        (did, said)
     }
 
     fn whole_ok(&self, args: &[&str]) -> String {
@@ -980,7 +1041,17 @@ esac
 fn every_command_that_installs_or_starts_something_asks_the_policy() {
     let mut world = World::whole();
     let known: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
-    let all = commands(&world, "");
+    let mut all = commands(&world, "");
+    // The one that the shell runs at each prompt is not told of here.
+    let hidden = include_str!("../src/args.rs")
+        .matches("hide = true")
+        .count();
+    assert_eq!(hidden, HIDDEN.len() + 1, "is one of them not in the table?");
+    for name in HIDDEN {
+        assert!(!all.iter().any(|n| n == name), "`{name}` is not hidden");
+        world.ok(&[name, "--help"]);
+        all.push(name.to_owned());
+    }
     for name in &all {
         assert!(known.contains(&&**name), "`{name}` is not in the table");
     }
@@ -1026,7 +1097,7 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
         let mut wrong = Vec::new();
         for (name, asks) in COMMANDS {
             let (lines, refused) = match asks {
-                Refused(lines) => (*lines, true),
+                Refused(lines) | Asked(lines) => (*lines, true),
                 // Nothing at all is upgraded when the policy cannot be read.
                 Said(lines) => (*lines, !knows),
                 Nothing => continue,
@@ -1037,10 +1108,15 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
             };
             for line in lines {
                 let line = line.replace("DIR", &world.dir.path().display().to_string());
-                let args: Vec<&str> = line.split_whitespace().collect();
-                let output = world.whole_ferro(&args);
-                let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
-                if output.status.success() == refused || !said.contains(&named) {
+                let (did, said) = if let Asked(_) = asks {
+                    world.whole_session(&line)
+                } else {
+                    let args: Vec<&str> = line.split_whitespace().collect();
+                    let output = world.whole_ferro(&args);
+                    let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
+                    (output.status.success(), said)
+                };
+                if did == refused || !said.contains(&named) {
                     wrong.push(format!("`{line}`: {said}"));
                 }
                 let after = world.state();

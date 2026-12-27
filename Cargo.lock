@@ -743,6 +743,7 @@ dependencies = [
  "ferro-logging",
  "ferro-model",
  "ferro-platform",
+ "ferro-session",
  "ferro-testkit",
  "ferro-tui",
  "rusqlite",

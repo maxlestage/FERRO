@@ -9,6 +9,7 @@ use ferro_model::{Arch, Os, Platform};
 
 mod boot;
 mod disk;
+mod pipes;
 mod processes;
 mod twins;
 pub use boot::{Boot, boot};
@@ -21,6 +22,7 @@ pub fn columns() -> Option<usize> {
     Some(usize::from(size.ws_col)).filter(|columns| *columns > 0)
 }
 
+pub use pipes::{leave_terminal, take_pipes};
 pub use processes::{end_all, is_interrupted, output};
 pub use twins::{Draft, Twins};
 

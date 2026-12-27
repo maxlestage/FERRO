@@ -472,6 +472,10 @@ pub enum Command {
     },
     /// The interactive interface in the terminal: packages, upgrades, services
     Ui,
+    /// The packages for an interface that is another program: it asks and is told through
+    /// pipes, one JSON message a line
+    #[command(hide = true)]
+    Session,
     /// FERRO itself: update it to the binary its CI built and signed
     #[command(name = "self")]
     FerroSelf {

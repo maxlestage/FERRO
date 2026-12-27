@@ -193,6 +193,10 @@ pub enum Error {
     NotExplained(String),
     #[error("`ferro ui` needs a terminal: the other commands work without one")]
     NoTerminal,
+    #[error(
+        "`ferro session` is for programs that show the packages: they talk to it, there is nothing to type here. In a terminal, use `ferro ui`"
+    )]
+    OnlyForPrograms,
     #[error(transparent)]
     Service(#[from] ferro_services::ServiceError),
     #[error("{0} has no service: its formula has no [service]")]

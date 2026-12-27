@@ -17,6 +17,7 @@ mod output;
 mod policy;
 mod reproduce;
 mod sbom;
+mod session;
 mod shell;
 mod vulns;
 mod withdrawn;
@@ -82,7 +83,13 @@ fn answer(
     // Completions need no installation either: they describe the command line.
     if let Command::Completions { shell } = &cli.command {
         use clap::CommandFactory;
-        let mut command = Cli::command();
+        // Those that are not for people are offered to nobody.
+        let whole = Cli::command();
+        let shown = whole.get_subcommands().filter(|c| !c.is_hide_set());
+        let mut command = clap::Command::new("ferro")
+            .version(args::VERSION.as_str())
+            .args(whole.get_arguments().cloned())
+            .subcommands(shown.cloned());
         let mut script = Vec::new();
         clap_complete::generate(*shell, &mut command, "ferro", &mut script);
         // A closed pipe (`| head`) is not an error.
@@ -256,6 +263,11 @@ fn answer(
         out.configure(ferro.config());
         return ferro_self(&ferro, command, out);
     }
+    // What cannot be opened is told in a message, by the session.
+    if let Command::Session = &cli.command {
+        session::run(&paths)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut ferro = Ferro::open(paths)?;
     // The operations of this command share a batch (`ferro rollback --all`).
     ferro.start_batch();
@@ -329,6 +341,7 @@ fn own(
         | Command::Which { .. }
         | Command::Exec { .. }
         | Command::Ui
+        | Command::Session
         | Command::Unuse { .. } => unreachable!("handled above"),
         Command::Install {
             packages,
