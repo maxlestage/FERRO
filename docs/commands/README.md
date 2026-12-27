@@ -667,7 +667,9 @@ Refreshing the registries...
 
 With `--json`, the registry has a `policy` (`name`, `version`, `signed_at`, `expires`, `error`, and
 `changes`: `added` and `removed`). When the registry is not one of this profile, there is nothing else: its
-`formulas` are `null`, without an `error`.
+`formulas` are `null`, without an `error`. When `followed.json` cannot be read, nobody knows which
+registry it is of: an entry `policy/followed.json` has a `policy` with its `error`, and the rest
+`null`.
 
 **What goes wrong never lifts the rules.** The policy is kept whole in `~/.ferro/policy/followed.json`:
 
@@ -681,14 +683,20 @@ With `--json`, the registry has a `policy` (`name`, `version`, `signed_at`, `exp
 | The registry [changed its keys](#rotations), several times even | The announcements are followed, one after the other |
 | Its key was stolen, and nothing can be announced | Get the new key from its owner, then `ferro tap remove company` (`--force` when packages came from it), `ferro tap add company … --key …` and `ferro policy follow company`. It shows the old keys and the new ones, and starts from the version of the new registry, however high the one the thief signed |
 | The registry is removed here (`ferro tap remove`) | The policy stays, and is still refreshed |
-| `followed.json` cannot be read | What installs or starts something is refused. `ferro policy follow` puts it right, `unfollow` removes it; the rest works |
+| `followed.json` cannot be read | What installs or starts something is refused, and `ferro update` fails. `ferro policy follow` puts it right in a profile that has the registry. In another one, where no registry can be added meanwhile: `ferro policy unfollow`, then `ferro tap add` and `ferro policy follow` |
+| This profile has another key for this registry, or an old one | The registry is not refreshed here, and its policy is, with the keys that were accepted for it |
 | `~/.ferro/policy` was deleted | No policy of a registry holds any more, and FERRO cannot know that one did |
 
 A policy that refuses the very registry it comes from is told of before it is followed. It does not
 stop `ferro update`, which can take the one that corrects it; to add that registry again, `ferro
 policy unfollow` first.
 
-An older version signed by the same keys is not followed: `unfollow` first, if that is what you want.
+An older version signed by the same keys, or by those that a rotation replaced since the policy is
+followed, is not followed: `unfollow` first, if that is what you want. The same goes for another
+registry signed by the same keys, when its version is lower: nothing tells it from an old copy.
+
+When several accounts use the same `~/.ferro`, all of them can read the policy, and it holds for all.
+Only its owner can follow, renew or leave one.
 
 **Who signs it**: the keys of the registry. When [`*` is delegated](#delegations), a delegation signs
 that file: `ferro tap sign`, `tap delegate` and `follow` refuse it. Publish the policy in a registry of
@@ -886,7 +894,7 @@ error: cannot sign ./my-registry: 2 files are not valid, nothing was written
 Two formulas of a package with the same version are refused too: only one would be used.
 
 So is a [policy](#ferro-policy-follow-registry---yes--unfollow---yes) in `formulas/RULES.policy` that cannot be read,
-or that a delegation of every package would sign.
+whose name is not exactly this one (`rules.policy`), or that a delegation of every package would sign.
 
 A formula in the directory of another package is refused only if the registry
 [delegates](#delegations) packages, or did until now. Otherwise it is signed and used, with

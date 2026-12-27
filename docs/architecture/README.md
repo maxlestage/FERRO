@@ -222,7 +222,7 @@ possible.
 ├── policy/machine.toml   the last policy of the machine that could be read: it holds while the
 │                         one of /etc cannot be (made when there is one, gone with it)
 ├── policy/followed.json  the policy of a registry that is followed, with its name, address, keys,
-│                         version and dates (made by `ferro policy follow`)
+│                         version and dates (made by `ferro policy follow`); for all to read
 ├── policy/lock           held for a moment by the FERRO that replaces it
 └── config.toml
 

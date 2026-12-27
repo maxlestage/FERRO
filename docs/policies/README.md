@@ -95,7 +95,8 @@ ferro key generate company.key              # once; keep this file secret
 ferro tap sign my-registry --key company.key
 ```
 
-`ferro tap sign` refuses a policy that cannot be read. Give everybody the address and the public key
+The file must have exactly this name, capitals included. `ferro tap sign` refuses a policy that
+cannot be read. Give everybody the address and the public key
 (`ed25519:…`), by a way they already trust: a page of the company, a message, a sheet of paper.
 
 **Each person**, once:
@@ -113,9 +114,11 @@ registry can hold such a file: it does nothing until somebody follows it.
 its next `ferro update`, which says what changed. No other command looks for them. After a week
 without a look, `ferro doctor` and each installation say it.
 
-**Sign again before the last day** (90 days by default, `--days` changes it). Once the registry has
-expired, the rules that are there still hold and nothing stops, but each installation says that
-nobody renewed them.
+**Sign again before the last day** (90 days by default). Once the registry has expired, the rules
+that are there still hold and nothing stops, but each installation says that nobody renewed them.
+For a registry that carries a policy, a shorter time is better, `--days 14` for example, if you can
+sign that often: somebody who keeps the new rules from a machine is [not seen
+before](../security/README.md#what-is-not-there-yet).
 
 **To lift the rules**, publish a file with nothing but a comment. A registry without the file lifts
 nothing: it could be a mistake.

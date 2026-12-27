@@ -455,8 +455,11 @@ keys it tells is not recorded in `ferro history`.
     from a thief install nothing by themselves. [Several keys](../commands/README.md#several-keys)
     make it harder. To leave a stolen key, follow the registry again with the new one;
   - *silence*. Whoever stands between you and the registry cannot change the rules, but can keep the
-    new ones from you: `ferro update` then fails, and FERRO says when the registry has expired, or when
-    nobody looked for a week.
+    new ones from you. If nothing answers, `ferro update` fails, and after a week FERRO says that
+    nobody could look. But if the last version you have is served again and again, that is a success,
+    as when there is nothing new, and the week starts over: only the day it expires tells. So sign a
+    registry that carries a policy for a short time, and again before it ends: with
+    `ferro tap sign --days 14`, new rules are not kept from anybody for more than two weeks unsaid.
 - **Portable bundles.** A portable bundle is checked file by file (each artifact by
   the SHA-256 it is named by, then by the formula it travels with): it is as
   trustworthy as whoever gave it to you, as a formula file is. It names a registry for each
