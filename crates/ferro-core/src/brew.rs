@@ -30,9 +30,10 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
-use crate::brewaccess::unusable;
+use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
+use crate::brewlast;
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
@@ -80,6 +81,13 @@ pub struct BrewOutdated {
     pub installed: String,
     pub available: String,
     pub pinned: bool,
+    /// The one installed is the last one Homebrew compiled for Intel Macs: the other one is
+    /// not for this machine.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub last_intel: bool,
+    /// The other one is compiled for this system: if it cannot come, what it needs is not.
+    #[serde(skip)]
+    pub compiled: bool,
 }
 
 /// A package put in place.
@@ -121,6 +129,9 @@ pub struct BrewInfo {
     /// The day of the catalog that describes it, when it is not the one there is now: that
     /// one no longer has it, or cannot be had.
     pub kept: Option<String>,
+    /// The last one Homebrew compiled for Intel Macs, when none of today can be installed:
+    /// its version, and the day of its catalog. It can be the one that is installed.
+    pub last_intel: Option<(String, String)>,
 }
 
 /// Packages of a plan that could not be prepared: their place in it, and why.
@@ -354,7 +365,7 @@ impl Ferro {
             Refreshed::NotNewer => tracing::warn!(
                 "the catalog of Homebrew used now is the one here, of {made}: the mirror has no newer one"
             ),
-            Refreshed::New | Refreshed::Same | Refreshed::Older => return,
+            Refreshed::New | Refreshed::Same | Refreshed::Older | Refreshed::Gone => return,
         }
         // Nothing failed when nobody else is to be asked.
         if !self.config.download.mirror_only {
@@ -368,10 +379,18 @@ impl Ferro {
     /// a network, the one there is.
     pub fn brew_index(&self) -> Result<Index, Error> {
         let store = self.brew_store(&self.brew_tag()?);
+        let index = self.brew_index_of(&store)?;
+        if store.is_gone() && !self.brew_gone_said.replace(true) {
+            tracing::warn!("{}", without_catalog(&index)?);
+        }
+        Ok(index)
+    }
+
+    fn brew_index_of(&self, store: &Store) -> Result<Index, Error> {
         let mut turn = None;
         loop {
             let current = store.open()?;
-            if current.is_some() && self.brew_is_fresh(&store) {
+            if current.is_some() && self.brew_is_fresh(store) {
                 return current.ok_or(Error::NoHomebrew);
             }
             // Without a network, one command does not wait for it several times.
@@ -454,8 +473,18 @@ impl Ferro {
             Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => *formula,
             Lookup::Cask(name) => return Err(BrewError::Cask { name }.into()),
             Lookup::Unknown => {
-                if let Some(info) = self.brew_kept_info(name, true)? {
+                let void = index.is_void()?;
+                if let Some(mut info) = self.brew_kept_info(name, true)? {
+                    if void {
+                        info.refusal = Some(NO_CATALOG.to_owned());
+                    }
                     return Ok(info);
+                }
+                if let Some(info) = self.brew_last_info(&index, name)? {
+                    return Ok(info);
+                }
+                if void {
+                    return Err(unusable(NO_CATALOG));
                 }
                 return Err(match self.brew_installed(name)? {
                     Some(package) => BrewError::Gone {
@@ -476,7 +505,9 @@ impl Ferro {
         let closure = index.closure(std::slice::from_ref(&formula.name))?;
         let retired = leaving::formula(&index, &formula, &today);
         let installed = place.prefix.installed(&formula.name);
+        let last = index.last_of(&formula.name, &today)?;
         Ok(BrewInfo {
+            last_intel: last.and_then(|last| Some((last.version, last.last?))),
             from: None,
             namesake: false,
             kept: None,
@@ -503,10 +534,12 @@ impl Ferro {
             return Ok(None);
         };
         let Keg { name, version, .. } = &installed.keg;
-        let Some(kept) = self.brew_kept::<BrewFormula>(name, version) else {
+        let index = self.brew_known().ok().flatten();
+        let Some(kept) = self.brew_kept_formula(index.as_ref(), name, version) else {
             return Ok(None);
         };
         Ok(Some(BrewInfo {
+            last_intel: (kept.entry.last.clone()).map(|day| (version.clone(), day)),
             kept: Some(kept.day()),
             formula: kept.entry,
             refusal: gone.then(|| {
@@ -612,10 +645,12 @@ impl Ferro {
             };
             if is_outdated(&package, &formula) && (disabled || !formula.is_disabled(&today)) {
                 outdated.push(BrewOutdated {
+                    last_intel: brewlast::is_last(index, &package, &today)?,
                     name: package.keg.name,
                     installed: package.keg.version,
                     available: formula.version.clone(),
                     pinned: package.pinned.is_some(),
+                    compiled: formula.bottle.is_some(),
                 });
             }
         }
@@ -699,7 +734,7 @@ impl Ferro {
         }
         let planner = Planner::new(index, &system)?;
         let plan = planner.plan(names, mode);
-        let mut plan = plan.map_err(|error| self.brew_or_ours(error, &planner, names))?;
+        let mut plan = plan.map_err(|error| self.brew_or_ours(error, &planner, names, mode))?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -728,6 +763,7 @@ impl Ferro {
             let needed = !step.on_request;
             let asked = Asked {
                 others: &self.brew_other_names(&self.policies(), name, false),
+                last_intel: step.formula.last.is_some(),
                 ..Asked::brewed(name, version, needed)
             };
             let Some(reason) = self.brew_refusal(asked) else {
@@ -1172,7 +1208,12 @@ impl Ferro {
     }
 
     /// Gives a package its new name in Homebrew's catalog.
-    fn brew_rename(&mut self, place: &Place, former: &str, now: &str) -> Result<(), Error> {
+    pub(crate) fn brew_rename(
+        &mut self,
+        place: &Place,
+        former: &str,
+        now: &str,
+    ) -> Result<(), Error> {
         // Its service is known by the former name.
         if Manager::for_system(&place.prefix, &home()).stop(former)? {
             tracing::warn!(
@@ -1371,7 +1412,7 @@ impl Ferro {
             jobs.push(Job {
                 formula,
                 origin: Origin {
-                    homebrew_version: index.homebrew_version(),
+                    homebrew_version: index.source_of(formula).homebrew_version(),
                     on_request: step.on_request,
                     time,
                     arch,
@@ -1509,7 +1550,11 @@ impl Ferro {
 
     /// The catalog there is, which a plan needs unless it only puts packages back.
     pub(crate) fn brew_catalog(&self, plan: &Plan) -> Result<Option<Index>, Error> {
+        // As the plan was made: with what they need in the last catalog for Intel Macs.
+        let lasts = plan.steps.iter().filter(|step| step.kept.is_none());
+        let lasts = lasts.filter(|step| step.formula.last.is_some()).count() > 0;
         let index = match self.brew_known() {
+            Ok(Some(index)) if lasts => Some(index.taking_last(&today())),
             Ok(index) => index,
             Err(_) if plan.steps.iter().all(|step| step.kept.is_some()) => None,
             Err(error) => return Err(error),
@@ -1551,7 +1596,10 @@ impl Ferro {
     ) -> Result<Option<Staged>, Error> {
         let name = &installed.keg.name;
         let same = |f: &BrewFormula| f.bottle.as_ref().is_some_and(|b| b.sha256 == digest);
-        let current = self.brew_known()?.map(|index| index.get(name));
+        let version = &installed.keg.version;
+        let current = self
+            .brew_known()?
+            .map(|index| index.describes(name, version));
         let current = current.transpose()?.flatten().filter(same);
         let (formula, kept) = if let Some(formula) = current {
             (formula, None)
@@ -2251,8 +2299,13 @@ impl Workshop<'_> {
                 tell(Step::Verify);
                 if file.sha256 != digest {
                     let _ = std::fs::remove_file(&path);
+                    // Of the last catalog for Intel Macs, there is no signature of Homebrew.
+                    let said = match formula.last {
+                        Some(_) => "the formula Homebrew had of it said",
+                        None => "Homebrew signed",
+                    };
                     return Err(bottle(format!(
-                        "its SHA-256 is {}, and Homebrew signed {digest}",
+                        "its SHA-256 is {}, and {said} {digest}",
                         file.sha256
                     ))
                     .into());

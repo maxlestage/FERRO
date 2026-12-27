@@ -12,6 +12,7 @@ pub mod fs;
 mod glob;
 pub mod index;
 pub mod jws;
+pub mod lastintel;
 pub mod leaving;
 pub mod left;
 pub mod link;

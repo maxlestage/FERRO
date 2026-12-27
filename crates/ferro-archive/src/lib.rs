@@ -178,6 +178,22 @@ pub fn decompress(archive: &Path, compression: Compression) -> Result<Box<dyn Re
     })
 }
 
+/// What compressed text in memory holds (`.xz`), of at most `most` bytes.
+pub fn unxz(compressed: &[u8], most: u64) -> Result<Vec<u8>, ArchiveError> {
+    let mut text = Vec::new();
+    let read = liblzma::read::XzDecoder::new(compressed).take(most + 1);
+    { read }
+        .read_to_end(&mut text)
+        .map_err(|e| ArchiveError::Corrupt {
+            format: "xz",
+            message: e.to_string(),
+        })?;
+    match text.len() as u64 > most {
+        true => Err(ArchiveError::TooLarge(most)),
+        false => Ok(text),
+    }
+}
+
 /// An entry of an archive that is only looked at.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Listed {

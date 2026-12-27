@@ -25,6 +25,9 @@ fn publish_on(ferro: &Ferro, day: i64, formulas: Vec<BrewFormula>, casks: Vec<Ca
     let file = ferro.brew_store(&tag).index_file();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     Index::write(&file, &catalog, &tag).unwrap();
+    // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+    let last = ferro.brew_store(&tag).last_file();
+    Index::write(&last, &Catalog::default(), &tag).unwrap();
     fs::write(file.with_extension("etag"), "").unwrap();
 }
 

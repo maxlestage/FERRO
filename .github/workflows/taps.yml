@@ -12,6 +12,7 @@ on:
     paths:
       - crates/ferro-brew/src/tapversion.rs
       - crates/ferro-brew/src/tapversion/**
+      - scripts/ruby.ry
       - scripts/taps-watch.ry
       - scripts/taps-watch.sh
       - .github/workflows/taps.yml

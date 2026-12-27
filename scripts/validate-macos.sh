@@ -5,7 +5,8 @@
 #
 #   FERRO=target/release/ferro scripts/validate-macos.sh [part...]
 #
-# Parts: survey packages upgrade own mirror casks installers services retire (default: all).
+# Parts: survey packages upgrade own last mirror casks installers services retire (default:
+# all). `last` is for Intel Macs, and does nothing on the others.
 # It installs and removes packages and applications, one with an administrator's
 # installer: for a machine made for tests, not for yours. It refuses to run elsewhere
 # than in CI unless VALIDATE_ANYWAY=1.
@@ -401,10 +402,92 @@ mirror() {
     check "the disk goes" hdiutil detach "$disk"
 }
 
-[ $# -gt 0 ] || set -- survey packages upgrade own mirror casks installers services retire
+# Starts what a package is for: with its libraries, not only the file.
+starts() {
+    local opt="$prefix/opt/$1"
+    case $1 in
+        git) "$opt/bin/git" init -q "$work/repository" ;;
+        ffmpeg) "$opt/bin/ffmpeg" -v error -y -f lavfi -i testsrc=duration=1 "$work/video.mp4" ;;
+        imagemagick) "$opt/bin/magick" -size 8x8 xc:red "$work/last.png" ;;
+        gnupg) "$opt/bin/gpg" --homedir "$work" --version ;;
+        vim) "$opt/bin/vim" -es -u NONE -c 'quitall' ;;
+        wget) "$opt/bin/wget" -qO "$work/page" https://formulae.brew.sh/ ;;
+        python@3.14) "$opt/bin/python3.14" -c 'import ssl, sqlite3, lzma, ctypes' ;;
+        node@24) "$opt/bin/node" -e 'require("crypto").randomBytes(8)' ;;
+        graphviz) echo 'digraph { a -> b }' | "$opt/bin/dot" -Tsvg ;;
+        tesseract) "$opt/bin/tesseract" --list-langs ;;
+        awscli) "$opt/bin/aws" --version ;;
+        postgresql@18) "$opt/bin/postgres" --version ;;
+        *) echo "nobody said how to start $1"; return 1 ;;
+    esac
+}
+
+# What Homebrew last compiled for Intel Macs: refused, then taken by who asks.
+# Every library is there, says Homebrew. It also compares with the formula of today, which
+# has gone on without these Macs (openssl@4 when these need openssl@3): that is not a fault.
+whole() {
+    brew linkage --test "$1" > "$work/linkage" 2>&1 && return
+    cat "$work/linkage"
+    grep -q . "$work/linkage" || return 1
+    ! grep -v '^ ' "$work/linkage" | grep -Evq '^(Undeclared|Indirect) dependencies with linkage:$'
+}
+
+last() {
+    $intel || return 0
+    part "What Homebrew last compiled for Intel Macs"
+    local name one=git list=()
+    # Those that Homebrew has here already are not ours to try.
+    for name in git ffmpeg imagemagick gnupg vim wget python@3.14 node@24 graphviz tesseract \
+        awscli postgresql@18; do
+        brew list --versions "$name" > /dev/null 2>&1 || list+=("$name")
+    done
+    echo "${#list[@]} packages: ${list[*]}"
+    versions > "$work/before"
+    check "refused without the option" not "$ferro" brew install "${list[@]}" --yes < /dev/null
+    # FERRO has Python and Node.js itself, and says that instead.
+    for name in "${list[@]}"; do
+        case $name in python@* | node@*) ;; *) one=$name ;; esac
+    done
+    check "one alone too" not "$ferro" brew install "$one" --yes < /dev/null
+    cp "$work/out" "$work/said"
+    check "it says how to ask" grep -e "--last-intel $one" "$work/said"
+    check "refused when nobody accepts" not "$ferro" brew install --last-intel "${list[@]}" < /dev/null
+    cp "$work/out" "$work/said"
+    check "it says of what day they are" grep "2026-08-27" "$work/said"
+    check "nothing was installed" diff "$work/before" <(versions)
+    check "installed once accepted" "$ferro" brew install --last-intel "${list[@]}" --yes
+    # What came with them too.
+    versions | cut -d ' ' -f 1 > "$work/names"
+    cut -d ' ' -f 1 "$work/before" | comm -13 - "$work/names" > "$work/came"
+    # What reads its input would take the names that are left, and nothing would say so.
+    while IFS= read -r name; do
+        check "$name: no library is missing (brew linkage)" whole "$name" < /dev/null
+        check "$name: signatures" signed "$prefix/opt/$name" < /dev/null
+    done < "$work/came"
+    for name in "${list[@]}"; do
+        check "$name: Homebrew sees it" brew list --versions "$name"
+        check "$name starts" starts "$name"
+    done
+    check "nothing is missing, says Homebrew" brew missing
+    check "verify" "$ferro" verify
+    check "outdated" "$ferro" brew outdated
+    cp "$work/out" "$work/said"
+    check "it says what they are" grep "last ones Homebrew compiled for Intel Macs" "$work/said"
+    versions > "$work/with"
+    "$ferro" brew upgrade "${list[@]}" > /dev/null 2>&1
+    for name in "${list[@]}"; do
+        check "$name stays" diff <(grep "^$name " "$work/with") <(versions | grep "^$name ")
+    done
+    # It fails when there are some, which is not for this script to say.
+    "$ferro" audit --vulnerabilities 2>&1 | tail -n 12 | sed 's/^/        /'
+    check "Homebrew removes one" brew uninstall "${list[0]}"
+    check "FERRO the others" "$ferro" brew uninstall "${list[@]:1}"
+}
+
+[ $# -gt 0 ] || set -- survey packages upgrade own last mirror casks installers services retire
 for name in "$@"; do
     case $name in
-        survey | packages | upgrade | own | mirror | casks | installers | services | retire) $name ;;
+        survey | packages | upgrade | own | last | mirror | casks | installers | services | retire) $name ;;
         *) echo "unknown part: $name" >&2; exit 2 ;;
     esac
 done

@@ -892,4 +892,5 @@ fn a_brewfile_is_followed() {
 }
 
 mod back;
+mod lastintel;
 mod stopping;

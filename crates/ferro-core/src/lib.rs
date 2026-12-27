@@ -10,6 +10,7 @@ mod brewback;
 mod brewbundle;
 mod brewcask;
 mod brewkept;
+mod brewlast;
 mod brewproof;
 mod bump;
 mod bumphealth;
@@ -79,6 +80,7 @@ pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };
+pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{
@@ -235,6 +237,8 @@ pub struct Ferro {
     brew_latest: bool,
     /// Whether what the catalog says of the packages could not be kept.
     brew_unkept: std::cell::Cell<bool>,
+    /// That Homebrew gives no catalog any more is said once.
+    brew_gone_said: std::cell::Cell<bool>,
     /// The operation that undid another, when it was interrupted after that was written.
     brew_late: Option<i64>,
     /// What asks an installation to stop.
@@ -394,6 +398,7 @@ impl Ferro {
             brew_waits: true,
             brew_latest: false,
             brew_unkept: std::cell::Cell::new(false),
+            brew_gone_said: std::cell::Cell::new(false),
             brew_late: None,
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),

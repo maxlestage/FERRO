@@ -9,12 +9,14 @@ use ferro_downloader::{Answer, Ask, DownloadError, Downloader};
 
 use crate::api::catalog_url;
 use crate::fs::{alone, failed, write_atomically};
-use crate::{BrewError, Catalog, Index, Tag, jws};
+use crate::{BrewError, Catalog, Index, Tag, jws, lastintel};
 
 /// Far more than the catalog, which is 4 MB compressed and 40 MB read.
 const LARGEST: u64 = 512 * 1024 * 1024;
 /// Recorded instead of an `ETag`, which is quoted, when only a mirror was asked.
 const MIRROR: &str = "mirror";
+/// Recorded before the `ETag` of the one here, when none was published the last time.
+const GONE: &str = "gone ";
 
 /// What a refresh did.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,6 +32,9 @@ pub enum Refreshed {
     /// An older one was served, as happens for a while after a publication: the one here
     /// stays.
     Older,
+    /// None is published for this system, an Intel Mac: for good, or while a server is
+    /// mistaken. The one here stays, or an empty one, beside the last one for these Macs.
+    Gone,
 }
 
 /// Where the catalog of a system is kept.
@@ -66,9 +71,19 @@ impl Store {
         self.file("db")
     }
 
-    /// The catalog; `None` when it was never downloaded.
+    /// The database of the last catalog for Intel Macs.
+    pub fn last_file(&self) -> PathBuf {
+        lastintel::file(&self.directory, &self.tag)
+    }
+
+    /// The catalog, and beside it the last one for Intel Macs on one of them; `None` when it
+    /// was never downloaded.
     pub fn open(&self) -> Result<Option<Index>, BrewError> {
-        Index::open(&self.index_file(), &self.tag)
+        let index = Index::open(&self.index_file(), &self.tag)?;
+        Ok(index.map(|index| {
+            let last = lastintel::beside(index.generated_at(), &self.directory, &self.tag);
+            index.with_last(last)
+        }))
     }
 
     /// How long ago it was compared with the published one.
@@ -87,6 +102,7 @@ impl Store {
             .is_some()
             .then(|| fs::read_to_string(&record).ok())
             .flatten()
+            .map(|record| record.strip_prefix(GONE).unwrap_or(&record).to_owned())
             .filter(|etag| !etag.is_empty() && etag != MIRROR);
         let url = catalog_url(api, &self.tag);
         let received = self.file(&format!("{}.download", alone()));
@@ -96,14 +112,21 @@ impl Store {
             limit: Some(LARGEST as usize),
             ..Ask::default()
         };
-        let answer = downloader
-            .ask(&url, &ask, &received, &mut |_, _| {})
-            .map_err(|e| {
+        let answer = downloader.ask(&url, &ask, &received, &mut |_, _| {});
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
                 // Nobody continues it: the next one has another name.
                 let _ = fs::remove_file(received.with_added_extension("part"));
+                if is_absent(&error)
+                    && let Some(last) = lastintel::open(&self.directory, &self.tag)
+                {
+                    return self.gone(current.as_ref(), known.as_deref(), &last);
+                }
                 let system = format!("--system {}", self.tag);
-                BrewError::Catalog(e.of(&system).to_string())
-            })?;
+                return Err(BrewError::Catalog(error.of(&system).to_string()));
+            }
+        };
         let (etag, compressed, mirrored) = match answer {
             Answer::Unchanged => {
                 self.checked(known.as_deref())?;
@@ -136,6 +159,11 @@ impl Store {
         fs::read_to_string(self.file("etag")).is_ok_and(|record| record == MIRROR)
     }
 
+    /// Whether none was published the last time it was looked at.
+    pub fn is_gone(&self) -> bool {
+        fs::read_to_string(self.file("etag")).is_ok_and(|record| record.starts_with(GONE))
+    }
+
     /// The published catalog as it is signed, and what it says: for a copy of it; `None`:
     /// none is published. What is here is not looked at, and does not change. `work`: a
     /// directory for what is received.
@@ -155,9 +183,7 @@ impl Store {
             match downloader.ask(&catalog_url(api, &self.tag), &ask, &to, &mut |_, _| {}) {
                 Ok(Answer::File { compressed, .. }) => compressed,
                 Ok(Answer::Unchanged) => false,
-                Err(DownloadError::Status {
-                    status: 404 | 410, ..
-                }) => return Ok(None),
+                Err(error) if is_absent(&error) => return Ok(None),
                 Err(error) => return Err(BrewError::Catalog(error.to_string())),
             };
         let document = read(&to, compressed)?;
@@ -191,6 +217,26 @@ impl Store {
         Ok(Refreshed::New)
     }
 
+    /// There is none to take any more. Without one here, an empty one has its place, of the day
+    /// of the last one: any other that is published one day is newer.
+    fn gone(
+        &self,
+        current: Option<&Index>,
+        known: Option<&str>,
+        last: &Index,
+    ) -> Result<Refreshed, BrewError> {
+        if current.is_none() {
+            let empty = Catalog {
+                generated_at: last.generated_at(),
+                homebrew_version: last.homebrew_version().to_owned(),
+                ..Catalog::default()
+            };
+            Index::write(&self.index_file(), &empty, &self.tag)?;
+        }
+        self.checked(Some(&format!("{GONE}{}", known.unwrap_or_default())))?;
+        Ok(Refreshed::Gone)
+    }
+
     /// The same for the copy a mirror has. It is not known to be the published one: that one
     /// is still asked for the next time, whole. `only`: it is not to be, and the mirror is not
     /// read again at each command.
@@ -222,6 +268,17 @@ impl Store {
     fn checked(&self, etag: Option<&str>) -> Result<(), BrewError> {
         write_atomically(&self.file("etag"), etag.unwrap_or_default().as_bytes())
     }
+}
+
+/// Whether nothing is published at this address.
+fn is_absent(error: &DownloadError) -> bool {
+    matches!(
+        error,
+        DownloadError::Status {
+            status: 404 | 410,
+            ..
+        }
+    )
 }
 
 fn read(path: &Path, compressed: bool) -> Result<Vec<u8>, BrewError> {
@@ -345,5 +402,61 @@ mod tests {
         assert!(store.age().unwrap() < Duration::from_secs(60));
         assert_eq!(take(6, Some("five"), Some("six")).unwrap(), Refreshed::New);
         assert_eq!((here(), etag().as_str()), (6, "six"));
+    }
+
+    const LAST: i64 = 1_787_864_664;
+
+    #[test]
+    fn it_goes_on_when_homebrew_has_none_any_more_for_intel_macs() {
+        let dir = TempDir::new("brew-gone");
+        let server = TestServer::start();
+        let tag = Tag::parse("sonoma").unwrap();
+        let store = Store::new(dir.path(), &tag);
+        let downloader = Downloader::new(Options::default()).unwrap();
+        let refresh = || store.refresh(&downloader, &server.url(""));
+        for status in [404, 410] {
+            server.refuse("/internal/packages.sonoma.jws.json", status);
+            if !store.last_file().is_file() {
+                // Another system has nothing to go on with.
+                let intel = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+                assert_eq!(refresh().is_ok(), intel);
+                let last = Catalog {
+                    generated_at: LAST,
+                    homebrew_version: "6".into(),
+                    ..Catalog::default()
+                };
+                Index::write(&store.last_file(), &last, &tag).unwrap();
+            }
+            assert_eq!(refresh().unwrap(), Refreshed::Gone);
+            assert!(store.age().unwrap() < Duration::from_secs(60));
+            let here = store.open().unwrap().unwrap();
+            assert!(here.is_empty().unwrap() && here.last().is_some());
+            // One that is published again takes its place.
+            assert_eq!(here.generated_at(), LAST);
+            assert!(here.is_void().unwrap() && store.is_gone());
+        }
+        let older = Catalog {
+            generated_at: 60,
+            formulas: vec![crate::BrewFormula::default()],
+            ..Catalog::default()
+        };
+        Index::write(&store.index_file(), &older, &tag).unwrap();
+        store.checked(Some("\"one\"")).unwrap();
+        assert!(!store.is_gone());
+        assert_eq!(refresh().unwrap(), Refreshed::Gone);
+        assert_eq!(refresh().unwrap(), Refreshed::Gone);
+        // A server that was mistaken has the same one again: it is not downloaded again.
+        let record = fs::read_to_string(store.file("etag")).unwrap();
+        assert_eq!(record, "gone \"one\"");
+        server.answer_with("/internal/packages.sonoma.jws.json", "etag", "\"one\"");
+        server.refuse("/internal/packages.sonoma.jws.json", 200);
+        assert_eq!(refresh().unwrap(), Refreshed::Same);
+        assert!(!store.is_gone());
+        // One from before has all these packages itself.
+        let here = store.open().unwrap().unwrap();
+        assert!(here.len().unwrap() == 1 && here.last().is_none());
+        // That it cannot be asked is another thing.
+        server.refuse("/internal/packages.sonoma.jws.json", 403);
+        assert!(refresh().is_err());
     }
 }

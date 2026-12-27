@@ -8,7 +8,8 @@ use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
 use crate::{
-    BrewError, BrewFormula, Index, Installed, Lookup, Need, Prefix, Tag, leaving, link, version,
+    BrewError, BrewFormula, Index, Installed, Keg, Lookup, Need, Prefix, Tag, leaving, link,
+    version,
 };
 
 /// Where packages are to be installed.
@@ -184,7 +185,8 @@ pub fn namesake(name: &str, tap: Option<&str>, mode: Mode) -> String {
 
 /// Why this package cannot be installed here, if it cannot.
 pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
-    if formula.is_disabled(system.today)
+    // What was last compiled for Intel Macs is as it was that day.
+    if formula.is_disabled(formula.last.as_deref().unwrap_or(system.today))
         && let Some(disabled) = &formula.disabled
     {
         return Some(BrewError::Unavailable {
@@ -340,6 +342,22 @@ impl<'a> Planner<'a> {
     /// Why an installed package must stay as it is.
     fn held(&self, package: &Installed) -> Option<&String> {
         self.system.held.get(&package.keg.name)
+    }
+
+    /// Whether what was last compiled for Intel Macs was asked for.
+    pub fn takes_last(&self) -> bool {
+        self.index.takes_last()
+    }
+
+    /// Whether Homebrew has `name` no more, and compiled it for Intel Macs before.
+    pub fn had(&self, name: &str) -> bool {
+        let last = self.index.last_of(name, self.system.today);
+        last.is_ok_and(|last| last.is_some())
+    }
+
+    /// See [`Index::is_void`].
+    pub fn is_void(&self) -> bool {
+        self.index.is_void().unwrap_or_default()
     }
 
     /// Whether an error of a plan is that Homebrew has nothing of a package that can be
@@ -513,7 +531,36 @@ impl<'a> Planner<'a> {
                 let here = installed.get(&formula.name);
                 let named = asked.contains(&formula.name);
                 let again = named && mode == Mode::Reinstall;
+                if here.is_none()
+                    && let Some(here) = self.renamed_since(&formula)?
+                {
+                    self.stays_renamed(here, &formula, again)?;
+                    if named {
+                        let Keg { name, version, .. } = here.keg.clone();
+                        if !here.receipt.on_request() {
+                            plan.to_keep.push(name.clone());
+                        }
+                        plan.already.push((name, version));
+                    }
+                    continue;
+                }
                 match here {
+                    // Compiled here, or by somebody else: nothing older takes its place.
+                    Some(here)
+                        if again
+                            && formula.last.is_some()
+                            && here.keg.version != formula.version
+                            && !is_outdated(here, &formula) =>
+                    {
+                        return Err(BrewError::Unavailable {
+                            name: formula.name.clone(),
+                            reason: format!(
+                                "{}, which is here, is newer than {}, the last one compiled for \
+                                 Intel Macs",
+                                here.keg.version, formula.version
+                            ),
+                        });
+                    }
                     Some(here) if !again && !is_outdated(here, &formula) => {
                         if named {
                             let version = here.keg.version.clone();
@@ -631,6 +678,7 @@ impl<'a> Planner<'a> {
                 }
                 left.sort();
                 plan.warnings.extend(left);
+                self.agrees(&chosen, &mut plan)?;
                 let implicit = chosen.iter().map(|f| f.name.as_str());
                 let implicit: Vec<&str> = implicit.filter(|name| !own.contains(*name)).collect();
                 plan.warnings
@@ -660,6 +708,117 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// What was last compiled for Intel Macs, that is here under the name it was given since.
+    fn renamed_since(&self, formula: &BrewFormula) -> Result<Option<&Installed>, BrewError> {
+        if formula.last.is_none() {
+            return Ok(None);
+        }
+        let mut name = formula.name.clone();
+        let mut seen = HashSet::new();
+        while seen.insert(name.clone()) {
+            match self.index.renamed_to(&name)? {
+                Some(now) => name = now,
+                None => break,
+            }
+            if let Some(here) = self.installed.get(&name).filter(|here| is_published(here)) {
+                return Ok(Some(here));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Its file is made for the former name: beside `here`, it would be there twice.
+    fn stays_renamed(
+        &self,
+        here: &Installed,
+        formula: &BrewFormula,
+        again: bool,
+    ) -> Result<(), BrewError> {
+        if !again && version::compare(&here.keg.version, &formula.version).is_ge() {
+            return Ok(());
+        }
+        let Keg { name, version, .. } = &here.keg;
+        Err(BrewError::Unavailable {
+            name: name.clone(),
+            reason: format!(
+                "the last one compiled for Intel Macs, {}, is made for its former name, {}, and \
+                 {name} {version} is here: `ferro brew uninstall {name}` first",
+                formula.version, formula.name
+            ),
+        })
+    }
+
+    /// Whether what was last compiled for Intel Macs goes with the libraries it will find: one
+    /// that is newer than those of that day stays. Refused when Homebrew says it does not, told
+    /// when it does not say.
+    fn agrees(&self, chosen: &[BrewFormula], plan: &mut Plan) -> Result<(), BrewError> {
+        for formula in chosen.iter().filter(|f| f.last.is_some()) {
+            let mut unsure = Vec::new();
+            for need in &formula.dependencies {
+                let here = self.installed.get(need);
+                let comes = chosen.iter().find(|f| f.name == *need);
+                let Some(built_with) = self.index.source_of(formula).get(need)? else {
+                    continue;
+                };
+                let (version, compatibility) = match (comes, here) {
+                    (Some(comes), _) => (&comes.version, comes.compatibility),
+                    (None, Some(here)) => (&here.keg.version, here.receipt.compatibility()),
+                    (None, None) => continue,
+                };
+                let now = self.index.of_today(&built_with)?;
+                // The receipt of a compiled package does not say it: today's catalog may.
+                let compatibility = match now.as_ref().filter(|now| now.version == *version) {
+                    Some(now) if compatibility == 0 => now.compatibility,
+                    _ => compatibility,
+                };
+                // Certificates, a script: nothing is compiled with it.
+                let anywhere = |f: &BrewFormula| {
+                    let tag = f.bottle.as_ref().and_then(|b| b.tag.as_deref());
+                    tag == Some("all")
+                };
+                if *version == built_with.version
+                    || here.is_some_and(is_another)
+                    || now.as_ref().is_some_and(anywhere)
+                {
+                    continue;
+                }
+                // Homebrew can go back to a lower version: what that one lacks is not said.
+                let lower = version::compare(version, &built_with.version).is_lt();
+                match (built_with.compatibility, compatibility) {
+                    (0, 0 | 1) | (_, 0) if !lower => unsure.push(format!("{need} {version}")),
+                    (then, now) if then == now && !lower => {}
+                    (then, now) if then == now || now == 0 || (then, now) == (0, 1) => {
+                        plan.warnings.push(format!(
+                            "{} {} was compiled with {need} {}, and finds {version}: check that \
+                             it works",
+                            formula.name, formula.version, built_with.version
+                        ));
+                    }
+                    // Of one that had no number that day, two or more says that it changed.
+                    _ => {
+                        return Err(BrewError::Unavailable {
+                            name: formula.name.clone(),
+                            reason: format!(
+                                "the last one compiled for Intel Macs, {}, goes with {need} {}, \
+                                 and {need} {version} is not compatible with it",
+                                formula.version, built_with.version
+                            ),
+                        });
+                    }
+                }
+            }
+            if !unsure.is_empty() {
+                plan.warnings.push(format!(
+                    "{} {} was compiled with older versions than {}: check that it works",
+                    formula.name,
+                    formula.version,
+                    unsure.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn step(
         &self,
         asked: &[String],
@@ -685,12 +844,22 @@ impl<'a> Planner<'a> {
                 }
             });
         }
-        if let Some(retired) = leaving::formula(index, &formula, system.today) {
-            plan.warnings.push(format!(
-                "{} is on its way out of Homebrew: {}",
-                formula.name,
-                retired.tail()
-            ));
+        // Of one that is not of today, that Homebrew stopped with it since is said too.
+        let now = match formula.last {
+            Some(_) => index.of_today(&formula)?,
+            None => None,
+        };
+        let now = now.as_ref().unwrap_or(&formula);
+        if let Some(retired) = leaving::formula(index, now, system.today) {
+            plan.warnings
+                .push(match now.disabled.as_ref().filter(|_| retired.is_over()) {
+                    Some(disabled) => format!("{}: {}", formula.name, leaving::refused(disabled)),
+                    None => format!(
+                        "{} is on its way out of Homebrew: {}",
+                        formula.name,
+                        retired.tail()
+                    ),
+                });
         }
         let here = installed.get(&formula.name);
         // Upgraded or installed again, a dependency is still one: as with Homebrew.
@@ -774,7 +943,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Bottle, Catalog, Keg, Origin, Receipt, Retired};
+    use crate::{Bottle, Catalog, Origin, Receipt, Retired};
 
     struct Machine {
         _dir: TempDir,
@@ -800,15 +969,18 @@ mod tests {
 
     impl Machine {
         fn new(formulas: Vec<BrewFormula>) -> Machine {
-            let dir = TempDir::new("brew-plan");
-            let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
-            let path = dir.path().join("index.db");
-            let catalog = Catalog {
+            Machine::with(Catalog {
                 aliases: [("lib".to_owned(), "library".to_owned())].into(),
                 renames: [("former".to_owned(), "library".to_owned())].into(),
                 formulas,
                 ..Catalog::default()
-            };
+            })
+        }
+
+        fn with(catalog: Catalog) -> Machine {
+            let dir = TempDir::new("brew-plan");
+            let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+            let path = dir.path().join("index.db");
             Index::write(&path, &catalog, &tag).unwrap();
             Machine {
                 prefix: Prefix::new(&dir.path().join("prefix")),
@@ -1290,5 +1462,213 @@ mod tests {
         assert_eq!(plan.steps[0].linking, Linking::OptOnly);
         assert_eq!(plan.steps[1].linking, Linking::Full);
         assert_eq!(plan.warnings.len(), 1);
+    }
+
+    /// The machine, an Intel Mac now, with what was last compiled for them, asked for.
+    fn with_last(machine: Machine, then: Vec<BrewFormula>) -> Machine {
+        let path = machine._dir.path().join("last.db");
+        let then = then.into_iter().map(|formula| BrewFormula {
+            last: Some("2026-08-27".into()),
+            ..formula
+        });
+        let catalog = Catalog {
+            formulas: then.collect(),
+            ..Catalog::default()
+        };
+        Index::write(&path, &catalog, &machine.tag).unwrap();
+        let last = Index::open(&path, &machine.tag).unwrap();
+        Machine {
+            index: machine.index.with_last(last).taking_last("2026-12-23"),
+            ..machine
+        }
+    }
+
+    fn bare(name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        BrewFormula {
+            bottle: None,
+            ..formula(name, version, needs)
+        }
+    }
+
+    fn compatible(formula: BrewFormula, compatibility: u32) -> BrewFormula {
+        BrewFormula {
+            compatibility,
+            ..formula
+        }
+    }
+
+    /// What Homebrew says of the interface of a library that is here, `tool` having been
+    /// compiled with another one.
+    #[test]
+    fn what_was_last_compiled_goes_with_the_libraries_it_finds() {
+        let planned = |then: (&str, u32), today: (&str, u32), here: (&str, u32)| {
+            let machine = Machine::new(vec![
+                bare("tool", "9", &["library"]),
+                compatible(bare("library", today.0, &[]), today.1),
+            ]);
+            let last = vec![
+                formula("tool", "5", &["library"]),
+                compatible(formula("library", then.0, &[]), then.1),
+            ];
+            let machine = with_last(machine, last);
+            // Counted otherwise since: what is here is not behind, whatever its number.
+            let library = BrewFormula {
+                version_scheme: 1,
+                ..compatible(formula("library", here.0, &[]), here.1)
+            };
+            machine.has(&library, false);
+            let plan = machine.plan(&["tool"], Mode::Install);
+            plan.map(|plan| plan.warnings.join(" "))
+                .map_err(|e| e.to_string())
+        };
+        let older = "tool 5 was compiled with older versions than library 8: check that it works";
+        let refused = "tool cannot be installed: the last one compiled for Intel Macs, 5, goes \
+                       with library 5, and library 8 is not compatible with it";
+        // Homebrew began to count since: 1 says nothing, 2 that the interface changed.
+        assert_eq!(planned(("5", 0), ("8", 1), ("8", 1)).unwrap(), older);
+        assert_eq!(planned(("5", 0), ("8", 2), ("8", 2)).unwrap_err(), refused);
+        // A receipt may not say it, and the catalog of today does, of that version.
+        assert_eq!(planned(("5", 0), ("8", 2), ("8", 0)).unwrap_err(), refused);
+        assert_eq!(planned(("5", 0), ("9", 2), ("8", 0)).unwrap(), older);
+        assert_eq!(planned(("5", 1), ("8", 1), ("8", 0)).unwrap(), "");
+        assert_eq!(planned(("5", 1), ("8", 2), ("8", 2)).unwrap_err(), refused);
+
+        // Homebrew went back to a lower version, as it did with openssl@3.
+        let lower = "tool 5 was compiled with library 5, and finds 3: check that it works";
+        assert_eq!(planned(("5", 1), ("3", 1), ("3", 1)).unwrap(), lower);
+        assert_eq!(planned(("5", 0), ("3", 1), ("3", 1)).unwrap(), lower);
+        assert_eq!(planned(("5", 1), ("3", 0), ("3", 0)).unwrap(), lower);
+        assert!(planned(("5", 1), ("3", 2), ("3", 2)).is_err());
+    }
+
+    /// Its file is made for its former name: it is not put beside the same one.
+    #[test]
+    fn what_was_last_compiled_is_not_there_twice_when_it_was_renamed() {
+        let machine = Machine::with(Catalog {
+            formulas: vec![
+                bare("after", "9", &[]),
+                bare("tool", "9", &["after"]),
+                bare("again", "9", &[]),
+            ],
+            renames: [
+                ("before", "between"),
+                ("between", "after"),
+                ("again", "tool"),
+            ]
+            .map(|(former, now)| (former.to_owned(), now.to_owned()))
+            .into(),
+            ..Catalog::default()
+        });
+        let then = vec![
+            formula("before", "1", &[]),
+            formula("tool", "1", &["before"]),
+        ];
+        let machine = with_last(machine, then);
+        let names = |plan: &Plan| {
+            let steps = plan.steps.iter().map(|s| s.formula.name.clone());
+            steps.collect::<Vec<_>>()
+        };
+        let plan = machine.plan(&["after"], Mode::Install).unwrap();
+        assert_eq!(names(&plan), ["before"]);
+        let here = machine.has(&formula("after", "1", &[]), false);
+        for name in ["after", "before"] {
+            let plan = machine.plan(&[name], Mode::Install).unwrap();
+            assert!(plan.steps.is_empty(), "{plan:?}");
+            assert_eq!(plan.already, [("after".to_owned(), "1".to_owned())]);
+            assert_eq!(plan.to_keep, ["after"]);
+        }
+        let plan = machine.plan(&["tool"], Mode::Install).unwrap();
+        assert_eq!(names(&plan), ["tool"]);
+        let error = machine.plan(&["after"], Mode::Reinstall).unwrap_err();
+        let said = "made for its former name, before, and after 1 is here";
+        assert!(error.to_string().contains(said), "{error}");
+        std::fs::rename(&here.path, here.path.with_file_name("0.9")).unwrap();
+        assert!(machine.plan(&["after"], Mode::Install).is_err());
+    }
+
+    #[test]
+    fn no_older_library_takes_the_place_of_a_newer_one() {
+        let now = || {
+            Machine::new(vec![
+                bare("tool", "9", &["library", "data"]),
+                compatible(formula("library", "9", &[]), 2),
+                formula("data", "9", &[]),
+            ])
+        };
+        let then = |compatibility| {
+            vec![
+                formula("tool", "5", &["library", "data"]),
+                compatible(formula("library", "5", &[]), compatibility),
+                formula("data", "5", &[]),
+            ]
+        };
+        // The library of today installs: it is the one that comes, and goes with the tool.
+        let machine = with_last(now(), then(2));
+        let plan = machine.plan(&["tool"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["library", "data", "tool"]);
+        let versions: Vec<_> = plan.steps.iter().map(|s| &*s.formula.version).collect();
+        assert_eq!(versions, ["9", "9", "5"]);
+        // Homebrew says nothing of this one.
+        let said = "tool 5 was compiled with older versions than data 9: check that it works";
+        assert_eq!(plan.warnings, [said]);
+
+        // It says that this one does not go with it.
+        let machine = with_last(now(), then(1));
+        let error = machine.plan(&["tool"], Mode::Install).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("library 9 is not compatible"), "{error}");
+
+        // One that is here, newer than any that is compiled: compiled on this machine.
+        let bare_library = || {
+            Machine::new(vec![
+                bare("tool", "9", &["library"]),
+                bare("library", "9", &[]),
+            ])
+        };
+        let machine = with_last(bare_library(), then(1));
+        machine.has(&compatible(formula("library", "8", &[]), 2), false);
+        let error = machine.plan(&["tool"], Mode::Install).unwrap_err();
+        assert!(error.to_string().contains("library 8 is not compatible"));
+        let machine = with_last(bare_library(), then(2));
+        machine.has(&compatible(formula("library", "8", &[]), 2), false);
+        let plan = machine.plan(&["tool"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["data", "tool"]);
+        // Nor is it replaced when it is itself what is asked for.
+        let plan = machine.plan(&["library"], Mode::Install).unwrap();
+        assert_eq!((plan.steps.len(), plan.already.len()), (0, 1));
+        let error = machine.plan(&["library"], Mode::Reinstall).unwrap_err();
+        assert!(error.to_string().contains("is newer than 5"), "{error}");
+        // An older one is brought to the last.
+        let machine = with_last(bare_library(), then(2));
+        machine.has(&compatible(formula("library", "4", &[]), 2), false);
+        let plan = machine.plan(&["library"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["library 4>5"]);
+    }
+
+    #[test]
+    fn a_last_one_is_as_it_was_that_day_and_what_came_since_is_said() {
+        let retired = |date: &str| {
+            Some(Retired {
+                date: date.into(),
+                because: "is over".into(),
+                replacement: None,
+            })
+        };
+        let disabled = |date: &str, formula: BrewFormula| BrewFormula {
+            disabled: retired(date),
+            ..formula
+        };
+        let machine = Machine::new(vec![disabled("2026-10-01", bare("tool", "9", &[]))]);
+        let then = vec![
+            disabled("2026-10-01", formula("tool", "5", &[])),
+            disabled("2026-08-01", formula("before", "5", &[])),
+        ];
+        let machine = with_last(machine, then);
+        let plan = machine.plan(&["tool"], Mode::Install).unwrap();
+        assert_eq!(steps(&plan), ["tool"]);
+        let said = "tool: Homebrew disabled it on 2026-10-01 because it is over";
+        assert_eq!(plan.warnings, [said]);
+        let error = machine.plan(&["before"], Mode::Install).unwrap_err();
+        assert!(error.to_string().contains("disabled it on 2026-08-01"));
     }
 }

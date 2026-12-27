@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use ferro_brew::BrewError;
 use ferro_brew::store::Store;
+use ferro_brew::{BrewError, Index};
 
 use crate::brew::{FRESH, made_on};
 use crate::{Error, Ferro};
@@ -72,6 +72,11 @@ impl Ferro {
     /// refreshed just now. It still serves, and does not know the newest versions.
     pub fn brew_left_old(&self) -> Result<Option<String>, Error> {
         let store = self.brew_store(&self.brew_tag()?);
+        if store.is_gone()
+            && let Some(index) = store.open()?
+        {
+            return Ok(Some(without_catalog(&index)?));
+        }
         if self.brew_is_fresh(&store) {
             return Ok(None);
         }
@@ -85,10 +90,18 @@ impl Ferro {
         Ok(problem.map(|why| format!("Homebrew's catalog {old}could not be refreshed: {why}")))
     }
 
+    /// Whether nothing here says what Homebrew has today: it gives no catalog for this
+    /// system, an Intel Mac, and gave none before.
+    pub fn brew_is_void(&self) -> bool {
+        let index = self.brew_known().ok().flatten();
+        index.is_some_and(|index| index.is_void().unwrap_or_default())
+    }
+
     /// Whether it was compared not long ago with the published one, or with that of the only
-    /// mirror that may be asked.
+    /// mirror that may be asked. That none is published may be for a moment only.
     pub(crate) fn brew_is_fresh(&self, store: &Store) -> bool {
-        store.age().is_some_and(|age| age < FRESH)
+        let fresh = if store.is_gone() { PAUSE } else { FRESH };
+        store.age().is_some_and(|age| age < fresh)
             && (self.config.download.mirror_only || !store.is_mirrored())
     }
 
@@ -112,6 +125,18 @@ impl Ferro {
             std::thread::sleep(LOOK);
         }
     }
+}
+
+/// Why nothing says what Homebrew has now.
+pub(crate) const NO_CATALOG: &str =
+    "Homebrew publishes no catalog for Intel Macs any more, or did not give it just now";
+
+/// What to say of the catalog here, `index`, when none is published.
+pub(crate) fn without_catalog(index: &Index) -> Result<String, BrewError> {
+    Ok(match index.is_void()? {
+        true => format!("{NO_CATALOG}: nothing says which versions it has now"),
+        false => format!("{NO_CATALOG}: the one here is of {}", made_on(index)),
+    })
 }
 
 pub(crate) fn unusable(why: impl Into<String>) -> Error {

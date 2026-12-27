@@ -547,6 +547,7 @@ const COMMANDS: &[(&str, Asks)] = &[
             "install homebrew/brewed",
             "install homebrew/cask/font-test",
             "install new homebrew/brewed",
+            "install homebrew/last --last-intel --yes",
         ]),
     ),
     (
@@ -578,9 +579,16 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("brew status", Nothing),
     (
         "brew install",
-        Refused(&["brew install brewed", "brew install --cask font-test"]),
+        Refused(&[
+            "brew install brewed",
+            "brew install --cask font-test",
+            "brew install last --last-intel --yes",
+        ]),
     ),
-    ("brew reinstall", Refused(&["brew reinstall wget"])),
+    (
+        "brew reinstall",
+        Refused(&["brew reinstall wget", "brew reinstall wget --last-intel"]),
+    ),
     ("brew uninstall", Nothing),
     ("brew upgrade", Said(&["brew upgrade"])),
     ("brew update", Nothing),
@@ -1026,6 +1034,15 @@ esac
         let file = Store::new(&world.home().join("homebrew"), &tag).index_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         Index::write(&file, &catalog, &tag).unwrap();
+        // This machine is an Intel Mac too, and `last` one of those compiled for them.
+        let mut last = formula("last", "1.0");
+        last.last = Some("2026-08-27".into());
+        let last = Catalog {
+            formulas: vec![last],
+            ..Catalog::default()
+        };
+        let store = Store::new(&world.home().join("homebrew"), &tag);
+        Index::write(&store.last_file(), &last, &tag).unwrap();
         std::fs::write(file.with_extension("etag"), "").unwrap();
         world
     }

@@ -245,6 +245,8 @@ impl Ferro {
         checks.push(self.check_packages());
         checks.extend(self.check_followed());
         checks.extend(self.check_leaving());
+        checks.extend(self.check_last_intel());
+        checks.extend(self.check_brew_gone());
         checks.extend(self.diagnose());
 
         // An operation that never finished: FERRO was interrupted.

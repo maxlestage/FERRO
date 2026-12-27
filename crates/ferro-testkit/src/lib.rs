@@ -7,7 +7,7 @@ mod jws;
 mod server;
 mod sigstore;
 
-pub use archives::{Entry, tar_gz, tar_gz_dated, tar_xz, zip};
+pub use archives::{Entry, tar_gz, tar_gz_dated, tar_xz, xz, zip};
 pub use jws::{CATALOG_KEY_ID, catalog_key, signed_catalog};
 pub use server::TestServer;
 pub use sigstore::{Sigstore, Workflow};

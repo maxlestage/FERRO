@@ -1,0 +1,256 @@
+# Ruby cut into words, statements and blocks, without running any: what the readers of formulas
+# in this directory have in common (taps-watch.ry, last-intel.ry).
+
+single = "'(?:\\\\(?:.|\n)|[^'\\\\])*'"
+## Between `"`, with what is computed in it, and the texts of that.
+fn quoted_with(inner) = "\"(?:\\\\(?:.|\n)|#[\{](?:[^\{\}\"']|{single}|{inner}|[\{][^\{\}]*[\}])*[\}]|[^\"\\\\])*\""
+quoted = quoted_with(quoted_with("\"[^\"]*\""))
+backquoted = "`(?:\\\\.|[^`\\\\])*`"
+rounded = "[(][^()]*(?:[(][^()]*[)][^()]*)*[)]"
+curly = "[\{][^\{\}]*(?:[\{][^\{\}]*[\}][^\{\}]*)*[\}]"
+deeper = "[\{][^\{\}]*(?:{curly}[^\{\}]*)*[\}]"
+percent = "%(?:[qQwWiIr](?:\\[[^\\]]*\\]|{rounded}|{deeper}|<[^>]*>|[|][^|]*[|])|{rounded}|\\[[^\\]]*\\])[a-z]*"
+# A `/` divides, or joins paths, unless what is before it calls for a value.
+regex_body = "/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\n\\[])+/[a-z]*"
+regex_after_word = "\\b(?:when|if|unless|elsif|and|or|not|return|match[?]?|scan|gsub|sub|split|regex)[ ]+{regex_body}"
+regex_after_sign = "[(,=~|&!>:\\[\{][ ]*{regex_body}"
+heredoc = "<<(?:[~-](?:[A-Za-z_]\\w*|\"[^\"\n]+\"|'[^'\n]+')|[A-Z_]\\w*|\"[A-Z_]\\w*\"|'[A-Z_]\\w*')"
+name = "[A-Za-z_]\\w*"
+
+word_forms = [
+  "#[^\n]*"
+  # `?"` is a character, and `$'` a name.
+  "[?$][^\\w\\s]"
+  quoted
+  single
+  backquoted
+  percent
+  regex_after_word
+  regex_after_sign
+  heredoc
+  "\n\\s*&?[.]{name}[?!]?"
+  "&?[.]{name}[?!]?"
+  "{name}(?:::{name})+[?!]?"
+  "::"
+  ":(?:{quoted}|{name}[?!]?)"
+  "{name}[?!]?:"
+  "[@$]*{name}[?!]?"
+  "[0-9]\\w*(?:[.][0-9]\\w*)*"
+  "&&|[|][|]|==|!=|=~|=>|<=|>=|<<|[*][*]"
+  "\\\\\n"
+  "\n"
+  "\\S"
+]
+
+any_word = join(word_forms "|")
+
+fn words_of(text) = find_all(text any_word)
+
+## The here-documents opened on a line, in order.
+fn opened(line) = filter(words_of(line) fn(w) = len(w) > 2 and starts_with(w "<<"))
+
+## The word that ends one.
+fn ending(mark) = replace_all(mark "^<<[~-]?|[\"']" "")
+
+## The text without the here-documents, the `=begin` comments and what follows `__END__`: as
+## many lines, some of them empty; and these documents, each {line mark lines}, `line` being the
+## one that opens it.
+fn documents(text)
+  kept = []
+  found = []
+  waiting = []
+  inside = []
+  from = 0
+  comment = false
+  over = false
+  for line in lines(text) do
+    if over or comment or waiting != [] then
+      kept = push(kept "")
+      if comment and starts_with(line "=end") then comment = false
+      if waiting != [] and trim(line) == ending(waiting[0]) then
+        found = push(found {line: from mark: waiting[0] lines: inside})
+        waiting = drop(waiting 1)
+        inside = []
+      else if waiting != [] then
+        inside = push(inside line)
+      end
+    else if starts_with(line "=begin") then
+      kept = push(kept "")
+      comment = true
+    else if trim_end(line) == "__END__" then
+      over = true
+    else
+      kept = push(kept line)
+      from = len(kept)
+      if contains(line "<<") then waiting = opened(line)
+    end
+  end
+  if comment or waiting != [] then
+    Err(trouble("text that never ends" len(kept) ""))
+  else
+    Ok({text: join(kept "\n") found})
+  end
+end
+
+fn trouble(form line text) = {form line text}
+
+## A regex literal with the sign or the word before it, as two words.
+fn parted(w) = match captures(w "^(\\S|[a-z]+[?]?) */.")
+  Some([_ before]) if len(w) > 2 and not contains(["#" "\"" "'" "`" "%" "/"] w[0]) -> [
+    before
+    trim_start(drop(w len(before)))
+  ]
+  _ -> [w]
+end
+
+joining = ["," "&&" "||" "+" "=" "." "and" "or" "not" "=>" "=="]
+
+## The statements: {line words}. A line break ends one, outside of brackets and after a word
+## that does not ask for more.
+fn statements(text)
+  done = []
+  words = []
+  line = 1
+  first = 1
+  depth = 0
+  for w in flat_map(words_of(text) parted) do
+    if contains(["\"" "'" "`"] w) then return Err(trouble("text that never ends" line w))
+    ends = w == "\n" or w == ";"
+    if ends and depth == 0 and words != [] and not contains(joining words[-1]) then
+      done = push(done {line: first words})
+      words = []
+    else if not ends and w[0] != "#" and w != "\\\n" then
+      if words == [] then first = line + occurrences(slice(w 0 1) "\n")
+      words = push(words trim_start(w))
+      if contains(["(" "[" "\{"] w) then depth += 1
+      if contains([")" "]" "\}"] w) then depth = max(0 depth - 1)
+    end
+    line += occurrences(w "\n")
+  end
+  if depth > 0 then
+    Err(trouble("text that never ends" first join(words " ")))
+  else
+    Ok(if words == [] then done else push(done {line: first words}))
+  end
+end
+
+# ---- The blocks --------------------------------------------------------------------------
+
+openers = ["class" "module" "if" "unless" "case" "while" "until" "for" "begin"]
+# Those that are also written in the middle of a statement, where a value is waited for.
+valued = ["if" "unless" "case" "while" "until" "for" "begin"]
+loops = ["while" "until" "for"]
+separators = ["else" "elsif" "when" "in" "rescue" "ensure"]
+
+before_value = [
+  "="
+  "("
+  "["
+  "\{"
+  ","
+  "|"
+  "||"
+  "&&"
+  "<<"
+  "=>"
+  "then"
+  "do"
+  "else"
+  "!"
+]
+
+## How many blocks the words of a statement open. `x if y` opens none.
+fn opened_by(words)
+  opens = 0
+  # `while x do` opens one block, not two.
+  loop_do = false
+  for [i w] in enumerate(words) do
+    if w == "do" and loop_do then
+      loop_do = false
+    else if w == "do" or w == "def" and not short_method(drop(words i)) then
+      opens += 1
+    else if i == 0 and contains(openers w) or i > 0 and contains(valued w) and contains(before_value words[i - 1]) then
+      opens += 1
+      loop_do = contains(loops w)
+    end
+  end
+  opens
+end
+
+## `def name = value` has no `end`; `def name=(value)` has one.
+fn short_method(words)
+  after = drop_while(drop(words 2) fn(w) = starts_with(w "."))
+  after = if first(after) == Some("(") then drop(drop_while(after fn(w) = w != ")") 1) else after
+  first(after) == Some("=") and get(after 1) != Some("(")
+end
+
+## The nested blocks of the statements. A block is {line words parts}, each part {words body}:
+## there are several around an `else`. What opens no block has no part.
+fn blocks(items)
+  stack = [block({line: 1 words: []})]
+  for item in items do
+    words = item.words
+    opens = opened_by(words)
+    closes = count(words fn(w) = w == "end")
+    if words[0] == "end" then
+      closes -= 1
+      if len(stack) < 2 then return Err(trouble("an end too many" item.line join(words " ")))
+      stack = closed(stack)
+    end
+    if contains(separators words[0]) and opens == closes then
+      top = stack[-1]
+      stack = set_at(stack (len(stack) - 1) {..top parts: push(top.parts {words body: []})})
+    else if opens > closes then
+      stack = push(stack block(item))
+      # Two blocks opened by one statement: only the outer one has a name.
+      for _ in 2..(opens - closes) do stack = push(stack block({line: item.line words: ["do"]}))
+    else
+      if words[0] != "end" then stack = held(stack {line: item.line words parts: []})
+      if closes - opens >= len(stack) then
+        return Err(trouble("an end too many" item.line join(words " ")))
+      end
+      for _ in 1..(closes - opens) do stack = closed(stack)
+    end
+  end
+  if len(stack) == 1 then
+    Ok(stack[0].parts[0].body)
+  else
+    Err(trouble("a block that never ends" stack[-1].line join(stack[-1].words " ")))
+  end
+end
+
+fn block(item) = {line: item.line words: item.words parts: [{words: item.words body: []}]}
+
+## The stack with one more thing in its last block.
+fn held(stack item)
+  top = stack[-1]
+  part = top.parts[-1]
+  parts = set_at(top.parts (len(top.parts) - 1) {..part body: push(part.body item)})
+  set_at(stack (len(stack) - 1) {..top parts})
+end
+
+fn closed(stack) = held(take(stack (len(stack) - 1)) stack[-1])
+
+# ---- Tests -------------------------------------------------------------------------------
+
+test "here-documents are taken out, and kept with the line that opens them"
+  cut = unwrap(documents("a = <<~ONE + <<~'TWO'\n  1 \"\nONE\n  2\n\n  TWO\nb\n__END__\nc"))
+  assert_eq(cut.text "a = <<~ONE + <<~'TWO'\n\n\n\n\n\nb\n")
+  assert_eq(cut.found [
+    {line: 1 mark: "<<~ONE" lines: ["  1 \""]}
+    {line: 1 mark: "<<~'TWO'" lines: ["  2" ""]}
+  ])
+  assert_eq(unwrap(documents("=begin\nx <<~A\n=end\ny")) {text: "\n\n\ny" found: []})
+  assert(is_err(documents("x = <<~A\ny")))
+end
+
+test "statements end with the line, outside of brackets and of what asks for more"
+  words = map(unwrap(statements("a 1,\n  2 # b\nc(\n  3\n)\nd; e")) fn(one) = [one.line one.words])
+  assert_eq(words [[1 ["a" "1" "," "2"]] [3 ["c" "(" "3" ")"]] [6 ["d"]] [6 ["e"]]])
+end
+
+test "blocks hold what is written in them"
+  [one two] = unwrap(blocks(unwrap(statements("on_macos do\n  a if b\nend\nc"))))
+  assert_eq(map(one.parts[0].body fn(inside) = inside.words) [["a" "if" "b"]])
+  assert_eq([two.words two.parts] [["c"] []])
+end

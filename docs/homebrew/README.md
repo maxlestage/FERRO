@@ -102,6 +102,9 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
   it refuses and gives the command to type. The same goes for an application whose
   removal needs a program of its own: refused before anything is touched, if not allowed.
+  With several names, FERRO's own packages among them or not, it asks before it installs any:
+  refused, nothing is installed. In an upgrade the applications stay as they are, and the
+  packages are upgraded.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.
@@ -187,8 +190,7 @@ warning: jq is put back at 1.8.2, as Homebrew's catalog of 2026-12-27 described 
 
 - **Installing again puts back the version that is there**, from the cache, or else from the
   servers of Homebrew if they still have it: `ferro brew reinstall`, `ferro install --force`,
-  applications too. The digest, the policy and the [attestations](../commands/README.md#ferro-config)
-  are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
+  applications too. The digest and the policy are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
   package that Homebrew has disabled since can be put back too, and FERRO says that it is.
 - **Called `brew`**, once [Homebrew is put aside](#taking-over-from-homebrew), `reinstall` does as Homebrew's:
   it takes the newer version when the catalog has one that installs here, and only puts back the one
@@ -216,6 +218,70 @@ for what Homebrew itself installed and FERRO takes care of, before another catal
 downloaded, with the next installation, and when Homebrew is put aside. It goes with the version,
 once no prefix that FERRO used has it and nothing [may bring it back](#coming-back). A file there
 that is damaged, or was changed, is not used, and FERRO says so.
+
+## Intel Macs
+
+Homebrew no longer compiles for Intel Macs. What it does not compile any more is refused there, and
+FERRO's own registry comes first: when it has the package, that is what the refusal names. When it
+does not, the last version Homebrew compiled for these Macs is still on its servers, as its catalog
+of 27 August 2026 had it, and FERRO can install it. Only if you ask, at each installation:
+
+```console
+$ ferro install wget
+error: wget cannot be installed, because of libunistring, which it needs: libunistring cannot be
+installed: Homebrew publishes no compiled package of it for Intel Macs, for which it no longer compiles
+new versions. The last one it compiled for Intel Macs, 1.25.0 of 2026-08-27, is still there: neither it
+nor the 5 other packages needed get corrections any more. To have it all the same: `ferro brew install
+--last-intel wget`
+
+$ ferro install --last-intel wget
+  libunistring 1.4.2 (homebrew, the last one for Intel Macs), dependency
+  …
+  ca-certificates 2026-12-03 (homebrew), dependency
+  openssl@3 3.6.3 (homebrew, the last one for Intel Macs), dependency
+  wget 1.25.0 (homebrew, the last one for Intel Macs)
+warning: 6 of these 8 packages are the last ones Homebrew compiled for Intel Macs, as of 2026-08-27:
+they get no corrections any more, not even of security. Once installed, `ferro audit --vulnerabilities`
+says what is known against them
+Install all the same? [y/N]
+```
+
+- **Nothing corrects them any more.** A vulnerability found since then stays. `ferro audit
+  --vulnerabilities` says what is known against them, and that the version which corrects it is not
+  compiled for these Macs. `ferro outdated`, `upgrade` and `doctor` never call them up to date;
+  `info` and `search` say which version it is, and of what day.
+- **Only by the option.** No upgrade, bundle, snapshot of another machine, package of FERRO that needs
+  one, nor `ferro ui` brings one: each is refused, with the command to run. `ferro brew reinstall`
+  needs the option too. `--yes` answers the question, it does not take the place of the option. Going
+  back to one that was on this very machine (`ferro rollback`, `ferro snapshot restore`) is allowed,
+  and said.
+- **The catalog of today comes first.** What Homebrew still publishes for these Macs is taken from it,
+  if all it needs is there too; if not, the package is wholly the one of 27 August. A library that is
+  already there is never replaced by an older one. FERRO refuses a package compiled with a library whose
+  interface has another number (`compatibility_version`) than the one there is, and warns when that
+  library has the same number but is older than the one it was compiled with.
+- **Renamed since**, it is found by both names, and it is still one of the last ones once
+  Homebrew's new name is its own.
+- **The word of FERRO, not of Homebrew.** Homebrew keeps no signed catalog of that day. This one was
+  made from the text of its formulas at the last commit of that evening, and is in FERRO for Intel Macs.
+  Each file comes from Homebrew's servers and is checked by the SHA-256 written in its formula, but no
+  signature of Homebrew says that this list is right. So a policy with `require_signed_registry` refuses
+  them, and `allow_last_intel = false` in [`[versions]`](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
+  refuses them alone. No build attestation is looked for, as for any package of Homebrew:
+  `security.attestations` is about FERRO's own packages, and a policy with `require_attestation` refuses
+  all those of Homebrew.
+- **How long.** As long as Homebrew's servers have the files, which nobody promises: they are not
+  FERRO's. A file that was installed stays in the cache as [any other](#coming-back). It goes on
+  without any catalog of Homebrew, the day it publishes none for these Macs: FERRO then says so, asks
+  again every few minutes in case it was a mistake, and calls nothing up to date.
+- **For macOS 14 and later**, as Homebrew's of that day.
+- **Homebrew understands the result**: the receipts are those it wrote then.
+
+On 27 December 2026, 8,267 packages of Homebrew could be installed on an Intel Mac with this option and
+all they need, instead of about 2,400. Its list has all those that had a file for these Macs on 27
+August, 8,383. conda-forge and MacPorts still build for Intel Macs: for a program that faces the
+Internet each day, look there first. [How the list is
+made](../development/README.md#the-last-catalog-for-intel-macs).
 
 ## Coming back
 
@@ -308,7 +374,8 @@ last one that is there, says its date, and [goes on with the rest](../commands/R
 ## What is checked
 
 - **The catalog** is the one Homebrew signs. FERRO verifies its signature (PS512)
-  with the public key of Homebrew, which is in FERRO, before reading it.
+  with the public key of Homebrew, which is in FERRO, before reading it. The one exception is
+  what was last compiled [for Intel Macs](#intel-macs), which has to be asked for.
 - **Every package** is checked against the SHA-256 of that signed catalog before it is
   unpacked, then unpacked like FERRO's own: nothing can be written outside of it, and its links
   may lead only inside the prefix.
@@ -398,7 +465,8 @@ compared. An address there is that of a mirror of `https://raw.githubusercontent
   packages could still be installed there with everything they need (2,418 on macOS 26),
   at the version last compiled; those that hold nothing for a given processor are still
   updated. FERRO installs them, and says of the others that Homebrew no longer has them
-  for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
+  for these Macs; [the last ones it had](#intel-macs) come with an option, and are never
+  corrected. FERRO's own registry has current versions for Intel Macs, taken from
   the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux
   and others. A refusal names the one to install instead (`ferro install official/ripgrep`), and
   `ferro upgrade` those of what is installed.

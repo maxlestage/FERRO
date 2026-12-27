@@ -6,7 +6,9 @@ use std::fs::File;
 use std::io::Write;
 use std::process::Command;
 
-use ferro_testkit::{TempDir, TestServer, publish_tool};
+use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
+use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 use pty::SIZE;
 
 #[path = "support/pty.rs"]
@@ -14,9 +16,15 @@ mod pty;
 
 /// Runs what is to go well: see [`pty::run`].
 fn on_a_terminal(command: Command, at: impl FnMut(&str, &mut File)) -> String {
-    let (good, shown) = pty::run(command, at);
+    let (shown, good) = ended_on_a_terminal(command, at);
     assert!(good, "{shown}");
     shown
+}
+
+/// The same, with whether it ended well.
+fn ended_on_a_terminal(command: Command, at: impl FnMut(&str, &mut File)) -> (String, bool) {
+    let (good, shown) = pty::run(command, at);
+    (shown, good)
 }
 
 /// What is left on each line, the last thing written at a place being what is seen.
@@ -73,6 +81,121 @@ fn a_warning_takes_the_place_of_the_line_of_the_downloads() {
         // Nothing is left of the line itself.
         assert!(!lines.iter().any(|line| line.contains('%')), "{lines:#?}");
     }
+}
+
+/// A package of FERRO, one of Homebrew, and an application that a program of its vendor
+/// installs: this one is asked about once, before any of the three is there.
+#[test]
+fn all_is_accepted_before_anything_is_installed() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let (server, dir) = (TestServer::start(), TempDir::new("cli-terminal"));
+    let (home, prefix) = (dir.path().join("ferro"), dir.path().join("prefix"));
+    let registries = home.join("registries");
+    publish_tool(&server, &registries, "test", "mine", "1.0.0", &[]);
+    let url = server.url("");
+    let config = format!(
+        "[homebrew]\nprefix = \"{}\"\napi = \"{url}\"\nbottles = \"{url}/bottles\"\n\
+         taps = \"off\"\n[download]\nretries = 0\n",
+        prefix.display(),
+    );
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let bottle = tar_gz(&[Entry::bin("tool/1/bin/tool", "#!/bin/sh\n")]);
+    let program = tar_gz(&[Entry::bin("setup.sh", "#!/bin/sh\n")]);
+    let (of_tool, of_app) = (sha256(&bottle), sha256(&program));
+    server.serve(&format!("/bottles/tool/blobs/sha256:{of_tool}"), bottle);
+    server.serve("/app.tar.gz", program);
+    let setup = r#"{"installer": [{"script": {"executable": "setup.sh"}}]}"#;
+    let mut catalog = Catalog {
+        generated_at: 1_798_070_400,
+        homebrew_version: "7.0.0".into(),
+        formulas: vec![BrewFormula {
+            name: "tool".into(),
+            version: "1".into(),
+            bottle: Some(Bottle {
+                sha256: of_tool,
+                cellar: ":any".into(),
+                tag: None,
+            }),
+            ..BrewFormula::default()
+        }],
+        casks: vec![CaskEntry {
+            token: "app".into(),
+            version: "1".into(),
+            urls: vec![server.url("/app.tar.gz")],
+            sha256: Some(of_app),
+            artifacts: vec![serde_json::from_str(setup).unwrap()],
+            ..CaskEntry::default()
+        }],
+        ..Catalog::default()
+    };
+    let ferro = ferro_core::Ferro::open(ferro_config::Paths::at(home.clone())).unwrap();
+    let macos = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    let tag = Tag::of(ferro.platform(), macos.ok().as_deref()).unwrap();
+    let index = Store::new(&home.join("homebrew"), &tag).index_file();
+    std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+    Index::write(&index, &catalog, &tag).unwrap();
+    std::fs::write(index.with_extension("etag"), "").unwrap();
+
+    let there = || {
+        let mine = home.join("bin/mine").exists();
+        let at = |path: &str| prefix.join(path).exists();
+        [mine, at("Cellar/tool"), at("Caskroom/app")]
+    };
+    let ask = |answer: &str, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", &home)
+            .env("HOME", dir.path())
+            .env("NO_COLOR", "1");
+        let mut answer = Some(answer);
+        let (shown, good) = ended_on_a_terminal(command, |shown, keys| {
+            if shown.contains("Go on? [y/N]")
+                && let Some(answer) = answer.take()
+            {
+                keys.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let before = shown.split("Go on? [y/N]").next().unwrap();
+        assert!(before.len() < shown.len(), "{args:?}: {shown}");
+        assert!(!before.contains("installed"), "{args:?}: {shown}");
+        (shown, good)
+    };
+    for args in [
+        &["install", "mine", "tool", "app"][..],
+        &["brew", "install", "tool", "app"],
+    ] {
+        let (shown, good) = ask("n\n", args);
+        assert!(shown.contains("nothing was installed"), "{args:?}: {shown}");
+        assert!(!good, "{args:?}: {shown}");
+        assert_eq!(there(), [false; 3], "{args:?}: {shown}");
+    }
+    let (shown, good) = ask("y\n", &["install", "mine", "tool", "app"]);
+    assert!(good, "{shown}");
+    assert_eq!(there(), [true; 3], "{shown}");
+    assert_eq!(shown.matches("Go on?").count(), 1, "{shown}");
+    assert_eq!(shown.matches("app 1 (homebrew cask)").count(), 1, "{shown}");
+
+    // Refused in an upgrade, the applications stay as they are, and the rest goes on.
+    publish_tool(&server, &registries, "test", "mine", "1.1.0", &[]);
+    catalog.casks[0].version = "2".into();
+    Index::write(&index, &catalog, &tag).unwrap();
+    let (shown, good) = ask("n\n", &["upgrade"]);
+    let (before, after) = shown.split_once("Go on? [y/N]").unwrap();
+    assert!(good && !before.contains("→"), "{shown}");
+    assert!(after.contains("1.0.0 → 1.1.0"), "{shown}");
+    assert!(
+        after.contains("the applications stay as they are"),
+        "{shown}"
+    );
+    assert!(prefix.join("Caskroom/app/1").exists(), "{shown}");
+    assert!(!prefix.join("Caskroom/app/2").exists(), "{shown}");
 }
 
 /// It is asked about after it is shown, and not before.

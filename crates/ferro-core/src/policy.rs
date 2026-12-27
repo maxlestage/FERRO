@@ -23,6 +23,7 @@
 //! [versions]
 //! allow_prerelease = false
 //! deny = ["openssl <3", "node@21"]
+//! allow_last_intel = false         # not what Homebrew last compiled for Intel Macs
 //!
 //! [platforms]
 //! arch = ["aarch64"]               # this machine must be one of them
@@ -313,6 +314,8 @@ pub(crate) struct Asked<'a> {
     pub application: bool,
     /// The other names that Homebrew gave it, now or before.
     pub others: &'a [String],
+    /// It is what Homebrew last compiled for Intel Macs.
+    pub last_intel: bool,
 }
 
 impl<'a> Asked<'a> {
@@ -324,6 +327,7 @@ impl<'a> Asked<'a> {
             needed: !package.explicit,
             application: false,
             others: &[],
+            last_intel: false,
         }
     }
 
@@ -340,6 +344,7 @@ impl<'a> Asked<'a> {
             needed,
             application: false,
             others: &[],
+            last_intel: false,
         }
     }
 
@@ -358,6 +363,9 @@ pub struct VersionRules {
     /// Versions refused: `node@21`, `openssl <3`, `xz >=5.6.0, <5.6.2`.
     #[serde(deserialize_with = "version_rules")]
     pub deny: Vec<String>,
+    /// Whether what Homebrew last compiled for Intel Macs, which gets no corrections any
+    /// more, can be installed when it is asked for (`--last-intel`).
+    pub allow_last_intel: bool,
 }
 
 impl Default for VersionRules {
@@ -365,6 +373,7 @@ impl Default for VersionRules {
         VersionRules {
             allow_prerelease: true,
             deny: Vec::new(),
+            allow_last_intel: true,
         }
     }
 }
@@ -685,9 +694,20 @@ impl Ferro {
     }
 
     /// Why the policy refuses a package or an application of Homebrew, whose catalog is always
-    /// signed.
+    /// signed, but for the last one for Intel Macs.
     pub(crate) fn brew_refusal(&self, asked: Asked<'_>) -> Option<String> {
-        self.first_refusal(|policy| self.brew_refusal_under(policy, asked))
+        self.first_refusal(|policy| {
+            let unsigned = asked.last_intel && policy.security.require_signed_registry;
+            self.brew_refusal_under(policy, asked).or_else(|| {
+                unsigned.then(|| {
+                    format!(
+                        "{} requires signed registries, and Homebrew did not sign the last \
+                         catalog for Intel Macs, which FERRO made again",
+                        policy.named()
+                    )
+                })
+            })
+        })
     }
 
     fn brew_refusal_under(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
@@ -765,6 +785,12 @@ impl Ferro {
             };
             return Some(format!(
                 "{called} is not in `packages.allow` of {named}{other}{hint}"
+            ));
+        }
+        if asked.last_intel && !policy.versions.allow_last_intel {
+            return Some(format!(
+                "{named} does not allow what Homebrew last compiled for Intel Macs, which gets \
+                 no corrections any more"
             ));
         }
         if !policy.versions.allow_prerelease

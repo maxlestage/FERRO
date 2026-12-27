@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use ferro_config::Paths;
 use ferro_core::homebrew::api::{Catalog, Retired, catalog_url};
 use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::store::Store;
 use ferro_core::homebrew::{Bottle, BrewFormula, Index, Tag, runtime::missing_runtime};
 use ferro_core::{
@@ -145,6 +146,9 @@ impl World {
         let (file, tag) = self.index();
         std::fs::create_dir_all(self.paths.root.join("homebrew")).unwrap();
         Index::write(&file, &self.catalog, &tag).unwrap();
+        // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+        let last = Store::new(&self.paths.root.join("homebrew"), &tag).last_file();
+        Index::write(&last, &Catalog::default(), &tag).unwrap();
         std::fs::write(file.with_extension("etag"), "x").unwrap();
     }
 
@@ -988,6 +992,54 @@ fn a_search_finds_both_and_only_the_last_one_counts() {
     assert!(found.count() < 40);
 }
 
+/// A session has nothing to accept it with: it says how to have it.
+#[test]
+fn what_was_last_compiled_for_intel_macs_is_told_and_not_installed_from_here() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("wget", "1.7", &[]);
+    let mut last = world.catalog.clone();
+    last.generated_at = 1_787_864_664;
+    last.formulas[0].last = Some("2026-08-27".to_owned());
+    let wget = &mut world.catalog.formulas[0];
+    wget.bottle = None;
+    wget.version = "1.8".to_owned();
+    world.write();
+    let (_, tag) = world.index();
+    let store = Store::new(&world.paths.root.join("homebrew"), &tag);
+    Index::write(&store.last_file(), &last, &tag).unwrap();
+
+    let mut talk = world.talk();
+    let found = talk.search(1, "wget");
+    let notes = |row: &Row| -> Vec<String> { row.notes.iter().map(|n| n.text.clone()).collect() };
+    let wget = row(&found.rows, "wget");
+    let how = "the last one compiled for Intel Macs (2026-08-27): `ferro brew install \
+               --last-intel wget` installs it";
+    assert_eq!(
+        (wget.version.as_str(), notes(wget)),
+        ("1.7", vec![how.to_owned()])
+    );
+    talk.session.ask(Ask::Plan(Want::Install(theirs("wget"))));
+    let refused = talk.trouble().text;
+    assert!(refused.contains("--last-intel wget"), "{refused}");
+    drop(talk);
+
+    let mut ferro = world.ferro();
+    let plan = ferro.brew_plan_last(&["wget".to_owned()], Mode::Install);
+    ferro
+        .brew_install(&plan.unwrap(), false, &mut Silent)
+        .unwrap();
+    let lists = world.talk().lists();
+    let wget = row(&lists.installed, "wget");
+    let what = "the last one Homebrew compiled for Intel Macs (2026-08-27): it gets no \
+                corrections any more";
+    // There is a newer version, and none to go to.
+    assert_eq!((&wget.newer, notes(wget)), (&None, vec![what.to_owned()]));
+    // Which is what `ferro ui` says instead of "up to date".
+    assert_eq!(wget.notes[0].what, What::Unfollowed);
+}
+
 #[test]
 fn what_is_here_does_not_wait_for_the_catalog_of_homebrew() {
     let Some(mut world) = World::homebrew() else {
@@ -1061,25 +1113,25 @@ fn a_catalog_that_cannot_be_had_is_said_and_not_asked_for_each_time() {
     talk.done(Want::Install(theirs("jq")));
     let path = world.two_days_later();
     world.server.release(&path);
-    world.server.refuse(&path, 404);
+    world.server.refuse(&path, 403);
     std::fs::remove_file(world.index().0).unwrap();
 
     let lists = talk.lists();
     let why = lists.unknown.as_deref().unwrap();
     assert!(
-        why.contains("cannot be used") && why.contains("404"),
+        why.contains("cannot be used") && why.contains("403"),
         "{why}"
     );
     assert_eq!(names(&lists.installed), ["jq"]);
     let found = talk.search(1, "mine");
     assert_eq!(names(&found.rows), ["mine"]);
     assert!(
-        !found.partial && found.notes[0].contains("404"),
+        !found.partial && found.notes[0].contains("403"),
         "{found:?}"
     );
     talk.search(2, "jq");
     talk.session.ask(Ask::Plan(Want::Install(theirs("jq"))));
-    assert!(talk.trouble().text.contains("404"));
+    assert!(talk.trouble().text.contains("403"));
     let (_, card) = talk.plan(Want::UpgradeAll);
     let left = &card.elsewhere[0].text;
     assert!(left.starts_with("the packages of Homebrew: "), "{left}");
@@ -1113,9 +1165,9 @@ fn a_catalog_that_stays_old_says_nothing_of_the_versions_of_now() {
     world.bottle("jq", "1.8", &[]);
     let path = world.two_days_later();
     world.server.release(&path);
-    world.server.refuse(&path, 404);
+    world.server.refuse(&path, 403);
 
-    let old = |why: &String| why.contains("2 days old") && why.contains("404");
+    let old = |why: &String| why.contains("2 days old") && why.contains("403");
     let lists = talk.lists();
     assert!(lists.unknown.as_ref().is_some_and(old), "{lists:?}");
     // What it does show is told all the same.

@@ -119,6 +119,10 @@ pub struct BrewFormula {
     /// It is finished by instructions in Ruby, which FERRO cannot follow: it is refused.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ruby_post_install: bool,
+    /// The day of the last catalog for Intel Macs, when it is of that one: Homebrew compiles
+    /// no other one for them (see [`crate::lastintel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -164,6 +168,14 @@ impl BrewFormula {
         self.disabled
             .as_ref()
             .is_some_and(|d| d.date.as_str() <= today)
+    }
+
+    /// Whether Homebrew has a compiled package of it for this system that installs, on `today`.
+    pub fn is_offered(&self, today: &str) -> bool {
+        self.bottle.is_some()
+            && !self.incompatible
+            && !self.ruby_post_install
+            && !self.is_disabled(today)
     }
 
     /// Whether it still installs but will not for long.
@@ -546,6 +558,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             other => text(other),
         }),
         ruby_post_install: get("post_install_defined") == Some(&Value::Bool(true)),
+        last: None,
     };
     formula.clean();
     Ok(formula)

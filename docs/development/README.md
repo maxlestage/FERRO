@@ -47,6 +47,30 @@ Intel, Linux x86_64 and ARM64), then installs and runs the official packages wit
 the freshly built binary, and audits the dependencies with cargo-deny
 (`deny.toml`, `site/deny.toml`). The website (`site/`) is a separate Cargo workspace.
 
+## The last catalog for Intel Macs
+
+`crates/ferro-brew/data/last-intel.json.xz` is [what Homebrew last compiled for Intel
+Macs](../homebrew/README.md#intel-macs), as its formulas said on the evening of 27 August 2026 (commit
+`a5783fb0df65b1eeeaee4dbdf7e0c41b133c72ac` of homebrew-core), in the form of its own catalogs.
+[`scripts/last-intel.sh`](../../scripts/last-intel.sh) downloads that commit and makes the file again:
+
+```sh
+scripts/last-intel.sh /tmp/last-intel            # is it the file of this repository, byte for byte?
+scripts/last-intel.sh /tmp/last-intel ask        # does ghcr.io say the same of each file?
+scripts/last-intel.sh /tmp/last-intel compare    # this reader, against the catalogs signed today
+```
+
+[`last-intel.ry`](../../scripts/last-intel.ry) reads the formulas as text, and runs none. What it is not
+sure of leaves the formula out. The same reader, on the formulas of 27 December 2026, says the same as
+the three catalogs Homebrew signed for these Macs that day for 8,769 of 8,806 entries: 9 are not read
+(glibc and what Homebrew's own Ruby is made of, which no Mac installs); 24 have a message that depends
+on the machine, replaced by where to read it; the 4 others differ in a licence (2), in a variable of a
+service that is for other processors (etcd), or in how a version is written (freeling). The list has the
+8,383 packages that had a file for these Macs; 181 had none. Asked on that day, ghcr.io said the same of
+8,382 of these files; it had no manifest any more for the last one (promtail, which Homebrew had
+disabled). The file does not change any more. It holds texts of homebrew-core, under the BSD 2-Clause licence that is
+[beside it](../../crates/ferro-brew/data/last-intel.LICENSE.txt).
+
 ## Power cuts
 
 [`scripts/power-cut.sh`](../../scripts/power-cut.sh) cuts the power under FERRO, on Linux,
@@ -581,8 +605,8 @@ order, and what is there already is built upon, not made again:
 
 | Phase | Content | There already | State |
 |---|---|---|---|
-| 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | Done: 233 checks on the Macs of the CI, macOS 15 (Intel) and macOS 26 (Apple silicon), packages, applications, services, upgrades, Homebrew put aside and back; [power cuts](#power-cuts) tried on Linux only |
-| Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First parts done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; then the languages: Python and its lines, a JDK, rustup and .NET; the files of installed Homebrew packages kept by `ferro cleanup`, and [what the catalog said of them](../homebrew/README.md#when-the-catalog-has-moved-on), so that they are put back, and their services and steps known, once the catalog has moved on; [`ferro mirror`](../commands/README.md#ferro-mirror), a copy of one's own of packages, applications, catalogs and FERRO itself, from which a new machine is installed without the servers they come from. Then: what Homebrew last compiled for Intel Macs, on request, and what no vendor publishes compiled by the CI |
+| 34. macOS validation (0.40) | FERRO tried on real Macs, Intel and Apple silicon, beside a real Homebrew, which judges the result with Apple's own tools ([`scripts/validate-macos.sh`](../../scripts/validate-macos.sh)); an operation that survives a power cut | The tests of the CI on both kinds of Mac; interrupted operations undone | Done: 233 checks on the Macs of the CI, macOS 15 (Intel) and macOS 26 (Apple silicon), then, since 0.60, on Apple silicon and macOS 26 alone: packages, applications, services, upgrades, Homebrew put aside and back; [power cuts](#power-cuts) tried on Linux only |
+| Autonomy | Homebrew needed less: programs taken from their vendors themselves, for the four platforms | The official registry, `ferro formula bump` | First parts done: 31 packages more (Node.js, CMake, the Docker client, kubectl, tmux…), each run by the CI without Homebrew; their versions followed where each vendor gives them, a file for another processor refused; then the languages: Python and its lines, a JDK, rustup and .NET; the files of installed Homebrew packages kept by `ferro cleanup`, and [what the catalog said of them](../homebrew/README.md#when-the-catalog-has-moved-on), so that they are put back, and their services and steps known, once the catalog has moved on; [`ferro mirror`](../commands/README.md#ferro-mirror), a copy of one's own of packages, applications, catalogs and FERRO itself, from which a new machine is installed without the servers they come from; on an Intel Mac, [the last version Homebrew compiled for them](../homebrew/README.md#intel-macs) of what it compiles no more, for who asks. Then: what no vendor publishes, compiled by the CI |
 | 35. Security Intelligence (0.41) | Known vulnerabilities (OSV) of what is installed, dependencies included; the version that corrects each; asked for, as it tells a service what is installed | `ferro audit`, `verify`, `quarantine`, `watch`, `policy` | **Done**: [`ferro audit --vulnerabilities`](../commands/README.md#ferro-audit---vulnerabilities-package) asks OSV about FERRO's packages and Homebrew's, gives the version that corrects each, and says what it could not check, and why |
 | 36. Dependency graph (0.42) | The whole graph, drawn and exported; dependencies shared, deprecated or abandoned; what an upgrade changes for the others | `ferro why`, `conflict` (before an installation too), `autoremove`, `--explain` | **Done**: `ferro graph` draws FERRO's packages, those of Homebrew and its applications, or sums them up when there are many, and writes them for Graphviz, Mermaid or as JSON; what is shared, no longer needed, missing, refused, in a circle, or on its way out according to Homebrew's catalog and the registries; `ferro graph --upgrade` and `upgrade --explain` tell what an upgrade changes for the packages that use it. One model, which the trees of `ferro why` are drawn from |
 | 37. Cache Engine 2.0 (0.43) | Files stored once and shared between profiles; differential downloads where a server allows them | Artifacts named by their SHA-256 and checked at each use, a size limit, interrupted downloads resumed, a mirror | **Done** for the files: those another profile or another version has already are [cloned](../architecture/README.md#an-installation), once compared with the artifact, on APFS, Btrfs and XFS; `ferro cache info` counts them; [measured](#files-cloned-between-profiles) on Btrfs and XFS, not on a Mac yet. A store by content was measured on 24 packages of Homebrew and left out: inside one environment, 1 % of what is installed is there twice. Differential downloads are left out for now: patches would save 17 % of the downloads on the same packages, but no server offers any, and making and hosting them is for the owner of the project to decide |

@@ -1,0 +1,1502 @@
+# The last catalog that Homebrew had for Intel Macs, made again from the text of its formulas:
+# those of the evening of 27 August 2026, before it stopped compiling for these Macs. Homebrew
+# keeps no signed catalog of that day. The result is crates/ferro-brew/data/last-intel.json.xz.
+#
+#   scripts/last-intel.sh DIRECTORY                 everything below, in order
+#
+#   rythme scripts/last-intel.ry make FORMULAS OUT  the catalog, from a copy of homebrew-core
+#   rythme scripts/last-intel.ry ask OUT            does ghcr.io say the same of each file?
+#   rythme scripts/last-intel.ry compare FORMULAS CATALOG
+#           this reader on other formulas, against the catalog Homebrew signed for them
+#
+# The Ruby of a formula is read as text, and never run. What is not known for sure is not
+# guessed: the formula is left out, and it is said.
+
+use ruby
+
+## The systems of the catalog, the oldest first: a file made for one serves those after it.
+systems = [{name: "sonoma" release: 14} {name: "sequoia" release: 15} {name: "tahoe" release: 26}]
+
+## Those of before, the newest first, whose files still serve on these.
+before = ["ventura" "monterey" "big_sur" "catalina" "mojave" "high_sierra" "sierra" "el_capitan"]
+
+releases = {
+  golden_gate: 27
+  tahoe: 26
+  sequoia: 15
+  sonoma: 14
+  ventura: 13
+  monterey: 12
+  big_sur: 11
+  catalina: 10
+  mojave: 10
+  high_sierra: 10
+  sierra: 10
+  el_capitan: 10
+}
+
+# ---- Values ------------------------------------------------------------------------------
+#
+# A text of Ruby is a Text here, a symbol {symbol}, and a hash {pairs}.
+
+fn sym(name) = {symbol: name}
+
+fn symbol?(v) = type_of(v) == "Record" and contains(v "symbol")
+
+fn hash?(v) = type_of(v) == "Record" and contains(v "pairs")
+
+## As the catalogs of Homebrew write it: `:name` for a symbol, and a `\` before what would look
+## like one.
+fn written(v) = match type_of(v)
+  "Text" if starts_with(v ":") or starts_with(v "\\") -> "\\" + v
+  "List" -> map(v written)
+  "Record" if symbol?(v) -> ":" + v.symbol
+  "Record" -> dict(map(v.pairs fn([key x]) = [written(key) written(x)]))
+  _ -> v
+end
+
+fn unread(why words) = Err("{why}: {slice(join(words " ") 0 90)}")
+
+## The value of an expression, whole.
+fn value(words about)
+  [v rest] = choice(words about)?
+  if rest == [] then Ok(v) else unread("not followed" rest)
+end
+
+fn choice(words about)
+  # `OS.mac? ? a : b`
+  i = index_of(words "?")
+  if is_some(i) and is_some(truth(take(words unwrap(i)) about)) then
+    [yes rest] = choice(drop(words (unwrap(i) + 1)) about)?
+    if first(rest) != Some(":") then return unread("not followed" rest)
+    [no rest] = choice(drop(rest 1) about)?
+    holds = truth(take(words unwrap(i)) about) == Some(true)
+    return Ok([(if holds then yes else no) rest])
+  end
+  [v rest] = path(words about)?
+  while first(rest) == Some("+") do
+    [more after] = path(drop(rest 1) about)?
+    if type_of(v) != type_of(more) or type_of(v) != "Text" then return unread("not a text" words)
+    v = v + more
+    rest = after
+  end
+  Ok([v rest])
+end
+
+fn path(words about)
+  [v rest] = single(words about)?
+  while rest != [] and (rest[0] == "/" or starts_with(rest[0] ".")) do
+    if rest[0] == "/" then
+      [more after] = single(drop(rest 1) about)?
+      if type_of(v) != "Text" or type_of(more) != "Text" then return unread("not a path" words)
+      v = "{v}/{more}"
+      rest = after
+    else
+      match rest
+        [".join" "(" sign ")" ..after] if type_of(v) == "List" -> do
+          v = join(v value([sign] about)?)
+          rest = after
+        end
+        _ -> do
+          v = part(v rest[0])?
+          rest = drop(rest 1)
+        end
+      end
+    end
+  end
+  # `"a" \` then `"b"` on the next line.
+  while type_of(v) == "Text" and rest != [] and starts_with(rest[0] "\"") and starts_with(words[0] "\"") do
+    [more after] = single(rest about)?
+    v = v + more
+    rest = after
+  end
+  Ok([v rest])
+end
+
+fn part(v method) = match method
+  ".to_s" | ".freeze" -> Ok(v)
+  ".chomp" if type_of(v) == "Text" -> Ok(remove_suffix(v "\n"))
+  ".to_i" if type_of(v) == "Text" and matches(v "[0-9]+") -> Ok(int(v))
+  ".first" if type_of(v) == "List" and v != [] -> Ok(v[0])
+  ".uniq" if type_of(v) == "List" -> Ok(unique(v))
+  ".minor" if type_of(v) == "Text" and matches(v "[0-9]+[.][0-9]+(?:[.].*)?") -> Ok(split(v ".")[1])
+  ".major" -> numbers(v 1)
+  ".major_minor" -> numbers(v 2)
+  ".major_minor_patch" -> numbers(v 3)
+  _ -> Err("a method that is not known: {method}")
+end
+
+fn numbers(v n) = match type_of(v)
+  "Text" if matches(v "[0-9]+(?:[.][0-9]+)*") -> Ok(join(take(split(v ".") n) "."))
+  _ -> Err("not a usual version: {v}")
+end
+
+fn single(words about)
+  if words == [] then return Err("a value is missing")
+  w = words[0]
+  rest = drop(words 1)
+  if starts_with(w "\"") then
+    Ok([texted(slice(w 1 (len(w) - 1)) about)? rest])
+  else if starts_with(w "'") then
+    Ok([replace_all(slice(w 1 (len(w) - 1)) "\\\\(['\\\\])" "$1") rest])
+  else if starts_with(w "%w[") then
+    Ok([words_in(w) rest])
+  else if starts_with(w "<<") then
+    Ok([document(w about)? rest])
+  else if matches(w ":[A-Za-z_]\\w*[?!]?") then
+    Ok([sym(drop(w 1)) rest])
+  else if matches(w "[0-9][0-9_]*") then
+    Ok([int(replace(w "_" "")) rest])
+  else if starts_with(w "%r\{") and ends_with(w "\}") then
+    Ok([{regexp: slice(w 3 (len(w) - 1))} rest])
+  else if matches(w "/.+/") then
+    Ok([{regexp: slice(w 1 (len(w) - 1))} rest])
+  else if w == "true" or w == "false" then
+    Ok([w == "true" rest])
+  else if w == "[" then
+    {given pairs rest} = arguments(rest "]" about)?
+    Ok([given + map(pairs fn(pair) = {pairs: [pair]}) rest])
+  else if w == "\{" then
+    {given pairs rest} = arguments(rest "\}" about)?
+    if given == [] then Ok([{pairs} rest]) else unread("not a hash" words)
+  else if w == "(" then
+    [v rest] = choice(rest about)?
+    if first(rest) == Some(")") then Ok([v drop(rest 1)]) else unread("not followed" rest)
+  else
+    named(w rest about)
+  end
+end
+
+fn words_in(w) = filter(split_by(slice(w 3 (len(w) - 1)) "\\s+") fn(one) = one != "")
+
+## What is between brackets, or after a word that needs none (`close` is "" then): {given pairs
+## rest}.
+fn arguments(words close about)
+  given = []
+  pairs = []
+  rest = words
+  while rest != [] and rest[0] != close do
+    key = match rest
+      [w .._] if matches(w "[A-Za-z_]\\w*[?!]?:") -> Some({name: sym(remove_suffix(w ":")) after: drop(rest 1)})
+      [w ":" .._] if starts_with(w "\"") -> Some({name: sym(slice(w 1 (len(w) - 1))) after: drop(rest 2)})
+      [w "=>" .._] if starts_with(w "\"") -> do
+        Some({name: texted(slice(w 1 (len(w) - 1)) about)? after: drop(rest 2)})
+      end
+      _ -> None
+    end
+    match key
+      Some({name after}) -> do
+        [v after] = choice(after about)?
+        pairs = push(pairs [name v])
+        rest = after
+      end
+      None -> do
+        [v after] = choice(rest about)?
+        given = push(given v)
+        rest = after
+      end
+    end
+    if rest != [] and rest[0] == "," then
+      rest = drop(rest 1)
+    else if first(rest) != (if close == "" then None else Some(close)) then
+      return unread("not followed" rest)
+    end
+  end
+  if close != "" and rest == [] then return Err("a bracket that is not closed")
+  Ok({given pairs rest: if close == "" then rest else drop(rest 1)})
+end
+
+## The arguments of a statement, after its first word.
+fn said(item about)
+  words = drop(item.words 1)
+  words = match words
+    ["(" ..inside] if last(inside) == Some(")") -> take(inside (len(inside) - 1))
+    _ -> words
+  end
+  arguments(words "" {..about line: item.line})
+end
+
+folders = ["bin" "sbin" "lib" "libexec" "include" "share" "pkgshare" "frameworks" "doc" "prefix"]
+
+## What a name is worth. The places are those of the catalog: `$HOMEBREW_PREFIX`.
+fn named(w rest about)
+  root = "$HOMEBREW_PREFIX"
+  own = fn(name) = "{root}/opt/{name}"
+  known = match w
+    "HOMEBREW_PREFIX" -> root
+    "HOMEBREW_CELLAR" -> root + "/Cellar"
+    "var" | "etc" -> "{root}/{w}"
+    "pkgetc" -> "{root}/etc/{about.name}"
+    "opt_prefix" -> own(about.name)
+    "name" -> about.name
+    "formula_name" -> if about.steps then "\{\{formula_name\}\}" else about.name
+    "version" -> about.version
+    "homepage" -> about.homepage
+    "std_service_path_env" -> "{root}/bin:{root}/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
+    _ -> ""
+  end
+  if known != "" then return Ok([known rest])
+  if starts_with(w "opt_") and contains(folders drop(w 4)) then
+    return Ok([inside_of(own(about.name) drop(w 4) about.name) rest])
+  end
+  if contains(folders w) then
+    return Ok([inside_of("$HOMEBREW_CELLAR/{about.name}/{about.kept_in}" w about.name) rest])
+  end
+  match get(about.texts w)
+    Some(v) -> return Ok([v rest])
+    None -> ()
+  end
+  match [w ..take(rest 3)]
+    ["File::NULL" .._] -> Ok(["/dev/null" rest])
+    ["File" "::" "NULL" .._] -> Ok(["/dev/null" drop(rest 2)])
+    # As the catalogs write it: a path stays one until the folder is known.
+    ["Dir" ".home" .._] -> Ok(["/$HOME" drop(rest 1)])
+    ["dep" "(" name ")"] -> do
+      short = value([name] about)?
+      match find(about.needs fn(one) = one == short or starts_with(one (short + "@")))
+        Some(full) -> of_another(full drop(rest 3))
+        None -> Err("a dependency that is not found: {short}")
+      end
+    end
+    ["Formula" "[" name "]"] -> of_another(value([name] about)? drop(rest 3))
+    [_ "(" name ")"] if starts_with(w "formula_opt_") and contains(folders drop(w 12)) -> do
+      other = value([name] about)?
+      Ok([inside_of(own(other) drop(w 12) other) drop(rest 3)])
+    end
+    _ -> match get(about.methods w)
+      Some(body) -> Ok([method(body {..about methods: remove(about.methods w)})? rest])
+      None if w == "f" and rest != [] and starts_with(rest[0] ".") -> single([drop(rest[0] 1) ..drop(rest 1)] about)
+      None -> Err("a name that is not known: {w}")
+    end
+  end
+end
+
+## A folder of another formula: `.opt_bin`, after what names it.
+fn of_another(name rest) = match rest
+  [method ..after] if starts_with(method ".opt_") and contains(folders drop(method 5)) -> do
+    Ok([inside_of("$HOMEBREW_PREFIX/opt/{name}" drop(method 5) name) after])
+  end
+  _ -> unread("a formula that is not followed" rest)
+end
+
+fn inside_of(root folder name) = match folder
+  "prefix" -> root
+  "pkgshare" -> "{root}/share/{name}"
+  "doc" -> "{root}/share/doc/{name}"
+  "frameworks" -> "{root}/Frameworks"
+  _ -> "{root}/{folder}"
+end
+
+## What a method gives.
+fn method(body about) = followed(body {..about texts: dict([])}) |> and_then(fn([answer _]) = Ok(answer))
+
+computed = "#[\{](?:[^\{\}\"']|\"[^\"]*\"|'[^']*'|[\{][^\{\}]*[\}])*[\}]"
+
+fn begun(line form) = first(find_all(line form))
+
+## What is between `"`: the characters written otherwise, and what is computed in it.
+fn texted(inside about)
+  done = ""
+  rest = inside
+  while rest != "" do
+    match begun(rest "^(?:[^\\\\#]|#[^\{\\\\]|#$)+")
+      Some(plain) -> do
+        done = done + plain
+        rest = drop(rest len(plain))
+      end
+      None -> match begun(rest "^{computed}")
+        Some(whole) -> do
+          code = slice(whole 2 (len(whole) - 1))
+          v = value(ruby.words_of(code) about)?
+          if type_of(v) != "Text" and type_of(v) != "Int" then return Err("not a text: {code}")
+          done = "{done}{v}"
+          rest = drop(rest len(whole))
+        end
+        None -> do
+          done = done + (match take(rest 2)
+            "\\n" -> "\n"
+            "\\t" -> "\t"
+            "\\\"" -> "\""
+            "\\\\" -> "\\"
+            "\\#" -> "#"
+            "\\`" -> "`"
+            "\\$" -> "$"
+            "\\\n" -> ""
+            _ -> return Err("a character that is not known: {take(rest 2)}")
+          end)
+          rest = drop(rest 2)
+        end
+      end
+    end
+  end
+  Ok(done)
+end
+
+## A here-document, without the margin that all its lines have.
+fn document(mark about)
+  found = find(about.documents fn(one) = one.line >= about.line and one.mark == mark)
+  match found
+    None -> Err("a text that is not found: {mark}")
+    Some(one) -> do
+      full = filter(one.lines fn(line) = trim(line) != "")
+      margins = map(full fn(line) = len(line) - len(trim_start(line)))
+      margin = if starts_with(mark "<<~") and margins != [] then min(margins) else 0
+      kept = map(one.lines fn(line) = if trim(line) == "" then "" else drop(line margin))
+      text = join(map(kept fn(line) = line + "\n") "")
+      if contains(mark "'") then Ok(text) else texted(text about)
+    end
+  end
+end
+
+# ---- Conditions --------------------------------------------------------------------------
+
+## Whether a condition holds for the system that is asked about; None: it is not known here.
+fn truth(words about)
+  if contains(words "||") and contains(words "&&") or contains(words "(") then return None
+  either = contains(words "||")
+  facts = parts_of(words (if either then "||" else "&&")).map(fn(one) = fact(one about))
+  if contains(facts Some(either)) then Some(either) else if contains(facts None) then None else Some(not either)
+end
+
+fn parts_of(words sign)
+  parts = [[]]
+  for w in words do
+    parts = if w == sign then push(parts []) else set_at(parts (len(parts) - 1) push(parts[-1] w))
+  end
+  parts
+end
+
+fn fact(words about) = match words
+  ["!" ..rest] -> match fact(rest about)
+    Some(x) -> Some(not x)
+    None -> None
+  end
+  ["OS" ".mac?"] | ["Hardware::CPU" ".intel?"] -> Some(true)
+  ["OS" ".linux?"] | ["Hardware::CPU" ".arm?"] -> Some(false)
+  ["build" ".head?"] | ["head?"] -> Some(false)
+  ["build" ".stable?"] -> Some(true)
+  # The catalogs of Homebrew are made with the compiler of the day.
+  ["DevelopmentTools" ".clang_build_version" sign _] -> Some(sign == ">=" or sign == ">")
+  ["MacOS" ".version" sign name] -> compared(about.release sign get(releases remove_prefix(name ":")))
+  _ -> None
+end
+
+fn compared(here sign there) = match [sign there]
+  ["<=" Some(n)] -> Some(here <= n)
+  [">=" Some(n)] -> Some(here >= n)
+  ["<" Some(n)] -> Some(here < n)
+  [">" Some(n)] -> Some(here > n)
+  ["==" Some(n)] -> Some(here == n)
+  _ -> None
+end
+
+## Whether what an `on_…` holds is for this system.
+fn on(words about) = match words
+  ["on_macos" .._] | ["on_intel" .._] -> Some(true)
+  ["on_linux" .._] | ["on_arm" .._] -> Some(false)
+  ["on_system" ..rest] -> match drop_while(rest fn(w) = w != "macos:")
+    [_ name .._] -> bounded(remove_prefix(name ":") about)
+    _ -> Some(contains(rest ":macos"))
+  end
+  [w "do"] -> bounded(remove_prefix(w "on_") about)
+  [w bound "do"] -> bounded("{remove_prefix(w "on_")}_{remove_prefix(bound ":")}" about)
+  _ -> None
+end
+
+fn bounded(name about) = match captures(name "^(.*?)(_or_newer|_or_older|)$")
+  Some([_ system way]) -> compared(about.release (match way
+    "_or_newer" -> ">="
+    "_or_older" -> "<="
+    _ -> "=="
+  end) get(releases system))
+  _ -> None
+end
+
+# ---- What a formula says -----------------------------------------------------------------
+
+# About its sources, how it is compiled or followed: nothing that serves here.
+passed_over = [
+  "allow_network_access!"
+  "attr_reader"
+  "cxxstdlib_check"
+  "fails_with"
+  "deny_network_access!"
+  "deuniversalize_machos"
+  "extend"
+  "include"
+  "mirror"
+  "no_autobump!"
+  "patch"
+  "patch_checksum_pairs"
+  "preserve_rpath"
+  "private"
+  "private_constant"
+  "pypi_formula_mappings"
+  "pypi_packages"
+  "sha256"
+  "skip_clean"
+]
+
+blocks_passed_over = ["fails_with" "livecheck" "resource" "test"]
+
+told = [
+  "compatibility_version"
+  "conflicts_with"
+  "depends_on"
+  "deprecate!"
+  "desc"
+  "disable!"
+  "head"
+  "homepage"
+  "keg_only"
+  "license"
+  "link_overwrite"
+  "pour_bottle?"
+  "revision"
+  "url"
+  "uses_from_macos"
+  "version"
+  "version_scheme"
+]
+
+## The text without what is inside its longest methods, which are about compiling and testing:
+## they are full of Ruby of every kind. A formula of homebrew-core has the margins of its style.
+fn without_bodies(text)
+  kept = []
+  inside = false
+  for line in lines(text) do
+    if inside and line == "  end" then inside = false
+    kept = push(kept (if inside then "" else line))
+    if line == "  def install" or line == "  test do" then inside = true
+  end
+  join(kept "\n")
+end
+
+## The statements at the top of a formula, and what it holds beside: {items methods documents}.
+fn opened(text)
+  cut = ruby.documents(text)?
+  items = ruby.blocks(ruby.statements(without_bodies(cut.text))?)?
+  formulas = filter(items fn(item) = match item.words
+    ["class" _ "<" "Formula"] -> true
+    _ -> false
+  end)
+  if len(formulas) != 1 then return Err("not one formula")
+  body = formulas[0].parts[0].body
+  methods = []
+  for item in body do
+    match item.words
+      ["def" name] if item.parts != [] -> methods = push(methods [name item.parts[0].body])
+      ["def" name "=" ..words] -> methods = push(methods [name [{line: item.line words parts: []}]])
+      _ -> ()
+    end
+  end
+  Ok({items: body methods: dict(methods) documents: cut.found})
+end
+
+## Those that count for a system, out of the blocks that choose one.
+fn applying(items about)
+  kept = []
+  for item in items do
+    word = item.words[0]
+    if item.parts == [] then
+      kept = push(kept item)
+    else if word == "stable" then
+      kept = kept + applying(item.parts[0].body about)?
+    else if starts_with(word "on_") then
+      match on(item.words about)
+        Some(true) -> kept = kept + applying(item.parts[0].body about)?
+        Some(false) -> ()
+        None -> return unread("a system that is not known" item.words)
+      end
+    else if contains(["bottle" "def" "head" "patch" "post_install_steps" "pour_bottle?" "service"] word) then
+      kept = push(kept item)
+    else if word == "if" or word == "unless" then
+      match chosen(item about)
+        Ok(Some(body)) -> kept = kept + applying(body about)?
+        Ok(None) -> ()
+        Err(_) if all(item.parts fn(part) = all(part.body aside?)) -> ()
+        Err(why) -> return Err(why)
+      end
+    else if not contains(blocks_passed_over word) and not all(item.parts fn(part) = all(part.body aside?)) then
+      return unread("a block that is not known" item.words)
+    end
+  end
+  Ok(kept)
+end
+
+## A statement without the `if` at its end; None when it does not hold, or when nobody knows and
+## `matters` says that it is of no importance.
+fn holding(item about matters)
+  match find_last_index(item.words fn(w) = w == "if" or w == "unless")
+    Some(i) if i > 0 -> do
+      here = {..item words: take(item.words i)}
+      match truth(drop(item.words (i + 1)) about)
+        Some(holds) -> Ok(if holds == (item.words[i] == "if") then Some(here) else None)
+        None if not matters(here) -> Ok(None)
+        None -> unread("a condition that is not known" item.words)
+      end
+    end
+    _ -> Ok(Some(item))
+  end
+end
+
+## What says nothing that serves here.
+fn aside?(item) = contains(passed_over item.words[0]) or accessory?(item.words)
+
+## What only compiling, or testing, takes.
+fn accessory?(words) = is_some(find(words fn(w) = contains([":build" ":test"] w)))
+
+## Everything the catalog says of a formula, for one system. `names`: all the formulas.
+fn entry(name opened system names)
+  about = {
+    name
+    version: ""
+    kept_in: ""
+    homepage: ""
+    line: 0
+    steps: false
+    release: system.release
+    texts: dict([])
+    needs: []
+    methods: opened.methods
+    documents: opened.documents
+  }
+  items = applying(opened.items about)?
+  fields = dict([])
+  deps = []
+  from_macos = []
+  conflicts = []
+  overwritten = []
+  patches = []
+  incompatible = false
+  for given in items do
+    held = if given.parts != [] then Some(given) else holding(given about fn(item) = not accessory?(item.words))?
+    item = unwrap_or(held {..given words: ["private"]})
+    word = item.words[0]
+    if contains(told word) and item.parts == [] then
+      {given: values pairs} = said(item about)?
+      match word
+        "depends_on" -> do
+          [more no] = needed(values pairs about)?
+          deps = deps + more
+          incompatible = incompatible or no
+        end
+        "uses_from_macos" -> from_macos = push(from_macos from_system(values pairs)?)
+        "conflicts_with" -> for one in values do conflicts = push(conflicts [one ..(if pairs == [] then [] else [{pairs}])])
+        "link_overwrite" -> overwritten = overwritten + values
+        "url" -> fields = put(fields "stable_url_args" [..values ..(if pairs == [] then [] else [{pairs}])])
+        "head" -> fields = put(fields "head_url_args" [..values ..(if pairs == [] then [] else [{pairs}])])
+        "keg_only" -> fields = put(fields "keg_only_args" values)
+        "deprecate!" -> fields = put(fields "deprecate_args" {pairs})
+        "disable!" -> fields = put(fields "disable_args" {pairs})
+        "pour_bottle?" -> fields = put(fields "pour_bottle_args" {pairs})
+        "license" -> fields = put(fields "license" (if values == [] then {pairs} else values[0]))
+        "version" -> fields = put(fields "stable_version" values[0])
+        _ -> fields = put(fields word values[0])
+      end
+    else if word == "bottle" and item.parts != [] then
+      fields = union(fields bottle(item.parts[0].body system about)?)
+    else if word == "head" then
+      inside = applying(item.parts[0].body about)?
+      match find(inside fn(one) = one.words[0] == "url")
+        Some(one) -> do
+          {given: values pairs} = said(one about)?
+          fields = put(fields "head_url_args" [..values ..(if pairs == [] then [] else [{pairs}])])
+        end
+        None -> ()
+      end
+    else if word == "patch" and item.parts != [] then
+      patches = patches + corrected(item.parts[0].body)
+    else if item.parts == [] and not contains(passed_over word) and not matches(join(take(item.words 2) " ") "\\w+ =") and word != "def" then
+      return unread("a statement that is not known" item.words)
+    end
+  end
+  fields = put(fields "stable_version" version_of(fields)?)
+  revision = unwrap_or(get(fields "revision") 0)
+  version = fields["stable_version"]
+  about = {
+    ..about
+    version
+    kept_in: if revision == 0 then version else "{version}_{revision}"
+    homepage: unwrap_or(get(fields "homepage") "")
+    needs: filter(deps fn(one) = type_of(one) == "Text")
+  }
+  if contains(opened.methods "post_install") then return Err("finished by Ruby")
+  for item in items do
+    match item.words[0]
+      "post_install_steps" -> fields = put(fields "post_install_steps" steps(item.parts[0].body {..about steps: true})?)
+      "service" if item.parts != [] -> fields = union(fields service(item.parts[0].body about)?)
+      _ -> ()
+    end
+  end
+  if contains(opened.methods "caveats") then
+    match caveats(opened.methods["caveats"] about)
+      Ok("") -> ()
+      Ok(note) -> fields = put(fields "caveats" note)
+      Err(why) -> fields = put(fields "caveats" {unread: why})
+    end
+  end
+  lists = [
+    ["stable_dependencies" deps]
+    ["stable_uses_from_macos" from_macos]
+    ["conflicts" conflicts]
+    ["link_overwrite_paths" overwritten]
+    ["stable_patches" patches]
+    ["versioned_formulae" versioned(name names)]
+  ]
+  for [field list] in lists do if list != [] then fields = put(fields field list)
+  if incompatible then fields = put(fields "incompatible" true)
+  Ok(useful(dict(map_values(fields ready))))
+end
+
+## A value for the catalog; what is made for it already stays.
+fn ready(v) = match type_of(v)
+  "Dict" -> v
+  "Record" if contains(v "unread") -> v
+  "List" -> map(v ready)
+  _ -> written(v)
+end
+
+## [its dependencies, and whether it is not for this system]
+fn needed(values pairs about)
+  match [values pairs]
+    [[v] []] if type_of(v) == "Text" -> Ok([[v] false])
+    [[{symbol: "linux"}] _] -> Ok([[] true])
+    [[{symbol: "macos"}] _] | [[{symbol: "xcode"}] _] -> Ok([[] false])
+    [[] [[key _]]] if type_of(key) == "Text" -> Ok([[{pairs}] false])
+    [[] [[{symbol: "arch"} {symbol}]]] -> Ok([[] symbol != "x86_64"])
+    [[] [[{symbol: "macos" | "maximum_macos"} {symbol}]]] if not contains(releases symbol) -> Err("a macOS that is not known: {symbol}")
+    [[] [[{symbol: "macos"} {symbol}]]] -> Ok([[] compared(about.release "<" get(releases symbol)) == Some(true)])
+    [[] [[{symbol: "maximum_macos"} {symbol}]]] -> Ok([[] compared(about.release ">" get(releases symbol)) == Some(true)])
+    [[] [[{symbol: "maximum_macos"} [_ .._]]]] | [[] [[{symbol: "xcode"} _]]] -> Ok([[] false])
+    _ -> Err("a need that is not known")
+  end
+end
+
+fn from_system(values pairs)
+  [kinds bounds] = partition(pairs fn([key _]) = type_of(key) == "Text")
+  match [values kinds]
+    [[v] []] -> Ok([v ..(if bounds == [] then [] else [{pairs: bounds}])])
+    [[] [_]] -> Ok([{pairs: kinds} ..(if bounds == [] then [] else [{pairs: bounds}])])
+    _ -> Err("a need that is not known")
+  end
+end
+
+## The file for this system, else the one made for the closest older one, else the one that is
+## for all.
+fn bottle(items system about)
+  files = []
+  fields = dict([])
+  for item in items do
+    match item.words[0]
+      "sha256" -> do
+        pairs = said(item about)?.pairs
+        cellar = unwrap_or(find(pairs fn([key _]) = key == sym("cellar")) [0 "/usr/local/Cellar"])[1]
+        for [key digest] in pairs do
+          if key != sym("cellar") then files = push(files {tag: key.symbol digest cellar})
+        end
+      end
+      "manifest_sha256" -> ()
+      "rebuild" -> fields = put(fields "bottle_rebuild" said(item about)?.given[0])
+      _ -> return unread("a file that is not known" item.words)
+    end
+  end
+  order = [..reverse(filter(systems fn(one) = one.release <= system.release)).map(fn(one) = one.name) ..before "all"]
+  for tag in order do
+    match find(files fn(one) = one.tag == tag)
+      Some({digest cellar}) -> do
+        fields = put(fields "bottle_checksum" digest)
+        if cellar != sym("any_skip_relocation") then fields = put(fields "bottle_cellar" cellar)
+        if tag != system.name then fields = put(fields "bottle_tag" sym(tag))
+        return Ok(fields)
+      end
+      None -> ()
+    end
+  end
+  Ok(fields)
+end
+
+## The vulnerabilities a patch corrects, said or in its name.
+fn corrected(items)
+  found = []
+  for item in items do
+    if contains(["resolves" "apply" "url"] item.words[0]) then
+      found = found + find_all(join(item.words " ") "\\b(?:CVE|OSV)-[0-9]\{4\}-[0-9]+")
+    end
+  end
+  ids = unique(found)
+  if ids == [] then [] else [dict([["resolves" map(ids fn(id) = dict([["type" "security"] ["id" id]]))]])]
+end
+
+## The other formulas of the same name with a version of their own, the newest first.
+fn versioned(name names)
+  others = filter(unwrap_or(get(names split(name "@")[0]) []) fn(one) = one != name)
+  sort_by(others fn(one) = do
+    numbers = map(split(split(one "@")[1] ".") fn(n) = 0 - unwrap_or(parse_int(n) 0))
+    take(numbers + [0 0 0 0] 4)
+  end)
+end
+
+# ---- The version -------------------------------------------------------------------------
+
+## The one that is written, else the one Homebrew finds in the address.
+fn version_of(fields)
+  match [get(fields "stable_version") get(fields "stable_url_args")]
+    [Some(v) _] if type_of(v) == "Text" -> Ok(v)
+    [None Some([address {pairs}])] -> do
+      tag = find(pairs fn([key _]) = key == sym("tag"))
+      version_in(if is_some(tag) then unwrap(tag)[1] else address)
+    end
+    [None Some([address])] -> version_in(address)
+    _ -> Err("no version")
+  end
+end
+
+suffixes = "bin|dist|stable|src|sources?|final|full"
+
+# The forms Homebrew looks for, in its order: in the whole address, or in the name of the file.
+forms = [
+  [:file "(?:^|[._-]?)v?([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\})"]
+  [:under "_((?:[0-9]+_)+[0-9]+)_stable$"]
+  [:address "github\\.com/.+/(?:zip|tar)ball/(?:v|\\w+-)?((?:[0-9]+[._-])+[0-9]*)$"]
+  [:address "(?:^|/archive/(?:refs/tags/)?)v?([0-9]+(?:\\.[0-9]+)+-(?:alpha|beta|rc)?[0-9][0-9.]*)(?:\\+[0-9a-f]+)?(?:\\.tar\\.gz)?$"]
+  [:address "[_-]([Rr][0-9]+[AaBb][0-9]*(?:-[0-9]+)?)"]
+  [:under "((?:[0-9]+_)+[0-9]+)$"]
+  [:file "[_-]((?:[0-9]+\\.)*[0-9]+\\.[0-9]+-(?:p|P|rc|RC)?[0-9]+)(?:[._-](?:{suffixes}))?$"]
+  [:address "[-v]([0-9]+(?:\\.[0-9]+)+)$"]
+  [:file "-([0-9]+-[0-9]+)"]
+  [:file "-((?:[0-9]+\\.)*[0-9]+)$"]
+  [:address "/releases/download/(?:[A-Za-z]+-)?v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)*)(?:\\.Final)?/"]
+  [:file "-((?:[0-9]+\\.)*[0-9]+(?:\\.post[0-9]+)?)$"]
+  [:file "-((?:[0-9]+\\.)*[0-9]+(?:[abc]|rc|RC)[0-9]*)$"]
+  [:file "-((?:[0-9]+\\.)*[0-9]+-(?:alpha|beta|rc)[0-9]*)$"]
+  [:file "-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-w(?:in)?(?:32|64)$"]
+  [:file "\\.([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\+opam$"]
+  [:file "[_-]([0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:-[0-9]+)?)[._-](?:i[36]86|x86|x64(?:[_-](?:32|64))?)$"]
+  [:file "-((?:[0-9]+\\.)*[0-9]+-beta\\.[0-9]+)$"]
+  [:file "[-vV]((?:[0-9]+\\.)+[0-9]+[abc]?)[._-](?:{suffixes})$"]
+  [:file "_((?:[0-9]+\\.)*[0-9]+[abc]?)[.]orig$"]
+  [:file "-v?([0-9][^-]+)"]
+  [:file "_v?([0-9][^_]+)"]
+  [:file "((?:[0-9]+\\.)*[0-9]+)$"]
+  [:address "/(?:rel-|v)?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)/"]
+  [:file "\\.v([0-9]+[a-z]?)"]
+  [:address "[-.vV]?((?:[0-9]+\\.)+[0-9]+(?:[-_.]?(?:alpha|beta|pre|rc|RC)\\.?[0-9]\{0,2\})?)"]
+]
+
+fn version_in(address)
+  file = stem(address)
+  for [where form] in forms do
+    match captures((if where == :address then address else file) form)
+      Some([_ version]) if version != "" -> return Ok(if where == :under then replace(version "_" ".") else version)
+      _ -> ()
+    end
+  end
+  Err("no version in the address: {address}")
+end
+
+## The name of a file without its ending, as Homebrew cuts it.
+fn stem(address)
+  if matches(address ".*(?:sourceforge\\.net|sf\\.net)/.*/download") then
+    return stem(remove_suffix(address "/download"))
+  end
+  file = split(address "/")[-1]
+  if matches(address ".*\\.[^a-zA-Z]+") then return file
+  short = replace_all(file "\\.(?:tar|cpio|pax)\\.(?:gz|bz2|lz|xz|zst|Z)$" "")
+  match short
+    _ if short != file -> short
+    _ if matches(file ".*\\b[0-9]+\\.[0-9]+[^.]*") and not ends_with(file ".7z") -> file
+    _ -> replace_all(file "(.)\\.[^.]*$" "$1")
+  end
+end
+
+# ---- What is done once it is in place ------------------------------------------------------
+
+## A place: from one of the folders of the package or of the prefix, or whole.
+fn place(where base) = dict(if base == "" then [["path" where]] else [["base" base] ["path" where]])
+
+## The steps as the catalog has them. Each `if` around some has a number.
+fn steps(items about) = guarded(items [] 0 about) |> and_then(fn([done _]) = Ok(done))
+
+fn guarded(items guards count about)
+  done = []
+  for item in items do
+    word = item.words[0]
+    if item.parts == [] then
+      one = step(word said(item about)? about)?
+      one = if guards == [] then one else put(one "guards" guards)
+      done = push(done one)
+    else
+      count += 1
+      {given pairs} = said({..item words: take(item.words (len(item.words) - 1))} about)?
+      guard = match [word given]
+        ["on_macos" []] | ["on_linux" []] -> dict([["condition" "on"] ["value" drop(word 3)]])
+        ["if_path_exists" [where]] -> put(place(where base_of(pairs "base" "")) "condition" "if_exists")
+        ["unless_path_exists" [where]] -> put(place(where base_of(pairs "base" "")) "condition" "unless_exists")
+        _ -> return unread("a step that is not known" item.words)
+      end
+      [more n] = guarded(item.parts[0].body push(guards put(guard "id" text(count))) count about)?
+      done = done + more
+      count = n
+    end
+  end
+  Ok([done count])
+end
+
+fn option(pairs name) = find(pairs fn([key _]) = key == sym(name)) |> and_then(fn([_ v]) = Some(v))
+
+fn base_of(pairs name otherwise) = match option(pairs name)
+  Some({symbol}) -> symbol
+  _ -> otherwise
+end
+
+## Whole when it says where it begins; else in the folder that is meant.
+fn aimed(where pairs name otherwise)
+  whole = starts_with(where "\{\{") or starts_with(where "/")
+  place(where base_of(pairs name (if whole then "" else otherwise)))
+end
+
+# The options of each step that are kept as they are, by their name in the catalog; "=" is a
+# value, "!" says so when it is false, "@" is a place.
+options_of = {
+  run: {args: "=args" env: "=env" chdir: "@chdir" stdin_path: "@stdin_path" stdout_path: "@stdout_path"}
+  copy: {recursive: "=recursive" source_glob: "=source_glob"}
+  symlink: {overwrite: "=force" source_glob: "=source_glob" remove_on_uninstall: "=uninstall"}
+  set_permissions: {recursive: "!non_recursive"}
+  remove: {recursive: "=recursive" symlink_target_contains: "=symlink_target_contains"}
+  symlink_children: {suffix: "=suffix"}
+  change_dylib_id: {resolve_source: "=resolve_source"}
+  inreplace: {audit_result: "!skip_audit"}
+  bootstrap_pypy: {abi_version: "=abi_version"}
+  init_data_dir: {locale: "=locale"}
+  write_file: {overwrite: "=overwrite"}
+  move: {overwrite: "=overwrite"}
+}
+
+data_dirs = {mysql: "mysql_initialize" mariadb: "mariadb_install_db" postgresql: "postgresql_initdb"}
+
+caches = {
+  compile_gsettings_schemas: ["compile_gsettings_schemas" "share/glib-2.0/schemas"]
+  update_gtk_icon_cache: ["gtk_update_icon_cache" "share/icons/hicolor"]
+  update_desktop_database: ["update_desktop_database" "share/applications"]
+  update_mime_database: ["update_mime_database" "share/mime"]
+}
+
+fn step(word {given pairs} about)
+  kind = fn(name more) = Ok(dict([["type" name] ..more]))
+  both = fn(source target) = [
+    ["source" aimed(given[0] pairs "source_base" source)]
+    ["target" aimed(given[1] pairs "target_base" target)]
+  ]
+  listed = fn(v) = if type_of(v) == "List" then v else [v]
+  places = fn(v) = map(listed(v) fn(one) = aimed(one pairs "base" ""))
+  bases = ["base" "source_base" "target_base" "using" "must_succeed"]
+  known = unwrap_or(get(options_of word) {})
+  strange = filter(pairs fn([key _]) = not contains(bases key.symbol) and not contains(known key.symbol))
+  if strange != [] then return Err("an option that is not known: {word} {strange[0][0].symbol}")
+  one = match [word len(given)]
+    ["run" 1] -> kind("run" [["command" aimed(given[0] pairs "base" "")]])
+    ["mkdir_p" 1] | ["touch" 1] -> kind(word [["path" aimed(given[0] pairs "base" "")]])
+    ["symlink" 2] | ["move" 2] | ["copy" 2] -> kind(word both("" ""))
+    ["symlink_tree" 2] -> kind("link_dir" both("prefix" "homebrew_prefix"))
+    ["symlink_children" 1] -> kind("link_children" [
+      ["source" aimed(given[0] pairs "source_base" "prefix")]
+      ["target" aimed(given[0] pairs "target_base" "homebrew_prefix")]
+    ])
+    ["install_gzipped_executable" 2] -> kind(word both("prefix" "prefix"))
+    ["remove" 1] -> kind(word [["paths" places(given[0])]])
+    ["set_permissions" 2] -> kind(word [["paths" places(given[0])] ["permissions" given[1]]])
+    ["init_data_dir" 1] -> match get(data_dirs base_of(pairs "using" ""))
+      Some(using) -> kind(word [["path" aimed(given[0] pairs "base" "")] ["using" using]])
+      None -> Err("a database that is not known")
+    end
+    ["write_file" 2] -> kind("write" [["path" aimed(given[0] pairs "base" "")] ["content" given[1]]])
+    ["inreplace" 3] -> do
+      [before regexp] = pattern(given[1])
+      kind(word [
+        ["path" aimed(given[0] pairs "base" "")]
+        ["before" before]
+        ["after" given[2]]
+        ..(if regexp then [["regexp" true]] else [])
+      ])
+    end
+    ["change_dylib_id" 2] -> kind(word [["source" aimed(given[0] pairs "base" "prefix")] ["id" given[1]]])
+    ["warn" 1] -> kind(word [["message" given[0]]])
+    ["terminate_process" 1] -> kind(word [["name" given[0]]])
+    ["update_gdk_pixbuf_loaders_cache" 0] -> kind("gdk_pixbuf_query_loaders" [])
+    ["configure_gcc_runtime" 0] | ["configure_glibc_runtime" 0] | ["configure_clang_system" 0] | ["configure_php" 0] | ["bootstrap_cpython" 0] | ["bootstrap_pypy" 0] -> kind(word [])
+    [_ 0] if contains(caches word) -> kind(caches[word][0] [["path" place(caches[word][1] "homebrew_prefix")]])
+    _ -> Err("a step that is not known: {word}")
+  end
+  done = one?
+  # What is there gives way, unless it is said.
+  pairs = if word == "move" or word == "write_file" then [[sym("overwrite") true] ..pairs] else pairs
+  for [key v] in pairs do
+    match get(known key.symbol)
+      Some(how) -> do
+        name = drop(how 1)
+        if how[0] == "@" then
+          done = put(done name aimed(v [] "" ""))
+        else if how[0] == "!" then
+          if v == false then done = put(done name true)
+        else if v == false then
+          done = remove(done name)
+        else
+          done = put(done name (if hash?(v) then dict(v.pairs) else v))
+        end
+      end
+      None -> ()
+    end
+  end
+  Ok(done)
+end
+
+## What is looked for, and whether it is a pattern.
+fn pattern(v) = if type_of(v) == "Record" then [v.regexp true] else [v false]
+
+# ---- The service -------------------------------------------------------------------------
+
+fn service(items about)
+  fields = dict([])
+  args = []
+  for item in items do
+    held = holding(item about fn(_) = true)?
+    if item.parts != [] then return unread("a block that is not known" item.words)
+    if is_some(held) then
+      word = item.words[0]
+      {given pairs} = said(unwrap(held) about)?
+      match [word given pairs]
+        ["run" [_] []] -> fields = put(fields "service_run_args" given)
+        ["run" [] [_ .._]] -> fields = put(fields "service_run_kwargs" {pairs})
+        ["name" [] [_ .._]] -> fields = put(fields "service_name_args" {pairs})
+        ["keep_alive" [v] []] if type_of(v) == "Bool" -> args = push(args [sym(word) {pairs: [[sym("always") v]]}])
+        [_ [v] []] -> args = push(args [sym(word) v])
+        [_ [] [_ .._]] -> args = push(args [sym(word) {pairs}])
+        _ -> return unread("not followed" item.words)
+      end
+    end
+  end
+  kind = find(args fn(one) = one[0] == sym("run_type"))
+  args = if is_some(kind) then args else push(args [sym("run_type") sym("immediate")])
+  Ok(if contains(fields "service_run_args") or contains(fields "service_run_kwargs") then put(fields "service_args" args) else fields)
+end
+
+# ---- What is said to who installed it ------------------------------------------------------
+
+## The text of `def caveats`. What depends on the machine is not known here.
+fn caveats(items about)
+  answer = method(items about)?
+  if type_of(answer) == "Text" then Ok(answer) else Err("not a text")
+end
+
+fn followed(items about)
+  answer = ""
+  for item in items do
+    about = {..about line: item.line}
+    if item.parts != [] then
+      branch = chosen(item about)?
+      match branch
+        Some(body) -> do
+          [more texts] = followed(body about)?
+          about = {..about texts}
+          answer = more
+        end
+        None -> answer = ""
+      end
+    else
+      match item.words
+        [name "=" ..words] if matches(name "[a-z_]\\w*") -> about = named_text(about name value(words about)?)
+        [name "+" "=" ..words] -> about = named_text(about name (known_text(about name)? + value(words about)?))
+        [name "<<" ..words] -> about = named_text(about name (known_text(about name)? + value(words about)?))
+        [name] if contains(about.texts name) -> answer = about.texts[name]
+        ["return" .._] | ["unless" .._] | ["if" .._] -> return unread("not followed" item.words)
+        words -> answer = value(words about)?
+      end
+    end
+  end
+  Ok([answer about.texts])
+end
+
+fn named_text(about name v) = {..about texts: put(about.texts name v)}
+
+fn known_text(about name) = match get(about.texts name)
+  Some(v) if type_of(v) == "Text" -> Ok(v)
+  _ -> Err("a name that is not known: {name}")
+end
+
+## The statements of the branch that counts, if one does.
+fn chosen(item about)
+  if starts_with(item.words[0] "on_") then
+    return match on(item.words about)
+      Some(yes) -> Ok(if yes then Some(item.parts[0].body) else None)
+      None -> unread("a system that is not known" item.words)
+    end
+  end
+  for part in item.parts do
+    holds = match part.words[0]
+      "if" | "elsif" -> truth(drop(part.words 1) about)
+      "unless" -> truth(["!" ..drop(part.words 1)] about)
+      "else" -> Some(true)
+      _ -> None
+    end
+    match holds
+      Some(true) -> return Ok(Some(part.body))
+      Some(false) -> ()
+      None -> return unread("a condition that is not known" part.words)
+    end
+  end
+  Ok(None)
+end
+
+# ---- The whole catalog -------------------------------------------------------------------
+
+## The files of the formulas in a copy of homebrew-core: [name path].
+fn formulas_in(folder)
+  root = "{folder}/Formula"
+  found = []
+  for letter in list_folder(root)? do
+    for file in list_folder("{root}/{letter}")? do
+      if ends_with(file ".rb") then
+        found = push(found [remove_suffix(file ".rb") "{root}/{letter}/{file}"])
+      end
+    end
+  end
+  Ok(sort(found))
+end
+
+## What a copy of homebrew-core holds: {entries: name -> one entry for each system, unread: name
+## -> why}.
+fn read_all(folder)
+  aliases = map(lines(read_file("{folder}/aliases.txt")?) fn(line) = split(line " "))
+  formulas = formulas_in(folder)?
+  names = group_by(filter(map(formulas first_of) fn(name) = contains(name "@")) fn(name) = split(name "@")[0])
+  entries = []
+  strange = []
+  for [name file] in formulas do
+    match read_file(file) |> and_then(opened)
+      Err(why) -> strange = push(strange [name why])
+      Ok(formula) -> do
+        read = map(systems fn(system) = entry(name formula system names))
+        match find(read is_err)
+          Some(Err(why)) -> strange = push(strange [name why])
+          _ -> do
+            others = map(filter(aliases fn(pair) = pair[1] == name) first_of)
+            entries = push(entries [
+              name
+              map(read fn(one) = if others == [] then unwrap(one) else put(unwrap(one) "aliases" others))
+            ])
+          end
+        end
+      end
+    end
+  end
+  Ok({entries: dict(entries) unread: dict(strange)})
+end
+
+fn first_of(pair) = pair[0]
+
+# What FERRO reads of an entry, in the order in which it is written.
+fields_kept = [
+  "stable_version"
+  "revision"
+  "version_scheme"
+  "bottle_checksum"
+  "bottle_cellar"
+  "bottle_tag"
+  "bottle_rebuild"
+  "compatibility_version"
+  "desc"
+  "homepage"
+  "license"
+  "stable_url_args"
+  "head_url_args"
+  "stable_dependencies"
+  "stable_uses_from_macos"
+  "stable_patches"
+  "aliases"
+  "versioned_formulae"
+  "keg_only_args"
+  "link_overwrite_paths"
+  "conflicts"
+  "post_install_steps"
+  "service_run_args"
+  "service_run_kwargs"
+  "service_name_args"
+  "service_args"
+  "caveats"
+  "deprecate_args"
+  "disable_args"
+  "incompatible"
+  "pour_bottle_args"
+]
+
+compilers = ["go" "rust" "node"]
+
+## An entry without what FERRO does not read: how its sources are had, and what only compiling
+## takes, but for the compilers that say from which registry it may come.
+fn useful(entry)
+  kept = []
+  for field in fields_kept do
+    match get(entry field)
+      None -> ()
+      Some(v) -> do
+        v = match field
+          "stable_url_args" | "head_url_args" -> take(v 1)
+          "stable_dependencies" -> flatten(partition(filter(v runs?) fn(one) = type_of(one) == "Text"))
+          "stable_uses_from_macos" -> filter(v fn(one) = len(one) > 1 and runs?(one[0]))
+          "stable_patches" -> securities(v)
+          _ -> v
+        end
+        if v != [] and v != 0 then kept = push(kept [field v])
+      end
+    end
+  end
+  dict(kept)
+end
+
+## Whether it takes this dependency to run, or is made with one of the compilers.
+fn runs?(dependency)
+  if type_of(dependency) == "Text" then return not starts_with(dependency ":")
+  [[name kinds] .._] = entries(dependency)
+  kinds = if type_of(kinds) == "List" then kinds else [kinds]
+  usual = is_empty(filter(kinds fn(kind) = contains([":build" ":test" ":optional"] kind)))
+  not starts_with(name ":") and (usual or contains(compilers split(name "@")[0]))
+end
+
+fn securities(patches)
+  found = map(patches fn(patch) = filter(unwrap_or(get(patch "resolves") []) fn(one) = get(one "type") == Some("security")))
+  map(filter(found fn(ids) = ids != []) fn(ids) = dict([["resolves" ids]]))
+end
+
+## The entries of a copy of homebrew-core against those of the catalog Homebrew signed for it.
+fn compare(folder file)
+  signed = parse_json(read_file(file)?)?
+  catalog = parse_json(signed.payload)?
+  tag = catalog.metadata.bottle_tag
+  at = match find_index(systems fn(system) = system.name == tag)
+    Some(i) -> i
+    None -> return Err("{file} is for another system: {tag}")
+  end
+  ours = read_all(folder)?
+  same = 0
+  count = dict([])
+  for [name theirs] in entries(catalog.formulae) do
+    theirs = useful(theirs)
+    match get(ours.entries name)
+      None -> print("{name}: not read: {unwrap_or(get(ours.unread name) "not there")}")
+      Some(read) -> do
+        read = unwrap(parse_json(to_json(read[at])))
+        differ = filter(fields_kept fn(field) = sorted(get(read field)) != sorted(get(theirs field)))
+        if differ == [] then same += 1
+        for field in differ do
+          count = put(count field (unwrap_or(get(count field) 0) + 1))
+          print("{name}: {field}: {to_json(get(read field))} for {to_json(get(theirs field))}")
+        end
+      end
+    end
+  end
+  print("{tag}: {same} the same of {len(catalog.formulae)}; {to_json(count)}")
+  Ok(())
+end
+
+## A value in one order: that of the names, and of the parts of a list of which it says nothing.
+fn sorted(field) = match field
+  Some(v) if type_of(v) == "List" -> to_json(sort(map(v fn(one) = to_json(by_name(one)))))
+  Some(v) -> to_json(by_name(v))
+  None -> ""
+end
+
+fn by_name(v) = match type_of(v)
+  "List" -> map(v by_name)
+  "Record" | "Dict" -> dict(map(sort_by(entries(v) first_of) fn([name one]) = [name by_name(one)]))
+  _ -> v
+end
+
+## What ghcr.io says of a file, beside what the catalog says: the same version has this digest.
+async fn asked(name entry)
+  revision = unwrap_or(get(entry "revision") 0)
+  rebuild = unwrap_or(get(entry "bottle_rebuild") 0)
+  version = entry.stable_version + (if revision == 0 then "" else "_{revision}") + (if rebuild == 0 then "" else "-{rebuild}")
+  package = replace(replace(name "@" "/") "+" "x")
+  # Anybody has this key: it is that of who has none.
+  headers = {Authorization: "Bearer QQ==" Accept: "application/vnd.oci.image.index.v1+json"}
+  match http_get("https://ghcr.io/v2/homebrew/core/{package}/manifests/{version}" headers)
+    Ok(answer) if contains(answer entry.bottle_checksum) -> Ok(())
+    Ok(_) -> Err("{name} {version}: another file")
+    Err(why) -> Err("{name} {version}: {why}")
+  end
+end
+
+fn ask(file)
+  catalog = parse_json(read_file(file)?)?
+  wrong = 0
+  for some in chunks(entries(catalog.formulae) 40) do
+    for answer in await_all(map(some fn([name entry]) = asked(name entry))) do
+      match answer
+        Ok(_) -> ()
+        Err(why) -> do
+          print(why)
+          wrong += 1
+        end
+      end
+    end
+  end
+  if wrong == 0 then Ok(()) else Err("{wrong} of {len(catalog.formulae)} are not as they are said")
+end
+
+# The state of homebrew-core that is read: the last one with files for Intel Macs, and its date.
+commit = "a5783fb0df65b1eeeaee4dbdf7e0c41b133c72ac"
+made_at = 1787864664
+# The Homebrew of that day.
+homebrew = "6.0.20"
+
+## The catalog, as Homebrew writes its own; what another macOS has of its own is in `on`.
+fn make(folder out)
+  found = read_all(folder)?
+  formulas = []
+  bare = 0
+  for [name read] in entries(found.entries) do
+    if is_none(find(read fn(one) = contains(one "bottle_checksum"))) then
+      bare += 1
+    else
+      read = map(zip(systems read) fn([system one]) = settled(name system one))
+      others = []
+      for [system one] in drop(zip(systems read) 1) do
+        own = apart(read[0] one)
+        if own != [] then others = push(others [system.name dict(own)])
+      end
+      formulas = push(formulas [name (if others == [] then read[0] else put(read[0] "on" dict(others)))])
+    end
+  end
+  for [name why] in entries(found.unread) do print("{name}: {why}")
+  catalog = {
+    metadata: {homebrew_version: homebrew bottle_tag: "sonoma" generated_at: made_at commit licence: read_file("{folder}/LICENSE.txt")?}
+    formulae: dict(formulas)
+    formula_aliases: parse_json(to_json(dict(map(lines(read_file("{folder}/aliases.txt")?) fn(line) = split(line " ")))))?
+    formula_renames: parse_json(read_file("{folder}/formula_renames.json")?)?
+    formula_tap_migrations: parse_json(read_file("{folder}/tap_migrations.json")?)?
+  }
+  print("{len(formulas)} formulas; {bare} without a file for these Macs, {len(found.unread)} not read")
+  write_file(out to_json(catalog))
+end
+
+## An entry with the name of the system of its file, said even when it is this one: the same then
+## serves for all.
+fn settled(name system entry)
+  tag = unwrap_or(get(entry "bottle_tag") ":" + system.name)
+  entry = if contains(entry "bottle_checksum") then put(entry "bottle_tag" tag) else entry
+  with_caveats(name entry)
+end
+
+## What cannot be read of what it says once it is installed is not a reason to do without it.
+fn with_caveats(name entry) = match get(entry "caveats")
+  Some({unread: _}) -> do
+    where = "https://github.com/Homebrew/homebrew-core/blob/{commit}/Formula"
+    folder = if starts_with(name "lib") then "lib" else name[0]
+    put(entry "caveats" "What Homebrew says of it is at the end of {where}/{folder}/{name}.rb\n")
+  end
+  _ -> entry
+end
+
+## The fields that are not the same in the second one, null when it has none.
+fn apart(first second)
+  fields = filter(fields_kept fn(field) = get(first field) != get(second field))
+  map(fields fn(field) = [field unwrap_or(get(second field) None)])
+end
+
+fn main()
+  done = match args()
+    ["make" folder out] -> make(folder out)
+    ["ask" file] -> ask(file)
+    ["compare" folder file] -> compare(folder file)
+    _ -> Err("make, ask or compare, then what they take")
+  end
+  match done
+    Ok(_) -> ()
+    Err(why) -> do
+      print_error("last-intel: {why}")
+      exit(1)
+    end
+  end
+end
+
+# ---- Tests -------------------------------------------------------------------------------
+
+## A formula that holds these lines, as this system (its place in the list) reads it.
+fn tried(written at)
+  body = join(map(lines(written) fn(line) = if line == "" then "" else "  " + remove_prefix(line "    ")) "\n")
+  formula = opened("class Tool < Formula\n{body}\nend\n")?
+  names = dict([["tool" ["tool" "tool@2" "tool@10" "tool@2.5"]]])
+  Ok(from_json(to_json(entry("tool" formula systems[at] names)?)))
+end
+
+## From text to values, to compare with what is written in a catalog.
+fn from_json(text) = unwrap(parse_json(text))
+
+fn fields_of(written at) = unwrap(tried(written at))
+
+usual = "url \"https://example.com/tool-1.2.3.tar.gz\"\n"
+
+test "an entry is what the catalogs of Homebrew say of the same formula"
+  read = fields_of("
+    desc \"A tool: it's \\\"small\\\"\"
+    homepage \"https://example.com\"
+    url \"https://example.com/tool-1.2.3.tar.gz\"
+    sha256 \"00\"
+    license any_of: [\"MIT\", \"Apache-2.0\"]
+    revision 2
+    compatibility_version 1
+
+    livecheck do
+      url :stable
+    end
+
+    bottle do
+      sha256 cellar: :any, arm64_tahoe: \"aa\", sonoma: \"bb\"
+      sha256 cellar: :any_skip_relocation, tahoe: \"cc\"
+    end
+
+    depends_on \"cmake\" => :build
+    depends_on \"go\" => :build
+    depends_on \"zlib\"
+    uses_from_macos \"perl\"
+    uses_from_macos \"curl\", since: :sequoia
+
+    on_macos do
+      depends_on \"gettext\"
+    end
+    on_linux do
+      depends_on \"libx11\"
+    end
+    on_sonoma :or_older do
+      depends_on \"llvm\"
+    end
+
+    def install
+      system \"make\", *what(1) \{ |a| \"#\{a} end\" }
+    end
+
+    test do
+      nothing of this is read
+    end
+    " 0)
+  assert_eq(read from_json("
+    \{\"stable_version\": \"1.2.3\", \"revision\": 2, \"bottle_checksum\": \"bb\", \"bottle_cellar\": \":any\",
+     \"compatibility_version\": 1, \"desc\": \"A tool: it's \\\"small\\\"\", \"homepage\": \"https://example.com\",
+     \"license\": \{\":any_of\": [\"MIT\", \"Apache-2.0\"]},
+     \"stable_url_args\": [\"https://example.com/tool-1.2.3.tar.gz\"],
+     \"stable_dependencies\": [\"zlib\", \"gettext\", \"llvm\", \{\"go\": \":build\"}],
+     \"stable_uses_from_macos\": [[\"curl\", \{\":since\": \":sequoia\"}]],
+     \"versioned_formulae\": [\"tool@10\", \"tool@2.5\", \"tool@2\"]}
+    "))
+end
+
+test "a system without a file of its own has that of the one before, never that of the next one"
+  files = usual + "bottle do\n  sha256 cellar: :any, arm64_sonoma: \"aa\", sequoia: \"bb\"\nend"
+  digest = fn(at) = map(["bottle_checksum" "bottle_tag"] fn(field) = get(fields_of(files at) field))
+  assert_eq(map([0 1 2] digest) [[None None] [Some("bb") None] [Some("bb") Some(":sequoia")]])
+  every = usual + "bottle do\n  sha256 cellar: :any_skip_relocation, all: \"cc\"\nend"
+  assert_eq(get(fields_of(every 0) "bottle_tag") Some(":all"))
+  arm = usual + "bottle do\n  sha256 cellar: :any, arm64_tahoe: \"aa\", x86_64_linux: \"bb\"\nend"
+  assert_eq(get(fields_of(arm 2) "bottle_checksum") None)
+  old = fields_of(usual + "bottle do\n  sha256 cellar: :any, catalina: \"aa\", mojave: \"bb\"\nend" 0)
+  assert_eq([old["bottle_checksum"] old["bottle_tag"]] ["aa" ":catalina"])
+end
+
+test "what is not for these Macs says so"
+  refused = fn(line at) = get(fields_of(usual + line at) "incompatible") == Some(true)
+  assert(refused("depends_on :linux" 0))
+  assert(refused("depends_on arch: :arm64" 0) and not refused("depends_on arch: :x86_64" 0))
+  assert(refused("depends_on macos: :sequoia" 0) and not refused("depends_on macos: :sequoia" 1))
+  assert(refused("depends_on maximum_macos: :sequoia" 2) and not refused("depends_on maximum_macos: :sequoia" 1))
+end
+
+test "the version is the one Homebrew finds in the address"
+  site = "https://example.com"
+  forge = "https://github.com/a/b"
+  for [address version] in [
+    ["{site}/tool-1.2.3.tar.gz" "1.2.3"]
+    ["{site}/tool-1.2.3.zip" "1.2.3"]
+    ["{site}/tool_1.2.3.orig.tar.gz" "1.2.3"]
+    ["{site}/tool-1.2.3-src.tar.xz" "1.2.3"]
+    ["{site}/tool-2026-08-27.tgz" "2026-08-27"]
+    ["{site}/tool-1.2b3.tar.gz" "1.2b3"]
+    ["{site}/tool-1_2_3.tar.gz" "1.2.3"]
+    ["{forge}/archive/refs/tags/v1.2.3.tar.gz" "1.2.3"]
+    ["{forge}/archive/refs/tags/v5.0.0-beta8.tar.gz" "5.0.0-beta8"]
+    ["{forge}/releases/download/v1.2/tool.tar.gz" "1.2"]
+    ["{forge}/releases/download/4.2/tool-src-4.2.1.tar.gz" "4.2.1"]
+    ["https://downloads.sourceforge.net/project/tool/tool-1.4.tar.gz" "1.4"]
+  ] do assert_eq([address version_in(address)] [address Ok(version)])
+  assert(is_err(version_in("{site}/tool.tar.gz")))
+  tagged = "url \"https://github.com/a/b.git\",\n    tag: \"v3.1\",\n    revision: \"00\""
+  assert_eq(fields_of(tagged 0)["stable_version"] "3.1")
+  assert_eq(fields_of("url \"{site}/tool-1.tar.gz\"\nversion \"7a\"" 0)["stable_version"] "7a")
+end
+
+test "what is done once it is in place is told as the catalogs tell it"
+  steps = fields_of(usual + "
+    post_install_steps do
+      mkdir_p \"log/tool\", base: :var
+      if_path_exists \"etc/old.conf\", base: :homebrew_prefix do
+        remove \"etc/old.conf\", base: :homebrew_prefix
+      end
+      update_mime_database
+    end
+    " 0)["post_install_steps"]
+  assert_eq(map(steps fn(one) = one["type"]) ["mkdir_p" "remove" "update_mime_database"])
+  assert_eq(steps[0]["path"] from_json("\{\"base\": \"var\", \"path\": \"log/tool\"\}"))
+  assert_eq(steps[1]["guards"][0]["condition"] "if_exists")
+  assert(is_err(tried(usual + "post_install_steps do\n  become_root \"now\"\nend" 0)))
+end
+
+test "the service is told as the catalogs tell it"
+  read = fields_of(usual + "
+    service do
+      run [opt_bin/\"tool\", \"--config\", etc/\"tool.conf\"]
+      keep_alive true
+      log_path var/\"log/tool.log\"
+      working_dir Dir.home
+      error_log_path \"\#{Dir.home}/tool.log\"
+    end
+    " 0)
+  prefix = "$HOMEBREW_PREFIX"
+  assert_eq(read["service_run_args"][0][0] "{prefix}/opt/tool/bin/tool")
+  assert_eq(read["service_args"] from_json("
+    [[\":keep_alive\", \{\":always\": true}], [\":log_path\", \"$HOMEBREW_PREFIX/var/log/tool.log\"], [\":working_dir\", \"/$HOME\"],
+     [\":error_log_path\", \"/$HOME/tool.log\"], [\":run_type\", \":immediate\"]]
+    "))
+end
+
+test "what is said once installed is read, or its place is said"
+  said = fn(body) = get(with_caveats("tool" fields_of(usual + "def caveats\n{body}\nend" 0)) "caveats")
+  text = "  <<~EOS\n    Edit \#{etc}/tool.conf.\n      Then start.\n  EOS"
+  assert_eq(said(text) Some("Edit $HOMEBREW_PREFIX/etc/tool.conf.\n  Then start.\n"))
+  where = unwrap(said("  File.read(\"/etc/passwd\")"))
+  assert(starts_with(where "What Homebrew says of it is at the end of https://github.com/"))
+  assert(ends_with(where "/Formula/t/tool.rb\n"))
+end
+
+test "what is not known for sure leaves the formula out"
+  for body in [
+    "def post_install\n  system \"true\"\nend"
+    "depends_on somewhere(1)"
+    "depends_on macos: :who_knows"
+    "invented \"by somebody\""
+    "bottle do\n  sha512 sonoma: \"aa\"\nend"
+    "version compute"
+    "on_macos do"
+  ] do assert_eq([body is_err(tried(usual + body 0))] [body true])
+  assert(is_err(opened("class A < Formula\nend\nclass B < Formula\nend\n")))
+  assert(is_err(opened("class A < Other\nend\n")))
+end
+
+test "an entry says only once what is the same for the three systems"
+  one = dict([["desc" "a"] ["bottle_checksum" "aa"] ["bottle_tag" ":all"]])
+  other = dict([["desc" "a"] ["bottle_checksum" "bb"]])
+  assert_eq(apart(one one) [])
+  assert_eq(apart(one other) [["bottle_checksum" "bb"] ["bottle_tag" None]])
+  assert_eq(get(settled("tool" systems[1] other) "bottle_tag") Some(":sequoia"))
+end
+
+main()

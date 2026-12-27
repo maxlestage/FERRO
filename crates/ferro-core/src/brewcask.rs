@@ -20,6 +20,7 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
+use crate::brewaccess::{NO_CATALOG, unusable};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
@@ -496,6 +497,7 @@ impl Ferro {
                 reason: format!("it is the package {formula} now"),
             }
             .into()),
+            CaskLookup::Unknown if index.is_void()? => Err(unusable(NO_CATALOG)),
             CaskLookup::Unknown => Err(BrewError::Missing {
                 name: name.to_owned(),
                 needed_by: None,

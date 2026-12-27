@@ -603,6 +603,7 @@ impl Ferro {
                     needed: !package.explicit && may_need(name),
                     application: false,
                     others: &[],
+                    last_intel: false,
                 })
             {
                 let name = name.clone();

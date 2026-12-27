@@ -10,228 +10,10 @@
 #
 # Nothing of a tap is run or installed. Only public files are asked for, one at a time.
 
+use ruby
+
 figures = "https://formulae.brew.sh/api/analytics"
 files = "https://raw.githubusercontent.com"
-
-# ---- Ruby cut into words -----------------------------------------------------------------
-
-single = "'(?:\\\\(?:.|\n)|[^'\\\\])*'"
-## Between `"`, with what is computed in it, and the texts of that.
-fn quoted_with(inner) = "\"(?:\\\\(?:.|\n)|#[\{](?:[^\{\}\"']|{single}|{inner}|[\{][^\{\}]*[\}])*[\}]|[^\"\\\\])*\""
-quoted = quoted_with(quoted_with("\"[^\"]*\""))
-backquoted = "`(?:\\\\.|[^`\\\\])*`"
-rounded = "[(][^()]*(?:[(][^()]*[)][^()]*)*[)]"
-curly = "[\{][^\{\}]*(?:[\{][^\{\}]*[\}][^\{\}]*)*[\}]"
-percent = "%(?:[qQwWiIr](?:\\[[^\\]]*\\]|{rounded}|{curly}|<[^>]*>|[|][^|]*[|])|{rounded}|\\[[^\\]]*\\])[a-z]*"
-# A `/` divides, or joins paths, unless what is before it calls for a value.
-regex_body = "/(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\n\\[])+/[a-z]*"
-regex_after_word = "\\b(?:when|if|unless|elsif|and|or|not|return|match[?]?|scan|gsub|sub|split|regex)[ ]+{regex_body}"
-regex_after_sign = "[(,=~|&!>:\\[\{][ ]*{regex_body}"
-heredoc = "<<(?:[~-](?:[A-Za-z_]\\w*|\"[^\"\n]+\"|'[^'\n]+')|[A-Z_]\\w*|\"[A-Z_]\\w*\"|'[A-Z_]\\w*')"
-name = "[A-Za-z_]\\w*"
-
-word_forms = [
-  "#[^\n]*"
-  # `?"` is a character, and `$'` a name.
-  "[?$][^\\w\\s]"
-  quoted
-  single
-  backquoted
-  percent
-  regex_after_word
-  regex_after_sign
-  heredoc
-  "\n\\s*&?[.]{name}[?!]?"
-  "&?[.]{name}[?!]?"
-  "{name}(?:::{name})+[?!]?"
-  "::"
-  ":(?:{quoted}|{name}[?!]?)"
-  "{name}[?!]?:"
-  "[@$]*{name}[?!]?"
-  "[0-9]\\w*(?:[.][0-9]\\w*)*"
-  "&&|[|][|]|==|!=|=~|=>|<=|>=|<<|[*][*]"
-  "\\\\\n"
-  "\n"
-  "\\S"
-]
-
-any_word = join(word_forms "|")
-
-fn words_of(text) = find_all(text any_word)
-
-## The words that end the here-documents opened on a line, in order.
-fn opened(line)
-  marks = filter(words_of(line) fn(w) = len(w) > 2 and starts_with(w "<<"))
-  map(marks fn(w) = replace_all(w "^<<[~-]?|[\"']" ""))
-end
-
-## The text without the here-documents, the `=begin` comments and what follows `__END__`:
-## as many lines, some of them empty.
-fn without_documents(text)
-  kept = []
-  waiting = []
-  comment = false
-  over = false
-  for line in lines(text) do
-    if over or comment or waiting != [] then
-      kept = push(kept "")
-      if comment and starts_with(line "=end") then comment = false
-      if waiting != [] and trim(line) == waiting[0] then waiting = drop(waiting 1)
-    else if starts_with(line "=begin") then
-      kept = push(kept "")
-      comment = true
-    else if trim_end(line) == "__END__" then
-      over = true
-    else
-      kept = push(kept line)
-      if contains(line "<<") then waiting = opened(line)
-    end
-  end
-  if comment or waiting != [] then
-    Err(trouble("text that never ends" len(kept) ""))
-  else
-    Ok(join(kept "\n"))
-  end
-end
-
-fn trouble(form line text) = {form line text}
-
-## A regex literal with the sign or the word before it, as two words.
-fn parted(w) = match captures(w "^(\\S|[a-z]+[?]?) */.")
-  Some([_ before]) if len(w) > 2 and not contains(["#" "\"" "'" "`" "%" "/"] w[0]) -> [
-    before
-    trim_start(drop(w len(before)))
-  ]
-  _ -> [w]
-end
-
-joining = ["," "&&" "||" "+" "=" "." "and" "or" "not" "=>" "=="]
-
-## The statements: {line words}. A line break ends one, outside of brackets and after a word
-## that does not ask for more.
-fn statements(text)
-  done = []
-  words = []
-  line = 1
-  first = 1
-  depth = 0
-  for w in flat_map(words_of(text) parted) do
-    if contains(["\"" "'" "`"] w) then return Err(trouble("text that never ends" line w))
-    ends = w == "\n" or w == ";"
-    if ends and depth == 0 and words != [] and not contains(joining words[-1]) then
-      done = push(done {line: first words})
-      words = []
-    else if not ends and w[0] != "#" and w != "\\\n" then
-      if words == [] then first = line + occurrences(slice(w 0 1) "\n")
-      words = push(words trim_start(w))
-      if contains(["(" "[" "\{"] w) then depth += 1
-      if contains([")" "]" "\}"] w) then depth = max(0 depth - 1)
-    end
-    line += occurrences(w "\n")
-  end
-  if depth > 0 then
-    Err(trouble("text that never ends" first join(words " ")))
-  else
-    Ok(if words == [] then done else push(done {line: first words}))
-  end
-end
-
-# ---- The blocks --------------------------------------------------------------------------
-
-openers = ["class" "module" "if" "unless" "case" "while" "until" "for" "begin"]
-# Those that are also written in the middle of a statement, where a value is waited for.
-valued = ["if" "unless" "case" "while" "until" "for" "begin"]
-loops = ["while" "until" "for"]
-separators = ["else" "elsif" "when" "in" "rescue" "ensure"]
-
-before_value = [
-  "="
-  "("
-  "["
-  "\{"
-  ","
-  "|"
-  "||"
-  "&&"
-  "<<"
-  "=>"
-  "then"
-  "do"
-  "else"
-  "!"
-]
-
-## How many blocks the words of a statement open. `x if y` opens none.
-fn opened_by(words)
-  opens = 0
-  # `while x do` opens one block, not two.
-  loop_do = false
-  for [i w] in enumerate(words) do
-    if w == "do" and loop_do then
-      loop_do = false
-    else if w == "do" or w == "def" and not short_method(drop(words i)) then
-      opens += 1
-    else if i == 0 and contains(openers w) or i > 0 and contains(valued w) and contains(before_value words[i - 1]) then
-      opens += 1
-      loop_do = contains(loops w)
-    end
-  end
-  opens
-end
-
-## `def name = value` has no `end`; `def name=(value)` has one.
-fn short_method(words)
-  after = drop_while(drop(words 2) fn(w) = starts_with(w "."))
-  after = if first(after) == Some("(") then drop(drop_while(after fn(w) = w != ")") 1) else after
-  first(after) == Some("=") and get(after 1) != Some("(")
-end
-
-## The nested blocks of the statements. A block is {line words parts}, each part {words body}:
-## there are several around an `else`. What opens no block has no part.
-fn blocks(items)
-  stack = [block({line: 1 words: []})]
-  for item in items do
-    words = item.words
-    opens = opened_by(words)
-    closes = count(words fn(w) = w == "end")
-    if words[0] == "end" then
-      closes -= 1
-      if len(stack) < 2 then return Err(trouble("an end too many" item.line join(words " ")))
-      stack = closed(stack)
-    end
-    if contains(separators words[0]) and opens == closes then
-      top = stack[-1]
-      stack = set_at(stack (len(stack) - 1) {..top parts: push(top.parts {words body: []})})
-    else if opens > closes then
-      stack = push(stack block(item))
-      # Two blocks opened by one statement: only the outer one has a name.
-      for _ in 2..(opens - closes) do stack = push(stack block({line: item.line words: ["do"]}))
-    else
-      if words[0] != "end" then stack = held(stack {line: item.line words parts: []})
-      if closes - opens >= len(stack) then
-        return Err(trouble("an end too many" item.line join(words " ")))
-      end
-      for _ in 1..(closes - opens) do stack = closed(stack)
-    end
-  end
-  if len(stack) == 1 then
-    Ok(stack[0].parts[0].body)
-  else
-    Err(trouble("a block that never ends" stack[-1].line join(stack[-1].words " ")))
-  end
-end
-
-fn block(item) = {line: item.line words: item.words parts: [{words: item.words body: []}]}
-
-## The stack with one more thing in its last block.
-fn held(stack item)
-  top = stack[-1]
-  part = top.parts[-1]
-  parts = set_at(top.parts (len(top.parts) - 1) {..part body: push(part.body item)})
-  set_at(stack (len(stack) - 1) {..top parts})
-end
-
-fn closed(stack) = held(take(stack (len(stack) - 1)) stack[-1])
 
 # ---- What a formula or a cask says of its version ------------------------------------------
 
@@ -274,10 +56,10 @@ elsewhere = [
 ## version is not known: {form line text}.
 fn read_file_of_tap(text)
   text = replace_all(text "\r\n?" "\n")
-  items = blocks(statements(without_documents(text)?)?)?
+  items = ruby.blocks(ruby.statements(ruby.documents(text)?.text)?)?
   match filter(items top?)
     [one] -> told_by(one)
-    [] -> Err(trouble("neither a formula nor a cask" 1 ""))
+    [] -> Err(ruby.trouble("neither a formula nor a cask" 1 ""))
     [_ two .._] -> trouble_of("more than one formula or cask" two)
   end
 end
@@ -291,7 +73,7 @@ end
 fn told_by(item)
   kind = if item.words[0] == "cask" then "cask" else "formula"
   name = unwrap_or(literal(item.words[1]) item.words[1])
-  if not usual_name?(name) then return Err(trouble("neither a formula nor a cask" item.line ""))
+  if not usual_name?(name) then return Err(ruby.trouble("neither a formula nor a cask" item.line ""))
   states = []
   for system in systems do states = states + walk(item.parts[0].body system [nothing])?
   answers = unique(flatten(all_ok(states.map(answer))?))
@@ -321,7 +103,7 @@ fn answer(state)
   Ok([{version revision: state.revision version_scheme: state.version_scheme}])
 end
 
-fn trouble_of(form item) = Err(trouble(form item.line join(item.words " ")))
+fn trouble_of(form item) = Err(ruby.trouble(form item.line join(item.words " ")))
 
 ## What can be known after some statements. There are several states when a condition is about
 ## something else than the system: it may be true or not, and all of them count.
@@ -1047,8 +829,8 @@ test "what FERRO's reader is tried with is read in the same way"
   assert(len(cases) > 25)
   wrong = filter_map(cases fn(one) = do
     [title rest] = unwrap(split_once(one "\n"))
-    [ruby expected] = unwrap(split_once(rest "\n--- "))
-    here = match read_file_of_tap(ruby + "\n")
+    [written expected] = unwrap(split_once(rest "\n--- "))
+    here = match read_file_of_tap(written + "\n")
       Ok(read) -> read
       Err(why) -> {unknown: why.form}
     end
