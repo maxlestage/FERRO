@@ -1265,7 +1265,9 @@ fn an_operation_that_changed_nothing_is_not_in_the_way() {
         .unwrap();
     drop(ferro);
     let mut ferro = world.ferro();
-    ferro.brew_put_right().unwrap();
+    ferro.cleanup(false, false).unwrap();
+    let cut = &ferro.history(1).unwrap()[0];
+    assert_eq!(cut.status, TransactionStatus::Failed);
     assert_eq!(ferro.whose_operation(own, true).unwrap(), (true, true));
     command(&ferro);
     let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
