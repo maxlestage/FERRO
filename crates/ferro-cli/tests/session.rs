@@ -663,7 +663,10 @@ case "$2" in
   *) case "$1" in
     bootstrap) : > "$at/on" ;;
     bootout) rm -f "$at/on" ;;
-    print) if [ -e "$at/on" ]; then echo "	state = running"; else exit 113; fi ;;
+    print) case "$2" in
+      # The session of the user, which is there without any service.
+      gui/*/*) if [ -e "$at/on" ]; then echo "	state = running"; else exit 113; fi ;;
+    esac ;;
   esac ;;
 esac
 "#;
