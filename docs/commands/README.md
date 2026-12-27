@@ -99,6 +99,7 @@ its name: its commands are not those of `python`.
 | `--no-dependencies` | Install without the dependencies; the missing ones are reported, never silent |
 | `--build-from-source` | Build the packages named from source, even when there is a binary for this platform |
 | `-y`, `--yes` | Accept the builds from source without being asked |
+| `--last-intel` | On an Intel Mac, also take from Homebrew what it no longer compiles for these Macs, at the last version it compiled, which [nothing corrects any more](../homebrew/README.md#intel-macs). Asked again before anything changes, unless `--yes` |
 | `--side-by-side` | Install the versions named (`tool@1.2.0`) beside the active ones (see [versions side by side](#versions-side-by-side)) |
 
 Everything is decided before anything is downloaded. The resolver chooses a version
@@ -436,6 +437,7 @@ deny = ["example-malicious-package"]
 
 [versions]
 allow_prerelease = false
+allow_last_intel = false         # not what Homebrew last compiled for Intel Macs, with --last-intel
 deny = ["openssl <3", "node@21"] # what each means: see below
 
 [platforms]
@@ -449,6 +451,11 @@ allow = false
 allow = true
 hardening = "full"               # services cannot start with less
 ```
+
+`allow_last_intel` is `true` when it is not written. [What Homebrew last compiled for Intel
+Macs](../homebrew/README.md#intel-macs) is not in a catalog that Homebrew signed: `require_signed_registry`
+refuses it as well. A FERRO that does not know this rule refuses the whole policy, as for any rule it does
+not know.
 
 **The policy of the machine**, `/etc/ferro/policy.toml`, holds for every account, every profile and
 every `FERRO_HOME`, in addition to that of the environment. The same rules can be in both. Each is
@@ -2393,6 +2400,7 @@ ferro brew missing                 # installed packages that lack something (exi
 ferro brew desc wget jq            # one line each
 ferro brew home wget               # the web page
 ferro brew reinstall wget          # the version that is there, put back
+ferro brew install --last-intel wget   # on an Intel Mac, the last one Homebrew compiled for them
 ferro brew postinstall wget        # its steps after an installation, done again
 ferro brew info --json=v2 wget     # the document Homebrew's command prints
 ```
@@ -2407,6 +2415,10 @@ Where Homebrew's catalog no longer describes the version that is installed, [wha
 it is used](../homebrew/README.md#when-the-catalog-has-moved-on): `described_on`, in `info
 --json` and in each step of a plan, is the day of that catalog. It is left out of `info`, and
 `null` in a plan, when it is the one of today.
+
+About [what Homebrew last compiled for Intel Macs](../homebrew/README.md#intel-macs), `last_intel` is the
+day of that catalog in `search --json` and in each step of a plan (`null` for the others), its `version`
+and its `day` in `info --json`, and `true` in the rows of `outdated --json` of what is installed.
 
 Once Homebrew is retired, its `brew` command calls `ferro brew`, and a bare `--json` there
 answers as Homebrew does.

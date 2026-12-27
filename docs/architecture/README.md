@@ -9,7 +9,7 @@ understood, tested and replaced on its own.
 |---|---|
 | `ferro-cli` | The `ferro` binary: arguments, output (text, colors, JSON), exit codes, Ctrl+C, the commands of the administrator shown. No decision of its own |
 | `ferro-core` | The engine: plans installations and upgrades, runs operations, search, pins, cleanup, registries (`tap`, `update`), `rollback`, `doctor`, `audit`, bundles, the lock; which installed packages are on their way out (`health`); what the projects of a registry say of themselves (`bumphealth`), and the day of what is installed (`released`) |
-| `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`); the version in a formula or a cask of another tap, read as text (`tapversion`) |
+| `ferro-brew` | The packages of Homebrew: its signed catalog, its prefix (receipts, links, versions kept), paths rewritten in programs (ELF, Mach-O), the steps after an installation, services, Brewfiles, a Homebrew found, put aside and put back; what its catalog deprecates or disables, and the state of what replaces it (`leaving`); the version in a formula or a cask of another tap, read as text (`tapversion`); the last catalog for Intel Macs, beside the one of today (`lastintel`) |
 | `ferro-model` | Shared types: platforms, package names and versions, formulas, records, why a package is on its way out (`retired`) |
 | `ferro-config` | The directories under `~/.ferro` and `config.toml` |
 | `ferro-project` | The versions a directory asks for: `ferro.toml` found from a directory upward, read and written; which installed version answers; the commands to put on the `PATH`; what the shell hook says. Files and links only: no database, no registry |
@@ -283,7 +283,8 @@ possible.
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
 ├── homebrew/             about the packages of Homebrew, which are in its prefix: its signed
-│   │                     catalog as last verified, by system (*.db)
+│   │                     catalog as last verified, by system (*.db); on an Intel Mac, the
+│   │                     last one for these Macs too (*.last-*.db), which comes from the program
 │   ├── entries/{formula,cask}/<name>/<version>
 │   │                     what that catalog said of each installed version
 │   ├── files/<name>/     the files put in place, with their digests, for `ferro verify`
@@ -334,6 +335,23 @@ network, and reads the file again under it: the registry is checked against the 
 that are kept at that moment. So of two updates at once the newer policy stays, and one that was left
 meanwhile does not come back. Its signature is checked then, and not each time the file is read:
 whoever could change the file could remove it as well.
+
+## The last catalog for Intel Macs
+
+The file (`crates/ferro-brew/data/last-intel.json.xz`, 0.8 MB) is embedded only in the program for these
+Macs. The first time that it serves, it becomes an index like that of the signed catalog, beside it,
+and its name has the first digits of its digest: another FERRO, with another file, makes its own.
+
+`Index` always answers with the catalog of today, and knows the other one: `last_of` gives the last entry
+of a package that today's catalog cannot install, and `taking_last` gives another view of the same
+index, where such a package is wholly the one of 27 August. Only `--last-intel` plans on that view; so
+nothing else can take a last version by mistake, and there is no other rule to keep in mind. An entry
+of it carries its day (`BrewFormula::last`), through the plan, the policy and what is [kept of each
+installed version](#storage): that is how it is known later, without the option, for what it is.
+
+When Homebrew answers that it has no catalog for these Macs any more (404 or 410), the one that is there
+stays; if none is, an empty one of the day of the last takes its place, so that any that would be
+published later is newer. Every other failure is one, as before.
 
 ## Mirrors
 
