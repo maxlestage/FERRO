@@ -579,7 +579,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "History and undo",
-                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a specific one, and --dry-run shows it first.",
+                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a specific one, and --dry-run shows it first. For Homebrew's packages, it undoes the last command as a whole, with what came or went for them; what cannot come back is said first.",
             ),
             (
                 "Reproduce an environment",
@@ -587,7 +587,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Snapshots and recovery",
-                "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks.",
+                "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks. Homebrew's packages and applications are part of it: each comes back at the same version, or stays as it is with the reason.",
             ),
             (
                 "Isolated profiles",
@@ -2042,7 +2042,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Historique et retour en arrière",
-                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, un paquet supprimé est réinstallé), --transaction en annule une précise, et --dry-run la montre d'abord.",
+                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, un paquet supprimé est réinstallé), --transaction en annule une précise, et --dry-run la montre d'abord. Pour les paquets de Homebrew, il annule la dernière commande en entier, avec ce qu'elle avait apporté ou retiré ; ce qui ne peut pas revenir est dit d'abord.",
             ),
             (
                 "Reproduire un environnement",
@@ -2050,7 +2050,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Instantanés et récupération",
-                "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande.",
+                "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande. Les paquets et applications de Homebrew en font partie : chacun revient à la même version, ou reste tel quel avec la raison.",
             ),
             (
                 "Profils isolés",
@@ -3516,7 +3516,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Historial y deshacer",
-                "Cada operación queda registrada. ferro history las lista; ferro rollback deshace la última (una instalación se quita, una actualización vuelve a la versión anterior, una eliminación se reinstala), --transaction deshace una concreta y --dry-run la muestra antes.",
+                "Cada operación queda registrada. ferro history las lista; ferro rollback deshace la última (una instalación se quita, una actualización vuelve a la versión anterior, una eliminación se reinstala), --transaction deshace una concreta y --dry-run la muestra antes. Con los paquetes de Homebrew, deshace la última orden entera, con lo que trajo o quitó; lo que no puede volver se dice antes.",
             ),
             (
                 "Reproducir un entorno",
@@ -3524,7 +3524,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Instantáneas y recuperación",
-                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, paquetes fijados, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean calcula lo que se puede borrar antes de borrar nada, y luego pregunta.",
+                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, paquetes fijados, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean calcula lo que se puede borrar antes de borrar nada, y luego pregunta. Los paquetes y aplicaciones de Homebrew forman parte de ella: cada uno vuelve a la misma versión, o se queda como está con el motivo.",
             ),
             (
                 "Perfiles aislados",
