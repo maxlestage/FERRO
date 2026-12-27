@@ -20,7 +20,7 @@ FERRO's own registries come first, then Homebrew's catalog. `homebrew/<name>` al
 means Homebrew's. `python@3.14` is FERRO's `python3.14`, for each line that has its package; but
 Homebrew's own once it is installed in a Homebrew FERRO takes care of. `uninstall`, `rollback`, `why`
 and `quarantine` take it for FERRO's only if Homebrew's was never here, installed or in the history:
-otherwise they ask for `python3.14` or `homebrew/python.14`. Two names
+otherwise they ask for `python3.14` or `homebrew/python@3.14`. Two names
 that are Homebrew's own stay so, though FERRO has the program under another: `python3` (FERRO's is
 `python`) and `java` (`openjdk`). Once FERRO takes care of a Homebrew, what it installed stays its own:
 `ferro install jq` then says it is there, and `ferro upgrade jq` upgrades that one. Until

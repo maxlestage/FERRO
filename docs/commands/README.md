@@ -92,9 +92,9 @@ the catalog of Homebrew; `homebrew/<name>` always means that one (see
 `python3.14`, when FERRO has it; the commands about what is installed (`upgrade`, `uninstall`,
 `verify`, `why`, `pin`, `rollback`…) understand it too. The package of Homebrew of this very name is
 meant first when it is installed. Four commands do not choose: `uninstall`, `rollback`, `why` and
-`quarantine` refuse `python.14`, and give both names, when Homebrew's is installed or is in the
+`quarantine` refuse `python@3.14`, and give both names, when Homebrew's is installed or is in the
 history, or when `python` is itself at this version. So the same command, given twice, never removes
-a second package. `official/python.14` is always `python3.14`. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
+a second package. `official/python@3.14` is always `python3.14`. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
 its name: its commands are not those of `python`.
 
 | Option | Effect |
