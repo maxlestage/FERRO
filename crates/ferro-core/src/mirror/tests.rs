@@ -446,6 +446,39 @@ fn a_mirror_that_lies_gives_nothing() {
     assert_eq!(world.check(&keeper).problems.len(), 2);
 }
 
+/// A pipe never ends: whoever reads one waits for ever.
+#[test]
+fn what_is_not_a_file_in_a_mirror_is_not_waited_for() {
+    let world = World::full();
+    let keeper = world.keeper();
+    world.fill(&keeper, &create(&["tool", "app"])).unwrap();
+    let digest = world.formulas["base"]["bottle_checksum"].as_str().unwrap();
+    let file = Mirror::file(&Sha256Hex::parse(digest).unwrap());
+    let tag = keeper.brew_tag().unwrap();
+    let catalog = plan::brew_catalog(&tag);
+    let archive = format!("{FERRO}/{}", crate::selfupdate::archive_of(tag.platform()));
+    let all = [file, catalog, archive.clone(), format!("{archive}.json")];
+    for name in &all {
+        let path = world.mirror().join(name);
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+    }
+    assert_eq!(world.check(&keeper).problems.len(), 3);
+    let done = world.fill(&keeper, &update()).unwrap();
+    assert!(done.missed.is_empty(), "{done:?}");
+    assert!(world.check(&keeper).good);
+    for name in &all {
+        assert!(world.mirror().join(name).is_file(), "{name}");
+    }
+
+    let document = world.mirror().join(DOCUMENT);
+    fs::remove_file(&document).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&document).status();
+    assert!(made.unwrap().success());
+    assert!(world.plan(&keeper, &update()).is_err());
+}
+
 #[test]
 fn an_older_mirror_never_takes_the_place_of_what_is_here() {
     if !ready() {

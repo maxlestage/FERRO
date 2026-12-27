@@ -649,11 +649,12 @@ impl Ferro {
                     let digest = Sha256Hex::parse(&published.sha256).map_err(|e| e.to_string())?;
                     published.source.clone_from(base);
                     let there = ground.directory.join(super::FERRO);
-                    let here = ferro_security::hash_file(&there.join(&archive));
-                    let announced = std::fs::read(there.join(format!("{archive}.json")));
+                    let here = super::content(&there.join(&archive)).ok();
+                    let here = here.and_then(|it| ferro_security::hash_reader(&*it).ok());
+                    let announced = super::content(&there.join(format!("{archive}.json")));
                     let said = |text: Vec<u8>| serde_json::from_slice::<Published>(&text).ok();
                     let said = announced.ok().and_then(said);
-                    let there = here.is_ok_and(|here| here == digest)
+                    let there = here.is_some_and(|here| here == digest)
                         && said
                             .is_some_and(|said| said.sha256.eq_ignore_ascii_case(digest.as_str()));
                     published.archive = archive;
@@ -685,7 +686,7 @@ impl Ferro {
         let (mut document, mut catalog) = store.published(ground.downloader, api, ground.work)?;
         let place = brew_catalog(tag);
         // The one of the mirror is newer for a while after a publication.
-        if let Ok(here) = std::fs::read(ground.directory.join(&place))
+        if let Ok(here) = super::content(&ground.directory.join(&place))
             && let Ok(newer) = store.signed(&here)
             && newer.generated_at > catalog.generated_at
         {

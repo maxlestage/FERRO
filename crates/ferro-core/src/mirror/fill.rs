@@ -87,7 +87,7 @@ impl Room<'_> {
     fn bring(&self, piece: &Piece, told: &mut dyn FnMut(u64, Option<u64>)) -> Result<Came, Error> {
         let digest = &piece.digest;
         let to = self.directory.join(Mirror::file(digest));
-        if to.exists() {
+        if to.is_file() {
             if hash_file(&to).is_ok_and(|there| there == *digest) {
                 return Ok(Came::Kept(size(&to)));
             }
@@ -142,7 +142,7 @@ impl Room<'_> {
     /// Puts a small file in place of the one there may be, on the disk.
     fn put(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let to = self.directory.join(name);
-        if fs::read(&to).is_ok_and(|there| there == content) {
+        if super::content(&to).is_ok_and(|there| there == content) {
             return Ok(());
         }
         let aside = self.aside(&name.replace('/', "-"));
@@ -374,7 +374,7 @@ impl Ferro {
         for (name, content) in &catalogs {
             if name.starts_with(super::FERRO)
                 && name.ends_with(".tar.gz.json")
-                && fs::read(directory.join(name)).is_ok_and(|there| there != *content)
+                && super::content(&directory.join(name)).is_ok_and(|there| there != *content)
             {
                 let _ = fs::remove_file(directory.join(name));
                 room.flush(&[name])?;
@@ -526,11 +526,11 @@ impl Ferro {
         let name = Mirror::attestation(sha256);
         let there = room.directory.join(&name);
         // Asked once: the servers of the projects count the questions.
-        if fs::read_to_string(&there).is_ok_and(|text| text == NONE) {
+        if super::content(&there).is_ok_and(|text| text == NONE.as_bytes()) {
             return Ok(Ok(()));
         }
         let kept = self.attestation_file(sha256);
-        let text = fs::read(&there).or_else(|_| fs::read(&kept));
+        let text = super::content(&there).or_else(|_| super::content(&kept));
         let text = match text {
             Ok(text) => text,
             Err(_) => {
@@ -668,7 +668,8 @@ impl Ferro {
                 check.unneeded.add(Some(bytes));
             }
         }
-        let read = |name: &str| fs::read(directory.join(name)).map_err(|e| format!("{name}: {e}"));
+        let read =
+            |name: &str| super::content(&directory.join(name)).map_err(|e| format!("{name}: {e}"));
         for system in &made.systems {
             let Some(tag) = Tag::parse(&system.system) else {
                 check

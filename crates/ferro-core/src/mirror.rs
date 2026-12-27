@@ -43,6 +43,13 @@ const PARTIAL: &str = "partial";
 const FORMAT: u32 = 1;
 /// The largest `mirror.json` that is read.
 const LARGEST: usize = 64 * 1024 * 1024;
+/// The largest other file that is read whole: a catalog, or FERRO.
+const MOST: u64 = 512 * 1024 * 1024;
+
+/// What a file of a mirror holds: anybody may have put something else there.
+fn content(path: &Path) -> std::io::Result<Vec<u8>> {
+    ferro_platform::read_ordinary(path, MOST)
+}
 
 fn refused(problem: impl Into<String>) -> Error {
     Error::Mirror(problem.into())
@@ -262,7 +269,7 @@ impl Made {
 /// What the mirror in `directory` says; `None`: there is none.
 fn document_in(directory: &Path) -> Result<Option<Document>, Error> {
     let file = directory.join(DOCUMENT);
-    match std::fs::read(&file) {
+    match ferro_platform::read_ordinary(&file, LARGEST as u64) {
         Ok(text) => read(&text, &directory.display().to_string()).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io_error("read", &file)(e)),

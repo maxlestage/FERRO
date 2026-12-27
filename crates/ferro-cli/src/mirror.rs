@@ -101,6 +101,8 @@ fn fill(
     (prune, dry_run, yes): (bool, bool, bool),
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
+    // What an interruption left seems not to be installed.
+    let _ = ferro.brew_put_right();
     out.step("Looking at what is published...");
     let plan = ferro.mirror_plan(directory, ask)?;
     if dry_run && out.json {
