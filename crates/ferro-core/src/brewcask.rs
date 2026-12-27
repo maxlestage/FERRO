@@ -362,24 +362,35 @@ pub(crate) fn encoded(path: &str) -> String {
     out
 }
 
+/// Who asks: FERRO, for an application of Homebrew's catalog. A few vendors (Warp) keep an
+/// address for Homebrew, and answer 404 there to what does not begin with its name.
+const FOR_HOMEBREW: &str = concat!(
+    "Homebrew/7 (compatible; ferro/",
+    env!("CARGO_PKG_VERSION"),
+    ")"
+);
+
 /// What some vendors want to be told by a browser; the others are told who asks.
-fn agent(cask: &CaskEntry) -> Option<String> {
-    match cask.url_specs.user_agent.as_deref()? {
-        ":fake" | ":browser" => Some(
+fn agent(cask: &CaskEntry) -> String {
+    match cask.url_specs.user_agent.as_deref() {
+        None => FOR_HOMEBREW,
+        Some(":fake" | ":browser") => {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like \
              Gecko) Version/27.0 Safari/605.1.15"
-                .to_owned(),
-        ),
-        ":curl" => Some("curl/8.7.1".to_owned()),
-        other => Some(other.to_owned()),
+        }
+        Some(":curl") => "curl/8.7.1",
+        Some(other) => other,
     }
+    .to_owned()
 }
 
 /// What is said to the server of a cask.
 pub(crate) fn headers(cask: &CaskEntry) -> Vec<(&str, String)> {
     let specs = &cask.url_specs;
-    let mut headers = vec![("Accept-Language", "en".to_owned())];
-    headers.extend(agent(cask).map(|agent| ("User-Agent", agent)));
+    let mut headers = vec![
+        ("Accept-Language", "en".to_owned()),
+        ("User-Agent", agent(cask)),
+    ];
     headers.extend(specs.referer.clone().map(|referer| ("Referer", referer)));
     if !specs.cookies.is_empty() {
         let cookies = specs
@@ -1740,5 +1751,22 @@ mod tests {
             assert_eq!(file_name(from, disposition), name, "{from}");
         }
         assert_eq!(encoded("ofl/a/A[wght].ttf"), "ofl/a/A%5Bwght%5D.ttf");
+    }
+
+    /// Warp answers 404 to what does not begin with the name of Homebrew.
+    #[test]
+    fn the_servers_of_vendors_know_that_it_is_for_homebrew() {
+        assert!(FOR_HOMEBREW.starts_with("Homebrew/7 (compatible; ferro/"));
+        let mut cask = CaskEntry::default();
+        let agent = |cask: &CaskEntry| {
+            let headers = headers(cask);
+            let mut agents = headers.iter().filter(|(name, _)| *name == "User-Agent");
+            let agent = agents.next().unwrap().1.clone();
+            assert!(agents.next().is_none());
+            agent
+        };
+        assert_eq!(agent(&cask), FOR_HOMEBREW);
+        cask.url_specs.user_agent = Some("Tool/2".to_owned());
+        assert_eq!(agent(&cask), "Tool/2");
     }
 }
