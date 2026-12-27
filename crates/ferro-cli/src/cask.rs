@@ -153,16 +153,35 @@ pub fn agree(
 
 /// Says how to allow what was refused because nobody could be asked.
 fn how(error: Error, consent: bool) -> Error {
+    let allowing = |why: String| format!("{why}. Type the command in a terminal, or add --yes");
     match error {
         Error::Homebrew(refused) if !consent => match *refused {
-            BrewError::Refused(why) if why.contains("not allowed") => BrewError::Refused(format!(
-                "{why}. Type the command in a terminal, or add --yes"
-            ))
-            .into(),
+            BrewError::Refused(why) if why.contains("not allowed") => {
+                BrewError::Refused(allowing(why)).into()
+            }
+            BrewError::Unavailable { name, reason } if reason.contains("not allowed") => {
+                let reason = allowing(reason);
+                BrewError::Unavailable { name, reason }.into()
+            }
+            BrewError::Dependency { name, of, reason } if reason.contains("not allowed") => {
+                let reason = allowing(reason);
+                BrewError::Dependency { name, of, reason }.into()
+            }
             other => other.into(),
         },
         other => other,
     }
+}
+
+/// What it comes to. What it takes that nobody can allow is refused here, before anything.
+pub fn planned(
+    ferro: &Ferro,
+    names: &[String],
+    mode: Mode,
+    options: &CaskOptions,
+) -> Result<CaskPlan, Error> {
+    let plan = ferro.cask_plan(names, mode, options);
+    plan.map_err(|error| how(error, options.administrator))
 }
 
 /// What a plan installs: the packages, then the applications.
@@ -239,7 +258,7 @@ pub fn install(
 ) -> Result<Value, Error> {
     let (dry_run, yes) = (asked.dry_run, asked.yes);
     let options = options(asked, out);
-    let plan = ferro.cask_plan(names, mode, &options)?;
+    let plan = planned(ferro, names, mode, &options)?;
     let agreed = asked.agreed.as_ref().filter(|a| !a.vendors.is_empty());
     let agreed = agreed.map(|agreed| {
         let mut vendors = vendors(&plan).into_iter();

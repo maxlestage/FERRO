@@ -1612,6 +1612,89 @@ fn what_the_new_version_brings_is_not_thrown_away() {
     assert!(app.join("Contents/only-2.0").exists());
 }
 
+/// What nobody can allow is refused by the plan, and not once other things are done.
+#[test]
+fn what_only_an_administrator_can_replace_is_known_before() {
+    let mut world = World::new(false);
+    let first = [json!({"app": ["X.app"]})];
+    let first = order("x", "1.0", &first);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    let app = world.path("Applications/X.app");
+    let mode = |mode| fs::set_permissions(&app, fs::Permissions::from_mode(mode)).unwrap();
+    let second = [json!({"app": ["X.app"]})];
+    let second = order("x", "2.0", &second);
+    let there = installed(&world.prefix, "x").unwrap();
+    check(&world.context(), &second).unwrap();
+    mode(0o555);
+    // Nothing is closed to `root`.
+    if !ferro_platform::may_write(&app) {
+        for error in [
+            check(&world.context(), &second).unwrap_err(),
+            can_be_removed(&world.context(), &there).unwrap_err(),
+        ] {
+            let said = error.to_string();
+            assert!(said.contains("X.app, which was not allowed"), "{said}");
+        }
+        world.administrator = true;
+        check(&world.context(), &second).unwrap();
+        can_be_removed(&world.context(), &there).unwrap();
+        world.administrator = false;
+    }
+    mode(0o755);
+    world.uninstall("x").unwrap();
+
+    // What the older version deletes, where the next one goes.
+    let closed = world.path("vendor");
+    let deleting = |place: &str| {
+        let target = closed.join("suite/x").display().to_string();
+        [
+            json!({"uninstall": [{"delete": closed.join(place).display().to_string()}]}),
+            json!({"binary": ["x", {"target": target}]}),
+        ]
+    };
+    let archive = zip(&[Entry::bin("x", "x"), Entry::file("y", "y")]);
+    for (place, refused) in [("suite", true), ("other", false)] {
+        fs::create_dir_all(closed.join(place)).unwrap();
+        let artifacts = deleting(place);
+        world
+            .install(&order("tool", "1", &artifacts), &archive)
+            .unwrap();
+        close(&closed);
+        let next = order("tool", "2", &artifacts);
+        let checked = check(&world.context(), &next).map_err(|error| error.to_string());
+        let said = checked.err().unwrap_or_default();
+        assert_eq!(
+            said.contains("suite, which was not allowed"),
+            refused,
+            "{said}"
+        );
+        assert_eq!(said.is_empty(), !refused, "{said}");
+        world.administrator = true;
+        check(&world.context(), &next).unwrap();
+        world.administrator = false;
+        fs::remove_dir(closed.join(".ferro-write-test")).unwrap();
+        world.uninstall("tool").unwrap();
+    }
+
+    // Where no right that is given would help, none is asked for.
+    let artifacts = [
+        json!({"uninstall": [{"delete": "$APPDIR/X.app"}]}),
+        json!({"app": ["X.app"]}),
+    ];
+    let first = order("x", "1.0", &artifacts);
+    world
+        .install(&first, &bundle("1.0", "com.example.x"))
+        .unwrap();
+    close(&world.path("Applications"));
+    let error = check(&world.context(), &order("x", "2.0", &artifacts)).unwrap_err();
+    assert!(
+        error.to_string().contains("its application goes in"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_link_of_the_administrator_stays_when_it_is_the_same() {
     let world = World::new(false);

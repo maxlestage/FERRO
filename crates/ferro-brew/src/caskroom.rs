@@ -372,6 +372,13 @@ fn removable(
             } => steps::check(context, site, *phase, steps).map_err(|problem| {
                 BrewError::Refused(format!("{} cannot be removed: {problem}", site.token))
             })?,
+            Artifact::Moved { source, target, .. }
+                if !context.administrator
+                    && artifact::is_theirs(source, target)
+                    && artifact::is_held(target) =>
+            {
+                return Err(of_the_administrator(site.token, target));
+            }
             _ => {}
         }
     }
@@ -496,6 +503,11 @@ pub fn check_without(
     let mut replaced = Vec::new();
     if let Some(old) = &old {
         replaced = frees(context, old)?;
+        let before = before(context, old);
+        let (theirs, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
+        if let Some(held) = uninstall::held(&before, &theirs, &targets(&artifacts)) {
+            return Err(of_the_administrator(order.token, &held));
+        }
     }
     for cask in going {
         replaced.extend(frees(context, &Old::of(context, cask)?)?);
@@ -506,12 +518,26 @@ pub fn check_without(
     Ok(())
 }
 
-/// The places that an installed cask leaves when it goes, if it can.
-fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError> {
-    let before = Context {
+/// The same, with the places an installed cask was put in.
+fn before<'a>(context: &Context<'a>, old: &'a Old<'_>) -> Context<'a> {
+    Context {
         places: &old.places,
         ..*context
-    };
+    }
+}
+
+/// The refusal to replace, or remove, what only an administrator can.
+fn of_the_administrator(token: &str, path: &Path) -> BrewError {
+    BrewError::Refused(format!(
+        "{token} cannot be replaced nor removed: only an administrator can change {}, which was \
+         not allowed",
+        path.display()
+    ))
+}
+
+/// The places that an installed cask leaves when it goes, if it can.
+fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError> {
+    let before = before(context, old);
     let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
     removable(&before, old.site(), &removed)?;
     // Not what the user put there since.

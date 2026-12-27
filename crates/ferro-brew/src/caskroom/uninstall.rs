@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::artifact::{Artifact, Attempt, Script, executable, texts};
+use super::artifact::{Artifact, Attempt, Script, executable, is_held, texts, writable};
 use super::run::Call;
 use super::{Context, Work, protected, record};
 use crate::fs::{failed, is_real_dir, present, remove_any};
@@ -145,6 +145,38 @@ pub(super) fn check(
     )))
 }
 
+/// What of an installed cask only an administrator can delete, when none is allowed and the
+/// next version goes in the same place, at `next`: it must be gone before.
+pub(super) fn held(
+    context: &Context<'_>,
+    artifacts: &[Artifact<'_>],
+    next: &[PathBuf],
+) -> Option<PathBuf> {
+    if context.administrator {
+        return None;
+    }
+    let stanzas = artifacts.iter().filter_map(|artifact| match artifact {
+        Artifact::Uninstall(value) => Some(*value),
+        _ => None,
+    });
+    let patterns = stanzas
+        .flat_map(|value| values(value, "delete"))
+        .flat_map(texts);
+    let mut found = patterns
+        .filter_map(|pattern| paths(context, pattern).ok())
+        .flat_map(|(paths, _)| paths);
+    found.find(|path| {
+        let closed = path.parent().is_some_and(|dir| !writable(dir)) || is_held(path);
+        closed && !is_own(path, artifacts) && next.iter().any(|target| target.starts_with(path))
+    })
+}
+
+/// Whether it is one of the applications of the cask, which are taken away with the rest.
+fn is_own(path: &Path, artifacts: &[Artifact<'_>]) -> bool {
+    let mut artifacts = artifacts.iter();
+    artifacts.any(|a| matches!(a, Artifact::Moved { target, .. } if target == path))
+}
+
 /// Whether a pattern says something, and is not about everything.
 fn precise(pattern: &str) -> bool {
     pattern.contains(char::is_alphanumeric)
@@ -182,10 +214,7 @@ impl Work<'_> {
     ) -> Result<(), BrewError> {
         // An application that is named here too is taken away with the rest, through the
         // journal, and not once the next one is in its place.
-        let own = |path: &PathBuf| {
-            let mut artifacts = artifacts.iter();
-            artifacts.any(|a| matches!(a, Artifact::Moved { target, .. } if target == path))
-        };
+        let own = |path: &PathBuf| is_own(path, artifacts);
         for directive in BEFORE {
             let found = values(value, directive);
             let words = || found.iter().flat_map(|value| texts(value));

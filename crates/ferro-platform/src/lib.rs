@@ -173,6 +173,12 @@ pub fn is_mine(meta: &std::fs::Metadata) -> bool {
     std::os::unix::fs::MetadataExt::uid(meta) == rustix::process::geteuid().as_raw()
 }
 
+/// Whether this user can change what `path` leads to: a file, or what a directory has in it.
+/// Nothing is written to know it.
+pub fn may_write(path: &Path) -> bool {
+    rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+}
+
 /// The bytes that this user can still write where `path` is, when the system says it.
 pub fn room(path: &Path) -> Option<u64> {
     let disk = rustix::fs::statvfs(path).ok()?;

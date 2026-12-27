@@ -573,6 +573,19 @@ pub(super) fn check(
     }
 }
 
+/// Whether what is there is what the cask that has `source` moved there.
+pub(super) fn is_theirs(source: &Path, target: &Path) -> bool {
+    // Older versions of Homebrew linked an AppImage instead of moving it.
+    (is_link(target) && resolved(target) == *source)
+        || (is_link(source) && resolved(source) == *target)
+}
+
+/// Whether what is there is a directory that this user cannot move, wherever it is: what goes
+/// to another directory is changed itself.
+pub(super) fn is_held(path: &Path) -> bool {
+    is_real_dir(path) && !ferro_platform::may_write(path)
+}
+
 /// Whether something can be put in a directory, or in the one it will be made in.
 pub(super) fn writable(directory: &Path) -> bool {
     let mut at = directory;
@@ -954,9 +967,7 @@ impl Work<'_> {
                         .push(format!("{} was not there any more", target.display()));
                     return Ok(());
                 }
-                // Older versions of Homebrew linked an AppImage instead of moving it.
-                let theirs = is_link(target) && resolved(target) == *source;
-                if !theirs && !(is_link(source) && resolved(source) == *target) {
+                if !is_theirs(source, target) {
                     self.notes.push(format!(
                         "{} stays: it is not what {} put there",
                         target.display(),

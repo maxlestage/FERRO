@@ -105,6 +105,10 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.
+- **The rights of an administrator**, when something else needs them: the application that is
+  there belongs to the administrator, or its older version has to delete a directory that does,
+  where the new one goes. FERRO sees it before it installs anything: without a terminal nor
+  `--yes`, it refuses then, and says so.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.

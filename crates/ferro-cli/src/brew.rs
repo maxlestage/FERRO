@@ -616,7 +616,7 @@ pub fn agree(
         }
     }
     if let Some(casks) = casks {
-        let plan = ferro.cask_plan(casks, mode, &cask::options(asked, out))?;
+        let plan = cask::planned(ferro, casks, mode, &cask::options(asked, out))?;
         if !asked.dry_run && !asked.yes {
             cask::agree(ferro, &plan, mode, &mut agreed, out)?;
         }
