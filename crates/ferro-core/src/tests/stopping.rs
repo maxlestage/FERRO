@@ -79,7 +79,7 @@ fn what_is_in_place_stays_and_the_rest_is_not_begun() {
     assert_eq!((left.leftovers, left.interrupted), (0, 0), "{left:?}");
 
     // They are one command, which can be undone.
-    ferro.rollback_batch(false, &mut Silent).unwrap();
+    ferro.rollback_batch(None, false, &mut Silent).unwrap();
     assert!(installed(&ferro).is_empty());
 
     // The same command does it all, without downloading anything again.

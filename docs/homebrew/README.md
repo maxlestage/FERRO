@@ -213,8 +213,78 @@ warning: jq is put back at 1.8.2, as Homebrew's catalog of 2026-12-27 described 
 What is kept is in `homebrew/entries` of [FERRO's directory](../architecture/README.md#storage),
 and nothing of it in Homebrew's prefix. It is written before the package is put in place, or,
 for what Homebrew itself installed and FERRO takes care of, before another catalog is
-downloaded, with the next installation, and when Homebrew is put aside. It goes with the version, once no prefix that FERRO used has it. A file there that is damaged, or was
-changed, is not used, and FERRO says so.
+downloaded, with the next installation, and when Homebrew is put aside. It goes with the version,
+once no prefix that FERRO used has it and nothing [may bring it back](#coming-back). A file there
+that is damaged, or was changed, is not used, and FERRO says so.
+
+## Coming back
+
+```console
+$ ferro upgrade --yes
+✓ oniguruma    6.9.9 → 6.9.10
+✓ jq           1.7.1 → 1.8.2: jq
+
+$ ferro rollback
+Undoing #13: upgrade oniguruma 6.9.10 (homebrew)
+Undoing #14: upgrade jq 1.8.2 (homebrew)
+  oniguruma 6.9.10 → 6.9.9 (homebrew), which is still here
+  jq 1.8.2 → 1.7.1 (homebrew), which is still here
+Do this? [y/N]
+```
+
+- **[`ferro rollback`](../commands/README.md#ferro-rollback-package---all----transaction-id)** undoes the
+  last command that changed packages or applications of Homebrew, as a whole, with what came or
+  went for them: an upgrade, an installation, a removal. The one before it comes next, once this one is
+  undone. When nothing of it can be, or when it was all undone already by a rollback that was cut at its
+  very end, nothing older is undone in its place: FERRO says why, and which command goes further back.
+- **[`ferro snapshot`](../commands/README.md#ferro-snapshot)** writes down all of them with the rest:
+  versions, asked for or only needed, linked, pinned, and the services that run. `restore` makes them
+  that again. All of it is in what it shows before it asks, the services to start and the directories
+  chosen for applications too.
+- **The same version, or nothing.** What cannot come back stays as it is, and FERRO says so before it
+  changes anything, with the reason; the command then ends as a failure. There is one exception: when a
+  package that comes back needs another one that is not there, and that cannot come at the version it
+  had, the one of today comes with it, and FERRO says which.
+- **Everything is there first.** The files are downloaded and checked before the first package changes.
+  Without a network, with a full disk or after Ctrl+C at that moment, nothing is changed. The others come
+  back without a file only once that is accepted: at a terminal, FERRO names those it could not have and
+  asks. With `--yes`, `ferro snapshot restore` goes on without what is no longer published, or is not the
+  file Homebrew signed, and nothing else does. Each package then goes from one version to the other in
+  one step.
+- **One file does not keep the rest back.** `--without <package>`, for `rollback` and `snapshot restore`,
+  leaves that one as it is, and what cannot come back without it. FERRO's own packages of a snapshot
+  are restored too.
+- **A pin comes back with its version**, and is not put on another one that comes in its place.
+- **No command is lost.** A version whose commands are now those of another package, which stays, does
+  not come back.
+- **What someone changed since is left alone**: another version, one that `brew` installed again, one
+  that is pinned (at the version it is to have, it stays pinned), or a dependency that was asked for
+  since. So is a library that a program was put
+  in place with, if the program stays and an older library may not do; and what comes from another
+  tap.
+- **Homebrew understands the result**: links, pins and receipts are those it writes.
+
+How long one can come back:
+
+| What is needed | How long it is kept |
+|---|---|
+| The version before, in the prefix: nothing else is needed | Until the next upgrade of the package, which keeps the one it replaces and removes those before; or until `ferro brew cleanup`, or `brew cleanup`, which `brew upgrade` runs by itself |
+| What the catalog said of a version | As long as it is installed, in a saved snapshot, or in a command that has one of the last 20 operations of the history; all of the last command that is not undone yet, however many packages it changed and whatever came after; and what is left of one whose undoing was stopped, until it is finished or the package changes |
+| Its file, in the cache | The same, but for snapshots. `ferro cleanup --all` and `ferro cache clear` take it away |
+| Its file, elsewhere | As long as Homebrew's servers, or your [mirror](../commands/README.md#ferro-mirror), have it |
+
+A snapshot does not hold the files: without them in the cache, it needs a network, and that they
+are still published. `snapshot create` names what it already knows could not be put back: what
+comes from another tap, what nothing was kept of (Homebrew installed it, and its catalog has
+another version already), and the applications that update themselves or have no digest.
+
+An installation script of an application is not undone, and the steps that Homebrew runs after an
+installation are not run again for a version that is still in the prefix, as `brew switch` did.
+
+The data of a program (a database in `var`, its settings in `etc`) stays as it is: going back to a
+version does not take it back. The files of PostgreSQL say which major version made them: FERRO refuses to
+bring back another one. Those of the others (MySQL, Redis) do not: it only warns that the older version may
+refuse them.
 
 ## When Homebrew's servers are gone
 
@@ -324,13 +394,18 @@ compared. An address there is that of a mirror of `https://raw.githubusercontent
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
-  stop running there in or after September 2027. On 23 December 2026, 2,445 of its 8,802
-  packages could still be installed there with everything they need (2,444 on macOS 26),
+  stop running there in or after September 2027. On 27 December 2026, 2,419 of its 8,806
+  packages could still be installed there with everything they need (2,418 on macOS 26),
   at the version last compiled; those that hold nothing for a given processor are still
   updated. FERRO installs them, and says of the others that Homebrew no longer has them
   for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
-  the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux and others.
-- **`audit`, `watch`, `quarantine`, `conflict`, `snapshot`, `use`** are about the packages of
-  FERRO's own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
-- **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is
-  `ferro switch`.
+  the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux
+  and others. A refusal names the one to install instead (`ferro install official/ripgrep`), and
+  `ferro upgrade` those of what is installed.
+- **`audit`, `watch`, `quarantine`, `conflict`** are about the packages of FERRO's own
+  registries only, and say so. `ferro verify --deep` compares those of Homebrew with what it
+  signed, `ferro brew unlink` takes the commands of one off the `PATH`, and none is ever
+  installed over the file of another. `ferro audit --vulnerabilities` is about them too.
+- **`use`**: a version for one directory. Homebrew has one place for all the versions of a
+  package, and one of them at a time in use: `ferro switch` changes it, for every directory.
+- **Going back further than what is kept**: see [how long one can](#coming-back).

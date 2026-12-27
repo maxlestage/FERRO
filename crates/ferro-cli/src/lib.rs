@@ -4,6 +4,7 @@
 
 mod administrator;
 mod args;
+mod back;
 mod brew;
 mod brewjson;
 mod cask;
@@ -38,7 +39,7 @@ use args::{
     KeyCommand, PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
     SnapshotCommand, SnapshotFormat, TapCommand,
 };
-use output::Output;
+use output::{Output, Whose};
 
 /// Does what these arguments ask, the name of the program first. `machine_policy`: the policy
 /// that holds for the whole machine.
@@ -686,9 +687,10 @@ fn own(
             all: true,
             dry_run,
             yes,
+            ..
         } => {
-            let _ = (package, transaction);
-            let plans = ferro.plan_rollback_batch()?;
+            let _ = package;
+            let plans = ferro.plan_rollback_batch(*transaction)?;
             for rollback in &plans {
                 out.rollback_plan(rollback, *dry_run);
             }
@@ -722,7 +724,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let restored = ferro.rollback_batch(true, out)?;
+            let restored = ferro.rollback_batch(*transaction, true, out)?;
             if out.json {
                 let done: Vec<_> = plans
                     .iter()
@@ -1304,10 +1306,12 @@ fn own(
             if out.json {
                 out.json(&conflicts);
             } else if conflicts.is_empty() {
-                out.line(if packages.is_empty() {
-                    "No conflict between the installed packages."
-                } else {
-                    "No conflict: they can be installed."
+                out.line(match packages.is_empty() {
+                    true if general::has_theirs(ferro) => {
+                        "No conflict between the packages of FERRO's own registries. Those of Homebrew are not compared: none is installed over the file of another."
+                    }
+                    true => "No conflict between the installed packages.",
+                    false => "No conflict: they can be installed.",
                 });
             } else {
                 for conflict in &conflicts {
@@ -1384,7 +1388,13 @@ fn own(
             if out.json {
                 out.json(&audits);
             } else {
-                out.audit(&audits);
+                let theirs = packages.is_empty() && general::has_theirs(ferro);
+                if !(audits.is_empty() && theirs) {
+                    out.audit(&audits);
+                }
+                if theirs {
+                    out.line("The packages of Homebrew are not audited here: `ferro verify --deep` compares them with what Homebrew signed.");
+                }
                 if packages.is_empty() {
                     match ferro.policy_check_homebrew() {
                         Ok(check) => out.audit_homebrew(&check),
@@ -1605,6 +1615,11 @@ fn watch(
         out.line(&format!(
             "Watching {count} package(s), every {interval} s (Ctrl-C stops)."
         ));
+        if packages.is_empty() && general::has_theirs(ferro) {
+            out.line(
+                "Those of Homebrew are not watched: `ferro verify` says what changed in them.",
+            );
+        }
     }
     let mut changed = false;
     loop {
@@ -2033,7 +2048,7 @@ fn sync_bundle(
     if out.json {
         out.json(&synced);
     } else {
-        out.synced(&synced);
+        out.synced(&synced, Whose::Bundle);
     }
     Ok(())
 }
@@ -2047,20 +2062,40 @@ fn snapshot(
     match command {
         SnapshotCommand::Create { name } => {
             let (name, file, bundle) = ferro.snapshot_create(name.as_deref())?;
+            let doubts = ferro.snapshot_doubts(&bundle);
             if out.json {
-                out.json(&json!({ "name": name, "file": file, "snapshot": bundle }));
+                out.json(&json!({
+                    "name": name,
+                    "file": file,
+                    "snapshot": bundle,
+                    "doubts": doubts,
+                }));
             } else {
+                let homebrew = bundle.homebrew.as_ref();
+                let homebrew = homebrew.map(|part| part.packages.len() + part.applications.len());
+                let homebrew = homebrew.filter(|count| *count > 0);
                 out.done(
                     &name,
                     &format!(
-                        "{} package(s), {} registr{}, {} running service(s): {}",
+                        "{} package(s){}, {} registr{}, {} running service(s): {}",
                         bundle.packages.len(),
+                        homebrew
+                            .map(|count| format!(" and {count} of Homebrew"))
+                            .unwrap_or_default(),
                         bundle.taps.len(),
                         if bundle.taps.len() == 1 { "y" } else { "ies" },
-                        bundle.services.len(),
+                        bundle.services.len()
+                            + (bundle.homebrew.as_ref()).map_or(0, |part| part.services.len()),
                         file.display()
                     ),
                 );
+                back::doubts(&doubts, out);
+                if bundle.homebrew.is_none() && ferro.brew_enabled() {
+                    let there = ferro.brew_list().is_ok_and(|all| !all.is_empty());
+                    if there {
+                        out.hint("The packages of Homebrew are not in it: FERRO does not take care of them.");
+                    }
+                }
             }
         }
         SnapshotCommand::List => {
@@ -2072,10 +2107,15 @@ fn snapshot(
             } else {
                 for snapshot in &snapshots {
                     out.line(&format!(
-                        "{:<28} {}  {} package(s), {} service(s){}",
+                        "{:<28} {}  {} package(s){}, {} service(s){}",
                         snapshot.name,
                         snapshot.created,
                         snapshot.packages,
+                        snapshot
+                            .homebrew
+                            .filter(|count| *count > 0)
+                            .map(|count| format!(" and {count} of Homebrew"))
+                            .unwrap_or_default(),
                         snapshot.services,
                         snapshot
                             .platform
@@ -2123,6 +2163,7 @@ fn snapshot(
         SnapshotCommand::Restore {
             name,
             file,
+            without,
             dry_run,
             yes,
         } => {
@@ -2135,12 +2176,41 @@ fn snapshot(
                     .map(|s| s.name.clone())
                     .ok_or_else(|| ferro_core::Error::UnknownSnapshot("(none)".to_owned()))?,
             };
-            let (_, bundle) = ferro.snapshot(&which)?;
+            let (path, bundle) = ferro.snapshot(&which)?;
             out.banner();
             let diff = ferro.bundle_diff(&bundle)?;
+            // Homebrew's are planned, shown and accepted before anything changes.
+            let stays = ferro.snapshot_leaves_homebrew(&bundle)?;
+            if let Some(why) = &stays {
+                out.warning(&format!("the packages of Homebrew stay as they are: {why}"));
+            }
+            let part = bundle.homebrew.as_ref().filter(|_| stays.is_none());
+            // The directories of applications are chosen by who has this machine.
+            let given = !ferro.is_saved_snapshot(&path);
+            let plan = part.map(|part| ferro.brew_plan_restore(part, given));
+            let plan = match plan.transpose()? {
+                Some(plan) => Some(ferro.brew_leave_out(&plan, without)?),
+                None if stays.is_none() => back::only_theirs(without).map(|()| None)?,
+                None => None,
+            };
+            // For a script, which does not see the warning.
+            let left = stays.as_ref().map(|why| json!({ "stays": why }));
+            if let Some(plan) = plan.as_ref().filter(|_| !*dry_run) {
+                back::show(ferro, plan, out)?;
+                if plan.changes() && !out.agreed(*yes, "Do this?") {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
             if *dry_run {
                 if out.json {
-                    out.json(&diff);
+                    let mut said = json!(diff);
+                    if let Some(plan) = plan {
+                        let planned = back::Went::Planned(plan).json();
+                        said["homebrew"] = json!(planned);
+                    } else if let Some(left) = left {
+                        said["homebrew"] = left;
+                    }
+                    out.json(&said);
                 } else {
                     out.bundle_diff(&diff);
                     if !bundle.services.is_empty() {
@@ -2148,6 +2218,12 @@ fn snapshot(
                             "Services started again: {}",
                             bundle.services.join(", ")
                         ));
+                    }
+                    if let Some(plan) = &plan {
+                        back::show(ferro, plan, out)?;
+                        if !plan.changes() && plan.left.is_empty() {
+                            out.line("The packages of Homebrew are those of the snapshot.");
+                        }
                     }
                     out.line("Dry run: nothing was changed.");
                 }
@@ -2158,15 +2234,33 @@ fn snapshot(
             for tap in &added {
                 out.done(tap, "registry added");
             }
-            let plan = ferro.plan_bundle(&bundle)?;
-            out.plan(&plan, false);
-            confirm_builds(ferro, &plan, *yes, out)?;
+            let own = ferro.plan_bundle(&bundle)?;
+            out.plan(&own, false);
+            confirm_builds(ferro, &own, *yes, out)?;
+            let went = match plan {
+                Some(plan) => back::restore(ferro, plan, *yes, out)?,
+                None => back::Went::Done(Default::default(), Default::default()),
+            };
+            if let back::Went::Refused = went {
+                return Ok(ExitCode::FAILURE);
+            }
             let mut restored = ferro.snapshot_restore(&bundle, out)?;
             restored.synced.taps_added = added;
+            if let back::Went::Done(plan, _) = &went {
+                let (started, problems) = ferro.brew_restore_services(&plan.services);
+                restored.services_started.extend(started);
+                restored.warnings.extend(problems);
+            }
             if out.json {
-                out.json(&restored);
+                let mut said = json!(restored);
+                if part.is_some() {
+                    said["homebrew"] = json!(went.json());
+                } else if let Some(left) = left {
+                    said["homebrew"] = left;
+                }
+                out.json(&said);
             } else {
-                out.synced(&restored.synced);
+                out.synced(&restored.synced, went.of_snapshot(stays.is_some()));
                 for service in &restored.services_started {
                     out.done(service, "service started again");
                 }
@@ -2174,6 +2268,7 @@ fn snapshot(
                     out.line(&format!("warning: {warning}"));
                 }
             }
+            return Ok(went.code());
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -2426,7 +2521,7 @@ fn bundle(
             }
         }
         BundleCommand::Diff { file } => {
-            let bundle = open_bundle(ferro, file)?;
+            let bundle = open_bundle(ferro, file, out)?;
             let diff = ferro.bundle_diff(&bundle)?;
             if out.json {
                 out.json(&diff);
@@ -2442,7 +2537,7 @@ fn bundle(
             file, dry_run, yes, ..
         } => {
             let prune = matches!(command, BundleCommand::Sync { prune: true, .. });
-            let bundle = open_bundle(ferro, file)?;
+            let bundle = open_bundle(ferro, file, out)?;
             sync_bundle(ferro, &bundle, prune, *dry_run, *yes, out)?;
         }
     }
@@ -2453,12 +2548,18 @@ fn bundle(
 fn open_bundle(
     ferro: &Ferro,
     file: &std::path::Path,
+    out: &Output,
 ) -> Result<ferro_core::Bundle, ferro_core::Error> {
     if ferro_core::is_portable(file) {
-        ferro.bundle_unpack(file)
-    } else {
-        ferro_core::Bundle::load(file)
+        return ferro.bundle_unpack(file);
     }
+    let bundle = ferro_core::Bundle::load(file)?;
+    if bundle.homebrew.is_some() {
+        out.warning(
+            "this is a snapshot: what it says of Homebrew's packages is left out here, `ferro snapshot restore --file` puts them back",
+        );
+    }
+    Ok(bundle)
 }
 
 /// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed, or the

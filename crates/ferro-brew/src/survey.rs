@@ -495,6 +495,23 @@ fn data_directories(root: &Path, formula: &BrewFormula) -> Vec<PathBuf> {
     directories
 }
 
+/// The databases that `formula` would find made already, and the version that made each,
+/// where it says it: an older version may not read what a newer one wrote.
+pub fn data(root: &Path, formula: &BrewFormula) -> Vec<(PathBuf, Option<String>)> {
+    let directories = data_directories(root, formula).into_iter();
+    directories
+        .map(|directory| {
+            let made_by = made_by(&directory);
+            (directory, made_by)
+        })
+        .collect()
+}
+
+/// Whether two versions are of the same major one, whose databases are the same.
+pub fn is_same_major(one: &str, other: &str) -> bool {
+    major(one) == major(other)
+}
+
 /// What a PostgreSQL database says of the version that made it.
 fn made_by(directory: &Path) -> Option<String> {
     let text = fs::read_to_string(directory.join("PG_VERSION")).ok()?;
@@ -864,6 +881,14 @@ fn lock_all(prefix: &Prefix, names: &[String], suffix: &str) -> Result<Locks, Br
     fs::create_dir_all(&dir).map_err(failed("create", &dir))?;
     // In the same order for all: two FERRO cannot each hold what the other wants.
     let names: BTreeSet<&String> = names.iter().collect();
+    // Each lock is an open file, as Homebrew looks for it. A terminal of macOS allows 256.
+    if let Err(limit) = ferro_platform::allow_open_files(names.len()) {
+        return Err(BrewError::Refused(format!(
+            "{} packages are held at once, each by an open file, and this system allows {limit} \
+             to a program (`ulimit -Hn`): raise that limit, or change fewer at once",
+            names.len()
+        )));
+    }
     let mut held = Locks(Vec::new());
     for name in names {
         if !valid_name(name) {

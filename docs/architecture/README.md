@@ -250,6 +250,15 @@ Whatever is missing or changed when FERRO starts, the embedded catalog is used.
 Every committed operation keeps a snapshot of what it changed. `ferro rollback`
 turns it into the opposite operation, run as an ordinary transaction.
 
+For the packages of Homebrew, what the operation found is what is kept (version, asked for,
+linked, pinned), not what it left: the prefix, which `brew` changes too, is asked. A
+rollback and the restoration of a snapshot are the same thing there: how each package is to be is
+compared with how it is; what cannot be so is left out, with its reason; then come the links that go
+from one version to the other, the archives put in place, and the removals, in that order, each
+in one step (an application that goes, before those that come: it may have their place). The plan is made again under the lock, and nothing is done if it is another one.
+Interrupted between two packages, the same command goes on: those that are as they were are no
+longer to be changed.
+
 Only one FERRO changes an installation at a time (`state/lock`); reading is always
 possible.
 
@@ -268,6 +277,8 @@ possible.
 ├── cache/                verified artifacts, by SHA-256
 ├── downloads/            downloads in progress (*.part resume)
 ├── db/ferro.sqlite       the local state
+├── snapshots/<name>.toml what `ferro snapshot create` wrote down (Homebrew's packages at the end, in
+│                         lines that begin with `#|`: comments for a FERRO that does not know them)
 ├── registries/<name>/    formulas/<package>/*.toml (a link for a local registry)
 ├── logs/ferro.log
 ├── tmp/                  staging directories of running transactions
@@ -296,7 +307,7 @@ possible.
 An entry of `homebrew/entries` is one line, `ferro-homebrew-entry 1 <SHA-256 of the rest>`, then
 JSON: the entry of the signed catalog as FERRO read it, the day of that catalog and its system, when
 it was kept and the prefixes that have this version (`homebrew.prefix` can change, and change back:
-the entry goes with the last of them). One of a package that another program has put in place again
+the entry goes with the last of them, unless the history or a saved snapshot may ask for it again). One of a package that another program has put in place again
 since is replaced by what the catalog says of this version, if it still has it. It
 is not in the prefix, which Homebrew shares: `brew` rewrites its receipts, the directory of a
 package is only what its archive holds, and a command that only reads may have an entry to keep.
@@ -403,6 +414,7 @@ copy in memory is, and is only read: the commands that only read work, `ferro cl
 | `commands` | Which package owns each command of `bin/` |
 | `dependencies` | What each installed package needs |
 | `transactions` | The history: action, package, version, status, dates, reason of a failure; since schema 4, a snapshot (the formula installed or removed, and the version replaced) and the links between an operation and its rollback |
+| `homebrew_before` | What each operation on a package of Homebrew found (JSON), for its rollback (no schema of its own) |
 | `pins` | Packages held at a version (schema 2) |
 | `files` | What each file of an installed package held at installation: SHA-256, or the target of a link (`ferro audit`, schema 6) |
 | `cloned` | How many files, and bytes, the installation of each version cloned (no schema of its own) |

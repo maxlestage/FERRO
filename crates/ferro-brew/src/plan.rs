@@ -195,8 +195,8 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
     unfit(formula, system)
 }
 
-/// The same, whether Homebrew disabled it or not.
-fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
+/// The same, whether Homebrew disabled it or not: for who had it already.
+pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     let refused = |reason: String| {
         Some(BrewError::Unavailable {
             name: formula.name.clone(),
@@ -340,6 +340,17 @@ impl<'a> Planner<'a> {
     /// Why an installed package must stay as it is.
     fn held(&self, package: &Installed) -> Option<&String> {
         self.system.held.get(&package.keg.name)
+    }
+
+    /// Whether an error of a plan is that Homebrew has nothing of a package that can be
+    /// installed here, rather than a pin or a file in the way.
+    pub fn is_impossible(&self, error: &BrewError) -> bool {
+        let (BrewError::Unavailable { name, .. } | BrewError::Dependency { name, .. }) = error
+        else {
+            return false;
+        };
+        let formula = self.index.get(name).ok().flatten();
+        formula.is_some_and(|formula| refusal(&formula, self.system).is_some())
     }
 
     /// Whether `name` cannot be brought to its current version, because of itself or of

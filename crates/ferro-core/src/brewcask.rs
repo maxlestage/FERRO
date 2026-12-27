@@ -3,7 +3,7 @@
 //! As for the packages, nothing is kept in FERRO's database: a cask is installed when
 //! its directory in the `Caskroom` says so, whoever installed it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +20,7 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_security::Sha256Hex;
 
 use crate::brew::{Place, home, made_on, today};
+use crate::brewback::{Before, Undoes};
 use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
 use crate::othertap::{cask_of_homebrew, full_name};
@@ -168,7 +169,7 @@ impl Ground {
 }
 
 /// What was downloaded for a cask.
-struct Fetched {
+pub(crate) struct Fetched {
     path: PathBuf,
     /// Whether it goes once the cask is prepared.
     temporary: bool,
@@ -999,6 +1000,45 @@ impl Ferro {
         }))
     }
 
+    /// A step in the language of the user, once it is known that nothing is in its way here:
+    /// without a password nor a program of the vendor, which nobody accepted. `going`: those
+    /// that leave their places first.
+    pub(crate) fn cask_fits(
+        &self,
+        place: &Place,
+        step: CaskStep,
+        options: CaskOptions,
+        going: &[Cask],
+    ) -> Result<CaskStep, Error> {
+        let ground = self.cask_ground(options)?;
+        let cask = step.cask.localised(&languages(ground.linux))?;
+        self.cask_system(place, false, |system| match cask::refusal(&cask, system) {
+            Some(error) => Err(error.into()),
+            None => Ok(()),
+        })?;
+        self.cask_allowed(&cask, !step.on_request)?;
+        let step = CaskStep { cask, ..step };
+        caskroom::check_without(&ground.context(), &self.cask_order(&step, &ground), going)?;
+        Ok(step)
+    }
+
+    /// Of the directories chosen for an application, those that are not the ones of here.
+    pub(crate) fn cask_elsewhere(
+        &self,
+        places: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let usual = self.cask_ground(CaskOptions::default())?.places;
+        let mut elsewhere = BTreeMap::new();
+        for (key, path) in places.iter().filter(|(key, _)| *key != "languages") {
+            let chosen = usual.clone().choose(key, path)?.get(key);
+            if chosen != usual.get(key) {
+                let chosen = chosen.unwrap_or_default();
+                elsewhere.insert(key.clone(), chosen.display().to_string());
+            }
+        }
+        Ok(elsewhere)
+    }
+
     /// Whether the version of the catalog can be installed here.
     fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
         let place = self.brew_place()?;
@@ -1045,6 +1085,18 @@ impl Ferro {
         options: &CaskOptions,
         progress: &mut dyn Progress,
     ) -> Result<Vec<CaskDone>, Error> {
+        self.cask_install_with(plan, options, Vec::new(), &Undoes::default(), progress)
+    }
+
+    /// The same. `fetched`: their files, when they were downloaded already.
+    pub(crate) fn cask_install_with(
+        &mut self,
+        plan: &CaskPlan,
+        options: &CaskOptions,
+        mut fetched: Vec<Fetched>,
+        undoes: &Undoes,
+        progress: &mut dyn Progress,
+    ) -> Result<Vec<CaskDone>, Error> {
         if plan.is_empty() {
             return Ok(Vec::new());
         }
@@ -1061,8 +1113,7 @@ impl Ferro {
             })?;
         }
         let ground = self.cask_ground(options.clone())?;
-        let mut fetched = Vec::new();
-        for step in &plan.steps {
+        for step in &plan.steps[fetched.len()..] {
             self.go_on(first, of)?;
             let file = self.cask_fetch(&step.cask, progress);
             fetched.push(file.map_err(|error| self.or_stopped(error, first, of))?);
@@ -1106,17 +1157,28 @@ impl Ferro {
             }
             let cask = &step.cask;
             let (action, title) = match step.replaces {
+                Some(_) if undoes.goes_back => ("brew-switch", "put back"),
                 Some(_) => ("brew-upgrade", "upgraded"),
                 None => ("brew-install", "installed"),
             };
-            let id = self.db.begin(action, &cask.token, &cask.version)?;
+            let found = Before::of_application(&place.prefix, &cask.token);
+            let undoing = undoes.applications.contains_key(&cask.token);
+            let found = found.asking(step.on_request).undoing(undoing);
+            let found = found.whole(undoes.whole);
+            let id = self.brew_begin(action, (&cask.token, &cask.version), &found)?;
             tracing::debug!("{}: about to be {title}", cask.token);
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
                 Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
+                    if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
+                        && let Err(error) =
+                            pour::pin_cask(&place.prefix, &cask.token, &cask.version)
+                    {
+                        tracing::warn!("{} is not pinned: {error}", cask.token);
+                    }
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
-                    let status = TransactionStatus::Committed;
-                    self.db.finish(id, status, detail.as_deref())?;
+                    let undone = undoes.applications.get(&cask.token);
+                    self.brew_done(id, detail.as_deref(), undone)?;
                     done.push(CaskDone {
                         name: cask.token.clone(),
                         version: cask.version.clone(),
@@ -1176,7 +1238,13 @@ impl Ferro {
             let (token, version) = (&step.cask.token, &step.cask.version);
             match index.filter(|_| step.kept.is_none()) {
                 Some(index) => current.extend(index.cask(token)?.filter(|c| c.version == *version)),
-                None => self.brew_keep_other::<CaskEntry>(token, version),
+                None => {
+                    let kept = self.brew_kept::<CaskEntry>(token, version).is_some();
+                    let index = index.filter(|_| !kept);
+                    let entry = index.map(|index| index.cask(token)).transpose()?.flatten();
+                    current.extend(entry.filter(|c| c.version == *version));
+                    self.brew_keep_other::<CaskEntry>(token, version);
+                }
             }
         }
         if let Some(index) = index {
@@ -1264,7 +1332,11 @@ impl Ferro {
     }
 
     /// Downloads a cask and checks it against its digest, when it has one.
-    fn cask_fetch(&self, cask: &CaskEntry, progress: &mut dyn Progress) -> Result<Fetched, Error> {
+    pub(crate) fn cask_fetch(
+        &self,
+        cask: &CaskEntry,
+        progress: &mut dyn Progress,
+    ) -> Result<Fetched, Error> {
         let token = &cask.token;
         let refused = |reason: String| BrewError::Unavailable {
             name: token.clone(),
@@ -1457,7 +1529,18 @@ impl Ferro {
         force: bool,
         options: &CaskOptions,
     ) -> Result<Vec<CaskDone>, Error> {
+        self.cask_uninstall_with(names, (zap, force), options, &Undoes::default())
+    }
+
+    pub(crate) fn cask_uninstall_with(
+        &mut self,
+        names: &[String],
+        (zap, force): (bool, bool),
+        options: &CaskOptions,
+        undoes: &Undoes,
+    ) -> Result<Vec<CaskDone>, Error> {
         self.lock()?;
+        let index = self.brew_known().ok().flatten();
         let ground = self.cask_ground(options.clone())?;
         let _alone = pour::lock(&ground.prefix)?;
         self.brew_recover(&self.brew_place()?)?;
@@ -1472,14 +1555,23 @@ impl Ferro {
                 true => caskroom::zap(&context, cask),
                 false => Vec::new(),
             };
-            let id = self.db.begin("brew-uninstall", &cask.token, &version)?;
-            let removed = caskroom::uninstall(&context, cask);
-            let (status, detail) = match &removed {
-                Ok(_) => (TransactionStatus::Committed, None),
-                Err(error) => (TransactionStatus::Failed, Some(error.to_string())),
+            // For it to come back.
+            if let Some(index) = index.as_ref().filter(|_| cask.is_published()) {
+                self.cask_keep_here(index, cask);
+            }
+            let undone = undoes.applications.get(&cask.token);
+            let before = Before::of_application(&ground.prefix, &cask.token);
+            let before = before.undoing(undone.is_some());
+            let id = self.brew_begin("brew-uninstall", (&cask.token, &version), &before)?;
+            let mut removed = match caskroom::uninstall(&context, cask) {
+                Ok(removed) => removed,
+                Err(error) => {
+                    let failed = TransactionStatus::Failed;
+                    self.db.finish(id, failed, Some(&error.to_string()))?;
+                    return Err(error.into());
+                }
             };
-            self.db.finish(id, status, detail.as_deref())?;
-            let mut removed = removed?;
+            self.brew_done(id, None, undone)?;
             self.cask_forget(&cask.token);
             self.brew_unkeep::<CaskEntry>(&cask.token);
             for path in extra {

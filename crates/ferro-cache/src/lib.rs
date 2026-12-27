@@ -66,6 +66,11 @@ impl ArtifactCache {
         }
     }
 
+    /// Whether there is a file of that digest, which is not read.
+    pub fn has(&self, digest: &Sha256Hex) -> bool {
+        self.path(digest).is_file()
+    }
+
     /// Keeps a copy of `file`, whose digest the caller has verified.
     pub fn store(&self, file: &Path, digest: &Sha256Hex) -> Result<PathBuf, CacheError> {
         let path = self.path(digest);

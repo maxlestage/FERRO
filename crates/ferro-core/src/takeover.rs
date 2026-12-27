@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ferro_brew::left::{self, Left};
-use ferro_brew::plan::{self, Mode};
+use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
 use ferro_brew::{BrewError, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey};
@@ -234,6 +234,63 @@ impl Ferro {
                     package.version
                 )
             }))
+    }
+
+    /// The package of FERRO's own registry that is the same program as `name`, of Homebrew,
+    /// when it has it for this system and it is not installed yet.
+    fn ours_for(&self, name: &str) -> Option<(String, String)> {
+        let same = SAME.iter().find(|(_, theirs)| *theirs == name);
+        let ours = match same {
+            Some((ours, _)) => ours,
+            // Another program has this name there.
+            None if SAME.iter().any(|(ours, _)| *ours == name) => return None,
+            None => name,
+        };
+        let spec = format!("{OFFICIAL_REGISTRY}/{ours}");
+        let spec = ferro_model::PackageSpec::parse(&spec).ok()?;
+        let formula = self.registries.find(&spec).ok()?.formula;
+        let platform = ferro_platform::current_platform().ok()?;
+        let new = matches!(self.db.installed(ours), Ok(None));
+        (new && formula.binary_for(platform).is_some())
+            .then(|| (ours.to_owned(), formula.package.version.clone()))
+    }
+
+    /// Which of these packages of Homebrew FERRO has in its own registry, and how to
+    /// install them from there.
+    pub(crate) fn ours_instead(&self, names: &[String]) -> Option<String> {
+        let ours: Vec<_> = names.iter().filter_map(|n| self.ours_for(n)).collect();
+        let join = |how: &dyn Fn(&(String, String)) -> String, by: &str| {
+            ours.iter().map(how).collect::<Vec<_>>().join(by)
+        };
+        (!ours.is_empty()).then(|| {
+            format!(
+                "FERRO has its own {}: `ferro install {}`",
+                join(&|(name, version)| format!("{name} {version}"), ", "),
+                join(&|(name, _)| format!("{OFFICIAL_REGISTRY}/{name}"), " ")
+            )
+        })
+    }
+
+    /// `error`, of a plan for `names`, with what FERRO has instead when Homebrew has
+    /// nothing that can be installed here.
+    pub(crate) fn brew_or_ours(
+        &self,
+        mut error: BrewError,
+        planner: &Planner<'_>,
+        names: &[String],
+    ) -> BrewError {
+        if !planner.is_impossible(&error) {
+            return error;
+        }
+        let stuck = |name: &&String| planner.is_stuck(name).unwrap_or(false);
+        let stuck: Vec<String> = names.iter().filter(stuck).cloned().collect();
+        if let Some(ours) = self.ours_instead(&stuck)
+            && let BrewError::Unavailable { reason, .. } | BrewError::Dependency { reason, .. } =
+                &mut error
+        {
+            *reason = format!("{reason}. {ours}");
+        }
+        error
     }
 
     // ----- Services ----------------------------------------------------------------------

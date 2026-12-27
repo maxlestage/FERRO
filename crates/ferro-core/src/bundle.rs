@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
 use crate::policy::{Asked, Policy};
+use crate::snapshot::BrewPart;
 use crate::{Error, Ferro, Plan, Progress, plan};
 use ferro_registry::RESERVED;
 
@@ -48,6 +49,9 @@ pub struct Bundle {
     /// Snapshots: the services that were running.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<String>,
+    /// Snapshots: the packages of Homebrew. `None`: nothing is known of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homebrew: Option<BrewPart>,
 }
 
 /// A registry the packages of a bundle come from.
@@ -138,7 +142,7 @@ pub fn formula_digest(formula: &Formula) -> String {
 
 impl Bundle {
     pub fn parse(text: &str, origin: &str) -> Result<Bundle, Error> {
-        let bundle: Bundle = toml::from_str(text).map_err(|e| Error::Bundle {
+        let mut bundle: Bundle = toml::from_str(text).map_err(|e| Error::Bundle {
             origin: origin.to_owned(),
             problem: e.message().to_owned(),
         })?;
@@ -146,6 +150,17 @@ impl Bundle {
             origin: origin.to_owned(),
             problem,
         };
+        if let Some(part) = BrewPart::among_comments(text) {
+            let part = part.map_err(|problem| {
+                invalid(format!(
+                    "what it says of the packages of Homebrew: {problem}"
+                ))
+            })?;
+            bundle.homebrew = Some(part);
+        }
+        if let Some(problem) = bundle.homebrew.as_ref().and_then(BrewPart::problem) {
+            return Err(invalid(problem));
+        }
         if bundle.schema != BUNDLE_SCHEMA {
             return Err(invalid(format!(
                 "schema {} is not known (this FERRO reads schema {BUNDLE_SCHEMA})",
@@ -231,6 +246,7 @@ impl Ferro {
             platform: None,
             ferro: None,
             services: Vec::new(),
+            homebrew: None,
         })
     }
 

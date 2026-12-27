@@ -103,6 +103,7 @@ packages() {
         # Homebrew no longer compiles for these Macs: said, and nothing half done.
         "$ferro" brew install ripgrep > "$work/refused" 2>&1
         check "ripgrep is refused, and why" grep "for Intel Macs" "$work/refused"
+        check "FERRO's own is named" grep "ferro install official/ripgrep" "$work/refused"
         check "nothing of it is here" not test -e "$prefix/opt/ripgrep"
     else
         check "ripgrep runs" "$prefix/bin/rg" --version
@@ -149,6 +150,16 @@ older() {
     rm -r "$tap"
 }
 
+# What Homebrew knows of these packages: the version in use, asked for or not, pinned.
+state() {
+    local name
+    for name in "$@"; do
+        echo "$name $(readlink "$prefix/opt/$name") $(readlink "$prefix/bin/$name")"
+    done
+    brew leaves --installed-on-request | sort
+    brew list --pinned
+}
+
 upgrade() {
     part "Upgrades"
     local name some past="tree jq ripgrep"
@@ -165,8 +176,10 @@ upgrade() {
         check "$name: its newer version is seen too" grep -qx "$name" "$work/ours"
     done
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
-    # A few: the image has large ones.
-    some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev '/|gcc|llvm|python|openssl' | head -n 4)
+    comm -12 "$work/theirs" "$work/ours" > "$work/both"
+    # `tree`, which is removed and brought back further on, and a few: the image has large ones.
+    some=$(grep -Ev '/|gcc|llvm|python|openssl' "$work/both" | grep -vx tree | head -n 3)
+    some="tree $some"
     # Those made old above can come; most others can no longer, on Intel.
     $intel && some=$past
     # On Intel, Homebrew also counts what it no longer compiles.
@@ -177,8 +190,10 @@ upgrade() {
     else
         check "Homebrew and FERRO see the same to upgrade" diff "$work/theirs" "$work/ours"
     fi
-    check "there is something to upgrade" test -n "$some"
-    [ -n "$some" ] || return
+    check "there is something to upgrade" grep -qx tree "$work/both"
+    grep -qx tree "$work/both" || return
+    check "a snapshot before" "$ferro" snapshot create before
+    state $some > "$work/state"
     check "upgrade $(echo $some)" "$ferro" brew upgrade $some
     for name in $some; do
         check "$name: linkage" brew linkage --test "$name"
@@ -186,6 +201,28 @@ upgrade() {
         check "$name: up to date for Homebrew" not grep -qx "$name" <(brew outdated --formula --quiet)
     done
     check "nothing is missing" brew missing
+    state $some > "$work/upgraded"
+    check "coming back" "$ferro" rollback --yes
+    state $some > "$work/back"
+    check "all is as before for Homebrew" diff "$work/state" "$work/back"
+    for name in $some; do check "$name: linkage again" brew linkage --test "$name"; done
+    check "nothing is missing once back" brew missing
+    check "Homebrew's cleanup leaves what is in use" brew cleanup --dry-run $some
+    sed 's/^/        /' "$work/out" | head -n 6
+    check "coming back again: upgraded" "$ferro" brew upgrade $some
+    state $some > "$work/back"
+    check "all is as upgraded for Homebrew" diff "$work/upgraded" "$work/back"
+    check "and as in the snapshot" "$ferro" snapshot restore before --yes
+    state $some > "$work/back"
+    check "all is as in the snapshot for Homebrew" diff "$work/state" "$work/back"
+    check "upgraded for good" "$ferro" brew upgrade $some
+    # Nothing of it stays in the prefix: it comes from its kept entry and the cache.
+    check "a snapshot after" "$ferro" snapshot create after
+    check "Homebrew removes all of tree" brew uninstall --force --ignore-dependencies tree
+    check "the snapshot has it back" "$ferro" snapshot restore after --yes
+    check "Homebrew sees it" brew list --versions tree
+    check "it runs" "$prefix/bin/tree" --version
+    check "nothing is missing after all this" brew missing
     # All of it at once, prepared and not done: what cannot come does not stop the rest.
     check "a general upgrade is possible" "$ferro" brew upgrade --dry-run
     tail -n 6 "$work/out" | cut -c 1-160 | sed 's/^/        /'

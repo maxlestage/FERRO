@@ -285,22 +285,28 @@ pub enum Command {
         command: TapCommand,
     },
     /// Undo the last operation, the last of a package, the whole last command (--all),
-    /// or the one given
+    /// or the one given. For packages of Homebrew, always the whole last command. Nothing older
+    /// is undone in its place: it is named with --transaction
     Rollback {
         /// Undo the last operation of this package
         #[arg(conflicts_with_all = ["transaction", "all"])]
         package: Option<String>,
-        /// The number of the operation to undo (see `ferro history`)
-        #[arg(long, value_name = "ID", conflicts_with = "all")]
+        /// The number of the operation to undo (see `ferro history`); with --all, every
+        /// operation of the command that did it
+        #[arg(long, value_name = "ID")]
         transaction: Option<i64>,
         /// Undo every operation of the last command (an installation of several
         /// packages, an upgrade, a sync)
         #[arg(long)]
         all: bool,
+        /// Leave this package of Homebrew, or application, as it is, and what cannot come back
+        /// without it (repeatable)
+        #[arg(long, value_name = "PACKAGE")]
+        without: Vec<String>,
         /// Show what would be done, and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Accept a build from source without asking
+        /// Accept a build from source, and what changes of Homebrew's, without asking
         #[arg(short, long)]
         yes: bool,
     },
@@ -917,10 +923,14 @@ pub enum SnapshotCommand {
         /// A snapshot (or bundle) file, from this machine or another one
         #[arg(long, conflicts_with = "name")]
         file: Option<std::path::PathBuf>,
+        /// Leave this package of Homebrew, or application, as it is, and what cannot come back
+        /// without it (repeatable)
+        #[arg(long, value_name = "PACKAGE")]
+        without: Vec<String>,
         /// Show what would change, and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Accept the builds from source without asking
+        /// Accept the builds from source, and what changes of Homebrew's, without asking
         #[arg(short, long)]
         yes: bool,
     },
@@ -1427,7 +1437,8 @@ mod tests {
                 transaction: Some(12),
                 all: false,
                 dry_run: false,
-                yes: false
+                yes: false,
+                ..
             }
         ));
         assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());

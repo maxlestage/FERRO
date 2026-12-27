@@ -8,6 +8,7 @@
 //! entry describes a version, whatever the prefix it is in: that of another environment
 //! serves too.
 
+use std::cell::OnceCell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -287,6 +288,17 @@ impl Ferro {
         None
     }
 
+    /// The same, in the environment at `root` alone.
+    pub(crate) fn brew_kept_in<T: Described>(
+        &self,
+        root: &Path,
+        name: &str,
+        version: &str,
+    ) -> Option<Entry<T>> {
+        let tag = self.brew_tag().ok()?;
+        read(root, &tag, name, version).ok().flatten()
+    }
+
     /// Keeps what `index` says of these, which are about to be put in place. That it cannot
     /// be does not prevent an installation.
     pub(crate) fn brew_keep<T: Described>(&self, index: &Index, entries: Vec<T>) {
@@ -360,6 +372,23 @@ impl Ferro {
         }
     }
 
+    /// Keeps what `index` says of a package that is about to go, if it is not kept yet.
+    pub(crate) fn brew_keep_here(&self, index: &Index, here: &Installed) {
+        let Ok(place) = self.brew_place() else { return };
+        let (name, version) = (&here.keg.name, &here.keg.version);
+        let (since, mine) = (here.receipt.time(), written(&place.prefix));
+        self.brew_keep_one::<BrewFormula>(index, name, version, since, &mine);
+    }
+
+    /// The same of an application.
+    pub(crate) fn cask_keep_here(&self, index: &Index, here: &Cask) {
+        let Ok(place) = self.brew_place() else { return };
+        if let Some(version) = &here.version {
+            let mine = written(&place.prefix);
+            self.brew_keep_one::<CaskEntry>(index, &here.token, version, here.time, &mine);
+        }
+    }
+
     /// `since`: when this version was put in the prefix `mine`.
     fn brew_keep_one<T: Described>(
         &self,
@@ -417,18 +446,23 @@ impl Ferro {
     /// Removes what is kept of versions that are gone from this prefix, by FERRO or by
     /// Homebrew. Only by the one that has the lock of the environment: another one keeps an
     /// entry before it puts its package in place.
+    ///
+    /// Not those that `ferro rollback` or a snapshot may bring back: they are looked for once
+    /// there is something to remove.
     pub(crate) fn brew_sweep(&self, place: &Place) {
         let (prefix, caskroom) = (&place.prefix, place.as_homebrew().caskroom);
+        let wanted = OnceCell::new();
+        let wanted = || wanted.get_or_init(|| self.brew_may_come_back());
         let mine = written(prefix);
         // Not there for now (another disk): what is in it is not gone.
         if prefix.cellar().is_dir() {
             self.brew_sweep_of::<BrewFormula>(&mine, |name, version| {
-                prefix.keg(name, version).path.is_dir()
+                prefix.keg(name, version).path.is_dir() || wanted().package(name, version)
             });
         }
         if caskroom.is_dir() {
             self.brew_sweep_of::<CaskEntry>(&mine, |token, version| {
-                caskroom.join(token).join(version).is_dir()
+                caskroom.join(token).join(version).is_dir() || wanted().application(token, version)
             });
         }
     }
@@ -452,13 +486,18 @@ impl Ferro {
         }
     }
 
-    /// Forgets all that is kept of a package or of an application that is removed.
+    /// Forgets all that is kept of a package or of an application that is removed, but for
+    /// what may bring it back.
     pub(crate) fn brew_unkeep<T: Described>(&self, name: &str) {
         let Ok(place) = self.brew_place() else { return };
         let (root, prefix) = (&self.paths.root, written(&place.prefix));
         if valid_name(name) {
             let directory = directory(root, T::KIND, name);
+            let wanted = self.brew_may_come_back();
             for version in inside(&directory) {
+                if wanted.has(T::KIND, name, &version) {
+                    continue;
+                }
                 forget::<T>(root, name, &version, &prefix, true);
             }
             let _ = std::fs::remove_dir(&directory);

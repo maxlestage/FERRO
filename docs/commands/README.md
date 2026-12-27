@@ -717,6 +717,7 @@ ferro snapshot list                     # the most recent first
 ferro snapshot show <name>
 ferro snapshot restore [name] [--dry-run] [--yes]   # the most recent without a name
 ferro snapshot restore --file workstation.toml      # one taken on another machine
+ferro snapshot restore [name] --without <package>   # but for this package of Homebrew (repeatable)
 ferro snapshot export <name> --format toml|json [-o file]
 ferro snapshot remove <name>
 ```
@@ -730,16 +731,40 @@ environment what it says, exactly like `ferro bundle sync --prune` (registries a
 packages installed at their versions or removed, pins set, the same formula or
 nothing), then starts its services again, and says so when it was taken on another
 machine. A snapshot is a bundle with these extras: `ferro bundle import` reads it
-too. `create` never replaces a snapshot; `ferro clean` removes those beyond
+too, but for what it says of Homebrew's packages. `create` never replaces a snapshot;
+`ferro clean` removes those beyond
 `snapshots.keep` (10 by default), after asking.
+
+The packages and applications of Homebrew that FERRO takes care of are in it too: their
+version, whether they were asked for, linked, pinned, and their services that were running.
+`restore` shows what changes for them, the services to start included, and asks (`--yes`
+accepts); those that cannot be put back at their version are said first, stay as they are, and
+the command ends as a failure. Those installed since are removed, as FERRO's own are, unless they
+are pinned. The directories that were chosen for applications (`--appdir`) are shown and used again
+for a snapshot saved here; those of a file (`--file`) are not, and it is said.
+When the file of one cannot be downloaded, nothing is changed, FERRO's own packages included: at a
+terminal, FERRO names it and asks whether to go on without it. With `--yes`, it goes on only when
+the file is no longer published; when it is refused, or the network is down, the command fails and
+says so. `--without <package>` leaves that one out, [as for `ferro
+rollback`](#ferro-rollback-package---all----transaction-id), and the rest is restored.
+With `--json`, `homebrew` holds the plan, or `stays`: why nothing of them changes.
+[How long, and what cannot come back](../homebrew/README.md#coming-back).
+
+A snapshot of FERRO 0.58 or before says nothing of them: they stay. Those versions read a
+snapshot saved by this one, and restore their own packages from it without a word of Homebrew's;
+what `export` writes, they refuse. Used on the same FERRO home, they also remove what is kept to
+put a version back, as soon as it is not installed.
 
 ## `ferro cleanup`
 
 Puts back in order what was interrupted, as any command that changes something does,
 removes what is left of it (staging directories, unfinished downloads), and removes the
 cached artifacts nothing needs: neither an installed package, those of Homebrew included,
-nor `ferro rollback` of one of the last 20 operations (the version an installation
-replaced, a removed package). The cache is the same for the default environment and every
+nor `ferro rollback` of one of the last 20 operations (the version an installation replaced, a
+removed package). For Homebrew's packages, the whole of a command is kept as long as one of its
+operations is among these, as long as it is the last one not undone yet, or as its undoing was begun
+and is not finished. The cache is the
+same for the default environment and every
 isolated profile: what any of them needs stays, and all of it does while the database of
 one cannot be read. `--all` also removes the cached artifacts of installed
 packages (they are downloaded again if needed, as long as they are still published).
@@ -1587,7 +1612,8 @@ project, versioned with it. The profile used last is marked in `ferro profile li
 ## `ferro history`
 
 The last operations, most recent first (`--limit <n>`, 20 by default): number,
-date, installation or removal, package, version (and the version it replaced), and
+date, installation or removal (`brew-…` for the packages of Homebrew), package, version (and
+the version it replaced), and
 how it ended: `done`, `failed` with the reason, or `interrupted`. Rollbacks say which
 operation they undid, and undone operations which rollback undid them.
 
@@ -1598,7 +1624,7 @@ of that package (whatever came after it); with `--all`, every operation of the l
 command (an installation of several packages, an upgrade, a sync: the operations of
 one command share a batch in the history), most recent first, each one planned again
 just before it is undone; with `--transaction <id>`, that operation (its number in
-`ferro history`). `--dry-run` shows what would happen. A version that was built from source is built again, after the same
+`ferro history`), and with `--all` too, every operation of the command that did it. `--dry-run` shows what would happen. A version that was built from source is built again, after the same
 confirmation as `install` (`--yes`).
 
 | Undone operation | What the rollback does |
@@ -1621,9 +1647,25 @@ first), when the package is pinned at another version, when another package need
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
+For the packages and applications of [Homebrew](../homebrew/README.md#coming-back), the whole last
+command is undone, dependencies included, with or without `--all`: one of its packages alone would
+often not go with the others. What changes is shown and asked for (`--yes` accepts). What changed since,
+or cannot come back, is left as it is and said, and the exit code is then `1`. When it is so of the
+whole command, nothing older is undone in its place, however often it is asked: FERRO names the command
+before it, to be undone with `--transaction <id>` (`further` in `--json`). The same goes for a
+command that was interrupted before it changed anything. When it was undone already, and only that was
+interrupted before the history said so, the history says it now and the command ends well (`finished`).
+`--without <package>` (repeatable) leaves a package or an application as it is, and what
+cannot come back without it, which is said: for one whose file the server refuses, for instance. What is
+named there does not make the exit code `1`, what needs it does. Without an
+argument, the last operation decides whose packages it is about; `--all` undoes both when the
+last command changed both. What they did under FERRO 0.58 or before can be undone when it replaced
+a version; for the rest, those did not write what was there before.
+
 ## `ferro audit [--deep] [package]...`
 
-Checks the installed packages named, or all of them. At installation FERRO records
+Checks the installed packages named, or all of them (for those of Homebrew, it is
+[`ferro verify --deep`](../homebrew/README.md#what-is-checked)). At installation FERRO records
 the SHA-256 of every file of a package (and the target of every link); the audit
 compares the files on disk with it, and reports what follows. With `--deep`, it also
 takes the formula of the package's registry for that version (signed, when the
@@ -2045,6 +2087,9 @@ the reports of those before it.
 
 ## `ferro quarantine <package> [--reason …]`, `inspect`, `restore`, `list`
 
+For the packages of FERRO's own registries; `ferro brew unlink` takes the commands of one of
+Homebrew off the `PATH`.
+
 ```sh
 ferro quarantine inspect tool     # a deep verification and the provenance, changing nothing
 ferro quarantine tool             # keep it from running
@@ -2065,7 +2110,8 @@ installing the package again replaces its files and ends the quarantine.
 
 ## `ferro watch [package]... [--interval 5] [--once] [--quarantine]`
 
-The installed packages kept under watch, as long as it runs (Ctrl-C stops it):
+The installed packages of FERRO's own registries kept under watch, as long as it runs (Ctrl-C
+stops it):
 
 ```
 Watching 26 packages, every 5 s (Ctrl-C stops).
@@ -2118,7 +2164,7 @@ What stands in the way, found and explained, each with what would settle it:
 | `registry` | an installed package whose name now exists in several registries |
 | `plan`, `policy` | what would stop the installation of the packages given |
 
-Without packages, the installed ones are checked; with packages, also what
+Without packages, the installed ones of FERRO's own registries are checked; with packages, also what
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
