@@ -32,10 +32,14 @@ pub(crate) fn is_busy(error: &Error) -> bool {
 pub(crate) fn of(error: &Error, name: Option<&str>, command: &str) -> Trouble {
     let (reason, text) = match error {
         Error::Homebrew(error) => match &**error {
-            BrewError::NeedsRoot { reason, .. } if reason.contains("a program of its vendor") => {
+            BrewError::NeedsConsent { reason, .. }
+                if reason.contains("a program of its vendor") =>
+            {
                 (Reason::Maker, reason.clone())
             }
-            BrewError::NeedsRoot { reason, .. } => (Reason::Administrator, reason.clone()),
+            BrewError::NeedsRoot { reason, .. } | BrewError::NeedsConsent { reason, .. } => {
+                (Reason::Administrator, reason.clone())
+            }
             refused => {
                 let text = refused.to_string();
                 // No type tells them from the other refusals yet.

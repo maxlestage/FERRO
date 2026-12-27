@@ -37,7 +37,7 @@ pub mod written;
 
 pub use api::{Bottle, BrewFormula, Catalog, Retired};
 pub use brewfile::{Brewfile, BrewfileError};
-pub use cask::{CaskEntry, CaskSystem};
+pub use cask::{CaskEntry, CaskSystem, Consent};
 pub use discover::Homebrew;
 pub use index::{CaskLookup, Hit, Index, Lookup};
 pub use prefix::{Installed, Keg, Prefix, valid_name, valid_version};
@@ -124,6 +124,13 @@ pub enum BrewError {
     Service(String),
     #[error("{reason}; FERRO never does it by itself. The commands to type:\n  {}", commands.join("\n  "))]
     NeedsRoot {
+        reason: String,
+        commands: Vec<String>,
+    },
+    /// What installs an application runs programs that the user has to accept, and nobody
+    /// was there to be asked.
+    #[error("{reason}. FERRO asks first, and nobody can be asked here (`--yes` accepts). What would be run:\n  {}", commands.join("\n  "))]
+    NeedsConsent {
         reason: String,
         commands: Vec<String>,
     },

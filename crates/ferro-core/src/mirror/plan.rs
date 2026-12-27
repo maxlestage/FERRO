@@ -934,6 +934,7 @@ impl Ferro {
             arm: tag.platform().arch == ferro_model::Arch::Aarch64,
             can_sudo: true,
             prefix: &nowhere,
+            appdir: Path::new("/Applications"),
             today: &today,
         };
         for token in &names.casks {
@@ -1022,12 +1023,12 @@ impl Ferro {
             })?;
             let digest = Sha256Hex::parse(digest);
             let digest = digest.map_err(|_| unavailable("its digest cannot be read"))?;
-            let url = cask.urls.first();
+            let url = cask.address();
             let url = url.ok_or_else(|| unavailable("it has no address"))?;
             let headers = crate::brewcask::headers(&cask).into_iter();
             all.push(Piece {
                 digest,
-                url: url.clone(),
+                url,
                 headers: headers
                     .map(|(name, value)| (name.to_owned(), value))
                     .collect(),

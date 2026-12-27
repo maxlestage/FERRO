@@ -3,15 +3,17 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::run::{Answer, Call, find, quoted, system_path};
-use super::{Context, Work, approval, container, record, uninstall};
-use crate::fs::{failed, is_executable, is_link, is_real_dir, normalize, present, resolved};
+use super::{Context, Work, approval, container, record, steps, uninstall};
+use crate::fs::{
+    failed, is_executable, is_link, is_real_dir, normalize, present, resolved, writable,
+};
 use crate::{BrewError, glob};
 
 /// A kind of file with a place of its own.
@@ -426,12 +428,8 @@ impl Script {
     }
 
     pub(super) fn call(&self, context: &Context<'_>, path: &Path) -> Call {
-        let root = context.prefix.root().display();
         Call {
-            env: vec![(
-                "PATH".to_owned(),
-                format!("{root}/bin:{root}/sbin:/usr/bin:/bin:/usr/sbin:/sbin"),
-            )],
+            env: vec![("PATH".to_owned(), context.path())],
             ..Call::new(path)
                 .args(&self.args)
                 .input(self.input.as_str())
@@ -540,6 +538,18 @@ pub(super) fn check(
                 };
                 return Err(occupied(token, target, owner));
             }
+            let everyone = context.is_for_everyone(target);
+            if everyone && context.administrator {
+                return Ok(());
+            }
+            if everyone {
+                return Err(unavailable(format!(
+                    "its {} goes in {}, which only an administrator can change, and it was not \
+                     allowed",
+                    kind.name,
+                    target.parent().unwrap_or(target).display()
+                )));
+            }
             if !writable(target.parent().unwrap_or(target)) {
                 return Err(unavailable(format!(
                     "its {} goes in {}, which only an administrator can change",
@@ -571,28 +581,6 @@ pub(super) fn check(
         }
         _ => Ok(()),
     }
-}
-
-/// Whether something can be put in a directory, or in the one it will be made in.
-pub(super) fn writable(directory: &Path) -> bool {
-    let mut at = directory;
-    while !at.is_dir() {
-        match at.parent() {
-            Some(parent) if !present(at) => at = parent,
-            _ => return false,
-        }
-    }
-    // What the mode says is not enough: access lists, a disk that is read-only.
-    // One name, so that what an interruption leaves is removed by the next one.
-    let probe = at.join(".ferro-write-test");
-    let made = match fs::File::create_new(&probe) {
-        Err(error) if error.kind() != ErrorKind::AlreadyExists => return false,
-        made => made.is_ok(),
-    };
-    fs::remove_file(&probe).map_or_else(
-        |error| made || error.kind() == ErrorKind::NotFound,
-        |()| true,
-    )
 }
 
 /// Removes a link as the administrator.
@@ -658,6 +646,9 @@ impl Work<'_> {
                     self.refill(source, target)?;
                 } else if present(target) {
                     self.adopt(source, target, adopt, updates_itself)?;
+                } else if self.context.is_for_everyone(target) {
+                    self.make_parent_as_root(target)?;
+                    self.move_as_root(source, target)?;
                 } else {
                     self.make_parent(target)?;
                     let moved = self.journal.rename(source, target);
@@ -777,6 +768,18 @@ impl Work<'_> {
         self.journal
             .create_dir_all(parent)
             .map_err(failed("create", parent))
+    }
+
+    /// The same, where only the administrator can.
+    fn make_parent_as_root(&mut self, target: &Path) -> Result<(), BrewError> {
+        let parent = target.parent().unwrap_or(target);
+        let missing: Vec<&Path> = parent.ancestors().take_while(|dir| !dir.is_dir()).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let make = Call::new("/bin/mkdir").args(["-p".as_ref(), "--".as_ref(), parent]);
+        let back = Call::new("/bin/rmdir").args(["--"]).args(missing);
+        self.rooted(make, back)
     }
 
     fn write(&mut self, path: &Path, content: &str, mode: u32) -> Result<(), BrewError> {
@@ -1040,6 +1043,17 @@ impl Work<'_> {
     /// Takes something away through the journal. What belongs to the administrator is
     /// first given to the user, when that is allowed.
     pub(super) fn take_away(&mut self, path: &Path) -> Result<(), BrewError> {
+        if self.context.administrator && self.context.is_for_everyone(path) {
+            let aside = self.aside.join(format!("root-{}", self.rooted.len()));
+            self.move_as_root(path, &aside)?;
+            // It goes with the directory of the operation, but for what is not the user's.
+            let me = fs::metadata(self.context.home).map(|meta| meta.uid()).ok();
+            if !steps::owned(&aside, me) {
+                self.later(uninstall::remove(&aside), false);
+            }
+            // Its directory stays, even empty: nothing tells whether it was made for it.
+            return Ok(());
+        }
         let error = match self.journal.remove(path) {
             Ok(()) => return Ok(()),
             Err(error) => error,

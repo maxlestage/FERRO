@@ -98,27 +98,44 @@ pub fn split_installed(
     Ok((packages, casks))
 }
 
-/// What the vendors' own programs, which FERRO cannot undo, are needed for.
+/// The applications that run something their user has to accept: programs of their vendors,
+/// and what only an administrator can do.
 fn vendors(plan: &CaskPlan) -> Vec<&str> {
-    let own = |stanza: &str| matches!(stanza, "pkg" | "installer");
-    plan.steps
-        .iter()
-        .filter(|step| step.cask.stanzas().any(|(stanza, _)| own(stanza)))
-        .map(|step| step.cask.token.as_str())
-        .collect()
+    let steps = plan.steps.iter().filter(|step| step.consent.is_some());
+    steps.map(|step| step.cask.token.as_str()).collect()
 }
 
-/// Asks before the programs of vendors are run.
+/// Says what these run, before it is.
+fn show_runs(plan: &CaskPlan, say: impl Fn(&str)) {
+    let (mut vendor, mut root) = (false, false);
+    for step in &plan.steps {
+        let Some(consent) = &step.consent else {
+            continue;
+        };
+        say(&format!("To install {}, FERRO runs:", step.cask.token));
+        for command in &consent.commands {
+            say(&format!("    {command}"));
+        }
+        vendor |= consent.vendor;
+        root |= consent.vendor && consent.commands.iter().any(|c| c.starts_with("sudo "));
+    }
+    if vendor {
+        say(&format!(
+            "FERRO does not see what the program of a vendor does, and cannot undo it.{}",
+            match root {
+                true => " With `sudo`, it has the rights of the administrator.",
+                false => "",
+            }
+        ));
+    }
+}
+
+/// Asks before any of that is run.
 fn accepts(plan: &CaskPlan, out: &Output) -> bool {
-    let vendors = vendors(plan);
-    if vendors.is_empty() {
+    if vendors(plan).is_empty() {
         return true;
     }
-    out.line(&format!(
-        "The program of its vendor installs {}, with the rights of the administrator: FERRO \
-         does not see what it does, and cannot undo it.",
-        vendors.join(", ")
-    ));
+    show_runs(plan, |line| out.line(line));
     out.ask("Go on?")
 }
 
@@ -135,7 +152,7 @@ pub fn agree(
     if agreed.vendors.is_empty() {
         return Ok(());
     }
-    show_plan(ferro, plan, false, out)?;
+    show_plan(ferro, plan, false, true, out)?;
     if accepts(plan, out) {
         return Ok(());
     }
@@ -198,7 +215,7 @@ pub fn bundle(
         out.then(after(at));
         out.go_on()?;
         out.then(after(at + 1));
-        show_plan(ferro, plan, false, out)?;
+        show_plan(ferro, plan, false, !yes, out)?;
         if !yes && !accepts(plan, out) {
             out.line("It was not installed.");
             continue;
@@ -251,7 +268,7 @@ pub fn install(
     }
     let agreed = agreed.is_some_and(|(all, _)| all);
     if !agreed {
-        show_plan(ferro, &plan, dry_run, out)?;
+        show_plan(ferro, &plan, dry_run, !yes && !dry_run, out)?;
     }
     let mut done = Vec::new();
     if !dry_run {
@@ -306,12 +323,20 @@ fn steps_json(plan: &CaskPlan) -> Vec<Value> {
             "version": step.cask.version,
             "replaces": step.replaces,
             "on_request": step.on_request,
+            "runs": step.consent.as_ref().map_or(&[][..], |consent| &consent.commands),
         })
     });
     steps.collect()
 }
 
-fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Result<(), Error> {
+/// `asks`: what is run is said by [`accepts`], which comes next.
+fn show_plan(
+    ferro: &Ferro,
+    plan: &CaskPlan,
+    dry_run: bool,
+    asks: bool,
+    out: &Output,
+) -> Result<(), Error> {
     for (name, version) in &plan.already {
         if !plan.over.contains(name) {
             out.note(&format!("  {name} {version} is already installed"));
@@ -335,6 +360,9 @@ fn show_plan(ferro: &Ferro, plan: &CaskPlan, dry_run: bool, out: &Output) -> Res
     }
     for warning in &plan.warnings {
         out.warning(warning);
+    }
+    if !asks {
+        show_runs(plan, |line| out.note(line));
     }
     if dry_run && !plan.is_empty() {
         out.note(&format!(

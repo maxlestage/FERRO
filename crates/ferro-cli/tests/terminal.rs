@@ -103,11 +103,15 @@ fn all_is_accepted_before_anything_is_installed() {
     );
     std::fs::write(home.join("config.toml"), config).unwrap();
     let bottle = tar_gz(&[Entry::bin("tool/1/bin/tool", "#!/bin/sh\n")]);
-    let program = tar_gz(&[Entry::bin("setup.sh", "#!/bin/sh\n")]);
+    let setup = "#!/bin/sh\necho \"$*\" >> \"$HOME/ran\"\n";
+    let program = tar_gz(&[Entry::bin("setup.sh", setup)]);
     let (of_tool, of_app) = (sha256(&bottle), sha256(&program));
     server.serve(&format!("/bottles/tool/blobs/sha256:{of_tool}"), bottle);
     server.serve("/app.tar.gz", program);
+    // It installs, and is run again once all is there.
     let setup = r#"{"installer": [{"script": {"executable": "setup.sh"}}]}"#;
+    let after = r#"{"postflight_steps": [{"steps": [{"type": "run", "args": ["{{token}}", "$(id) b"],
+        "command": {"base": "staged_path", "path": "setup.sh"}}]}]}"#;
     let mut catalog = Catalog {
         generated_at: 1_798_070_400,
         homebrew_version: "7.0.0".into(),
@@ -126,7 +130,9 @@ fn all_is_accepted_before_anything_is_installed() {
             version: "1".into(),
             urls: vec![server.url("/app.tar.gz")],
             sha256: Some(of_app),
-            artifacts: vec![serde_json::from_str(setup).unwrap()],
+            artifacts: [setup, after]
+                .map(|text| serde_json::from_str(text).unwrap())
+                .to_vec(),
             ..CaskEntry::default()
         }],
         ..Catalog::default()
@@ -147,6 +153,7 @@ fn all_is_accepted_before_anything_is_installed() {
         let at = |path: &str| prefix.join(path).exists();
         [mine, at("Cellar/tool"), at("Caskroom/app")]
     };
+    let version = std::cell::Cell::new(1);
     let ask = |answer: &str, args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
         command
@@ -164,9 +171,34 @@ fn all_is_accepted_before_anything_is_installed() {
         });
         let before = shown.split("Go on? [y/N]").next().unwrap();
         assert!(before.len() < shown.len(), "{args:?}: {shown}");
-        assert!(!before.contains("installed"), "{args:?}: {shown}");
+        assert!(!before.contains(" installed"), "{args:?}: {shown}");
+        // What it says yes to.
+        assert!(before.contains("To install app, FERRO runs:"), "{shown}");
+        let run = format!("Caskroom/app/{}/setup.sh app '$(id) b'", version.get());
+        assert!(before.contains(&run), "{run}: {shown}");
+        assert!(before.contains("cannot undo it"), "{shown}");
         (shown, good)
     };
+    // Without anybody to ask, it is told, and nothing is done; nor when it is only looked at.
+    let alone = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command.args(args).stdin(std::process::Stdio::null());
+        let command = command.env("FERRO_HOME", &home).env("HOME", dir.path());
+        let output = command.env("NO_COLOR", "1").output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said)
+    };
+    let (good, [_, said]) = alone(&["install", "app"]);
+    assert!(!good && said.contains("nobody can be asked"), "{said}");
+    assert!(said.contains("setup.sh app '$(id) b'"), "{said}");
+    let (good, said) = alone(&["brew", "install", "--yes", "--dry-run", "app"]);
+    let said = said.concat();
+    assert!(good && said.contains("setup.sh app '$(id) b'"), "{said}");
+    let (good, [said, _]) = alone(&["--json", "brew", "install", "--yes", "--dry-run", "app"]);
+    let plan: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let text = plan.to_string();
+    assert!(good && text.contains(r#""runs":["setup.sh","#), "{text}");
+    assert!(!dir.path().join("ran").exists());
     for args in [
         &["install", "mine", "tool", "app"][..],
         &["brew", "install", "tool", "app"],
@@ -179,12 +211,15 @@ fn all_is_accepted_before_anything_is_installed() {
     let (shown, good) = ask("y\n", &["install", "mine", "tool", "app"]);
     assert!(good, "{shown}");
     assert_eq!(there(), [true; 3], "{shown}");
+    let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
+    assert_eq!(ran, "\napp $(id) b\n");
     assert_eq!(shown.matches("Go on?").count(), 1, "{shown}");
     assert_eq!(shown.matches("app 1 (homebrew cask)").count(), 1, "{shown}");
 
     // Refused in an upgrade, the applications stay as they are, and the rest goes on.
     publish_tool(&server, &registries, "test", "mine", "1.1.0", &[]);
     catalog.casks[0].version = "2".into();
+    version.set(2);
     Index::write(&index, &catalog, &tag).unwrap();
     let (shown, good) = ask("n\n", &["upgrade"]);
     let (before, after) = shown.split_once("Go on? [y/N]").unwrap();

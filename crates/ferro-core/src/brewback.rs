@@ -1663,6 +1663,8 @@ impl Ferro {
             replaces: here.and_then(|here| here.version.clone()),
             on_request: wanted.explicit,
             kept: Some(homebrew_version),
+            // One that has something to accept is refused below.
+            consent: None,
         };
         let options = options(Some(wanted));
         self.cask_fits(place, step, options, going)
