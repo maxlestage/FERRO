@@ -30,7 +30,7 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
-use crate::brewaccess::unusable;
+use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
@@ -85,6 +85,9 @@ pub struct BrewOutdated {
     /// not for this machine.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub last_intel: bool,
+    /// The other one is compiled for this system: if it cannot come, what it needs is not.
+    #[serde(skip)]
+    pub compiled: bool,
 }
 
 /// A package put in place.
@@ -376,10 +379,18 @@ impl Ferro {
     /// a network, the one there is.
     pub fn brew_index(&self) -> Result<Index, Error> {
         let store = self.brew_store(&self.brew_tag()?);
+        let index = self.brew_index_of(&store)?;
+        if store.is_gone() && !self.brew_gone_said.replace(true) {
+            tracing::warn!("{}", without_catalog(&index)?);
+        }
+        Ok(index)
+    }
+
+    fn brew_index_of(&self, store: &Store) -> Result<Index, Error> {
         let mut turn = None;
         loop {
             let current = store.open()?;
-            if current.is_some() && self.brew_is_fresh(&store) {
+            if current.is_some() && self.brew_is_fresh(store) {
                 return current.ok_or(Error::NoHomebrew);
             }
             // Without a network, one command does not wait for it several times.
@@ -462,11 +473,18 @@ impl Ferro {
             Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => *formula,
             Lookup::Cask(name) => return Err(BrewError::Cask { name }.into()),
             Lookup::Unknown => {
-                if let Some(info) = self.brew_kept_info(name, true)? {
+                let void = index.is_void()?;
+                if let Some(mut info) = self.brew_kept_info(name, true)? {
+                    if void {
+                        info.refusal = Some(NO_CATALOG.to_owned());
+                    }
                     return Ok(info);
                 }
                 if let Some(info) = self.brew_last_info(&index, name)? {
                     return Ok(info);
+                }
+                if void {
+                    return Err(unusable(NO_CATALOG));
                 }
                 return Err(match self.brew_installed(name)? {
                     Some(package) => BrewError::Gone {
@@ -516,7 +534,8 @@ impl Ferro {
             return Ok(None);
         };
         let Keg { name, version, .. } = &installed.keg;
-        let Some(kept) = self.brew_kept::<BrewFormula>(name, version) else {
+        let index = self.brew_known().ok().flatten();
+        let Some(kept) = self.brew_kept_formula(index.as_ref(), name, version) else {
             return Ok(None);
         };
         Ok(Some(BrewInfo {
@@ -631,6 +650,7 @@ impl Ferro {
                     installed: package.keg.version,
                     available: formula.version.clone(),
                     pinned: package.pinned.is_some(),
+                    compiled: formula.bottle.is_some(),
                 });
             }
         }
@@ -1187,7 +1207,12 @@ impl Ferro {
     }
 
     /// Gives a package its new name in Homebrew's catalog.
-    fn brew_rename(&mut self, place: &Place, former: &str, now: &str) -> Result<(), Error> {
+    pub(crate) fn brew_rename(
+        &mut self,
+        place: &Place,
+        former: &str,
+        now: &str,
+    ) -> Result<(), Error> {
         // Its service is known by the former name.
         if Manager::for_system(&place.prefix, &home()).stop(former)? {
             tracing::warn!(

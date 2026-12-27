@@ -39,9 +39,9 @@ pub(crate) trait Described: Serialize + DeserializeOwned {
     fn version(&self) -> &str;
     /// Takes off what would command the terminal.
     fn clean(&mut self);
-    /// What `index` says of this version, if it is one it has.
+    /// What `index` says today of this version, if it is the one it has.
     fn find(index: &Index, name: &str, version: &str) -> Result<Option<Self>, BrewError>;
-    /// The catalog it is of, when `index` gave it.
+    /// The catalog it is of, when `index` gave it to be installed.
     fn catalog<'a>(&self, index: &'a Index) -> &'a Index;
 }
 
@@ -308,24 +308,49 @@ impl Ferro {
         read(root, &tag, name, version).ok().flatten()
     }
 
+    /// The same of a package. One that an earlier FERRO kept does not say that it is the last
+    /// one compiled for Intel Macs: `index`, beside which that catalog is, does.
+    pub(crate) fn brew_kept_formula(
+        &self,
+        index: Option<&Index>,
+        name: &str,
+        version: &str,
+    ) -> Option<Entry<BrewFormula>> {
+        let mut kept = self.brew_kept::<BrewFormula>(name, version)?;
+        let digest = |formula: &BrewFormula| formula.bottle.as_ref().map(|b| b.sha256.clone());
+        if kept.entry.last.is_none()
+            && let Some(last) = index.and_then(|index| index.last_of(name, &today()).ok()?)
+            && last.version == version
+            && digest(&last) == digest(&kept.entry)
+        {
+            kept.entry.last = last.last;
+        }
+        Some(kept)
+    }
+
     /// Keeps what `index` says of these, which are about to be put in place. That it cannot
     /// be does not prevent an installation.
     pub(crate) fn brew_keep<T: Described>(&self, index: &Index, entries: Vec<T>) {
-        let Ok(tag) = self.brew_tag() else { return };
         for entry in entries {
-            let catalog = entry.catalog(index);
-            let entry = Entry {
-                tag: tag.as_str().to_owned(),
-                made: catalog.generated_at(),
-                homebrew_version: catalog.homebrew_version().to_owned(),
-                prefixes: Vec::new(),
-                kept: ferro_db::now(),
-                entry,
-            };
-            if !self.brew_write(entry) {
+            if !self.brew_keep_of(entry.catalog(index), entry) {
                 return;
             }
         }
+    }
+
+    /// Keeps what the catalog `of` says of one.
+    fn brew_keep_of<T: Described>(&self, of: &Index, entry: T) -> bool {
+        let Ok(tag) = self.brew_tag() else {
+            return false;
+        };
+        self.brew_write(Entry {
+            tag: tag.as_str().to_owned(),
+            made: of.generated_at(),
+            homebrew_version: of.homebrew_version().to_owned(),
+            prefixes: Vec::new(),
+            kept: ferro_db::now(),
+            entry,
+        })
     }
 
     /// Keeps an entry for this prefix, and for those it was kept for. False when nothing can
@@ -428,7 +453,7 @@ impl Ferro {
         };
         match (T::find(index, name, version), there) {
             (Ok(Some(entry)), _) if replaced => {
-                self.brew_keep(index, vec![entry]);
+                self.brew_keep_of(index, entry);
             }
             (_, Ok(Some(there))) => {
                 if !there.prefixes.iter().any(|prefix| prefix == mine) {
@@ -523,8 +548,7 @@ impl Ferro {
     ) -> Result<Option<(BrewFormula, Option<String>)>, Error> {
         let known = index.map(|i| i.describes(&keg.name, &keg.version));
         if let Some(formula) = known.transpose()?.flatten() {
-            let day = formula.last.clone();
-            return Ok(Some((formula, day)));
+            return Ok(Some((formula, None)));
         }
         let kept = self.brew_kept::<BrewFormula>(&keg.name, &keg.version);
         Ok(kept.map(|kept| {
@@ -697,7 +721,7 @@ impl Ferro {
             let step = plan::again(here, formula.clone(), None, system)?;
             return Ok(Some((step, said)));
         }
-        let Some(kept) = self.brew_kept::<BrewFormula>(name, version) else {
+        let Some(kept) = self.brew_kept_formula(index, name, version) else {
             return Ok(None);
         };
         // As for any other installation of it, it is asked for.

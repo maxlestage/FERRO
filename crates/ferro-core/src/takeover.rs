@@ -12,6 +12,7 @@ use ferro_brew::{BrewError, Index, Installed, Keg, Lookup, Prefix, Survey, shell
 use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, is_other, today};
+use crate::brewaccess::NO_CATALOG;
 use crate::graph::GraphPackage;
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
@@ -285,32 +286,54 @@ impl Ferro {
         mode: Mode,
     ) -> BrewError {
         // Homebrew does not have it any more, and may have compiled it for Intel Macs before.
-        if let BrewError::Missing {
-            name,
-            needed_by: None,
-        } = &error
-            && !planner.takes_last()
-            && let Some(last) = self.brew_last_instead(names, mode)
-        {
-            return BrewError::Unavailable {
-                name: name.clone(),
-                reason: format!("Homebrew no longer has it. {last}"),
-            };
-        }
-        if !planner.is_impossible(&error) {
+        let gone = match &error {
+            BrewError::Missing {
+                name,
+                needed_by: None,
+            }
+            | BrewError::Gone { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        if gone.is_none() && !planner.is_impossible(&error) {
             return error;
         }
         let stuck = |name: &&String| planner.is_stuck(name).unwrap_or(false);
         let stuck: Vec<String> = names.iter().filter(stuck).cloned().collect();
-        let last = || match planner.takes_last() {
+        // That FERRO has one of them says nothing of the others.
+        let (ours, rest): (Vec<String>, Vec<String>) = (names.iter().cloned())
+            .partition(|name| stuck.contains(name) && self.ours_for(name).is_some());
+        let last = match planner.takes_last() || rest.is_empty() {
             true => None,
-            false => self.brew_last_instead(names, mode),
+            false => self.brew_last_instead(&rest, mode),
         };
-        if let Some(ours) = self.ours_instead(&stuck).or_else(last)
-            && let BrewError::Unavailable { reason, .. } | BrewError::Dependency { reason, .. } =
-                &mut error
+        let instead: Vec<String> = self.ours_instead(&ours).into_iter().chain(last).collect();
+        if let Some(name) = gone {
+            let void = planner.is_void();
+            if instead.is_empty() || !planner.had(&name) {
+                return match error {
+                    BrewError::Gone { name, version } if void => {
+                        BrewError::Refused(format!("{name} {version} stays as it is: {NO_CATALOG}"))
+                    }
+                    _ if void => BrewError::Catalog(NO_CATALOG.to_owned()),
+                    error => error,
+                };
+            }
+            let why = if void {
+                NO_CATALOG
+            } else {
+                "Homebrew no longer has it"
+            };
+            error = BrewError::Unavailable {
+                name,
+                reason: why.to_owned(),
+            };
+        }
+        if let BrewError::Unavailable { reason, .. } | BrewError::Dependency { reason, .. } =
+            &mut error
         {
-            *reason = format!("{reason}. {ours}");
+            for instead in instead {
+                *reason = format!("{reason}. {instead}");
+            }
         }
         error
     }

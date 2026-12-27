@@ -389,7 +389,53 @@ fn it_goes_on_without_any_catalog_of_homebrew() {
     assert!(!told.err.contains("could not be refreshed"), "{told:?}");
     let told = world.ferro("update homebrew");
     assert_eq!(told.code, Some(0), "{told:?}");
-    let said = "the ones here: Homebrew publishes no catalog for Intel Macs any more";
+    let said = "the ones here: no catalog is published for Intel Macs";
     assert!(told.out.contains(said), "{told:?}");
     assert_eq!(world.server.hits(&path), 2);
+}
+
+/// An empty catalog says nothing of what is there.
+#[test]
+fn nothing_is_up_to_date_without_a_catalog_of_homebrew() {
+    let world = World::new();
+    let store = Store::new(&world.home().join("homebrew"), &world.tag());
+    std::fs::remove_file(store.index_file()).unwrap();
+    std::fs::remove_file(store.index_file().with_extension("etag")).unwrap();
+    let path = format!("/internal/packages.{}.jws.json", world.tag());
+    world.server.refuse(&path, 404);
+    // Which another program put there, and the last catalog does not have.
+    let keg = world.prefix().join("Cellar/other/1");
+    std::fs::create_dir_all(&keg).unwrap();
+    let receipt = json!({
+        "poured_from_bottle": true, "installed_on_request": true,
+        "source": { "tap": "homebrew/core", "spec": "stable" },
+    });
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+    let casks = "Caskroom/font-one/.metadata/3/20260101000000.000/Casks";
+    let casks = world.prefix().join(casks);
+    std::fs::create_dir_all(&casks).unwrap();
+    std::fs::create_dir_all(world.prefix().join("Caskroom/font-one/3")).unwrap();
+    let entry = json!({ "token": "font-one", "version": "3" });
+    std::fs::write(casks.join("font-one.json"), entry.to_string()).unwrap();
+    let none = "Homebrew publishes no catalog for Intel Macs any more, or did not give it just now";
+    for args in [
+        "outdated",
+        "brew outdated",
+        "upgrade",
+        "brew upgrade",
+        "upgrade other",
+        "brew upgrade other",
+        "brew upgrade --cask",
+        "brew outdated --cask",
+        "brew install --cask nothing",
+        "brew install nothing",
+        "install homebrew/nothing",
+        "info homebrew/nothing",
+        "doctor",
+    ] {
+        let told = world.ferro(args);
+        let all = format!("{}{}", told.out, told.err);
+        assert!(all.contains(none), "{args}: {told:?}");
+        assert!(!all.contains("up to date"), "{args}: {told:?}");
+    }
 }

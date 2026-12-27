@@ -10,6 +10,7 @@ use ferro_brew::{BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, cask
 use ferro_model::{ReplacementState, RetiredState, Retirement};
 
 use crate::brew::{made_on, today};
+use crate::brewaccess::without_catalog;
 use crate::brewlast::{is_last, last_intel_told};
 use crate::doctor::{Check, Status};
 use crate::graph::{self, Kind, Names};
@@ -163,9 +164,8 @@ impl Ferro {
         let prefix = self.brew_place()?.prefix;
         let (installed, casks) = (prefix.all(), Self::casks_in(&prefix));
         let today = today();
-        // An empty one takes the place of the catalog that Homebrew no longer publishes for
-        // Intel Macs: it says nothing of anything.
-        if index.last().is_some() && index.is_empty()? {
+        // It says nothing of anything.
+        if index.is_void()? {
             return Ok(Vec::new());
         }
         let former = [former(&prefix, Kind::Package), former(&prefix, Kind::Cask)];
@@ -277,6 +277,16 @@ impl Ferro {
             package.kind == Kind::Cask || !behind.iter().any(|b| b.name == package.name)
         });
         Ok(leaving.into_iter().map(|package| package.called).collect())
+    }
+
+    /// That Homebrew gives no catalog for this system, an Intel Mac, if so.
+    pub(crate) fn check_brew_gone(&self) -> Option<Check> {
+        let store = self.brew_store(&self.brew_tag().ok()?);
+        if !store.is_gone() || !self.brew_adopted().ok()? {
+            return None;
+        }
+        let told = without_catalog(&store.open().ok()??).ok()?;
+        Some(Check::new("homebrew-catalog", Status::Warning, told))
     }
 
     /// What gets nothing newer any more, being what was last compiled for Intel Macs.

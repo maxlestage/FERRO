@@ -235,7 +235,8 @@ pub fn install(
                         ..BrewKind::default()
                     };
                     let rest = othertap::not_compared(ferro, &kind).unwrap_or_default();
-                    out.note(match (rest.is_empty(), alone) {
+                    let known = rest.is_empty() && !ferro.brew_is_void();
+                    out.note(match (known, alone) {
                         (true, _) => "The applications are up to date.",
                         (false, true) => NOTHING_NEWER,
                         (false, false) => "No application to upgrade.",

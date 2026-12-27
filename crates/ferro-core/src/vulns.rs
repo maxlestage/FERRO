@@ -487,9 +487,18 @@ impl Ferro {
             let last = here.map(|here| brewlast::is_last(&index, &here, &today));
             package.held = if last.transpose()?.unwrap_or_default() {
                 let newer = package.available.as_deref().unwrap_or_default();
+                let compiled = match index.resolve(name)? {
+                    Lookup::Formula(now) | Lookup::Renamed { formula: now, .. } => {
+                        now.bottle.is_some()
+                    }
+                    _ => false,
+                };
+                let why = match compiled {
+                    true => "needs what is not compiled for them",
+                    false => "is not compiled for them",
+                };
                 Some(format!(
-                    "it is the last one Homebrew compiled for Intel Macs, and {newer} is not \
-                     compiled for them"
+                    "it is the last one Homebrew compiled for Intel Macs, and {newer} {why}"
                 ))
             } else if pinned.is_some() {
                 Some(format!(

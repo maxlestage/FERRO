@@ -237,6 +237,8 @@ pub struct Ferro {
     brew_latest: bool,
     /// Whether what the catalog says of the packages could not be kept.
     brew_unkept: std::cell::Cell<bool>,
+    /// That Homebrew gives no catalog any more is said once.
+    brew_gone_said: std::cell::Cell<bool>,
     /// What asks an installation to stop.
     stop: Stop,
     /// What runs the programs of applications.
@@ -394,6 +396,7 @@ impl Ferro {
             brew_waits: true,
             brew_latest: false,
             brew_unkept: std::cell::Cell::new(false),
+            brew_gone_said: std::cell::Cell::new(false),
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
             mirror_state: MirrorState::default(),

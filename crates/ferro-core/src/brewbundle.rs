@@ -8,6 +8,7 @@ use ferro_brew::service::{Manager, State};
 use ferro_brew::{BrewError, Lookup, survey};
 
 use crate::brew::today;
+use crate::brewaccess::NO_CATALOG;
 use crate::{CaskOptions, CaskPlan, Error, Ferro, ServiceAction};
 
 /// A line of a Brewfile that is not as it asks.
@@ -130,6 +131,7 @@ impl Ferro {
                     // One that cannot be installed here, or that needs one that cannot,
                     // is said, and does not keep the others back.
                     let refusal = match index.resolve(name)? {
+                        Lookup::Unknown if index.is_void()? => Some(NO_CATALOG.to_owned()),
                         Lookup::Unknown => Some("no package of Homebrew has this name".to_owned()),
                         Lookup::Cask(_) => Some("it is an application now".to_owned()),
                         // The packages in its way are unlinked first.

@@ -199,7 +199,7 @@ pub fn run(
                 ),
                 Refreshed::Gone => (
                     false,
-                    ", the ones here: Homebrew publishes no catalog for Intel Macs any more",
+                    ", the ones here: no catalog is published for Intel Macs",
                 ),
             };
             if out.json {
@@ -343,7 +343,8 @@ pub fn run(
                     false => ferro.brew_lasts()?,
                 };
                 lasts.retain(|l| packages.is_empty() || is_named(Kind::Package, &l.name));
-                show_outdated(&outdated, &casks, &elsewhere, &lasts, out);
+                let over = !lasts.is_empty() || ferro.brew_is_void();
+                show_outdated(&outdated, &casks, &elsewhere, over, out);
                 say_lasts(&lasts, out);
                 othertap::say(&elsewhere, out);
                 mirrored(ferro, out);
@@ -1293,12 +1294,13 @@ pub fn mirrored(ferro: &Ferro, out: &Output) {
     }
 }
 
-/// `elsewhere`: what is of other taps than Homebrew's own.
+/// `elsewhere`: what is of other taps than Homebrew's own. `over`: without anything newer, not
+/// all is up to date.
 pub fn show_outdated(
     outdated: &[BrewOutdated],
     casks: &[CaskOutdated],
     elsewhere: &Elsewhere,
-    lasts: &[LastIntel],
+    over: bool,
     out: &Output,
 ) {
     if out.json {
@@ -1314,7 +1316,10 @@ pub fn show_outdated(
             package.name, package.installed, package.available
         );
         if package.last_intel {
-            line.push_str("  (not compiled for Intel Macs)");
+            line.push_str(match package.compiled {
+                true => "  (needs what is not compiled for Intel Macs)",
+                false => "  (not compiled for Intel Macs)",
+            });
         }
         if package.pinned {
             line.push_str("  (pinned)");
@@ -1326,9 +1331,9 @@ pub fn show_outdated(
     }
     othertap::show_newer(elsewhere, out);
     if outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty() {
-        out.hint(match lasts.is_empty() {
-            true => othertap::nothing_newer(&elsewhere.rest),
-            false => NOTHING_NEWER,
+        out.hint(match over {
+            true => NOTHING_NEWER,
+            false => othertap::nothing_newer(&elsewhere.rest),
         });
     }
 }
@@ -1385,11 +1390,12 @@ pub fn outdated_json(
     rows.chain(casks_rows).chain(over).collect()
 }
 
-/// Whether something installed gets nothing newer from Homebrew any more.
+/// Whether something installed gets nothing newer from Homebrew any more, or nobody knows.
 pub fn gets_nothing_newer(ferro: &Ferro) -> bool {
     let leaving = ferro.on_their_way_out().unwrap_or_default();
     leaving.iter().any(|package| package.retired.is_over())
         || ferro.brew_lasts().is_ok_and(|lasts| !lasts.is_empty())
+        || ferro.brew_is_void()
 }
 
 /// `ferro upgrade`: those that get nothing newer any more, unless the plan named them. The
@@ -2040,6 +2046,7 @@ mod tests {
             needed_by: Vec::new(),
         };
         let packages = [BrewOutdated {
+            compiled: true,
             name: "tool".into(),
             installed: "1".into(),
             available: "2".into(),

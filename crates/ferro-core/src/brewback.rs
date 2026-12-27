@@ -1312,7 +1312,7 @@ impl Ferro {
         // Not what was last compiled for Intel Macs, but where it was here: a snapshot can be
         // that of another machine.
         let current = index.and_then(|index| index.get(name).ok().flatten());
-        let (formula, kept, old) = match self.brew_kept::<BrewFormula>(name, version) {
+        let (formula, kept, old) = match self.brew_kept_formula(index, name, version) {
             Some(kept) => {
                 let old = current.as_ref().is_none_or(|now| now.version != *version);
                 let of = Kept {
