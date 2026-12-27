@@ -379,18 +379,18 @@ fn a_directory_in_the_place_of_the_policy_is_told_of() {
     assert!(std::fs::symlink_metadata(world.policy()).is_err());
 }
 
-/// Whoever of a team applies the policy they share, it is still that of the team afterwards,
-/// also in a directory where they cannot write.
+/// Whoever of a team applies the policy they share, it is replaced whole or not at all, and what
+/// is no longer as it was is said.
 #[test]
-fn a_policy_that_is_shared_stays_that_of_its_owner() {
+fn a_policy_that_is_shared_is_replaced_and_never_written_over() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
     use std::os::unix::process::CommandExt;
     let world = World::new();
     let root = world.dir.path();
     // Only root can make a file of somebody else; it then applies the policy as another user,
     // who may not reach where FERRO was built.
-    let is_root = std::fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0);
-    let (owner, member, group) = (52_000, 52_001, 53_000);
+    let is_root = std::fs::metadata(root).unwrap().uid() == 0;
+    let (owner, member, group, other) = (52_000, 52_001, 53_000, 53_001);
     let ferro = root.join("ferro-to-run");
     std::fs::copy(env!("CARGO_BIN_EXE_ferro"), &ferro).unwrap();
     let shared = root.join("shared");
@@ -406,14 +406,28 @@ fn a_policy_that_is_shared_stays_that_of_its_owner() {
         }
         chown(&shared, Some(owner), Some(group)).unwrap();
     }
-    for (at, (directory, mode)) in [(0o775, 0o660), (0o775, 0o664), (0o555, 0o664)]
-        .into_iter()
-        .enumerate()
+    let owner_lost = "its owner (user 52000)";
+    let in_place = "never written over the one there is";
+    // The directory, the file and its group, what is said, and whether it is only so when the
+    // file is that of somebody else.
+    for (at, (directory, mode, its_group, said, of_another)) in [
+        (0o775, 0o660, group, owner_lost, true),
+        (0o775, 0o664, group, owner_lost, true),
+        (0o775, 0o666, other, "its group (group 53001)", true),
+        (0o775, 0o644, group, "you may not write it", true),
+        (0o555, 0o664, group, in_place, false),
+    ]
+    .into_iter()
+    .enumerate()
     {
+        if of_another && !is_root && mode != 0o660 {
+            continue;
+        }
         set(&shared, 0o755);
+        let _ = std::fs::remove_file(&team);
         std::fs::write(&team, "# old\n").unwrap();
         if is_root {
-            chown(&team, Some(owner), Some(group)).unwrap();
+            chown(&team, Some(owner), Some(its_group)).unwrap();
         }
         set(&team, mode);
         set(&shared, directory);
@@ -432,15 +446,143 @@ fn a_policy_that_is_shared_stays_that_of_its_owner() {
             command.uid(member).gid(group);
         }
         let output = command.output().unwrap();
-        assert!(output.status.success(), "{}", self::text(&output.stderr));
-        assert_eq!(std::fs::read_to_string(&team).unwrap(), text);
+        let told = self::text(&output.stderr);
         let after = std::fs::metadata(&team).unwrap();
-        let whose = |meta: &std::fs::Metadata| (meta.uid(), meta.gid(), meta.mode() & 0o777);
-        assert_eq!(whose(&after), whose(&before));
+        let now = std::fs::read_to_string(&team).unwrap();
+        assert_eq!(told.contains(said), is_root || !of_another, "{at}: {told}");
+        if [in_place, "you may not write it"].contains(&said) {
+            assert!(!output.status.success());
+            assert_eq!((now.as_str(), after.ino()), ("# old\n", before.ino()));
+        } else {
+            assert!(output.status.success(), "{told}");
+            assert_eq!(now, text);
+            assert_ne!(after.ino(), before.ino());
+            assert_eq!(after.mode(), before.mode());
+            assert_eq!(after.gid() == before.gid(), its_group == group || !is_root);
+        }
         assert_eq!(std::fs::read_dir(&shared).unwrap().count(), 1);
     }
     // It goes with the rest.
     set(&shared, 0o755);
+}
+
+/// What only root can put on a file is lost when somebody else applies the policy: this is said,
+/// and stops nothing. What would let more users write it does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_policy_that_would_be_open_to_more_users_is_not_replaced() {
+    use rustix::fs::{XattrFlags, setxattr};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    let world = World::new();
+    let root = world.dir.path();
+    if std::fs::metadata(root).unwrap().uid() != 0 {
+        return;
+    }
+    let (member, group, other) = (52_001, 53_000, 53_001);
+    let ferro = root.join("ferro-to-run");
+    std::fs::copy(env!("CARGO_BIN_EXE_ferro"), &ferro).unwrap();
+    std::fs::set_permissions(root, PermissionsExt::from_mode(0o755)).unwrap();
+    for path in [&world.home(), &world.project()] {
+        chown(path, Some(member), Some(group)).unwrap();
+    }
+    let (policy, rules) = (world.policy(), root.join("rules.toml"));
+    std::fs::write(&rules, "# new\n").unwrap();
+    let apply = || {
+        let mut command = Command::new(&ferro);
+        command
+            .args(["policy", "apply", rules.to_str().unwrap()])
+            .current_dir(world.project())
+            .env("HOME", world.home())
+            .env("FERRO_HOME", world.home())
+            .env("FERRO_HOMEBREW", "0")
+            .uid(member)
+            .gid(group);
+        let output = command.output().unwrap();
+        (output.status.success(), text(&output.stderr))
+    };
+    std::fs::write(&policy, "# old\n").unwrap();
+    chown(&policy, Some(member), Some(group)).unwrap();
+    if setxattr(&policy, "security.ferro", b"1", XattrFlags::empty()).is_ok() {
+        let (done, said) = apply();
+        assert!(
+            done && said.contains("its attribute security.ferro"),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), "# new\n");
+    }
+    // Its group may write it, and is not one of this user: another would in its place.
+    std::fs::write(&policy, "# old\n").unwrap();
+    chown(&policy, Some(member), Some(other)).unwrap();
+    std::fs::set_permissions(&policy, PermissionsExt::from_mode(0o660)).unwrap();
+    let (done, said) = apply();
+    assert!(
+        !done && said.contains("others could then write it"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), "# old\n");
+}
+
+/// What an interruption left is neither used again nor followed, and is nobody's to remove.
+#[test]
+fn what_an_interruption_left_is_not_the_next_policy() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    world.ok(&["list"]);
+    let rules = world.dir.path().join("rules.toml");
+    std::fs::write(&rules, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    let left = world.policy().with_file_name(".policy.toml.ferro.tmp");
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::write(&elsewhere, "mine").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &left).unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "mine");
+    assert!(
+        !std::fs::symlink_metadata(world.policy())
+            .unwrap()
+            .is_symlink()
+    );
+    world.ok(&["policy", "clear"]);
+    std::fs::remove_file(&left).unwrap();
+    std::fs::write(&left, "").unwrap();
+    std::fs::set_permissions(&left, PermissionsExt::from_mode(0o666)).unwrap();
+    world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+    let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode(&world.policy()), mode(&rules));
+}
+
+/// Each home has its own lock, and they share one policy.
+#[test]
+fn two_homes_can_apply_the_policy_they_share_at_once() {
+    let world = World::new();
+    let team = world.dir.path().join("team.toml");
+    std::fs::write(&team, "# old\n").unwrap();
+    std::thread::scope(|scope| {
+        for who in 0..4 {
+            let (world, team) = (&world, &team);
+            scope.spawn(move || {
+                let home = world.dir.path().join(format!("home-{who}"));
+                std::fs::create_dir_all(&home).unwrap();
+                std::os::unix::fs::symlink(team, home.join("policy.toml")).unwrap();
+                let rules = world.dir.path().join(format!("rules-{who}.toml"));
+                std::fs::write(&rules, format!("# {who}\n")).unwrap();
+                for _ in 0..15 {
+                    let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+                        .args(["policy", "apply", rules.to_str().unwrap()])
+                        .current_dir(world.project())
+                        .env("HOME", &home)
+                        .env("FERRO_HOME", &home)
+                        .env("FERRO_HOMEBREW", "0")
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{}", text(&output.stderr));
+                }
+            });
+        }
+    });
+    let left = std::fs::read_dir(world.dir.path()).unwrap().flatten();
+    let left = left.filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"));
+    assert_eq!(left.count(), 0);
 }
 
 /// Someone let another user read it, or marked it for a tool of theirs: neither is lost, and a
@@ -574,11 +716,27 @@ fn a_policy_is_kept_as_it_was_written() {
     // What cannot be written whole leaves the one that is there.
     let other = world.dir.path().join("other.toml");
     std::fs::write(&other, "# None.\n").unwrap();
-    let aside = world.policy().with_file_name(".policy.toml.ferro.tmp");
-    std::fs::create_dir(&aside).unwrap();
-    world.fails(&["policy", "apply", other.to_str().unwrap()]);
+    let long = world.dir.path().join("long.toml");
+    std::fs::write(&long, "# None.\n".repeat(100_000)).unwrap();
+    let output = Command::new("/bin/sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 512; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_ferro"))
+        .args(["policy", "apply", long.to_str().unwrap()])
+        .current_dir(world.project())
+        .env("HOME", world.home())
+        .env("FERRO_HOME", world.home())
+        .env("FERRO_HOMEBREW", "0")
+        .output()
+        .unwrap();
+    let said = text(&output.stderr);
+    assert!(
+        !output.status.success() && said.contains("cannot write"),
+        "{said}"
+    );
     assert_eq!(std::fs::read_to_string(world.policy()).unwrap(), rules);
-    std::fs::remove_dir(&aside).unwrap();
+    let beside = std::fs::read_dir(world.home()).unwrap().flatten();
+    let mut beside = beside.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    assert!(!beside.any(|name| name.ends_with(".tmp")));
 
     // Not while another FERRO changes the installation.
     let lock = std::fs::File::create(ferro_config::Paths::at(world.home()).lock_file()).unwrap();

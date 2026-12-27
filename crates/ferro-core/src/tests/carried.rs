@@ -833,8 +833,8 @@ fn a_write_that_stops_midway_leaves_the_policy_of_before() {
     let (company, mut ferro) = followed_one(&world);
     let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode();
     let whole = mode(&world.followed());
-    // What an interruption leaves is no policy, and the next one takes its place.
-    let left = world.followed().with_file_name(".followed.tmp");
+    // What an interruption leaves is no policy, and goes with the next one.
+    let left = world.followed().with_file_name(".followed.json.1-0.tmp");
     std::fs::write(&left, "{\"schema\"").unwrap();
     std::fs::set_permissions(&left, PermissionsExt::from_mode(0o600)).unwrap();
     assert!(refused(&ferro, "tool").contains("the policy of company"));
@@ -843,12 +843,35 @@ fn a_write_that_stops_midway_leaves_the_policy_of_before() {
     assert!(!left.exists());
     assert_eq!(mode(&world.followed()), whole);
     // Nothing can be written: the one here holds, and it is said.
-    std::fs::create_dir(&left).unwrap();
+    let in_the_way = InTheWay::of(&world.followed());
     company.rules(NO_TOOL).sign().publish();
     let said = not_taken_other(&world, &mut ferro);
     assert!(said.contains("followed.json"), "{said}");
-    std::fs::remove_dir(&left).unwrap();
+    drop(in_the_way);
     assert_eq!(update(&mut ferro).version, Some(3));
+}
+
+/// All the names that this process could write the file under first.
+struct InTheWay(Vec<PathBuf>);
+
+impl InTheWay {
+    fn of(file: &Path) -> InTheWay {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let names = (0..3_000).map(|n| format!(".{name}.{}-{n}.tmp", std::process::id()));
+        let all: Vec<_> = names.map(|name| file.with_file_name(name)).collect();
+        for one in &all {
+            std::fs::create_dir(one).unwrap();
+        }
+        InTheWay(all)
+    }
+}
+
+impl Drop for InTheWay {
+    fn drop(&mut self) {
+        for one in &self.0 {
+            let _ = std::fs::remove_dir(one);
+        }
+    }
 }
 
 fn not_taken_other(world: &World, ferro: &mut Ferro) -> String {

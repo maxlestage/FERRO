@@ -13,7 +13,7 @@ mod disk;
 mod pipes;
 mod processes;
 mod twins;
-pub use access::{is_like, make_like};
+pub use access::{NotKept, make_like, not_kept};
 pub use boot::{Boot, boot};
 pub use disk::{
     exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,

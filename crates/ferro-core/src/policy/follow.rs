@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ferro_config::Paths;
 use ferro_model::{PackageName, Tap, TapKind, format_date, parse_date};
@@ -329,21 +329,36 @@ fn is_none(file: &Path) -> bool {
 
 /// Where it is written before it takes the place of the other: always the same, since only one
 /// FERRO writes at a time, so that an interruption leaves one at most.
-fn unfinished(file: &Path) -> PathBuf {
-    file.with_file_name(".followed.tmp")
+/// Removes what an interruption left beside the file, whose lock is held.
+fn remove_unfinished(file: &Path) {
+    let beside = file
+        .parent()
+        .and_then(|directory| fs::read_dir(directory).ok());
+    for entry in beside.into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // The first is that of a FERRO of before.
+        if name == ".followed.tmp"
+            || (name.starts_with(".followed.json.") && name.ends_with(".tmp"))
+        {
+            let _ = fs::remove_file(entry.path()).or_else(|_| fs::remove_dir(entry.path()));
+        }
+    }
 }
 
 /// For all to read, as the database says the same: whoever else uses this home is asked by the
 /// policy too.
 fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
     let written = serde_json::to_string_pretty(followed).map_err(std::io::Error::other);
-    let written = written.and_then(|text| put(file, &text, &unfinished(file), 0o644));
+    let written = written.and_then(|text| put(file, &text, 0o644, |new| fs::rename(new, file)));
     let written = written.and_then(|()| ferro_platform::flush_alone(file.parent()));
     written.map_err(|source| Error::Io {
         action: "write",
         path: file.display().to_string(),
         source,
-    })
+    })?;
+    remove_unfinished(file);
+    Ok(())
 }
 
 /// Makes room where FERRO writes: a directory there is not its own. An empty one goes, and what
@@ -557,7 +572,7 @@ impl Ferro {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(io(error)),
         }
-        let _ = fs::remove_file(unfinished(&file));
+        remove_unfinished(&file);
         ferro_platform::flush_alone(file.parent()).map_err(io)?;
         self.policy_changed("policy-unfollow", name.as_deref());
         self.policy_again();

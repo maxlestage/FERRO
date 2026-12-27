@@ -887,10 +887,11 @@ fn own(
                         ),
                     });
                 }
-                let written = ferro.policy_apply(&policy)?;
+                let (written, lost) = ferro.policy_apply(&policy)?;
                 if out.json {
                     out.json(&json!({
                         "applied": written,
+                        "not_kept": lost,
                         "violations": check.violations,
                         "not_judged": check.not_judged,
                         "machine": stays(ferro),
@@ -898,6 +899,13 @@ fn own(
                     }));
                 } else {
                     out.done("policy", &format!("in force: {}", written.display()));
+                    if !lost.is_empty() {
+                        out.warning(&format!(
+                            "{} is a new file, and could not keep of the one that was there: {}",
+                            written.display(),
+                            lost.join(", ")
+                        ));
+                    }
                     if broken || !check.not_judged.is_empty() {
                         out.policy_check(&check, 1);
                     }

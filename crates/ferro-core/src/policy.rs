@@ -828,7 +828,9 @@ impl Ferro {
     }
 
     /// Writes `policy`, as it was given, as the policy of the environment in use.
-    pub fn policy_apply(&mut self, policy: &Policy) -> Result<PathBuf, Error> {
+    /// Returns where, and what could not be kept of the file that was there: its owner, its
+    /// access list, its attributes.
+    pub fn policy_apply(&mut self, policy: &Policy) -> Result<(PathBuf, Vec<String>), Error> {
         self.lock()?;
         let file = self.policy_file();
         if file.is_dir() {
@@ -838,10 +840,10 @@ impl Ferro {
         let written = Policy::parse(&policy.text, &file.display().to_string())?;
         // A link to a file that several homes share, or that is kept elsewhere, stays one.
         let real = std::fs::canonicalize(&file);
-        shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
+        let lost = shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
         self.policies.environment = InForce::Read(written);
         self.policy_changed("policy-apply", Some(&format!("from {}", policy.origin)));
-        Ok(file)
+        Ok((file, lost))
     }
 
     /// Removes the policy: the default rules again.

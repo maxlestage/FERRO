@@ -608,10 +608,16 @@ the policy says [which registries are trusted](#where-a-formula-of-a-bundle-come
 **When it is read**: when the command begins, and once more when it becomes the only one
 changing the installation. If one of the files has changed in between, what was planned is asked about
 again, and refused before anything changes if the new rules do not let it in. Applying a
-policy keeps the mode, the owner, the group, the access list and the extended attributes of the
-file that was there. It is replaced in one step, or written in place where that would lose one
-of them or you cannot do it: it belongs to somebody else of your team, you cannot write in its
-directory, it is mounted there on its own, or, on macOS, it is on a disk that is not APFS.
+policy never writes over the file that was there: a whole new file is written beside it, and takes
+its place in one step. The new one keeps its mode, its owner, its group, its access list and its
+extended attributes; FERRO warns, and names it, when one of them cannot be kept: only `root` can
+give a file to somebody else of your team, and on macOS a disk that is not APFS loses the access
+list. It refuses, and changes nothing, when:
+
+- more users could write the new file than the old one, without its group or its access list;
+- the file is that of somebody else, and you may not write it;
+- it cannot be replaced: you may not write in its directory, or the file is mounted there on its own,
+  as containers do. Mount its directory instead, or change the file where it comes from.
 
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
