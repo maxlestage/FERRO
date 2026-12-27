@@ -1,0 +1,37 @@
+{"ask": "hello"}
+{"ask": "lists"}
+{"ask": {"search": {"number": 7, "text": "json"}}}
+{"ask": "retry"}
+{"ask": {"plan": {"install": {"name": "ripgrep", "source": "ferro", "kind": "package"}}}}
+{"ask": {"plan": {"upgrade": {"name": "firefox", "source": "homebrew", "kind": "application"}}}}
+{"ask": {"plan": "upgrade_all"}}
+{"ask": {"plan": {"remove": {"name": "wget", "source": "homebrew", "kind": "package"}}}}
+{"ask": {"plan": {"start": {"name": "redis", "source": "homebrew", "kind": "package"}}}}
+{"ask": {"plan": {"stop": {"name": "redis", "source": "homebrew", "kind": "package"}}}}
+{"ask": {"go": {"plan": 3}}}
+{"ask": "stop"}
+{"ask": "follow"}
+{"tell": {"hello": {"protocol": 1, "version": "0.55.0", "home": "/home/ada/.ferro", "languages": ["fr-FR"]}}}
+{"tell": {"not_understood": "unknown variant `run`"}}
+{"tell": {"lists": {"installed": [], "services": [], "homebrew": "none", "complete": true}}}
+{"tell": {"lists": {"installed": [{"id": {"name": "node", "source": "homebrew", "kind": "package"}, "registry": "company", "version": "26.15.0", "installed": true, "newer": "26.15.1", "notes": [{"what": "withdrawn", "text": "a"}, {"what": "pinned", "text": "b"}, {"what": "leaving", "text": "c"}, {"what": "held", "text": "d"}, {"what": "unfollowed", "text": "e"}, {"what": "in_its_tap", "text": "f"}, {"what": "elsewhere", "text": "g"}], "about": "JavaScript", "needed_by": 2}], "services": [{"id": {"name": "redis", "source": "homebrew", "kind": "package"}, "version": "8.0", "running": true, "state": "running"}], "homebrew": {"followed": {"prefix": "/opt/homebrew"}}, "complete": false, "unknown": "no network"}}}
+{"tell": {"lists": {"installed": [], "services": [], "homebrew": {"there": {"prefix": "/opt/homebrew"}}, "complete": true}}}
+{"tell": {"found": {"number": 7, "rows": [{"id": {"name": "jq", "source": "ferro", "kind": "package"}, "version": "1.8.1", "installed": false, "about": "JSON on the command line"}], "more": true, "partial": true, "notes": ["Homebrew's packages are not searched: no network"]}}}
+{"tell": {"homebrew": {"prefix": "/opt/homebrew"}}}
+{"tell": "followed"}
+{"tell": {"plan": {"number": 3, "card": {"want": {"install": {"name": "ffmpeg", "source": "homebrew", "kind": "package"}}, "changes": [{"id": {"name": "x265", "source": "homebrew", "kind": "package"}, "how": {"install": {"version": "4.1"}}, "asked": false}, {"id": {"name": "ffmpeg", "source": "homebrew", "kind": "package"}, "how": {"replace": {"from": "8.0", "to": "8.1"}}, "asked": true}], "prefix": "/opt/homebrew", "warnings": ["one\ntwo"], "elsewhere": [{"reason": "administrator", "name": "zoom", "text": "it needs the administrator", "commands": ["ferro upgrade zoom"]}], "command": "ferro install ffmpeg", "changed": true}}}}
+{"tell": {"trouble": {"reason": "failed", "text": "it is denied by the policy", "commands": []}}}
+{"tell": {"trouble": {"reason": "maker", "name": "tool", "text": "a program of its maker", "commands": ["ferro install homebrew/cask/tool"]}}}
+{"tell": {"trouble": {"reason": "build", "name": "tool", "text": "tool is built from source", "commands": ["ferro install tool"]}}}
+{"tell": "waiting"}
+{"tell": {"together": 44}}
+{"tell": {"step": {"package": "x265", "step": "download"}}}
+{"tell": {"step": {"package": "x265", "step": "verify"}}}
+{"tell": {"step": {"package": "x265", "step": "ready"}}}
+{"tell": {"step": {"package": "x265", "step": "install"}}}
+{"tell": {"step": {"package": "x265", "step": "remove"}}}
+{"tell": {"bytes": {"package": "x265", "received": 12, "total": 31}}}
+{"tell": {"bytes": {"package": "x265", "received": 12, "total": null}}}
+{"tell": {"again": "download failed, tried again"}}
+{"tell": {"end": {"done": [{"id": {"name": "x265", "source": "homebrew", "kind": "package"}, "how": {"remove": {"version": "4.1"}}, "asked": true}, {"id": {"name": "jq", "source": "ferro", "kind": "package"}, "how": "keep", "asked": true}], "left": [{"id": {"name": "redis", "source": "homebrew", "kind": "package"}, "how": "start", "asked": true}, {"id": {"name": "redis", "source": "homebrew", "kind": "package"}, "how": "stop", "asked": true}], "stopped": true, "notes": ["jq: a note"], "troubles": []}}}
+{"tell": {"warning": "the settings cannot be read"}}

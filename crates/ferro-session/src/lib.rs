@@ -27,7 +27,7 @@ use ferro_config::Paths;
 use ferro_core::{AGAIN, BrewAccess, Stop};
 use ferro_logging::Listening;
 pub use ferro_messages as messages;
-use ferro_messages::{Ask, Tell, Want};
+use ferro_messages::{Ask, Hello, PROTOCOL, Tell, Want};
 
 use crate::act::Worker;
 
@@ -63,6 +63,9 @@ pub struct Session {
     /// Of the reading: a catalog may be coming.
     reading: Stop,
     access: BrewAccess,
+    /// The directory of the installation.
+    home: String,
+    to: Sender<Tell>,
     threads: Vec<JoinHandle<()>>,
     _warnings: Listening,
 }
@@ -105,6 +108,8 @@ impl Session {
             stops: Mutex::default(),
             reading,
             access,
+            home: paths.root.display().to_string(),
+            to: to.clone(),
             threads: vec![
                 std::thread::spawn(move || reader.run(&asked)),
                 std::thread::spawn(move || worker.run(&wanted)),
@@ -116,6 +121,7 @@ impl Session {
 
     pub fn ask(&self, ask: Ask) {
         match ask {
+            Ask::Hello => self.hello(),
             Ask::Lists => self.read(Read::Lists),
             Ask::Search { number, text } => self.read(Read::Search { number, text }),
             Ask::Retry => self.access.retry(),
@@ -124,6 +130,15 @@ impl Session {
             Ask::Follow => self.change(Change::Follow),
             Ask::Stop => self.stop(),
         }
+    }
+
+    fn hello(&self) {
+        let _ = self.to.send(Tell::Hello(Hello {
+            protocol: PROTOCOL,
+            version: ferro_core::VERSION.to_owned(),
+            home: self.home.clone(),
+            languages: ferro_core::user_languages(),
+        }));
     }
 
     fn read(&self, read: Read) {
@@ -186,6 +201,8 @@ mod tests {
             stops: Mutex::default(),
             reading: Stop::default(),
             access: BrewAccess::default(),
+            home: String::new(),
+            to: channel().0,
             threads: vec![
                 std::thread::spawn(|| {}),
                 std::thread::spawn(|| panic!("of the test")),

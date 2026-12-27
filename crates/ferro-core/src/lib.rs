@@ -70,7 +70,9 @@ pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewaccess::BrewAccess;
 pub use brewbundle::{BundleGap, BundleNeeds};
-pub use brewcask::{CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep};
+pub use brewcask::{
+    CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
+};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{

@@ -3,8 +3,17 @@
 //! They are facts, not sentences: each screen has its own words. Only what the engine says
 //! of a package in particular (a warning, why something was refused) comes as a text. The
 //! engine is not here, and must not be: a screen can be a program that does not contain it.
+//!
+//! `ferro session` sends them as JSON, one a line. Whoever has another version of them
+//! ignores the fields it does not know, and passes over the messages it does not know.
 
 use serde::{Deserialize, Serialize};
+
+/// Raised by a change that the version before does not understand: a message or a field that
+/// goes, takes another name or another form, a new field that has to be there, another value
+/// where there is a choice of them ([`Reason`], [`What`]…). A new message, or a new field that
+/// can be missing, is none.
+pub const PROTOCOL: u32 = 1;
 
 /// Where a package comes from.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
@@ -35,6 +44,8 @@ pub struct Id {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
+    /// Who answers: [`Tell::Hello`].
+    Hello,
     /// What is installed, and what has a newer version: [`Tell::Lists`].
     Lists,
     /// The packages `text` finds: [`Tell::Found`], with the same number.
@@ -73,6 +84,9 @@ pub enum Want {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tell {
+    Hello(Hello),
+    /// Of a line that is no message, why. Nothing was done of it.
+    NotUnderstood(String),
     Lists(Lists),
     Found(Found),
     /// Homebrew is there and FERRO does not follow it: installing or updating one of its
@@ -109,6 +123,18 @@ pub enum Tell {
     End(End),
     /// Something to know, about nothing in particular that was asked.
     Warning(String),
+}
+
+/// Who answers.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Hello {
+    /// [`PROTOCOL`], of the one that answers.
+    pub protocol: u32,
+    pub version: String,
+    /// The directory of the installation.
+    pub home: String,
+    /// Those of the user (`fr-FR`), best first; none is known when this is empty.
+    pub languages: Vec<String>,
 }
 
 /// What is installed.

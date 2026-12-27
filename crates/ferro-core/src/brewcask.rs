@@ -170,7 +170,11 @@ impl Drop for Fetched {
     }
 }
 
-/// The languages of the user, as macOS names them, best first.
+/// The languages of the user, as macOS names them (`fr-FR`), best first.
+pub fn user_languages() -> Vec<String> {
+    languages(!cfg!(target_os = "macos"))
+}
+
 pub(crate) fn languages(linux: bool) -> Vec<String> {
     if linux {
         let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
