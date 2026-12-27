@@ -15,6 +15,8 @@ use crate::{BrewError, Catalog, Index, Tag, jws, lastintel};
 const LARGEST: u64 = 512 * 1024 * 1024;
 /// Recorded instead of an `ETag`, which is quoted, when only a mirror was asked.
 const MIRROR: &str = "mirror";
+/// Recorded before the `ETag` of the one here, when none was published the last time.
+const GONE: &str = "gone ";
 
 /// What a refresh did.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,8 +32,8 @@ pub enum Refreshed {
     /// An older one was served, as happens for a while after a publication: the one here
     /// stays.
     Older,
-    /// Homebrew publishes none any more for this system, an Intel Mac: the one here stays, or
-    /// an empty one, beside the last one for these Macs.
+    /// None is published for this system, an Intel Mac: for good, or while a server is
+    /// mistaken. The one here stays, or an empty one, beside the last one for these Macs.
     Gone,
 }
 
@@ -100,6 +102,7 @@ impl Store {
             .is_some()
             .then(|| fs::read_to_string(&record).ok())
             .flatten()
+            .map(|record| record.strip_prefix(GONE).unwrap_or(&record).to_owned())
             .filter(|etag| !etag.is_empty() && etag != MIRROR);
         let url = catalog_url(api, &self.tag);
         let received = self.file(&format!("{}.download", alone()));
@@ -118,7 +121,7 @@ impl Store {
                 if is_absent(&error)
                     && let Some(last) = lastintel::open(&self.directory, &self.tag)
                 {
-                    return self.gone(current.as_ref(), &last);
+                    return self.gone(current.as_ref(), known.as_deref(), &last);
                 }
                 let system = format!("--system {}", self.tag);
                 return Err(BrewError::Catalog(error.of(&system).to_string()));
@@ -154,6 +157,11 @@ impl Store {
     /// that it is the one that is published.
     pub fn is_mirrored(&self) -> bool {
         fs::read_to_string(self.file("etag")).is_ok_and(|record| record == MIRROR)
+    }
+
+    /// Whether none was published the last time it was looked at.
+    pub fn is_gone(&self) -> bool {
+        fs::read_to_string(self.file("etag")).is_ok_and(|record| record.starts_with(GONE))
     }
 
     /// The published catalog as it is signed, and what it says: for a copy of it; `None`:
@@ -211,7 +219,12 @@ impl Store {
 
     /// There is none to take any more. Without one here, an empty one has its place, of the day
     /// of the last one: any other that is published one day is newer.
-    fn gone(&self, current: Option<&Index>, last: &Index) -> Result<Refreshed, BrewError> {
+    fn gone(
+        &self,
+        current: Option<&Index>,
+        known: Option<&str>,
+        last: &Index,
+    ) -> Result<Refreshed, BrewError> {
         if current.is_none() {
             let empty = Catalog {
                 generated_at: last.generated_at(),
@@ -220,7 +233,7 @@ impl Store {
             };
             Index::write(&self.index_file(), &empty, &self.tag)?;
         }
-        self.checked(None)?;
+        self.checked(Some(&format!("{GONE}{}", known.unwrap_or_default())))?;
         Ok(Refreshed::Gone)
     }
 
@@ -420,6 +433,7 @@ mod tests {
             assert!(here.is_empty().unwrap() && here.last().is_some());
             // One that is published again takes its place.
             assert_eq!(here.generated_at(), LAST);
+            assert!(here.is_void().unwrap() && store.is_gone());
         }
         let older = Catalog {
             generated_at: 60,
@@ -427,7 +441,17 @@ mod tests {
             ..Catalog::default()
         };
         Index::write(&store.index_file(), &older, &tag).unwrap();
+        store.checked(Some("\"one\"")).unwrap();
+        assert!(!store.is_gone());
         assert_eq!(refresh().unwrap(), Refreshed::Gone);
+        assert_eq!(refresh().unwrap(), Refreshed::Gone);
+        // A server that was mistaken has the same one again: it is not downloaded again.
+        let record = fs::read_to_string(store.file("etag")).unwrap();
+        assert_eq!(record, "gone \"one\"");
+        server.answer_with("/internal/packages.sonoma.jws.json", "etag", "\"one\"");
+        server.refuse("/internal/packages.sonoma.jws.json", 200);
+        assert_eq!(refresh().unwrap(), Refreshed::Same);
+        assert!(!store.is_gone());
         // One from before has all these packages itself.
         let here = store.open().unwrap().unwrap();
         assert!(here.len().unwrap() == 1 && here.last().is_none());

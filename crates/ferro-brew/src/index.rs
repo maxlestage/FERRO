@@ -33,6 +33,15 @@ pub enum Lookup {
     Unknown,
 }
 
+impl Lookup {
+    fn formula(self) -> Option<BrewFormula> {
+        match self {
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => Some(*formula),
+            Lookup::Cask(_) | Lookup::Unknown => None,
+        }
+    }
+}
+
 /// What the name of a cask leads to.
 #[derive(Clone, PartialEq, Debug)]
 pub enum CaskLookup {
@@ -217,11 +226,66 @@ impl Index {
         let Some(last) = self.last() else {
             return Ok(None);
         };
-        let formula = match last.resolve(name)? {
-            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => formula,
-            Lookup::Cask(_) | Lookup::Unknown => return Ok(None),
+        // Under the name it has today, if it was renamed since.
+        if let Some(now) = self.leads_to(name)?.formula()
+            && self.installs(&now.name, today)?
+        {
+            return Ok(None);
+        }
+        let then = match last.leads_to(name)?.formula() {
+            Some(then) => Some(then),
+            None => self.former_in(last, name)?,
         };
-        Ok((!self.installs(&formula.name, today)?).then_some(*formula))
+        match then {
+            Some(then) if !self.installs(&then.name, today)? => Ok(Some(then)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The package of `last` that is called `name` today, by one of its former names.
+    fn former_in(&self, last: &Index, name: &str) -> Result<Option<BrewFormula>, BrewError> {
+        let mut names = match self.leads_to(name)?.formula() {
+            Some(now) => vec![now.name],
+            None => return Ok(None),
+        };
+        let mut looked = 0;
+        while let Some(name) = names.get(looked).cloned() {
+            looked += 1;
+            for former in self.formerly(&name)? {
+                if let Some(formula) = last.published(&former)? {
+                    return Ok(Some(formula));
+                }
+                if !names.contains(&former) {
+                    names.push(former);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The name that was given to this one since, today.
+    pub fn renamed_to(&self, name: &str) -> Result<Option<String>, BrewError> {
+        self.db
+            .prepare_cached("SELECT target FROM other_name WHERE kind = 'renamed' AND name = ?1")
+            .and_then(|mut s| s.query_row([name], |r| r.get(0)).optional())
+            .map_err(|e| failed(&e))
+    }
+
+    /// The names that were given up for this one.
+    pub fn formerly(&self, name: &str) -> Result<Vec<String>, BrewError> {
+        self.db
+            .prepare_cached("SELECT name FROM other_name WHERE kind = 'renamed' AND target = ?1")
+            .and_then(|mut s| s.query_map([name], |r| r.get(0))?.collect())
+            .map_err(|e| failed(&e))
+    }
+
+    /// Whether Homebrew publishes no catalog any more for this system, an Intel Mac, or did not
+    /// give it: this one is empty and says nothing of today, beside the last one.
+    pub fn is_void(&self) -> Result<bool, BrewError> {
+        let casks = "SELECT EXISTS (SELECT 1 FROM cask)";
+        Ok(self.last.is_some()
+            && self.is_empty()?
+            && !(self.db.query_row(casks, [], |r| r.get(0))).map_err(|e| failed(&e))?)
     }
 
     /// The catalog that `formula`, which this one gave, is of.
@@ -241,18 +305,29 @@ impl Index {
         self.published(&formula.name)
     }
 
-    /// What this version of a package was in the catalog of today, or else in the last one for
-    /// Intel Macs: that one has a compiled one where the other may have it no more.
+    /// What the catalog of today says of this version of a package, if it is the one it has.
+    /// Where it has no compiled one any more, the last catalog for Intel Macs may: only that is
+    /// taken from it, for the rest was perhaps corrected since.
     pub fn describes(&self, name: &str, version: &str) -> Result<Option<BrewFormula>, BrewError> {
-        let same = |formula: &BrewFormula| formula.version == version;
-        let now = self.published(name)?.filter(same);
-        let last = match (self.last(), &now) {
-            (Some(last), now) if now.as_ref().is_none_or(|f| f.bottle.is_none()) => {
-                last.published(name)?.filter(same)
-            }
-            _ => None,
+        let Some(mut now) = self.published(name)?.filter(|f| f.version == version) else {
+            return Ok(None);
         };
-        Ok(last.or(now))
+        if now.bottle.is_none()
+            && let Some(then) = self.described_last(name, version)?
+        {
+            (now.bottle, now.last) = (then.bottle, then.last);
+        }
+        Ok(Some(now))
+    }
+
+    /// What the last catalog for Intel Macs says of this version, for who has nothing nearer.
+    pub fn described_last(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> Result<Option<BrewFormula>, BrewError> {
+        let last = self.last().map(|last| last.published(name)).transpose()?;
+        Ok(last.flatten().filter(|f| f.version == version))
     }
 
     /// Whether the package of today of this name can be installed, with all it needs.
@@ -356,7 +431,10 @@ impl Index {
         }
         // A name can have been that of another one then, or of one that is gone since.
         Ok(match last.leads_to(name)? {
-            Lookup::Unknown => found,
+            Lookup::Unknown => match self.former_in(last, name)? {
+                Some(formula) => Lookup::Formula(Box::new(formula)),
+                None => found,
+            },
             theirs => theirs,
         })
     }
@@ -487,18 +565,34 @@ impl Index {
     pub fn search(&self, query: &str, today: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
         let mut found = self.search_here(query, today, limit)?;
         if let Some((last, day)) = self.last().zip(self.last_day()) {
-            let mut here = Vec::new();
-            for (rank, hit) in found {
-                // Of those that need another one that is no longer compiled, the last one too.
-                if self.installs(&hit.name, today)? {
-                    here.push((rank, hit));
-                }
+            let mut here: Vec<(i64, Hit)> = Vec::new();
+            let mut then = last.search_here(query, &day, limit)?;
+            // By the name it has today, which nothing of that day says.
+            if let Some(formula) = self.last_of(query, today)?
+                && !then.iter().any(|(_, hit)| hit.name == formula.name)
+            {
+                let of_it = last.search_here(&formula.name, &day, limit)?;
+                then.extend(
+                    of_it
+                        .into_iter()
+                        .filter(|(_, hit)| hit.name == formula.name),
+                );
             }
-            for (rank, mut hit) in last.search_here(query, &day, limit)? {
-                if !self.installs(&hit.name, today)? {
+            for (rank, mut hit) in then {
+                if self.last_of(&hit.name, today)?.is_some() {
                     hit.last = Some(day.clone());
                     here.push((rank, hit));
                 }
+            }
+            for (rank, mut hit) in found {
+                // Of those that need another one that is no longer compiled, the last one too.
+                if let Some(then) = self.last_of(&hit.name, today)? {
+                    if here.iter().any(|(_, there)| there.name == then.name) {
+                        continue;
+                    }
+                    (hit.version, hit.last) = (then.version, then.last);
+                }
+                here.push((rank, hit));
             }
             here.sort_by(|(a, x), (b, y)| {
                 let key = |rank, hit: &Hit| (rank, hit.name.len());
@@ -1076,7 +1170,9 @@ mod tests {
             generated_at: 1_797_000_000,
             homebrew_version: "7".into(),
             formulas: now,
-            renames: [("before".to_owned(), "tool".to_owned())].into(),
+            renames: [("before", "tool"), ("well", "fine")]
+                .map(|(former, now)| (former.to_owned(), now.to_owned()))
+                .into(),
             ..Catalog::default()
         };
         write("today.db", &today).with_last(Some(write("last.db", &last)))
@@ -1137,6 +1233,97 @@ mod tests {
             (of_today("tool"), of_today("gone")),
             (Some("9".into()), None)
         );
+    }
+
+    /// Whoever never asked for the last ones has these too.
+    #[test]
+    fn what_is_said_today_of_a_version_is_what_describes_it() {
+        let dir = TempDir::new("brew-last-describes");
+        let corrected = |formula| BrewFormula {
+            caveats: Some("as it is said today".into()),
+            ..formula
+        };
+        let now = vec![
+            corrected(bare("tool", "1", &["data"])),
+            corrected(one("data", "1", &[])),
+            corrected(bare("other", "2", &[])),
+        ];
+        let then = vec![
+            BrewFormula {
+                caveats: Some("as it was said".into()),
+                ..one("tool", "1", &[])
+            },
+            one("data", "1", &[]),
+            one("other", "1", &[]),
+        ];
+        let index = both(&dir, now.clone(), then.clone());
+        let described = |name: &str, version: &str| index.describes(name, version).unwrap();
+        // Only the file is that of the last one: today there is none.
+        let tool = BrewFormula {
+            bottle: then[0].bottle.clone(),
+            last: Some("2026-08-27".into()),
+            ..now[0].clone()
+        };
+        assert_eq!(described("tool", "1"), Some(tool));
+        assert_eq!(described("data", "1").as_ref(), Some(&now[1]));
+        assert_eq!(described("other", "2").as_ref(), Some(&now[2]));
+        assert_eq!(described("other", "1"), None);
+        let last = |version: &str| index.described_last("other", version).unwrap();
+        assert_eq!(last("1").unwrap().last.as_deref(), Some("2026-08-27"));
+        assert_eq!(last("2"), None);
+    }
+
+    #[test]
+    fn one_that_was_renamed_since_is_found_by_its_name_of_today() {
+        let dir = TempDir::new("brew-last-renamed");
+        let index = both(
+            &dir,
+            vec![bare("tool", "9", &[]), one("fine", "9", &[])],
+            vec![one("before", "1", &[]), one("well", "1", &[])],
+        );
+        let last = |name: &str| index.last_of(name, TODAY).unwrap().map(|f| f.name);
+        assert_eq!(last("tool").as_deref(), Some("before"));
+        assert_eq!(last("before").as_deref(), Some("before"));
+        // That one is still compiled, under its new name.
+        assert_eq!((last("well"), last("fine")), (None, None));
+        let hits = index.search("tool", TODAY, 9).unwrap();
+        let hits: Vec<_> = hits.iter().map(|h| (&*h.name, &*h.version)).collect();
+        assert_eq!(hits, [("before", "1")]);
+        let index = index.taking_last(TODAY);
+        let found = index.resolve("tool").unwrap().formula().unwrap();
+        assert_eq!((&*found.name, &*found.version), ("before", "1"));
+        assert!(!index.is_void().unwrap());
+    }
+
+    #[test]
+    fn a_catalog_that_only_has_applications_says_something_of_today() {
+        let dir = TempDir::new("brew-last-casks");
+        let cask = crate::cask::CaskEntry {
+            token: "player".to_owned(),
+            version: "1".to_owned(),
+            ..crate::cask::CaskEntry::default()
+        };
+        for (casks, void) in [(vec![], true), (vec![cask], false)] {
+            let last = both(&dir, vec![], vec![one("tool", "1", &[])]).last;
+            let (file, tag) = (dir.path().join("casks.db"), Tag::parse("sonoma").unwrap());
+            let today = Catalog {
+                casks,
+                ..Catalog::default()
+            };
+            Index::write(&file, &today, &tag).unwrap();
+            let today = Index::open(&file, &tag).unwrap().unwrap();
+            assert_eq!(Index { last, ..today }.is_void().unwrap(), void);
+        }
+    }
+
+    /// Nothing that is found today is lost for it.
+    #[test]
+    fn a_search_still_finds_what_was_never_compiled_for_intel_macs() {
+        let dir = TempDir::new("brew-last-lost");
+        let now = vec![one("script", "9", &["new"]), bare("new", "9", &[])];
+        let index = both(&dir, now, vec![]);
+        let hits = index.search("script", TODAY, 9).unwrap();
+        assert_eq!((hits.len(), hits[0].last.as_ref()), (1, None));
     }
 
     #[test]

@@ -24,13 +24,13 @@ const EMBEDDED: Option<&[u8]> = Some(include_bytes!("../data/last-intel.json.xz"
 const EMBEDDED: Option<&[u8]> = None;
 
 /// When it was made, in seconds since 1970: that of the last commit it is made from.
-const MADE: i64 = 1_787_864_664;
+pub const MADE: i64 = 1_787_864_664;
 
 /// Far more than it takes.
 const LARGEST: u64 = 64 << 20;
 
 /// The oldest macOS it is for.
-const OLDEST: u32 = 14;
+pub const OLDEST: u32 = 14;
 
 /// Reads it for `tag`: what a macOS has of its own is in `on`, by its name.
 pub fn read(compressed: &[u8], tag: &Tag) -> Result<Catalog, BrewError> {
@@ -79,7 +79,7 @@ pub(crate) fn open(directory: &Path, tag: &Tag) -> Option<Index> {
     };
     let made = read(compressed, tag).and_then(|catalog| {
         Index::write(&path, &catalog, tag)?;
-        forget_others(directory, tag, &path);
+        forget_others(directory, &path);
         Index::open(&path, tag)
     });
     made.unwrap_or_else(|error| {
@@ -97,13 +97,18 @@ pub(crate) fn beside(today: i64, directory: &Path, tag: &Tag) -> Option<Index> {
     }
 }
 
-/// Removes the index an earlier FERRO made of another one.
-fn forget_others(directory: &Path, tag: &Tag, kept: &Path) {
-    let begins = format!("{tag}.last-");
+/// Removes the index an earlier FERRO made of another one, or for the macOS this Mac had.
+fn forget_others(directory: &Path, kept: &Path) {
     let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
     for path in entries.map(|entry| entry.path()) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with(&begins) && name.ends_with(".db") && path != kept {
+        let made = name
+            .strip_suffix(".db")
+            .and_then(|name| name.split_once('.'));
+        let made = made.is_some_and(|(tag, rest)| {
+            rest.starts_with("last-") && Tag::parse(tag).is_some_and(|tag| tag.is_intel_mac())
+        });
+        if made && path != kept {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -114,7 +119,8 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
-    use crate::Lookup;
+    use crate::service::Service;
+    use crate::{Lookup, Prefix};
 
     const FILE: &[u8] = include_bytes!("../data/last-intel.json.xz");
 
@@ -143,9 +149,25 @@ mod tests {
             // Each is one of a file, and what it needs is there too.
             assert!(all.clone().all(|f| f.bottle.is_some()));
             let names: std::collections::HashSet<_> = all.clone().map(|f| &f.name).collect();
-            let needs = all.flat_map(|f| &f.dependencies);
+            let needs = all.clone().flat_map(|f| &f.dependencies);
             let missing: Vec<_> = needs.filter(|need| !names.contains(need)).collect();
             assert!(missing.len() < 40, "{missing:?}");
+            // The file of an old macOS still serves.
+            assert!(named("tcc").bottle.is_some());
+            // The folder of the user has its place in a service: nothing else expands it.
+            let prefix = Prefix::new(Path::new("/usr/local"));
+            let home = Path::new("/Users/marie");
+            let services = all.filter_map(|f| {
+                let service = Service::read(f, &prefix, home, false)?;
+                Some((&*f.name, format!("{service:?}")))
+            });
+            let services: Vec<_> = services.collect();
+            assert!(services.len() > 300);
+            for (name, service) in &services {
+                assert!(!service.contains("$HOME"), "{name}: {service}");
+            }
+            let of_user = services.iter().filter(|(_, s)| s.contains("/Users/marie"));
+            assert!(of_user.count() > 5);
             // This one is compiled for each macOS.
             bottles.push(named("bioperl").bottle.clone().unwrap().sha256);
         }
@@ -159,13 +181,15 @@ mod tests {
         let tag = Tag::parse("sonoma").unwrap();
         let catalog = read(FILE, &tag).unwrap();
         let other = dir.path().join("sonoma.last-0.db");
+        // This Mac had another macOS then.
+        let before = dir.path().join("ventura.last-0.db");
         let today = dir.path().join("sonoma.db");
         let mine = file(dir.path(), &tag);
-        for path in [&other, &today, &mine] {
+        for path in [&other, &before, &today, &mine] {
             Index::write(path, &catalog, &tag).unwrap();
         }
-        forget_others(dir.path(), &tag, &mine);
-        assert!(!other.exists() && today.exists() && mine.exists());
+        forget_others(dir.path(), &mine);
+        assert!(!other.exists() && !before.exists() && today.exists() && mine.exists());
         let index = open(dir.path(), &tag).unwrap();
         assert!(matches!(index.resolve("node@latest"), Ok(Lookup::Unknown)));
         assert!(index.get("ffmpeg").unwrap().unwrap().last.is_some());
