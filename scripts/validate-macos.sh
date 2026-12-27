@@ -7,9 +7,9 @@
 #
 # Parts: survey packages upgrade own last mirror casks installers services retire (default:
 # all). `last` is for Intel Macs, and does nothing on the others.
-# It installs and removes packages and applications, one with an administrator's
-# installer: for a machine made for tests, not for yours. It refuses to run elsewhere
-# than in CI unless VALIDATE_ANYWAY=1.
+# It installs and removes packages and applications, some as the administrator, who must
+# not be asked for a password: for a machine made for tests, not for yours. It refuses to
+# run elsewhere than in CI unless VALIDATE_ANYWAY=1.
 set -u
 
 [ "$(uname -s)" = Darwin ] || { echo "this is for macOS" >&2; exit 2; }
@@ -320,6 +320,79 @@ installers() {
     check "uninstall --yes" "$ferro" brew uninstall --cask --yes blackhole-2ch
     check "it is gone" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
     check "macOS no longer knows it" not pkgutil --pkg-info audio.existential.BlackHole2ch
+    $intel || finishers
+}
+
+# gone <name> <path...>: nothing of an application is left.
+gone() {
+    local name=$1 path
+    shift
+    for path in "$@" "$prefix/Caskroom/$name"; do
+        check "$name: ${path#"$prefix/"} is gone" not test -e "$path" -o -L "$path"
+    done
+    check "$name: Homebrew no longer lists it" not brew list --cask --versions "$name"
+}
+owner() { [ "$(stat -f %Su:%Sg "$2")" = "$1" ]; }
+
+# What a program of the vendor finishes, what changes the owner of files, and what goes in
+# /Library: the three that Homebrew does with nothing said.
+finishers() {
+    part "What a vendor finishes, and what is for all the users"
+    local app=/Applications/OrbStack.app jdk=/Library/Java/JavaVirtualMachines/graalvm-25.jdk
+    local driver=/Library/Audio/Plug-Ins/HAL/ProxyAudioDevice.driver sdk="$prefix/share/google-cloud-sdk"
+
+    "$ferro" brew install --cask orbstack < /dev/null > "$work/refused" 2>&1
+    check "orbstack: without a yes, refused" test $? -ne 0
+    check "what would be run is told" grep -q "OrbStack.app/Contents/MacOS/bin/orbctl _internal" "$work/refused"
+    gone orbstack "$app"
+    check "orbstack: install --yes" "$ferro" brew install --cask --yes orbstack
+    application orbstack "$app"
+    check "orbstack: it starts" "$prefix/bin/orbctl" version
+    check "orbstack: Homebrew removes it" brew uninstall --cask orbstack
+    gone orbstack "$app" "$prefix/bin/orbctl" "$prefix/bin/orb"
+
+    check "gcloud-cli: install --yes" "$ferro" brew install --cask --yes gcloud-cli
+    check "gcloud-cli: Homebrew sees it" brew list --cask --versions gcloud-cli
+    check "gcloud-cli: it starts" "$prefix/bin/gcloud" version
+    check "gcloud-cli: its steps after that are done" test -d "$HOME/.config/gcloud/virtenv"
+    check "gcloud-cli: again over it" "$ferro" brew reinstall --cask --yes gcloud-cli
+    check "gcloud-cli: it still starts" "$prefix/bin/gcloud" version
+    check "gcloud-cli: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes gcloud-cli
+    gone gcloud-cli "$prefix/bin/gcloud" "$prefix/bin/bq" "$sdk"
+
+    # Of the administrator before: its user gets it back.
+    sudo mkdir -p "$HOME/.parsec" && sudo chown root:wheel "$HOME/.parsec"
+    check "parsec: install --yes" "$ferro" brew install --cask --yes parsec
+    check "parsec: Homebrew sees it" brew list --cask --versions parsec
+    check "parsec: signature" codesign --verify --deep --strict /Applications/Parsec.app
+    check "parsec: accepted by Gatekeeper" spctl --assess --type execute /Applications/Parsec.app
+    check "parsec: ~/.parsec is the user's" owner "$(id -un):staff" "$HOME/.parsec"
+    check "parsec: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes parsec
+    gone parsec /Applications/Parsec.app "$HOME/.parsec"
+    check "macOS no longer knows it" not pkgutil --pkg-info tv.parsec.www
+
+    local remover
+    for remover in "brew uninstall --cask" "$ferro brew uninstall --cask --yes"; do
+        check "proxy-audio-device: install --yes" "$ferro" brew install --cask --yes proxy-audio-device
+        check "its driver is there, of the system" owner root:wheel "$driver"
+        check "its signature" codesign --verify --deep --strict "$driver"
+        check "proxy-audio-device: Homebrew sees it" brew list --cask --versions proxy-audio-device
+        check "it is removed by $(basename "${remover%% *}")" $remover proxy-audio-device
+        gone proxy-audio-device "$driver" "/Applications/Proxy Audio Device Settings.app"
+    done
+
+    # What is there already is not FERRO's to replace.
+    sudo mkdir -p "$jdk"
+    check "graalvm-jdk: what is there is not replaced" not "$ferro" brew install --cask --yes graalvm-jdk
+    check "it is still there" test -d "$jdk"
+    sudo rmdir "$jdk"
+    check "graalvm-jdk: install --yes" "$ferro" brew install --cask --yes graalvm-jdk
+    check "graalvm-jdk: it starts" "$jdk/Contents/Home/bin/java" -version
+    check "graalvm-jdk: macOS finds it" grep -q "$jdk" <(/usr/libexec/java_home -V 2>&1)
+    check "graalvm-jdk: Homebrew sees it" brew list --cask --versions graalvm-jdk
+    check "graalvm-jdk: uninstall --yes" "$ferro" brew uninstall --cask --yes graalvm-jdk
+    gone graalvm-jdk "$jdk"
+    check "the directory of all of them stays" test -d /Library/Java/JavaVirtualMachines
 }
 
 services() {
