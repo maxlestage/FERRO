@@ -466,7 +466,7 @@ impl Ferro {
         let read = read_registry(registry, manifest::delegates(registry));
         let work = format!("health-{}", std::process::id());
         let asker = Asker {
-            downloader: Downloader::new(briefly(&self.config))?,
+            downloader: self.downloader_with(briefly(&self.config))?,
             work: Work::new(self.paths.tmp().join(work))?,
             token,
             mirror,

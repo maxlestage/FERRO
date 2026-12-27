@@ -341,6 +341,25 @@ fn agent(cask: &CaskEntry) -> Option<String> {
     }
 }
 
+/// What is said to the server of a cask.
+pub(crate) fn headers(cask: &CaskEntry) -> Vec<(&str, String)> {
+    let specs = &cask.url_specs;
+    let mut headers = vec![("Accept-Language", "en".to_owned())];
+    headers.extend(agent(cask).map(|agent| ("User-Agent", agent)));
+    headers.extend(specs.referer.clone().map(|referer| ("Referer", referer)));
+    if !specs.cookies.is_empty() {
+        let cookies = specs
+            .cookies
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"));
+        headers.push(("Cookie", cookies.collect::<Vec<_>>().join(";")));
+    }
+    let own = specs.headers.iter();
+    let own = own.filter_map(|header| header.split_once(':'));
+    headers.extend(own.map(|(name, value)| (name.trim(), value.trim().to_owned())));
+    headers
+}
+
 impl Ferro {
     fn cask_ground(&self, options: CaskOptions) -> Result<Ground, Error> {
         let place = self.brew_place()?;
@@ -468,7 +487,7 @@ impl Ferro {
         Ok(self.brew_index()?.search_casks(query, &today(), limit)?)
     }
 
-    fn cask_entry(index: &Index, name: &str) -> Result<CaskEntry, Error> {
+    pub(crate) fn cask_entry(index: &Index, name: &str) -> Result<CaskEntry, Error> {
         match index.resolve_cask(name)? {
             CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => Ok(*cask),
             CaskLookup::Formula(formula) => Err(BrewError::Unavailable {
@@ -1261,24 +1280,7 @@ impl Ferro {
             });
         }
         progress.step(token, Step::Download);
-        let specs = &cask.url_specs;
-        let mut headers = vec![("Accept-Language", "en".to_owned())];
-        headers.extend(agent(cask).map(|agent| ("User-Agent", agent)));
-        headers.extend(specs.referer.clone().map(|referer| ("Referer", referer)));
-        if !specs.cookies.is_empty() {
-            let cookies = specs
-                .cookies
-                .iter()
-                .map(|(key, value)| format!("{key}={value}"));
-            headers.push(("Cookie", cookies.collect::<Vec<_>>().join(";")));
-        }
-        let own: Vec<(&str, &str)> = specs
-            .headers
-            .iter()
-            .filter_map(|header| header.split_once(':'))
-            .map(|(name, value)| (name.trim(), value.trim()))
-            .collect();
-        headers.extend(own.iter().map(|(name, value)| (*name, (*value).to_owned())));
+        let headers = headers(cask);
         let ask = Ask {
             headers: &headers,
             // An application is large: what came of it before serves.
@@ -1290,9 +1292,12 @@ impl Ferro {
             None => format!("{token}.{}", std::process::id()),
         });
         let downloader = self.downloader()?;
-        let answer = downloader.ask(url, &ask, &path, &mut |received, total| {
-            progress.downloading(token, received, total);
-        })?;
+        let mut told = |received, total| progress.downloading(token, received, total);
+        let answer = match &digest {
+            Some(digest) => downloader.ask_known(url, digest, &ask, &path, &mut told),
+            None => downloader.ask(url, &ask, &path, &mut told),
+        };
+        let answer = answer.map_err(|error| error.of(&format!("homebrew/cask/{token}")))?;
         let Answer::File {
             file,
             from,

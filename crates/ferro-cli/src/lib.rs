@@ -12,6 +12,7 @@ mod general;
 mod graph;
 mod here;
 mod interrupt;
+mod mirror;
 mod othertap;
 mod output;
 mod policy;
@@ -1231,6 +1232,7 @@ fn own(
         },
         Command::Key { .. } => unreachable!("handled above"),
         Command::Bundle { command } => return bundle(ferro, command, out),
+        Command::Mirror { command } => return mirror::run(ferro, command, out),
         Command::Profile { command } => return profile(ferro, command, out),
         Command::Versions { package } => {
             let (active, kept) = ferro.versions(package)?;

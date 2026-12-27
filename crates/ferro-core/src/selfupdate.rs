@@ -158,6 +158,12 @@ pub struct SelfUpdated {
     pub attestation: Attestation,
 }
 
+/// The name of the archive of FERRO for a platform.
+pub(crate) fn archive_of(platform: ferro_model::Platform) -> String {
+    let (os, arch) = (platform.os.as_str(), platform.arch.as_str());
+    format!("ferro-{os}-{arch}.tar.gz")
+}
+
 fn failed(problem: impl Into<String>) -> Error {
     Error::SelfUpdate(problem.into())
 }
@@ -165,11 +171,7 @@ fn failed(problem: impl Into<String>) -> Error {
 impl Ferro {
     /// The name of the archive of FERRO for this machine (`ferro-linux-x86_64.tar.gz`).
     pub fn self_archive(&self) -> String {
-        format!(
-            "ferro-{}-{}.tar.gz",
-            self.platform.os.as_str(),
-            self.platform.arch.as_str()
-        )
+        archive_of(self.platform)
     }
 
     /// Where to look for the binaries: `FERRO_DOWNLOAD_URL` alone when it is set

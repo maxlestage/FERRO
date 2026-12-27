@@ -101,7 +101,7 @@ impl Ferro {
                 Some(path) => path,
                 None => {
                     let file = self.paths.tmp().join(format!("pack-{sha256}"));
-                    let downloaded = downloader.download(url, &file, &mut |_, _| {})?;
+                    let downloaded = downloader.known(url, &digest, &file, &mut |_, _| {})?;
                     if downloaded.sha256 != digest {
                         let _ = std::fs::remove_file(&file);
                         return Err(Error::Pack(format!(

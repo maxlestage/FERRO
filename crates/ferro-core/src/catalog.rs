@@ -53,7 +53,7 @@ pub(crate) struct Publisher {
 }
 
 impl Publisher {
-    fn of_ferro() -> Publisher {
+    pub(crate) fn of_ferro() -> Publisher {
         Publisher {
             sources: Ferro::self_sources(),
             signer: Signer::default(),
@@ -66,8 +66,8 @@ impl Publisher {
 /// What is published next to the archive (`<archive>.json`), to know whether to download
 /// it. It is not signed: the archive is.
 #[derive(Debug, Deserialize)]
-struct Announced {
-    version: u64,
+pub(crate) struct Announced {
+    pub version: u64,
     sha256: String,
     #[serde(skip)]
     source: String,
@@ -115,7 +115,7 @@ enum Looked {
 }
 
 /// Whether a published catalog may be used at all.
-fn wanted(setting: OfficialCatalog, embedded: u64) -> bool {
+pub(crate) fn wanted(setting: OfficialCatalog, embedded: u64) -> bool {
     match setting {
         OfficialCatalog::Auto => embedded > 0,
         OfficialCatalog::Published => true,
@@ -331,28 +331,13 @@ impl Ferro {
 
     fn look_in(&self, publisher: &Publisher, work: &Path) -> Result<Looked, String> {
         // The other address is the second attempt.
-        let downloader = Downloader::new(DownloadOptions {
-            timeout: PATIENCE.min(Duration::from_secs(self.config.download.timeout_secs)),
-            retries: 0,
-        })
-        .map_err(|e| e.to_string())?;
+        let downloader = self
+            .downloader_with(impatient(&self.config))
+            .map_err(|e| e.to_string())?;
 
-        // What each address has: one may be behind the other.
-        let mut published = Vec::new();
-        let mut problems = Vec::new();
-        for source in &publisher.sources {
-            match announced(&downloader, source, &work.join("announced")) {
-                Ok(Some(announced)) => published.push(announced),
-                Ok(None) => {}
-                Err(problem) => problems.push(problem),
-            }
-        }
-        published.sort_by_key(|announced| std::cmp::Reverse(announced.version));
+        let published = published(&downloader, publisher, work)?;
         let Some(latest) = published.first().map(|announced| announced.version) else {
-            return match problems.is_empty() {
-                true => Ok(Looked::NotPublished),
-                false => Err(problems.join("; ")),
-            };
+            return Ok(Looked::NotPublished);
         };
 
         // Never one that is not newer than all those known; the same one again only if its
@@ -400,37 +385,12 @@ impl Ferro {
         publisher: &Publisher,
         work: &Path,
     ) -> Result<(), String> {
-        let fetch = |name: &str, most: usize| {
-            let url = format!("{}/{name}", announced.source);
-            receive(downloader, &url, &work.join(name), most).map_err(|e| e.to_string())
-        };
-        let archive = fetch(ARCHIVE, MOST[1])?;
-        let digest = sha256(&archive)?;
-        if digest != announced.sha256 {
-            return Err("the archive does not have the SHA-256 published with it".to_owned());
-        }
-        let bundle = fetch(&format!("{ARCHIVE}.sigstore.json"), MOST[2])?;
-        let text = std::str::from_utf8(&bundle).map_err(|e| format!("its signature: {e}"))?;
-        publisher
-            .signer
-            .attested(ARCHIVE, &archive, text, &publisher.trust)
-            .map_err(|why| format!("its signature is refused: {why}"))?;
-
-        // From here on, it says what FERRO's CI wrote.
-        let catalog = open(&archive)?;
-        let version = catalog.header.version;
-        if version != announced.version {
-            return Err(format!(
-                "it is catalog {version}, not {} as published",
-                announced.version
-            ));
-        }
-        if catalog.header.expired(ferro_db::now()) {
-            return Err(format!("it expired on {}", catalog.header.expires));
-        }
-        if catalog.contents().0.is_empty() {
-            return Err("this ferro can read none of its formulas".to_owned());
-        }
+        let Received {
+            archive,
+            bundle,
+            catalog,
+        } = received(downloader, announced, publisher, work)?;
+        let (digest, version) = (announced.sha256.clone(), catalog.header.version);
         self.place(&digest, &archive, &bundle)?;
         let now = ferro_db::now();
         self.record(&State {
@@ -486,8 +446,100 @@ impl Ferro {
     }
 }
 
+/// Who downloads what FERRO can do without. The other address is the second attempt.
+pub(crate) fn impatient(config: &Config) -> DownloadOptions {
+    DownloadOptions {
+        timeout: PATIENCE.min(Duration::from_secs(config.download.timeout_secs)),
+        retries: 0,
+    }
+}
+
+/// What each address has, the newest first: one may be behind the other. None: no catalog is
+/// published.
+pub(crate) fn published(
+    downloader: &Downloader,
+    publisher: &Publisher,
+    work: &Path,
+) -> Result<Vec<Announced>, String> {
+    let mut published = Vec::new();
+    let mut problems = Vec::new();
+    for source in &publisher.sources {
+        match announced(downloader, source, &work.join("announced")) {
+            Ok(Some(announced)) => published.push(announced),
+            Ok(None) => {}
+            Err(problem) => problems.push(problem),
+        }
+    }
+    if published.is_empty() && !problems.is_empty() {
+        return Err(problems.join("; "));
+    }
+    published.sort_by_key(|announced| std::cmp::Reverse(announced.version));
+    Ok(published)
+}
+
+/// A catalog as it was published, and checked.
+#[derive(Debug)]
+pub(crate) struct Received {
+    pub archive: Vec<u8>,
+    /// Its attestation.
+    pub bundle: Vec<u8>,
+    pub catalog: Catalog,
+}
+
+/// Downloads a catalog, and checks it.
+pub(crate) fn received(
+    downloader: &Downloader,
+    announced: &Announced,
+    publisher: &Publisher,
+    work: &Path,
+) -> Result<Received, String> {
+    let fetch = |name: &str, most: usize| {
+        let url = format!("{}/{name}", announced.source);
+        receive(downloader, &url, &work.join(name), most).map_err(|e| e.to_string())
+    };
+    let archive = fetch(ARCHIVE, MOST[1])?;
+    if sha256(&archive)? != announced.sha256 {
+        return Err("the archive does not have the SHA-256 published with it".to_owned());
+    }
+    let bundle = fetch(&format!("{ARCHIVE}.sigstore.json"), MOST[2])?;
+    let text = std::str::from_utf8(&bundle).map_err(|e| format!("its signature: {e}"))?;
+    let catalog = signed(&archive, text, publisher)?;
+    let version = catalog.header.version;
+    if version != announced.version {
+        return Err(format!(
+            "it is catalog {version}, not {} as published",
+            announced.version
+        ));
+    }
+    if catalog.header.expired(ferro_db::now()) {
+        return Err(format!("it expired on {}", catalog.header.expires));
+    }
+    if catalog.contents().0.is_empty() {
+        return Err("this ferro can read none of its formulas".to_owned());
+    }
+    Ok(Received {
+        archive,
+        bundle,
+        catalog,
+    })
+}
+
+/// The catalog of an archive that its attestation says FERRO's CI made.
+pub(crate) fn signed(
+    archive: &[u8],
+    attestation: &str,
+    publisher: &Publisher,
+) -> Result<Catalog, String> {
+    publisher
+        .signer
+        .attested(ARCHIVE, archive, attestation, &publisher.trust)
+        .map_err(|why| format!("its signature is refused: {why}"))?;
+    // From here on, it says what FERRO's CI wrote.
+    open(archive)
+}
+
 /// What `url` answers, of at most `most` bytes, written to `to` on the way.
-fn receive(
+pub(crate) fn receive(
     downloader: &Downloader,
     url: &str,
     to: &Path,

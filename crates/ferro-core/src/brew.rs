@@ -318,7 +318,7 @@ impl Ferro {
     // ----- The catalog -------------------------------------------------------------------
 
     pub(crate) fn brew_store(&self, tag: &Tag) -> Store {
-        Store::new(&self.brew_directory(), tag)
+        Store::new(&self.brew_directory(), tag).signed_with(self.brew_key.clone())
     }
 
     /// Downloads the catalog of Homebrew if a newer one is published.
@@ -330,8 +330,29 @@ impl Ferro {
         let refreshed = store.refresh(&self.downloader()?, &self.config.homebrew.api)?;
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
+            self.brew_from_mirror(refreshed, &index);
         }
         Ok(refreshed)
+    }
+
+    /// Says so when the catalog that serves is the one of the mirror, which nobody knows to be
+    /// the last one. One command does not ask for that one again.
+    fn brew_from_mirror(&self, refreshed: Refreshed, index: &Index) {
+        let made = made_on(index);
+        match refreshed {
+            Refreshed::Mirrored => {
+                tracing::warn!(
+                    "the catalog of Homebrew used now is the one of the mirror, of {made}"
+                );
+            }
+            Refreshed::NotNewer => tracing::warn!(
+                "the catalog of Homebrew used now is the one here, of {made}: the mirror has no newer one"
+            ),
+            Refreshed::New | Refreshed::Same | Refreshed::Older => return,
+        }
+        self.brew_access.note(format!(
+            "only the mirror could be asked, for the one of {made}"
+        ));
     }
 
     /// The catalog of Homebrew, looked at again when it is more than a day old. Without
@@ -361,9 +382,10 @@ impl Ferro {
                 self.brew_keep_all(current);
             }
             return match store.refresh(&self.downloader()?, &self.config.homebrew.api) {
-                Ok(_) => {
+                Ok(refreshed) => {
                     let index = store.open()?.ok_or(Error::NoHomebrew)?;
                     self.brew_keep_all(&index);
+                    self.brew_from_mirror(refreshed, &index);
                     Ok(index)
                 }
                 Err(error) => {
@@ -2058,7 +2080,10 @@ impl Workshop<'_> {
             None => {
                 tell(Step::Download);
                 let path = self.downloads.join(digest.as_str());
-                let file = self.downloader.download(&url, &path, received)?;
+                let file = self
+                    .downloader
+                    .known(&url, &digest, &path, received)
+                    .map_err(|error| error.of(&format!("homebrew/{}", formula.name)))?;
                 tell(Step::Verify);
                 if file.sha256 != digest {
                     let _ = std::fs::remove_file(&path);
