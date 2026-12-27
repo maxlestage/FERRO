@@ -651,12 +651,19 @@ brew_cleaned() { brew_upgrade && rm -rf "$brew/Cellar/$package/1.0"; }
 brew_again() { f brew reinstall $package; }
 brew_remove() { f uninstall $package; }
 brew_switch() { f switch $package "$version"; }
+# What `ferro rollback` undoes: an upgrade by links, a removal from the cache, an installation.
+brew_upgraded() { brew_second && "$ferro" upgrade $package; }
+brew_removed() { brew_first && "$ferro" uninstall $package; }
+brew_rollback() { f rollback --yes; }
 package=jq version=${jq:-}
 try brew-install nothing brew_install
 try brew-upgrade brew_second brew_upgrade
 try brew-again brew_first brew_again
 try brew-remove brew_first brew_remove
 try brew-switch brew_older brew_switch
+try brew-undo-upgrade brew_upgraded brew_rollback
+try brew-undo-remove brew_removed brew_rollback
+try brew-undo-install brew_first brew_rollback
 try brew-cleaned-upgrade brew_second brew_cleaned
 try brew-copied-install nothing brew_install
 try brew-copied-upgrade brew_second brew_upgrade
