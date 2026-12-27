@@ -1010,7 +1010,8 @@ impl Ferro {
                 || undoes.parts.contains_key(&formula.name);
             let before = Before::of(&place.prefix, &formula.name)
                 .asking(step.on_request)
-                .undoing(undoing);
+                .undoing(undoing)
+                .whole(undoes.whole);
             let id = self.brew_begin(action, (&formula.name, &formula.version), &before)?;
             match self.brew_put(place, step, staged, overwrite) {
                 Ok(package) => {

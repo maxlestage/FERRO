@@ -1337,6 +1337,17 @@ impl Database {
         self.select_transactions("WHERE batch = ?1 ORDER BY id DESC", [batch])
     }
 
+    /// The batches of operations on Homebrew's packages of which some are undone, and not all.
+    pub fn partly_reverted(&self) -> Result<Vec<i64>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT batch FROM transactions
+             WHERE batch IS NOT NULL AND action LIKE 'brew-%' GROUP BY batch
+             HAVING COUNT(reverted_by) BETWEEN 1 AND COUNT(*) - 1",
+        )?;
+        let batches = statement.query_map([], |row| row.get(0))?;
+        Ok(batches.collect::<Result<_, _>>()?)
+    }
+
     /// The last operations, most recent first.
     pub fn history(&self, limit: u32) -> Result<Vec<TransactionRecord>, DbError> {
         self.select_transactions("ORDER BY id DESC LIMIT ?1", [limit])
