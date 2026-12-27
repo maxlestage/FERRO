@@ -12,9 +12,12 @@
 //! - What another FERRO holds is waited for, until it is asked to stop.
 //! - Nothing asks for a password, and no program of a maker is run: what needs one is told,
 //!   with the command to type.
+//!
+//! An interface that is another program has the same session through two [pipes](Pipe).
 
 mod act;
 mod lists;
+mod pipe;
 mod plan;
 mod trouble;
 
@@ -30,6 +33,7 @@ pub use ferro_messages as messages;
 use ferro_messages::{Ask, Hello, PROTOCOL, Tell, Want};
 
 use crate::act::Worker;
+pub use crate::pipe::{Leave, Pipe};
 
 /// What the thread that reads is asked.
 enum Read {
