@@ -12,11 +12,15 @@ use ferro_brew::unfinished::Task;
 use ferro_brew::written::Remote;
 use ferro_brew::{BrewError, Installed, Keg, Prefix, Receipt};
 use ferro_installer::{Progress, Step};
+use ferro_platform::read_ordinary;
 use ferro_security::Sha256Hex;
 use serde::{Deserialize, Serialize};
 
 use crate::verify::{Issue, PackageCheck, VerifyReport};
 use crate::{Error, Ferro, Provenance};
+
+/// Far more than the record of the package that has the most files.
+const MOST: u64 = 256 << 20;
 
 /// The files of a package, once in place.
 #[derive(Serialize, Deserialize)]
@@ -192,7 +196,7 @@ impl Ferro {
                 if !prefix.as_ref().is_none_or(there) {
                     continue;
                 }
-                let origin = std::fs::read(directory.join(&version))
+                let origin = read_ordinary(&directory.join(&version), MOST)
                     .ok()
                     .and_then(|record| serde_json::from_slice::<Origin>(&record).ok())
                     .and_then(|origin| Sha256Hex::parse(&origin.sha256).ok());
@@ -213,7 +217,7 @@ impl Ferro {
             time: Option<i64>,
         }
         let record = records(&self.paths.root, &keg.name).join(&keg.version);
-        let origin: Origin = serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
+        let origin: Origin = serde_json::from_slice(&read_ordinary(&record, MOST).ok()?).ok()?;
         // Not of the one Homebrew may have put in its place since.
         let same = match origin.time {
             Some(_) => origin.time == receipt.time(),
@@ -269,11 +273,13 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<PackageCheck, Error> {
         let keg = &package.keg;
-        let record: Option<Record> =
-            std::fs::read(records(&self.paths.root, &keg.name).join(&keg.version))
-                .ok()
-                .and_then(|text| serde_json::from_slice(&text).ok())
-                .filter(|record: &Record| record.is_about(&package.receipt));
+        let record: Option<Record> = read_ordinary(
+            &records(&self.paths.root, &keg.name).join(&keg.version),
+            MOST,
+        )
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .filter(|record: &Record| record.is_about(&package.receipt));
         let mut issues = Vec::new();
         let mut notes = Vec::new();
         let mut found = digests(&keg.path)?;

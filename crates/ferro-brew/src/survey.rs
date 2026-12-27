@@ -502,6 +502,12 @@ fn made_by(directory: &Path) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// Why this user can neither replace nor remove `installed`, when files of it are of root.
+pub fn root_has(brew: &Homebrew, installed: &Installed) -> Option<Reason> {
+    let paths = of_root(brew, installed);
+    (!paths.is_empty()).then_some(Reason::Root { paths })
+}
+
 /// The files `sudo brew services start` gives to root, when they are: this user can
 /// neither replace nor remove them.
 fn of_root(brew: &Homebrew, installed: &Installed) -> Vec<PathBuf> {

@@ -26,6 +26,13 @@ pub fn is_interrupted(status: ExitStatus) -> bool {
     status.signal() == Some(Signal::INT.as_raw())
 }
 
+/// Whether the program of this number still runs, whoever started it.
+pub fn is_running(number: i32) -> bool {
+    let process = rustix::process::Pid::from_raw(number);
+    let asked = process.map(rustix::process::test_kill_process);
+    matches!(asked, Some(Ok(()) | Err(rustix::io::Errno::PERM)))
+}
+
 /// What a program answers, run again if Ctrl+C ended it (see [`is_interrupted`]).
 pub fn output(command: &mut Command) -> io::Result<Output> {
     let output = command.output()?;
