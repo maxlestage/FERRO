@@ -119,7 +119,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   Nothing goes through a shell: what the catalog gives is passed as it is. What would not be
   seen in a terminal, or would change what is read there, is written as a shell does
   (`$'a\x1bb'`). What follows a `#` is not part of the command: when it is run, or what it
-  says with too many words. `--dry-run` shows the same, and `--json` has it in `runs`. Without
+  says with too many words. `--dry-run` shows the same, asks nothing, and `--json` has it in `runs`. Without
   a terminal, FERRO refuses unless `--yes` is given; the links alone do not make it refuse:
   they are left for you to type.
 - **What takes it away too.** An upgrade or a reinstallation first removes the version that is

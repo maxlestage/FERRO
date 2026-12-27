@@ -141,9 +141,14 @@ fn show_consents<'a>(
             (&consent.commands, format!("install {name}")),
         ];
         for (commands, what) in parts.iter().filter(|(commands, _)| !commands.is_empty()) {
-            say(&match allowed {
-                true => format!("To {what}, FERRO runs:"),
-                false => format!("To {what}, nobody can be asked: this is left for you to type:"),
+            say(&match (allowed, consent.needed) {
+                (true, _) => format!("To {what}, FERRO runs:"),
+                (false, true) => {
+                    format!("To {what}, FERRO runs, once accepted (with `--yes` here):")
+                }
+                (false, false) => {
+                    format!("To {what}, nobody can be asked: this is left for you to type:")
+                }
             });
             for command in *commands {
                 say(&format!("    {command}"));
@@ -378,7 +383,8 @@ pub fn bundle(
 
 /// What was agreed to, to install or upgrade casks.
 pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
-    let consent = asked.yes || out.can_ask();
+    // To look at what would be done, nobody has to accept it.
+    let consent = asked.yes || asked.dry_run || out.can_ask();
     CaskOptions {
         adopt: asked.adopt,
         greedy: asked.greedy,
@@ -417,7 +423,7 @@ pub fn install(
         .is_some_and(|agreed| are_agreed(agreed, &plan));
     if !agreed {
         let runs = match dry_run {
-            true => Runs::Told(options.administrator),
+            true => Runs::Told(yes || out.can_ask()),
             false => Runs::unless(yes),
         };
         show_plan(ferro, &plan, dry_run, runs, out)?;

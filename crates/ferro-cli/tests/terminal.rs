@@ -274,6 +274,17 @@ fn all_is_accepted_before_anything_is_installed() {
     let (good, said) = alone(&["brew", "install", "--yes", "--dry-run", "app"]);
     let said = said.concat();
     assert!(good && said.contains(RUN), "{said}");
+    // Only looked at: nobody has to accept it, and it says that somebody will have to.
+    for args in [
+        &["install", "--dry-run", "app"][..],
+        &["brew", "install", "--cask", "--dry-run", "app"],
+    ] {
+        let (good, said) = alone(args);
+        let said = said.concat();
+        assert!(good && said.contains(RUN), "{args:?}: {said}");
+        assert!(said.contains("once accepted (with `--yes` here)"), "{said}");
+        assert!(said.contains("nothing was changed"), "{said}");
+    }
     let (good, [said, _]) = alone(&["--json", "brew", "install", "--yes", "--dry-run", "app"]);
     let plan: serde_json::Value = serde_json::from_str(&said).unwrap();
     let text = plan.to_string();
