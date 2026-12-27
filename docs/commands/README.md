@@ -28,6 +28,7 @@ ferro profile create research  # an isolated environment: its own packages, sett
 ferro profile switch research  # use it from now on (`ferro --profile research …` for one command)
 ferro profile save work       # save the environment under a name, then `profile use work`
 ferro policy apply team.toml  # the rules of this environment: registries, packages, versions…
+ferro policy show             # … and those of the whole machine (/etc/ferro/policy.toml)
 ferro use go@1.26             # this directory uses go 1.26 (written to its ferro.toml)
 ferro use --global go@1.27    # … and every other directory 1.27
 ferro current                 # the versions this directory uses
@@ -402,14 +403,17 @@ never touched. A dependency that stays is said with the reason, as `autoremove` 
 
 ## `ferro policy show | test [--file f] | apply <file> [--force] | clear`
 
-The rules of the environment in use (a machine, an isolated profile, or a team that
-hands the same file around), in its `policy.toml`. They are checked before anything
-is installed, upgraded, restored, rolled back, built or [made the active
+The rules of the environment in use (`~/.ferro`, an isolated profile, or a team that
+hands the same file around), in its `policy.toml`, and those of the whole machine, in
+`/etc/ferro/policy.toml`. For a school or a company, begin with [policies](../policies/README.md).
+They are checked before anything is installed, upgraded, restored, rolled back, built or [made the active
 version](#versions-side-by-side), before a registry is added, and before a service is
 started; and again by `ferro audit`, `ferro doctor` and `ferro policy test`. They hold for
 the packages of Homebrew too, whose registry is `homebrew`:
 
 ```toml
+contact = "it@acme.example"      # whom to ask: said with each refusal
+
 [security]
 require_signed_registry = true   # nothing from an unsigned registry or a formula file
 require_attestation = false      # true: a verified build attestation for every artifact
@@ -440,7 +444,23 @@ allow = true
 hardening = "full"               # services cannot start with less
 ```
 
-`test` checks a policy (this one, or `--file`) and lists all that is here and breaks it (exit
+**The policy of the machine**, `/etc/ferro/policy.toml`, holds for every account, every profile and
+every `FERRO_HOME`, in addition to that of the environment. The same rules can be in both. Each is
+asked, that of the machine first, and the first refusal wins: neither can loosen the other. In the
+same way, the attestations, the signed registries, the hardening of services and the builds are as
+the strictest of them says. `allow_needed` is that of each policy by itself: what one lets in
+because something needs it is refused by the other, unless this one allows it too. Two lists
+`allow` that have nothing in common allow nothing, and `show` and `apply` say so.
+
+Who has root puts the file there. `apply` and `clear` change the policy of the environment alone,
+and say that the other one stays. FERRO always reads this file, and no other: neither the
+environment nor a setting changes that. `--file` is judged alone.
+
+`show` prints the policies in force, that of the machine first. `show --json` gives that of the
+environment (`file`, `exists`, `policy`) and that of the machine in `machine` (`file`, `policy`, and
+`problem` when its file cannot be used), `null` when there is none.
+
+`test` checks the policies in force (or `--file` alone) and lists all that is here and breaks it (exit
 code `1`): the packages of FERRO's registries, even those that FERRO 0.3 or older installed;
 the packages of Homebrew, whoever installed them, and its applications; the versions kept
 beside the one in use; and the services that were started. What nobody can judge is listed apart,
@@ -448,14 +468,17 @@ with the reason, and does not change the exit code: an application whose version
 the catalog of Homebrew when `require_vendor_checksum` is asked, or a version of a package of
 Homebrew whose receipt cannot be read when a rule is about where it comes from or how it was
 made (`ferro switch` does not make that one the version in use). `test --json` is the report to
-keep: `violations`, `not_judged`, the `policies` in
-force (the file each comes `from`; none without a policy) and the version of `ferro`. `apply`
+keep: `violations` (of each, `policy` is the file of the policy that it breaks; what breaks both is
+there twice), `not_judged`, the `policies` in
+force (the file each comes `from`, that of the machine first, with its `problem` when a kept copy
+holds in its place; none without a policy) and the version of `ferro`. `apply`
 checks the file in the same way and refuses it while something breaks it, unless `--force`
 (what is there stays, and is reported). `ferro doctor` says it too; `ferro audit` is about
 FERRO's packages, and its text ends with the packages of Homebrew that break the policy (its
 `--json` does not have them: `policy test --json` does).
-`clear` goes back to the default rules. A refusal always says which rule refused, and the
-file it is in. The file is kept as it was written, comments included: they are the place for
+`clear` removes the rules of the environment. A refusal always says which rule refused, the
+file it is in, and the `contact` of that policy if it has one, without anything that a terminal
+obeys. The file is kept as it was written, comments included: they are the place for
 the reason of a rule. When `policy.toml` is a link, `apply` writes the file it leads to, and
 `clear` removes the link alone. Both commands leave a line in `ferro history`.
 
@@ -531,7 +554,9 @@ for the last two points here:
 - a name of `[packages]` or `[registries]` that nothing can have is refused too: it did nothing.
 
 `allow_needed` and `require_vendor_checksum` are off until they are written. An older FERRO
-refuses a file that has them.
+refuses a file that has them, and one that has a `contact`: with such a line in the policy of an
+environment, FERRO 0.52 and earlier installs nothing there (*unknown field `contact`*). They do
+not read `/etc/ferro/policy.toml` at all, and say nothing of it.
 
 **What a policy leaves alone** is what is there. A package installed before the rule keeps
 working: `ferro exec` runs it, and the shell hook gives its commands, without asking the
@@ -558,7 +583,7 @@ looked at once it is added, and it is removed again if the bundle is refused), a
 the policy says [which registries are trusted](#where-a-formula-of-a-bundle-comes-from).
 
 **When it is read**: when the command begins, and once more when it becomes the only one
-changing the installation. If the file has changed in between, what was planned is asked about
+changing the installation. If one of the files has changed in between, what was planned is asked about
 again, and refused before anything changes if the new rules do not let it in. Applying a
 policy keeps the mode, the owner and the group of the file that was there. It is replaced in
 one step, or written in place where you cannot do that: it belongs to somebody else of your
@@ -570,7 +595,11 @@ back, building, switching to another version, adding a registry, starting a serv
 refusal gives the file, the line and the reason. All the rest works: `list`, `exec`, `update`,
 `uninstall`, `ferro doctor`, which reports it, and first of all `policy apply` and `policy
 clear`, which put it right. They leave a directory of that name alone: move it away yourself. A
-file with nothing but comments is a policy without rules; an empty one is a mistake. `test
+file with nothing but comments is a policy without rules; an empty one is a mistake. That of the
+machine is only put right by its administrator: meanwhile the last one that could be read holds in
+its place, and each command warns of it (with `--json`, `policy show`, `policy test` and `doctor`
+have it). It is kept in `~/.ferro/policy/machine.toml`, and goes with the file. Where none was ever
+read, installing and starting are refused. `test
 --file` fails on a file that is missing or cannot be read: run it before you give the file to
 others.
 
@@ -617,7 +646,8 @@ disk, it makes room even if the history cannot be written: the operation it put 
 order is then closed by a later command, and it says so.
 
 A dry run, of this command or of another, changes nothing, not even what an interruption
-left. Only FERRO's log, its lock and its copy of Homebrew's catalog may be written. The
+left. Only FERRO's log, its lock and its copies of Homebrew's catalog and of the policy of the
+machine may be written. The
 database of a FERRO older than 0.34 is brought up to date by the first command, whatever
 it is.
 
@@ -1277,7 +1307,7 @@ ferro --profile production list  # one command in another profile, without switc
 
 An isolated profile is a whole environment of its own, in `~/.ferro/envs/<name>/`:
 its packages and their versions, its settings (`config.toml`, security included),
-its registries, its policy, its history and snapshots, its services (named
+its registries, its policy (beside that of the machine), its history and snapshots, its services (named
 `<profile>-<package>` for the service manager, so two profiles can run the same
 package). Only the cache of verified artifacts is shared: an artifact is known by its
 SHA-256. On [a disk that can clone files](#files-already-on-the-disk), the large files of

@@ -41,7 +41,8 @@ impl World {
     }
 
     fn paths(&self) -> Paths {
-        Paths::at(self.dir.path().join("ferro"))
+        let machine = self.dir.path().join("etc/ferro/policy.toml");
+        Paths::at(self.dir.path().join("ferro")).with_machine_policy(machine)
     }
 
     fn ferro(&self) -> Ferro {
@@ -122,6 +123,26 @@ fn of<'a>(checks: &'a [FormulaCheck], name: &str) -> &'a FormulaCheck {
     let mut found = checks.iter();
     let found = found.find(|check| check.file.contains(&format!("/{name}/")));
     found.unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// What is tried is not kept: no policy is asked, nor the one of the machine, whose copy stays
+/// what it is.
+#[test]
+fn a_formula_is_tried_whatever_the_policies() {
+    let world = World::new();
+    world.write("good", "echo good", &[], &["good"]);
+    world.is_as_it_was();
+    let machine = world.paths().machine_policy.unwrap();
+    std::fs::create_dir_all(machine.parent().unwrap()).unwrap();
+    let rules = "[packages]\ndeny = [\"*\"]\n";
+    for text in [rules, "[future]\n"] {
+        std::fs::write(&machine, text).unwrap();
+        std::fs::write(world.paths().policy_file(), text).unwrap();
+        let checks = world.check(&run());
+        assert!(of(&checks, "good").valid, "{checks:?}");
+        let copy = std::fs::read_to_string(world.paths().machine_policy_copy());
+        assert_eq!(copy.unwrap(), rules);
+    }
 }
 
 #[test]

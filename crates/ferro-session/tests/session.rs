@@ -44,7 +44,9 @@ impl World {
 
     fn with(config: &str) -> World {
         let dir = TempDir::new("session");
-        let paths = Paths::at(dir.path().join("ferro"));
+        // The policy of the machine is that of the test, whatever this one has.
+        let machine = dir.path().join("policy.toml");
+        let paths = Paths::at(dir.path().join("ferro")).with_machine_policy(machine);
         paths.ensure().unwrap();
         std::fs::write(paths.config_file(), config).unwrap();
         World {
@@ -1342,4 +1344,45 @@ fn what_the_engine_warns_of_is_told() {
     });
     world.server.release("/app-1.0.0.tar.gz");
     assert_eq!(told(&talk.end().done), ["app 1.0.0"]);
+}
+
+/// Whoever is refused knows by which policy and whom to ask, and one that is not up to date
+/// is told of with the lists.
+#[test]
+fn the_policy_of_the_machine_is_told() {
+    let world = World::new();
+    world.publish("app", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    let machine = world.paths.machine_policy.clone().unwrap();
+    let rules = "contact = \"it@acme.example\"\n[packages]\ndeny = [\"app\"]\n";
+    let expected = format!(
+        "app is denied by the policy {} (`app`). Ask it@acme.example",
+        machine.display()
+    );
+    let mut talk = world.talk();
+    // Put there once the plan was shown: what was agreed to is not done.
+    let (plan, _) = talk.plan(Want::Install(own("app")));
+    std::fs::write(&machine, rules).unwrap();
+    talk.session.ask(Ask::Go { plan });
+    let trouble = talk.trouble();
+    assert!(trouble.text.contains(&expected), "{trouble:?}");
+    talk.session.ask(Ask::Plan(Want::Install(own("app"))));
+    let trouble = talk.trouble();
+    assert!(trouble.text.contains(&expected), "{trouble:?}");
+    let told_of = |talk: &Talk| {
+        let kept = |told: &Tell| {
+            let holds = "The last one that could be read holds in its place";
+            matches!(told, Tell::Warning(text) if text.contains(holds))
+        };
+        talk.heard.iter().any(kept)
+    };
+    talk.lists();
+    assert!(!told_of(&talk));
+    std::fs::write(&machine, "[future]\n").unwrap();
+    talk.lists();
+    assert!(told_of(&talk), "{:#?}", talk.heard);
+    assert_eq!(
+        told(&talk.done(Want::Install(own("other"))).done),
+        ["other 1.0.0"]
+    );
 }

@@ -455,13 +455,25 @@ fn a_rollback_keeps_the_keys_and_a_policy_asks_for_them() {
     let mut unsigned = ferro.installed("tool").unwrap().unwrap();
     unsigned.signed_by = None;
     ferro.db.record_installed(&unsigned).unwrap();
-    let error = ferro.plan_install(&targets(&["tool@1.0.0"]), FORCE);
-    let error = error.unwrap_err().to_string();
-    assert!(
-        error.contains("no signature is recorded")
-            && error.contains("policy.toml requires signed registries"),
-        "{error}"
-    );
+    drop(ferro);
+    let machine = world.paths().machine_policy.unwrap();
+    std::fs::create_dir_all(machine.parent().unwrap()).unwrap();
+    // By the policy of the environment, then by that of the machine.
+    for file in [&policy, &machine] {
+        if file == &machine {
+            std::fs::rename(&policy, &machine).unwrap();
+        }
+        let error = world
+            .ferro()
+            .plan_install(&targets(&["tool@1.0.0"]), FORCE)
+            .unwrap_err()
+            .to_string();
+        let asks = format!("{} requires signed registries", file.display());
+        assert!(
+            error.contains("no signature is recorded") && error.contains(&asks),
+            "{error}"
+        );
+    }
 }
 
 /// A formula that cannot be read beside others that can: the registry is in use.

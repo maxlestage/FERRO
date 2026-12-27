@@ -114,7 +114,7 @@ pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
 pub use plan::{InstallOptions, Plan, PlanStep};
-pub use policy::{NotJudged, Policy, PolicyCheck, Violation};
+pub use policy::{InForce, NotJudged, Policy, PolicyCheck, Violation};
 pub use profiles::{ProfileInfo, ProfileRef, project_profile};
 pub use quarantine::Quarantine;
 pub use released::{Released, ReleasedList};
@@ -197,11 +197,9 @@ pub struct Ferro {
     recovered: u64,
     /// The interrupted operations that could not be put right yet: what they left stays.
     open: Vec<i64>,
-    /// The rules of the environment (`policy.toml`).
-    policy: policy::Policy,
-    /// Why its file cannot be used, if it cannot.
-    policy_problem: Option<String>,
-    /// Whether another one took its place since this FERRO was opened.
+    /// The rules of the machine and those of the environment.
+    policies: policy::Policies,
+    /// Whether others took their place since this FERRO was opened.
     policy_moved: bool,
     /// The other names of the packages of Homebrew, which its rules cover too.
     renamed: policy::Renamed,
@@ -308,12 +306,10 @@ impl Ferro {
         }
         let registries = load_registries(&paths, &config, &db)?;
         // One that cannot be read stops what installs, and not what would put it right.
-        let (policy, policy_problem) =
-            policy::Policy::of_environment(&paths.root.join("policy.toml"));
+        let policies = policy::Policies::read(&paths);
         Ok(Ferro {
             registries,
-            policy,
-            policy_problem,
+            policies,
             ..Ferro::bare(paths, config, db, platform)
         })
     }
@@ -345,8 +341,7 @@ impl Ferro {
             lock: None,
             recovered: 0,
             open: Vec::new(),
-            policy: policy::Policy::default(),
-            policy_problem: None,
+            policies: policy::Policies::default(),
             policy_moved: false,
             renamed: policy::Renamed::default(),
             brew_access: BrewAccess::default(),

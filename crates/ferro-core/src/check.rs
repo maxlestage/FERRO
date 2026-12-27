@@ -647,6 +647,8 @@ impl Ferro {
             base: self.paths.base.clone(),
             // Its services, if it ever had some, would not be those of the user.
             profile: Some(name),
+            // What is tried is not kept: no policy is asked.
+            machine_policy: None,
         };
         paths.ensure().map_err(|e| e.to_string())?;
         let mut config = self.config.clone();

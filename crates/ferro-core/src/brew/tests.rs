@@ -60,8 +60,14 @@ impl World {
         self.dir.path().join("prefix")
     }
 
+    /// The policy of the machine is that of the test, whatever this one has.
+    fn paths(&self) -> Paths {
+        let machine = self.dir.path().join("etc/ferro/policy.toml");
+        Paths::at(self.dir.path().join("ferro")).with_machine_policy(machine)
+    }
+
     fn ferro(&self) -> Ferro {
-        let mut ferro = Ferro::open(Paths::at(self.dir.path().join("ferro"))).unwrap();
+        let mut ferro = Ferro::open(self.paths()).unwrap();
         let bottles = self.server.url("/bottles");
         ferro.set_config("homebrew.bottles", &bottles).unwrap();
         let api = "http://127.0.0.1:9";
@@ -98,6 +104,13 @@ fn install(ferro: &mut Ferro, names: &[&str], mode: Mode) -> Result<Vec<String>,
         .collect())
 }
 
+/// Refuses these packages, and nothing else.
+fn deny(ferro: &mut Ferro, name: &str) {
+    let text = format!("[packages]\ndeny = [\"{name}\"]\n");
+    let policy = crate::Policy::parse(&text, "test").unwrap();
+    ferro.policy_apply(&policy).unwrap();
+}
+
 fn listed(ferro: &Ferro) -> Vec<String> {
     let all = ferro.brew_list().unwrap();
     all.into_iter().map(|p| p.keg.name).collect()
@@ -130,7 +143,7 @@ fn one_package_that_cannot_be_upgraded_keeps_only_its_own_back() {
     .unwrap();
     ferro.brew_pin("engine", true).unwrap();
     publish(&ferro, all("2"), &[]);
-    ferro.policy.packages.deny = vec!["refused".into()];
+    deny(&mut ferro, "refused");
 
     let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
     let steps: Vec<&str> = plan.steps.iter().map(|s| s.formula.name.as_str()).collect();

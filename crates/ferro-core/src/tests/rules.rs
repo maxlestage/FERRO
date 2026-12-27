@@ -4,23 +4,23 @@
 use super::*;
 
 /// The packages of the Homebrew this machine may have are not looked at.
-fn alone(world: &World) -> Ferro {
+pub(super) fn alone(world: &World) -> Ferro {
     let mut ferro = world.ferro();
     ferro.set_config("homebrew.enabled", "false").unwrap();
     ferro
 }
 
-fn rule(ferro: &mut Ferro, text: &str) {
+pub(super) fn rule(ferro: &mut Ferro, text: &str) {
     let policy = Policy::parse(text, "test").unwrap();
     ferro.policy_apply(&policy).unwrap();
 }
 
-fn refused(ferro: &Ferro, name: &str) -> String {
+pub(super) fn refused(ferro: &Ferro, name: &str) -> String {
     let plan = ferro.plan_install(&targets(&[name]), InstallOptions::default());
     plan.unwrap_err().to_string()
 }
 
-fn planned(ferro: &Ferro, name: &str) -> Vec<String> {
+pub(super) fn planned(ferro: &Ferro, name: &str) -> Vec<String> {
     let plan = ferro.plan_install(&targets(&[name]), InstallOptions::default());
     let steps = plan.unwrap().steps.into_iter();
     steps
@@ -29,7 +29,7 @@ fn planned(ferro: &Ferro, name: &str) -> Vec<String> {
 }
 
 /// What breaks the policy in force: name, version and reason.
-fn broken(ferro: &Ferro) -> Vec<(String, String, String)> {
+pub(super) fn broken(ferro: &Ferro) -> Vec<(String, String, String)> {
     let check = ferro.policy_check(None).unwrap();
     assert!(check.not_judged.is_empty(), "{check:?}");
     let all = check.violations.into_iter();
@@ -390,6 +390,16 @@ fn a_check_sees_all_that_is_here() {
 /// of the file that holds, and nothing has changed when it refuses.
 #[test]
 fn a_policy_changed_since_the_plan_is_asked_again() {
+    changed_since_the_plan(Paths::policy_file);
+}
+
+/// The same of the one of the machine.
+#[test]
+fn a_policy_of_the_machine_changed_since_the_plan_is_asked_again() {
+    changed_since_the_plan(|paths| paths.machine_policy.clone().unwrap());
+}
+
+fn changed_since_the_plan(of: impl Fn(&Paths) -> PathBuf) {
     let world = World::new();
     let registries = world.paths().registries();
     world.publish("lib9", "1.0.0", &[]);
@@ -397,7 +407,8 @@ fn a_policy_changed_since_the_plan_is_asked_again() {
     world.publish("tool", "1.0.0", &[]);
     world.publish("tool", "1.1.0", &["lib9"]);
     ferro_testkit::publish_source_tool(&world.server, &registries, "test", "made", "1.0.0");
-    let file = world.paths().root.join("policy.toml");
+    let file = of(&world.paths());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let another = |text: &str| std::fs::write(&file, text).unwrap();
     let forget = || std::fs::remove_file(&file).unwrap();
     let refused = |error: Error, why: &str| {

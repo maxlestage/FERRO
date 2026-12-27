@@ -4,18 +4,24 @@
 use ferro_brew::cask::CaskEntry;
 use ferro_brew::plan::Plan as BrewPlan;
 
-use super::{Asked, Policy};
+use super::{Asked, Policies};
 use crate::{CaskPlan, Error, Ferro, Plan, PlanStep};
 
 impl Ferro {
-    /// Reads the file of the policy again. What was planned before is asked about again if it
-    /// says something else.
+    /// Reads the files of the policies again. What was planned before is asked about again if
+    /// one of them says something else.
     pub(crate) fn policy_again(&mut self) {
-        let (policy, problem) = Policy::of_environment(&self.policy_file());
-        if policy.text != self.policy.text || problem != self.policy_problem {
-            self.policy = policy;
-            self.policy_problem = problem;
+        let policies = Policies::read(&self.paths);
+        if policies != self.policies {
+            let told = self.policy_warning();
+            self.policies = policies;
             self.policy_moved = true;
+            if let Some(warning) = self
+                .policy_warning()
+                .filter(|now| Some(now) != told.as_ref())
+            {
+                tracing::warn!("{warning}");
+            }
         }
     }
 
@@ -78,7 +84,7 @@ impl Ferro {
         needed: bool,
     ) -> Result<(), ferro_brew::BrewError> {
         let asked = Asked {
-            others: &self.brew_other_names(&self.policy, &cask.token, true),
+            others: &self.brew_other_names(&self.policies(), &cask.token, true),
             ..Asked::application(&cask.token, &cask.version, needed)
         };
         let digest = crate::brewcask::has_digest(cask);

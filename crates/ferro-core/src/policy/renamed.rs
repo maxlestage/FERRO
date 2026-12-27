@@ -20,20 +20,22 @@ pub(crate) struct Renamed(Mutex<Option<(Written, Arc<Names>)>>);
 
 impl Ferro {
     /// The other names, now or before, of a package or an application that Homebrew itself
-    /// publishes, for a policy that names some. None as long as its catalog is not here.
+    /// publishes, for policies of which one names some. None as long as its catalog is not here.
     pub(crate) fn brew_other_names(
         &self,
-        policy: &Policy,
+        policies: &[&Policy],
         name: &str,
         application: bool,
     ) -> Vec<String> {
-        let packages = &policy.packages;
-        let unnamed = packages.allow.is_empty() && packages.deny.is_empty();
-        let names = match unnamed && policy.versions.deny.is_empty() {
-            true => return Vec::new(),
-            false => self.brew_renamed(),
+        let unnamed = |policy: &&Policy| {
+            let packages = &policy.packages;
+            let unnamed = packages.allow.is_empty() && packages.deny.is_empty();
+            unnamed && policy.versions.deny.is_empty()
         };
-        match names {
+        if policies.iter().all(unnamed) {
+            return Vec::new();
+        }
+        match self.brew_renamed() {
             Ok(Some(names)) => other_names(&names[usize::from(application)], name),
             Ok(None) => Vec::new(),
             Err(error) => {

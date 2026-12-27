@@ -30,8 +30,10 @@ impl World {
         }
     }
 
+    /// The policy of the machine is that of the test, whatever this one has.
     fn paths(&self) -> Paths {
-        Paths::at(self.dir.path().join("ferro"))
+        let machine = self.dir.path().join("etc/ferro/policy.toml");
+        Paths::at(self.dir.path().join("ferro")).with_machine_policy(machine)
     }
 
     fn publish(&self, name: &str, version: &str, dependencies: &[&str]) -> PathBuf {
@@ -3871,7 +3873,7 @@ fn a_policy_refuses_what_it_does_not_allow_and_tells_what_breaks_it() {
     world.publish("beta", "2.0.0-rc.1", &[]);
     let mut ferro = world.ferro();
     install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
-    assert!(ferro.policy().is_default());
+    assert!(ferro.policies().is_empty());
 
     let policy = Policy::parse(
         "[packages]\ndeny = [\"tool\"]\n[versions]\nallow_prerelease = false\ndeny = [\"other <2\"]\n",
@@ -4639,5 +4641,6 @@ mod cache;
 mod claimed;
 mod followed;
 mod kept;
+mod machine;
 mod rules;
 pub(crate) mod stopping;

@@ -20,9 +20,9 @@ use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
-use crate::policy::Asked;
-use crate::taps::RESERVED;
+use crate::policy::{Asked, Policy};
 use crate::{Error, Ferro, Plan, Progress, plan};
+use ferro_registry::RESERVED;
 
 /// The version of the bundle format.
 pub const BUNDLE_SCHEMA: u32 = 1;
@@ -547,21 +547,24 @@ impl Ferro {
         if missing.is_empty() {
             return Ok(missing);
         }
-        let trusted = |tap: &&&BundleTap| self.policy.packages.trusts(&tap.name);
-        let (first, trusted) = (missing.first(), missing.iter().find(trusted));
-        let refused = if self.policy.security.require_signed_registry {
-            first.zip(Some("the policy asks for signed registries"))
-        } else if !self.policy.registries.allow.is_empty() {
-            first.zip(Some("the policy says which registries are allowed"))
-        } else if trusted.is_some() {
-            trusted.zip(Some(
-                "the policy allows packages by the name of their registry",
-            ))
-        } else if self.config.security.require_signatures {
-            first.zip(Some("`security.require_signatures` is on"))
-        } else {
-            None
+        let rule = |policy: &Policy| {
+            let trusted = |tap: &&&BundleTap| policy.packages.trusts(&tap.name);
+            let first = missing.first();
+            let (tap, rule) = if policy.security.require_signed_registry {
+                (first, "asks for signed registries")
+            } else if !policy.registries.allow.is_empty() {
+                (first, "says which registries are allowed")
+            } else {
+                let rule = "allows packages by the name of their registry";
+                (missing.iter().find(trusted), rule)
+            };
+            Some((*tap?, format!("{} {rule}", policy.named())))
         };
+        let refused = self.policies().into_iter().find_map(rule).or_else(|| {
+            let rule = "`security.require_signatures` is on".to_owned();
+            let on = self.config.security.require_signatures;
+            missing.first().filter(|_| on).map(|tap| (*tap, rule))
+        });
         if let Some((BundleTap { name, source, .. }, rule)) = refused {
             return Err(Error::Bundle {
                 origin: "registries".to_owned(),

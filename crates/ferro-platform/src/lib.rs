@@ -127,6 +127,11 @@ pub fn is_executable(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o100 != 0)
 }
 
+/// Whether what `meta` is about belongs to the account this program runs as.
+pub fn is_mine(meta: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::uid(meta) == rustix::process::geteuid().as_raw()
+}
+
 /// Whether the current user can create files in `dir`.
 pub fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".ferro-write-test-{}", std::process::id()));

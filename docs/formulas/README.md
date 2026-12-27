@@ -315,7 +315,8 @@ ferro tap add mine ~/my-formulas
 ferro tap add community https://github.com/example/ferro-registry.git
 ```
 
-(A directory placed directly in `~/.ferro/registries/<name>/` is read too.)
+(A directory placed directly in `~/.ferro/registries/<name>/` is read too, unless its name is
+`official`, `homebrew` or `file`: these say where a package comes from.)
 `ferro install tool` finds them; several files of a package are several versions, and
 the newest that matches is used. When two registries have a package of the same name,
 FERRO asks you to choose: `ferro install community/tool`.

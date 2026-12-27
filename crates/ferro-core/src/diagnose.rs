@@ -77,13 +77,40 @@ impl Check {
 }
 
 impl Ferro {
-    /// Whether what is here follows the policy, which can be read.
+    /// The policy of the machine, then that of the environment: whether each can be used, and
+    /// what is here follows them.
+    fn check_policies(&self) -> Vec<Check> {
+        let mut checks = Vec::new();
+        let machine = self.machine_unusable();
+        for unusable in machine
+            .into_iter()
+            .chain(self.environment_policy_usable().err())
+        {
+            checks.push(
+                Check::new("policy", Status::Failure, unusable.to_string())
+                    .advising("until then, nothing is installed and no service is started"),
+            );
+        }
+        if let Some(warning) = self.policy_warning() {
+            checks.push(Check::new("policy", Status::Warning, warning));
+        }
+        // What nobody knows is not said to be followed.
+        if checks.iter().all(|c| c.status != Status::Failure) && !self.policies().is_empty() {
+            checks.push(self.check_policy());
+        }
+        checks
+    }
+
     fn check_policy(&self) -> Check {
-        let file = self.policy_file().display().to_string();
+        let files: Vec<_> = (self.policies().iter().map(|p| p.origin.clone())).collect();
+        let (file, is) = (
+            files.join(" and "),
+            if files.len() == 1 { "is" } else { "are" },
+        );
         let check = match self.policy_check(None) {
             Ok(check) => check,
             Err(error) => {
-                let said = format!("nobody can tell whether {file} is followed: {error}");
+                let said = format!("nobody can tell whether {file} {is} followed: {error}");
                 return Check::new("policy", Status::Warning, said);
             }
         };
@@ -93,7 +120,7 @@ impl Ferro {
         };
         let names = check.names();
         if names.is_empty() {
-            let said = format!("{file} is followed{unknown}");
+            let said = format!("{file} {is} followed{unknown}");
             return Check::new("policy", Status::Ok, said);
         }
         // A policy that refuses Homebrew refuses hundreds: they are all in `policy test`.
@@ -129,14 +156,7 @@ impl Ferro {
             self.check_permissions(),
             self.check_leftovers(&installed, &kept),
         ];
-        if let Err(unusable) = self.policy_usable() {
-            checks.push(
-                Check::new("policy", Status::Failure, unusable.to_string())
-                    .advising("until then, nothing is installed and no service is started"),
-            );
-        } else if self.policy_file().is_file() {
-            checks.push(self.check_policy());
-        }
+        checks.extend(self.check_policies());
         if let Ok(quarantined) = self.db.quarantined()
             && !quarantined.is_empty()
         {

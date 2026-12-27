@@ -366,7 +366,7 @@ fn an_application_upgraded_needs_nothing_it_had() {
     fs::remove_dir_all(&record).unwrap();
 
     // Refused there, it is not announced here.
-    ferro.policy.packages.deny = vec!["font-manager".into()];
+    deny(&mut ferro, "font-manager");
     let all = impact(&ferro, &[]);
     assert_eq!(told(&all), planned(&ferro).0);
     assert_eq!(all.changes.len(), 1);
@@ -700,7 +700,7 @@ fn an_application_refused_brings_nothing() {
     check(&ferro, "its vendor gives no digest");
     ferro.config.security.require_signatures = false;
     publish_with(&ferro, &|_| {});
-    ferro.policy.packages.deny = vec!["font-refused".into()];
+    deny(&mut ferro, "font-refused");
     check(&ferro, "denied by the policy");
 }
 
@@ -729,7 +729,7 @@ fn a_chain_of_applications_is_refused_as_a_whole() {
     assert_eq!(taken(&ferro).0, all);
 
     // The one in the middle is refused: neither end is left, and it is said of the first.
-    ferro.policy.packages.deny = vec!["font-b".into()];
+    deny(&mut ferro, "font-b");
     let (none, said) = taken(&ferro);
     assert!(none.is_empty(), "{none:?}");
     let because = "font-a cannot be installed, because of font-b, which it needs: ";
@@ -775,7 +775,7 @@ fn an_application_whose_packages_are_refused_does_not_stop_the_others() {
     );
     world.room("font-a", "1", needing(&[], &[], true));
     world.room("font-b", "1", needing(&[], &[], true));
-    ferro.policy.packages.deny = vec!["denied".into()];
+    deny(&mut ferro, "denied");
     let (all, said) = taken(&ferro);
     assert_eq!(all, ["cask/font-b", "fine"]);
     let because = "font-a cannot be installed, because of denied, which it needs: ";
@@ -802,7 +802,7 @@ fn a_package_refused_leaves_nothing_of_what_it_needs() {
     assert_eq!(taken(&ferro).0, ["low", "mid", "other", "shared", "top"]);
     // Itself, or in the middle of a chain.
     for denied in ["top", "mid"] {
-        ferro.policy.packages.deny = vec![denied.into()];
+        deny(&mut ferro, denied);
         let (all, said) = taken(&ferro);
         assert_eq!(all, ["other", "shared"], "{denied}");
         assert!(said.starts_with("top stays as it is: "), "{said}");

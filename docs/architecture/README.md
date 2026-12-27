@@ -218,8 +218,21 @@ possible.
 │                         needed; never removed by FERRO)
 ├── state/lock
 ├── state/projects        the ferro.toml files seen in use (an upgrade keeps their versions)
+├── policy.toml           the rules of this environment (made by `ferro policy apply`)
+├── policy/machine.toml   the last policy of the machine that could be read: it holds while the
+│                         one of /etc cannot be (made when there is one, gone with it)
 └── config.toml
+
+/etc/ferro/policy.toml    the rules of the whole machine, for every account: read, never written
 ```
+
+An isolated profile has its own of all these in `envs/<name>/`, but for `cache/` and
+`policy/machine.toml`, which are those of `~/.ferro` for all.
+
+The path of the policy of the machine is a constant of the program (`ferro_config::MACHINE_POLICY`),
+which `ferro` gives to the engine in `Paths`. The tests give it another one through the same field:
+no variable nor setting does, as it would be a way round. The policies in force are asked one after
+the other (`ferro-core`, `policy/machine.rs`): nothing merges them.
 
 ## The versions of a directory
 

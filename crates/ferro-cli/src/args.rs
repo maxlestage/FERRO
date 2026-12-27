@@ -778,9 +778,10 @@ pub enum ProfileCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PolicyCommand {
-    /// The policy in force, and its file
+    /// The policies in force, that of the machine (/etc/ferro/policy.toml) and that of this
+    /// environment, and their files
     Show,
-    /// Check a policy (this one, or --file) against all that is here: the packages, those
+    /// Check the policies in force (or --file alone) against all that is here: the packages, those
     /// of Homebrew, the versions kept, the services (exit code 1 when something breaks it)
     Test {
         #[arg(long)]
@@ -795,7 +796,7 @@ pub enum PolicyCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Remove the policy: the default rules again
+    /// Remove the policy of this environment (that of the machine stays)
     Clear,
 }
 

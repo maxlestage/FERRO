@@ -627,7 +627,7 @@ impl Ferro {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
             let asked = Asked {
-                others: &self.brew_other_names(&self.policy, name, false),
+                others: &self.brew_other_names(&self.policies(), name, false),
                 ..Asked::brewed(name, version, needed)
             };
             let Some(reason) = self.brew_refusal(asked) else {
@@ -653,7 +653,7 @@ impl Ferro {
         }
         for name in &plan.to_keep {
             let asked = Asked {
-                others: &self.brew_other_names(&self.policy, name, false),
+                others: &self.brew_other_names(&self.policies(), name, false),
                 ..Asked::brewed(name, "", false)
             };
             if let Some(reason) = self.policy_asking_refusal(asked) {

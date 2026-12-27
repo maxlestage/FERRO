@@ -148,7 +148,10 @@ impl Ferro {
         }
         // Its services do not outlive it.
         {
-            let other = Ferro::open(paths.clone())?;
+            let other = Ferro::open(Paths {
+                machine_policy: self.paths.machine_policy.clone(),
+                ..paths.clone()
+            })?;
             for service in other.services().unwrap_or_default() {
                 if service.state != "stopped" {
                     other.stop_service_of(&service.package)?;

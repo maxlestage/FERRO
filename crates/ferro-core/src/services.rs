@@ -181,14 +181,18 @@ impl Ferro {
             .spec(&package, &formula)
             .ok_or_else(|| Error::NoService(name.to_owned()))?;
         // What the policy requires is not given up for what this system can do.
-        let least = match self.policy_hardens() {
-            true => Hardening::Full,
-            false => Hardening::Basic,
+        let not_hardened = self.policy_not_hardened();
+        let least = match not_hardened {
+            Some(_) => Hardening::Full,
+            None => Hardening::Basic,
         };
-        let hardening = manager.start(&spec, least).map_err(|error| match error {
-            ServiceError::NotHardened(_) => refused(name, &self.policy_not_hardened()),
-            error => error.into(),
-        })?;
+        let hardening =
+            manager
+                .start(&spec, least)
+                .map_err(|error| match (error, &not_hardened) {
+                    (ServiceError::NotHardened(_), Some(reason)) => refused(name, reason),
+                    (error, _) => error.into(),
+                })?;
         if hardening != spec.hardening {
             tracing::warn!(
                 package = name,
@@ -241,9 +245,11 @@ impl Ferro {
             Some(Ok(given)) => given,
             None => return,
         };
-        let less =
-            (self.policy_hardens() && given != Hardening::Full).then(|| self.policy_not_hardened());
-        if let Some(reason) = self.policy_service_refusal().or(less) {
+        let less = || {
+            self.policy_not_hardened()
+                .filter(|_| given != Hardening::Full)
+        };
+        if let Some(reason) = self.policy_service_refusal().or_else(less) {
             tracing::warn!("{}", breaks(&package.name, &reason));
         }
     }
