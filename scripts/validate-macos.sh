@@ -42,6 +42,18 @@ check() {
     fi
 }
 not() { ! "$@"; }
+# refused <text> <command...>: it fails, and says that text: not for another reason.
+refused() {
+    local why=$1
+    shift
+    if "$@" < /dev/null > "$work/refused" 2>&1; then
+        cat "$work/refused"
+        echo "it was not refused"
+        return 1
+    fi
+    cat "$work/refused"
+    grep -qF -e "$why" "$work/refused"
+}
 part() { echo; echo "== $1"; }
 # Builds a package twice: the same files, or differences FERRO explains in full. A build on
 # macOS holds its directory and an identifier of the linker, which sandbox-exec cannot hide.
@@ -311,7 +323,7 @@ casks() {
 
 installers() {
     part "An installer of a vendor, as the administrator"
-    check "without a yes, refused" not "$ferro" brew install --cask blackhole-2ch < /dev/null
+    check "without a yes, refused" refused "nobody can be asked" "$ferro" brew install --cask blackhole-2ch
     check "nothing was done" not test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
     check "install --yes" "$ferro" brew install --cask --yes blackhole-2ch
     check "it is there" test -e /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
@@ -341,16 +353,19 @@ finishers() {
     local app=/Applications/OrbStack.app jdk=/Library/Java/JavaVirtualMachines/graalvm-25.jdk
     local driver=/Library/Audio/Plug-Ins/HAL/ProxyAudioDevice.driver sdk="$prefix/share/google-cloud-sdk"
 
-    "$ferro" brew install --cask orbstack < /dev/null > "$work/refused" 2>&1
-    check "orbstack: without a yes, refused" test $? -ne 0
+    check "orbstack: without a yes, refused" refused "nobody can be asked" "$ferro" brew install --cask orbstack
     check "what would be run is told" grep -q "OrbStack.app/Contents/MacOS/bin/orbctl _internal" "$work/refused"
     gone orbstack "$app"
     check "orbstack: install --yes" "$ferro" brew install --cask --yes orbstack
     application orbstack "$app"
     check "orbstack: it starts" "$prefix/bin/orbctl" version
+    check "orbstack: its removal too, without a yes" \
+        refused "orbctl _internal brew-uninstall" "$ferro" brew uninstall --cask orbstack
+    check "orbstack: it is still there" test -d "$app"
     check "orbstack: Homebrew removes it" brew uninstall --cask orbstack
     gone orbstack "$app" "$prefix/bin/orbctl" "$prefix/bin/orb"
 
+    check "gcloud-cli: nothing is done before" not test -e "$HOME/.config/gcloud/virtenv"
     check "gcloud-cli: install --yes" "$ferro" brew install --cask --yes gcloud-cli
     check "gcloud-cli: Homebrew sees it" brew list --cask --versions gcloud-cli
     check "gcloud-cli: it starts" "$prefix/bin/gcloud" version
@@ -383,9 +398,10 @@ finishers() {
 
     # What is there already is not FERRO's to replace.
     sudo mkdir -p "$jdk"
-    check "graalvm-jdk: what is there is not replaced" not "$ferro" brew install --cask --yes graalvm-jdk
-    check "it is still there" test -d "$jdk"
-    sudo rmdir "$jdk"
+    check "graalvm-jdk: what is there is not replaced" refused "$jdk" \
+        "$ferro" brew install --cask --yes graalvm-jdk
+    check "it is still there, of the system" owner root:wheel "$jdk"
+    check "and as empty as before" sudo rmdir "$jdk"
     check "graalvm-jdk: install --yes" "$ferro" brew install --cask --yes graalvm-jdk
     check "graalvm-jdk: it starts" "$jdk/Contents/Home/bin/java" -version
     check "graalvm-jdk: macOS finds it" grep -q "$jdk" <(/usr/libexec/java_home -V 2>&1)
@@ -456,6 +472,7 @@ mirror() {
         FERRO_HOME="$work/second" sandbox-exec -p \
             '(version 1)(allow default)(deny network-outbound (remote ip))' "$@"
     }
+    check "the network answers" curl -sS -m 20 -o /dev/null https://formulae.brew.sh/api/
     check "nothing answers without the mirror" not alone curl -sS -m 20 https://formulae.brew.sh/api/
     "$ferro" brew uninstall tree > /dev/null 2>&1
     check "it is asked" alone "$ferro" config set download.mirror "$disk/mirror"
@@ -469,7 +486,7 @@ mirror() {
     check "install an application" alone "$ferro" brew install --cask hiddenbar font-hack
     application hiddenbar "/Applications/Hidden Bar.app"
     check "the font is there" test -f "$HOME/Library/Fonts/Hack-Regular.ttf"
-    check "what is not in it is refused" not alone "$ferro" brew install cowsay
+    check "what is not in it is refused" refused "download.mirror_only" alone "$ferro" brew install cowsay
     check "uninstall" alone "$ferro" brew uninstall --cask hiddenbar font-hack
     check "and the package" alone "$ferro" brew uninstall tree
     check "the disk goes" hdiutil detach "$disk"
@@ -516,17 +533,14 @@ last() {
     done
     echo "${#list[@]} packages: ${list[*]}"
     versions > "$work/before"
-    check "refused without the option" not "$ferro" brew install "${list[@]}" --yes < /dev/null
+    check "refused without the option" refused "for Intel Macs" "$ferro" brew install "${list[@]}" --yes
     # FERRO has Python and Node.js itself, and says that instead.
     for name in "${list[@]}"; do
         case $name in python@* | node@*) ;; *) one=$name ;; esac
     done
-    check "one alone too" not "$ferro" brew install "$one" --yes < /dev/null
-    cp "$work/out" "$work/said"
-    check "it says how to ask" grep -e "--last-intel $one" "$work/said"
-    check "refused when nobody accepts" not "$ferro" brew install --last-intel "${list[@]}" < /dev/null
-    cp "$work/out" "$work/said"
-    check "it says of what day they are" grep "2026-08-27" "$work/said"
+    check "one alone too, and how to ask" refused "--last-intel $one" "$ferro" brew install "$one" --yes
+    check "refused when nobody accepts" refused "is to be accepted" "$ferro" brew install --last-intel "${list[@]}"
+    check "it says of what day they are" grep "2026-08-27" "$work/refused"
     check "nothing was installed" diff "$work/before" <(versions)
     check "installed once accepted" "$ferro" brew install --last-intel "${list[@]}" --yes
     # What came with them too.
