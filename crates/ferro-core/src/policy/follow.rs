@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use ferro_config::Paths;
@@ -350,7 +350,7 @@ fn remove_unfinished(file: &Path) {
 /// policy too.
 fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
     let written = serde_json::to_string_pretty(followed).map_err(std::io::Error::other);
-    let written = written.and_then(|text| put(file, &text, 0o644, |new| fs::rename(new, file)));
+    let written = written.and_then(|text| put(file, &text, 0o644, |new| take_place(new, file)));
     let written = written.and_then(|()| ferro_platform::flush_alone(file.parent()));
     written.map_err(|source| Error::Io {
         action: "write",
@@ -358,6 +358,26 @@ fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
         source,
     })?;
     remove_unfinished(file);
+    Ok(())
+}
+
+/// Puts a whole file where the policy is. An empty directory there, which is not of FERRO, trades
+/// places with it: at no moment is there nothing, which would be no policy.
+fn take_place(new: &Path, file: &Path) -> std::io::Result<()> {
+    if !super::is_directory(file) {
+        return fs::rename(new, file);
+    }
+    let stays = |_| std::io::Error::other(super::A_DIRECTORY);
+    if fs::read_dir(file)?.next().is_some() {
+        return Err(stays(ErrorKind::DirectoryNotEmpty.into()));
+    }
+    // Where a disk cannot, it stays.
+    ferro_platform::exchange(new, file).map_err(stays)?;
+    // Something was put in it since.
+    if let Err(error) = fs::remove_dir(new) {
+        ferro_platform::exchange(new, file)?;
+        return Err(stays(error));
+    }
     Ok(())
 }
 
@@ -545,7 +565,6 @@ impl Ferro {
         {
             followed.looked_at = followed.looked_at.max(here.looked_at);
         }
-        no_directory(&file)?;
         write(&file, &followed)?;
         let detail = format!("{name}, version {}", followed.version);
         self.policy_changed("policy-follow", Some(&detail));

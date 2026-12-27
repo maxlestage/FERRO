@@ -216,11 +216,13 @@ fn is_directory(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
+const A_DIRECTORY: &str = "it is a directory, and not a file: move it away, or remove it if \
+                            nothing in it is of use";
+
 fn a_directory(file: &Path) -> Error {
     Error::PolicyFile {
         origin: file.display().to_string(),
-        problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
-            .to_owned(),
+        problem: A_DIRECTORY.to_owned(),
     }
 }
 

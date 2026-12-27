@@ -334,7 +334,9 @@ never beside the version of another. Each profile has its lock, and this file is
 it has its own. `ferro update` holds it once the registry is there, never while it waits for the
 network, and reads the file again under it: the registry is checked against the keys and the version
 that are kept at that moment. So of two updates at once the newer policy stays, and one that was left
-meanwhile does not come back. Its signature is checked then, and not each time the file is read:
+meanwhile does not come back. An empty directory in its place trades places with the whole
+new file, so that at no moment is there no policy; where the disk cannot do it, the directory stays,
+and all is refused. Its signature is checked then, and not each time the file is read:
 whoever could change the file could remove it as well.
 
 ## The last catalog for Intel Macs

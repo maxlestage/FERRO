@@ -874,6 +874,38 @@ impl Drop for InTheWay {
     }
 }
 
+/// An empty directory in the place of the policy refuses all. Following again puts it right, or
+/// leaves it as it is: there is no moment when nothing is refused.
+#[test]
+fn a_directory_in_the_place_of_the_policy_stays_until_there_is_one() {
+    let world = World::new();
+    let (_company, mut ferro) = followed_one(&world);
+    let file = world.followed();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    ferro.policy_again();
+    let shown = ferro.policy_to_follow("company").unwrap();
+    let in_the_way = InTheWay::of(&file);
+    ferro.policy_follow(&shown).unwrap_err();
+    assert!(file.is_dir());
+    ferro.policy_again();
+    for name in ["tool", "other"] {
+        refused(&ferro, name);
+    }
+    drop(in_the_way);
+    // What is in it is that of whoever put it there.
+    std::fs::write(file.join("notes"), "ours").unwrap();
+    let error = ferro.policy_follow(&shown).unwrap_err().to_string();
+    assert!(error.contains("it is a directory"), "{error}");
+    assert!(file.join("notes").exists());
+    std::fs::remove_file(file.join("notes")).unwrap();
+    ferro.policy_follow(&shown).unwrap();
+    assert!(file.is_file() && planned_other(&ferro));
+    let beside = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+    let mut beside = beside.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    assert!(!beside.any(|name| name.ends_with(".tmp")));
+}
+
 fn not_taken_other(world: &World, ferro: &mut Ferro) -> String {
     let before = std::fs::read(world.followed()).unwrap();
     let error = update(ferro).error.expect("a problem");
