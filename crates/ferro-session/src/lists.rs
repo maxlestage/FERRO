@@ -303,7 +303,8 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
             "the last one Homebrew compiled for Intel Macs ({}): it gets no corrections any more",
             last.day
         );
-        add(Kind::Package, last.name, note(What::Leaving, text));
+        // Not up to date either: nobody follows it any more.
+        add(Kind::Package, last.name, note(What::Unfollowed, text));
     }
     // As far as it is known already: nothing waits for the taps here.
     let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;

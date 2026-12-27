@@ -1036,6 +1036,8 @@ fn what_was_last_compiled_for_intel_macs_is_told_and_not_installed_from_here() {
                 corrections any more";
     // There is a newer version, and none to go to.
     assert_eq!((&wget.newer, notes(wget)), (&None, vec![what.to_owned()]));
+    // Which is what `ferro ui` says instead of "up to date".
+    assert_eq!(wget.notes[0].what, What::Unfollowed);
 }
 
 #[test]
