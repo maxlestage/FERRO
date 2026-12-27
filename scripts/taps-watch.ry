@@ -262,7 +262,8 @@ fn arguments(words)
       parts = set_at(parts (len(parts) - 1) (push(parts[-1] w)))
     end
   end
-  parts
+  # One more after the last of them, between brackets: `url("…",)`.
+  if len(parts) > 1 and last(parts) == Some([]) then take(parts (len(parts) - 1)) else parts
 end
 
 ## The text of an address and its tag: None without one, Some(None) when it is computed. An

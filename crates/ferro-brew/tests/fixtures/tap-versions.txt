@@ -663,6 +663,57 @@ class Tool < Formula
 end
 --- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
 
+=== an address between brackets, over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz",
+    using: :curl
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same alone, and with a comma after it
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz",
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same without one
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz"
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a comma after the last option
+class Tool < Formula
+  url("https://example.com/tool.git", tag: "v1.2.3",)
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool.git",
+    tag:      "v1.2.3",
+    revision: "0000",
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== something done to an address over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz"
+      .sub("1.2.3", "2.0"),
+    using: :curl,
+  )
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
 === a name that is no name, and would be a command where this is shown
 cask "tool
 ::add-mask::1" do

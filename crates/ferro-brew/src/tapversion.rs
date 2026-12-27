@@ -559,8 +559,11 @@ impl<'a> Reader<'a> {
         let mut at = self.at + 1;
         let bracket = self.what(at) == What::Sign(b'(');
         at += usize::from(bracket);
+        // Between brackets, a line that ends is nothing.
+        let past_line = |at: usize| at + usize::from(bracket && self.what(at) == What::Line);
+        at = past_line(at);
         // Whether an argument stops at `at`.
-        let stops = |at: usize| match self.what(at) {
+        let stops = |at: usize| match self.what(past_line(at)) {
             What::Sign(b',') => true,
             What::Sign(b')') => bracket,
             _ => !bracket && self.is_over(at),
@@ -593,6 +596,11 @@ impl<'a> Reader<'a> {
                 What::Sign(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
                 What::Sign(b',') if depth == 0 => {
                     let next = at + 1 + usize::from(self.what(at + 1) == What::Line);
+                    // One more after the last argument.
+                    if bracket && self.what(next) == What::Sign(b')') {
+                        at = next;
+                        continue;
+                    }
                     let (option, value) = match (self.what(next), self.what(next + 1)) {
                         (What::Label(option), _) => (option, next + 1),
                         // As it was written before: `:tag => "v1.2"`.
