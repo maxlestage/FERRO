@@ -16,7 +16,8 @@ mod twins;
 pub use access::{NotKept, make_like, not_kept};
 pub use boot::{Boot, boot};
 pub use disk::{
-    exchange, flush, flush_alone, flush_file, flush_since, flushing, watch, write_flushed,
+    exchange, flush, flush_alone, flush_file, flush_since, flushing, replace_flushed, watch,
+    write_flushed,
 };
 /// The columns of the terminal that the standard output is, when it is one.
 pub fn columns() -> Option<usize> {

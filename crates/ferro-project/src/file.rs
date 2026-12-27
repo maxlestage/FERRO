@@ -183,10 +183,7 @@ fn write(file: &Path, text: &str, name: &str, want: Option<&Want>) -> Result<(),
     if tools.get(name) != want {
         return Err(cannot());
     }
-    let temporary = file.with_extension("toml.tmp");
-    // On the disk before it takes the place of the other.
-    ferro_platform::write_flushed(&temporary, text).map_err(io("write", file))?;
-    fs::rename(&temporary, file).map_err(io("write", file))
+    ferro_platform::replace_flushed(file, text).map_err(io("write", file))
 }
 
 /// A key as TOML takes it bare, or quoted (`"python3.13"`).
