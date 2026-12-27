@@ -4541,9 +4541,13 @@ fn a_language_goes_from_one_line_to_the_next_with_all_that_names_it() {
             .server
             .serve(&format!("/{releases}/download/20270112/{name}"), archive);
     }
-    world
-        .server
-        .serve(&format!("/{releases}/latest/download/SHA256SUMS"), sums);
+    let published = |sums: String| {
+        for place in ["latest/download", "download/20270112"] {
+            let path = format!("/{releases}/{place}/SHA256SUMS");
+            world.server.serve(&path, sums.clone());
+        }
+    };
+    published(sums.clone());
 
     let formula = |name: &str| {
         let mut text = format!(
@@ -4558,7 +4562,8 @@ fn a_language_goes_from_one_line_to_the_next_with_all_that_names_it() {
                 "0".repeat(64)
             ));
         }
-        text + "\n[install]\nbin = [\"bin/python3\"]\n\n[[install.file]]\npath = \"lib/python3.15/NOTE\"\ntext = \"\"\"\n[x]\nLeave it.\n\"\"\"\n"
+        // What the text holds is not of the formula, whatever it looks like.
+        text + "\n[install]\nbin = [\"bin/python3\"]\n\n[[install.file]]\ntext = \"\"\"\n[x]\nurl = \"https://example.org/3.15.3+20261215\"\n\"\"\"\npath = \"lib/python3.15/NOTE\"\n"
     };
     let bump = |name: &str| {
         let file = world.dir.path().join(format!("{name}.toml"));
@@ -4575,14 +4580,56 @@ fn a_language_goes_from_one_line_to_the_next_with_all_that_names_it() {
         "{bumped:?}"
     );
     assert!(text.contains("path = \"lib/python3.16/NOTE\""), "{text}");
+    let own = "url = \"https://example.org/3.15.3+20261215\"\n";
+    assert!(text.contains(own), "{text}");
+    let rest = text.replace(own, "");
     assert!(
-        !text.contains("3.15") && !text.contains("20261215"),
+        !rest.contains("3.15") && !rest.contains("20261215"),
         "{text}"
     );
     // The package of a line never leaves it.
     let (stays, text) = bump("python3.15");
     assert_eq!(stays.status, "skipped", "{stays:?}");
     assert_eq!(text, formula("python3.15"));
+    // A file that is not the one its vendor speaks of, or that it does not speak of.
+    let (first, others) = sums.split_once('\n').unwrap();
+    let wrong = format!("{}{}", "0".repeat(64), &first[64..]);
+    for (sums, why) in [
+        (format!("{wrong}\n{others}"), "its vendor says 0000"),
+        (
+            sums.replace("aarch64-apple", "other-apple"),
+            "does not have its digest",
+        ),
+    ] {
+        // Its latest version is still known.
+        let path = format!("/{releases}/download/20270112/SHA256SUMS");
+        world.server.serve(&path, sums);
+        let (left, text) = bump("python");
+        let reason = left.reason.unwrap();
+        assert_eq!(left.status, "skipped");
+        assert!(reason.contains(why), "{reason}");
+        assert_eq!(text, formula("python"));
+    }
+}
+
+#[test]
+fn the_repository_of_a_project_stays_when_its_version_is_in_it() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let url = "https://github.com/acme/tl3-tools/releases/download/v3/tool.tar.gz";
+    let text = ferro_testkit::tool_formula("tool", "3", url, &"0".repeat(64), &[]);
+    let repository = "repository = \"https://github.com/acme/tl3-tools\"";
+    let text = text.replace("license = ", &format!("{repository}\nlicense = "));
+    let file = world.dir.path().join("tool.toml");
+    std::fs::write(&file, text).unwrap();
+    // The number is followed wherever it is in the addresses of the files.
+    let archive = ferro_testkit::tool_archive("tool", "4");
+    let place = "/github.com/acme/tl4-tools/releases/download/v4/tool.tar.gz";
+    world.server.serve(place, archive);
+    let mirror = world.server.url("");
+    let bump = ferro.formula_bump(&file, Some("4"), false, Some(&mirror));
+    assert_eq!(bump.unwrap().status, "updated");
+    assert!(std::fs::read_to_string(&file).unwrap().contains(repository));
 }
 
 #[test]

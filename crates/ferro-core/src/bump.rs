@@ -105,6 +105,16 @@ pub(crate) struct Vendor {
     pub(crate) ended: Option<Ended>,
     /// Which versions these are, when there may be newer ones.
     pub(crate) which: Option<&'static str>,
+    /// Where it says the digests of its files, when that is known here.
+    pub(crate) sums: Option<Sums>,
+}
+
+/// The digests that a vendor publishes beside its files: what is downloaded has to have them.
+pub(crate) struct Sums {
+    /// The address of those of a file, by its own.
+    pub(crate) page: fn(&str) -> Option<String>,
+    /// Reads the one of a file there, by its address: a SHA-256, or a SHA-512.
+    pub(crate) read: fn(&str, &str) -> Option<String>,
 }
 
 impl Vendor {
@@ -141,6 +151,7 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: Some("with long-term support"),
+        sums: None,
     },
     Vendor {
         artifacts: "https://go.dev/dl/",
@@ -150,6 +161,7 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: None,
+        sums: None,
     },
     Vendor {
         artifacts: "https://dl.k8s.io/release/",
@@ -159,6 +171,7 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: None,
+        sums: None,
     },
     Vendor {
         artifacts: "https://get.helm.sh/",
@@ -168,6 +181,7 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: None,
+        sums: None,
     },
     // One directory for each platform, all filled together.
     Vendor {
@@ -178,6 +192,7 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: None,
+        sums: None,
     },
     // Every version of Python is built again, and published again, under each of its tags.
     Vendor {
@@ -191,6 +206,10 @@ static VENDORS: [Vendor; 9] = [
             since: python_ended,
         }),
         which: None,
+        sums: Some(Sums {
+            page: |url| Some(format!("{}/SHA256SUMS", url.rsplit_once('/')?.0)),
+            read: listed_sum,
+        }),
     },
     // Those of macOS on Intel: the versions that have it have the others, and JDK 27 has not.
     Vendor {
@@ -201,6 +220,10 @@ static VENDORS: [Vendor; 9] = [
         moved: jdk_moved,
         ended: None,
         which: Some("with long-term support"),
+        sums: Some(Sums {
+            page: |url| Some(format!("{url}.sha256.txt")),
+            read: listed_sum,
+        }),
     },
     Vendor {
         artifacts: "https://static.rust-lang.org/rustup/archive/",
@@ -210,6 +233,10 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: None,
+        sums: Some(Sums {
+            page: |url| Some(format!("{url}.sha256")),
+            read: listed_sum,
+        }),
     },
     Vendor {
         artifacts: "https://builds.dotnet.microsoft.com/dotnet/Sdk/",
@@ -219,8 +246,47 @@ static VENDORS: [Vendor; 9] = [
         moved: plainly_moved,
         ended: None,
         which: Some("with long-term support"),
+        sums: Some(Sums {
+            page: dotnet_sums,
+            read: dotnet_sum,
+        }),
     },
 ];
+
+/// The digest of the file of this address in a list of `digest  name`, as `sha256sum` writes
+/// it.
+fn listed_sum(page: &str, url: &str) -> Option<String> {
+    let file = url.rsplit('/').next()?;
+    let mut lines = page
+        .lines()
+        .filter_map(|line| line.split_once(char::is_whitespace));
+    let (digest, _) = lines.find(|(_, name)| {
+        let name = name.trim().trim_start_matches('*');
+        name.rsplit('/').next() == Some(file)
+    })?;
+    Some(digest.to_ascii_lowercase())
+}
+
+/// Where the digests of a line of .NET are, for `…/Sdk/10.0.405/dotnet-sdk-10.0.405-….tar.gz`.
+fn dotnet_sums(url: &str) -> Option<String> {
+    let (_, version) = url.split_once("/dotnet/Sdk/")?;
+    let mut numbers = version.split('.');
+    let (major, minor) = (numbers.next()?, numbers.next()?);
+    Some(format!(
+        "https://builds.dotnet.microsoft.com/dotnet/release-metadata/{major}.{minor}/releases.json"
+    ))
+}
+
+fn dotnet_sum(page: &str, url: &str) -> Option<String> {
+    let page: serde_json::Value = serde_json::from_str(page).ok()?;
+    let releases = page["releases"].as_array()?.iter();
+    let sdks = releases
+        .filter_map(|release| release["sdks"].as_array())
+        .flatten();
+    let mut files = sdks.filter_map(|sdk| sdk["files"].as_array()).flatten();
+    let file = files.find(|file| file["url"] == url)?;
+    Some(file["hash"].as_str()?.to_ascii_lowercase())
+}
 
 /// A page that is a tag and nothing else (`v1.38.0`).
 fn plain_version(page: &str) -> Option<String> {
@@ -586,6 +652,38 @@ fn string_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     rest.strip_prefix('"')?.strip_suffix('"')
 }
 
+/// Why the file downloaded from `url` is not the one its vendor speaks of. `pages`: those
+/// already read, by their address; `read` has another one.
+fn unlike_its_vendor_s(
+    sums: &Sums,
+    url: &str,
+    (file, sha256): (&Path, &str),
+    pages: &mut HashMap<String, String>,
+    read: impl FnOnce(&str) -> Result<String, String>,
+) -> Option<String> {
+    let Some(address) = (sums.page)(url) else {
+        return Some("where its vendor says its digest is not known".to_owned());
+    };
+    if !pages.contains_key(&address) {
+        match read(&address) {
+            Ok(page) => pages.insert(address.clone(), page),
+            Err(error) => return Some(format!("its digest could not be had: {error}")),
+        };
+    }
+    let Some(published) = (sums.read)(&pages[&address], url) else {
+        return Some(format!("{address} does not have its digest"));
+    };
+    let own = match published.len() {
+        128 => match ferro_security::sha512_of(file) {
+            Ok(digest) => digest,
+            Err(error) => return Some(error.to_string()),
+        },
+        _ => sha256.to_owned(),
+    };
+    (own != published)
+        .then(|| format!("its digest is {own}, and its vendor says {published} ({address})"))
+}
+
 /// The address `mirror` has for `address`: every host is a directory of it.
 pub(crate) fn at(mirror: Option<&str>, address: &str) -> String {
     match (mirror, address.strip_prefix("https://")) {
@@ -885,14 +983,34 @@ impl Ferro {
         // The formula rewritten: its version, then each artifact and its SHA-256.
         let downloader = self.downloader()?;
         let mut artifacts: HashMap<String, (PathBuf, String)> = HashMap::new();
+        let mut sums: HashMap<String, String> = HashMap::new();
         let mut lines: Vec<String> = Vec::new();
-        let moved_by =
-            vendor_of(&formula).map_or(plainly_moved as fn(&str, &str, &str) -> _, |v| v.moved);
+        let vendor = vendor_of(&formula);
+        let moved_by = vendor.map_or(plainly_moved as fn(&str, &str, &str) -> _, |v| v.moved);
         let moved = |text: &str| moved_by(text, &old, &new);
         let (mut in_package, mut in_file) = (false, false);
         let mut pending: Option<String> = None;
+        // The quotes that end the text of several lines this one is in.
+        let mut quotes: Option<&str> = None;
         for line in text.lines() {
             let trimmed = line.trim();
+            // What it holds is not of the formula: it can look like it.
+            if let Some(end) = quotes {
+                quotes = quotes.filter(|_| !line.contains(end));
+                lines.push(line.to_owned());
+                continue;
+            }
+            let value = trimmed
+                .split_once('=')
+                .map_or("", |(_, value)| value.trim_start());
+            quotes = ["\"\"\"", "'''"]
+                .into_iter()
+                .find(|quotes| {
+                    value
+                        .strip_prefix(quotes)
+                        .is_some_and(|v| !v.contains(quotes))
+                })
+                .filter(|_| !trimmed.starts_with('#'));
             if trimmed.starts_with('[') {
                 in_package = trimmed == "[package]";
                 in_file = trimmed == "[[install.file]]";
@@ -910,7 +1028,27 @@ impl Ferro {
                     let target = work.0.join(format!("artifact-{}", artifacts.len()));
                     match downloader.download(&at(mirror, &moved), &target, &mut |_, _| {}) {
                         Ok(downloaded) => {
-                            artifacts.insert(moved.clone(), (target, downloaded.sha256.to_string()))
+                            let sha256 = downloaded.sha256.to_string();
+                            if let Some(published) = vendor.and_then(|v| v.sums.as_ref()) {
+                                let page = work.0.join("sums");
+                                let problem = unlike_its_vendor_s(
+                                    published,
+                                    &moved,
+                                    (&target, &sha256),
+                                    &mut sums,
+                                    |address| {
+                                        let from = at(mirror, address);
+                                        downloader
+                                            .download(&from, &page, &mut |_, _| {})
+                                            .map_err(|error| error.to_string())?;
+                                        std::fs::read_to_string(&page).map_err(|e| e.to_string())
+                                    },
+                                );
+                                if let Some(problem) = problem {
+                                    return skipped(format!("{new}: {moved}: {problem}"));
+                                }
+                            }
+                            artifacts.insert(moved.clone(), (target, sha256))
                         }
                         Err(error) => return skipped(format!("{new}: {error}")),
                     };
@@ -931,7 +1069,8 @@ impl Ferro {
                 continue;
             }
             // The repository of a vendor may be that of a line, and the place of a text too.
-            let key = match (in_package, in_file) {
+            // That of any other project stays: with another number, it is another project.
+            let key = match (in_package && vendor.is_some(), in_file) {
                 (true, _) => "repository",
                 (_, true) => "path",
                 _ => "",
@@ -1252,6 +1391,48 @@ mod tests {
             dotnet_day(&index, "10.0.405").as_deref(),
             Some("2026-12-08")
         );
+    }
+
+    #[test]
+    fn each_vendor_says_the_digests_of_its_files_its_own_way() {
+        let sums = |url: &str| {
+            let mut vendors = VENDORS.iter();
+            let vendor = vendors.find(|vendor| url.starts_with(vendor.artifacts));
+            vendor.unwrap().sums.as_ref().unwrap()
+        };
+        let digest = "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0";
+        for (url, address, page) in [
+            (
+                "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+                "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz.sha256.txt",
+                format!("{digest}  OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz\n"),
+            ),
+            (
+                "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-apple-darwin/rustup-init",
+                "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-apple-darwin/rustup-init.sha256",
+                format!("{digest} *./rustup-init\n"),
+            ),
+            (
+                "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-a.tar.gz",
+                "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/SHA256SUMS",
+                format!(
+                    "00  cpython-3.15.3+20261215-b.tar.gz\n{digest}  cpython-3.15.3+20261215-a.tar.gz\n"
+                ),
+            ),
+            (
+                "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz",
+                "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+                format!(
+                    r#"{{"releases": [{{"sdks": [{{"files": [{{"url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz", "hash": "{}"}}]}}]}}]}}"#,
+                    digest.to_uppercase()
+                ),
+            ),
+        ] {
+            let sums = sums(url);
+            assert_eq!((sums.page)(url).as_deref(), Some(address));
+            assert_eq!((sums.read)(&page, url).as_deref(), Some(digest));
+            assert_eq!((sums.read)(&page, &format!("{url}.other")), None);
+        }
     }
 
     #[test]
