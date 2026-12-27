@@ -220,6 +220,10 @@ pub struct Ferro {
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
     brew_waits: bool,
+    /// Whether installing again takes the version of today, as Homebrew does.
+    brew_latest: bool,
+    /// Whether what the catalog says of the packages could not be kept.
+    brew_unkept: std::cell::Cell<bool>,
     /// What asks an installation to stop.
     stop: Stop,
     /// What runs the programs of applications.
@@ -371,6 +375,8 @@ impl Ferro {
             renamed: policy::Renamed::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,
+            brew_latest: false,
+            brew_unkept: std::cell::Cell::new(false),
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
             brew_key: None,

@@ -22,7 +22,7 @@ use ferro_security::Sha256Hex;
 use crate::brew::{Place, home, made_on, today};
 use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
-use crate::othertap::full_name;
+use crate::othertap::{cask_of_homebrew, full_name};
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -441,7 +441,7 @@ impl Ferro {
         if !self.brew_enabled() {
             return Ok(None);
         }
-        let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
+        let token = cask_of_homebrew(name).unwrap_or(name);
         let place = self.brew_place()?;
         if let Some((tap, token)) = full_name(name) {
             let of_tap = |here: &Cask| here.other_tap() == Some(tap.as_str());
@@ -881,7 +881,7 @@ impl Ferro {
             }
             let before = present.as_ref().and_then(|here| here.version.as_ref());
             if let Some(before) = before
-                && (asked && mode == Mode::Reinstall)
+                && (asked && mode == Mode::Reinstall && !self.brew_latest)
                 && !(cask.auto_updates || *before == cask.version)
             {
                 plan.warnings.push(format!(
@@ -962,6 +962,9 @@ impl Ferro {
                         }));
                     }
                     None if cask.version == version || cask.auto_updates => return Ok(None),
+                    None if self.brew_latest && self.cask_installs(ground, cask)? => {
+                        return Ok(None);
+                    }
                     Some(_) => "Homebrew has disabled it since".to_owned(),
                     None => has_now(&token, &cask.version),
                 }
@@ -994,6 +997,15 @@ impl Ferro {
             },
             here,
         }))
+    }
+
+    /// Whether the version of the catalog can be installed here.
+    fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
+        let place = self.brew_place()?;
+        let cask = cask.localised(&languages(ground.linux))?;
+        self.cask_system(&place, ground.options.administrator, |system| {
+            Ok(cask::refusal(&cask, system).is_none())
+        })
     }
 
     /// The order of a step, but for what is only known once it is downloaded.

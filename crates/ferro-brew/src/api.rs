@@ -126,7 +126,32 @@ fn is_zero(number: &u32) -> bool {
     *number == 0
 }
 
+impl Retired {
+    pub(crate) fn clean(&mut self) {
+        self.because = shown(&self.because);
+        self.replacement = self.replacement.as_deref().map(shown);
+    }
+}
+
 impl BrewFormula {
+    /// Takes off the texts that are shown what would command the terminal. An index or an
+    /// entry that an earlier FERRO made can have them as they were published.
+    pub fn clean(&mut self) {
+        for text in [&mut self.description, &mut self.homepage] {
+            *text = shown(text);
+        }
+        for text in [&mut self.license, &mut self.keg_only] {
+            *text = text.as_deref().map(shown);
+        }
+        for (_, because) in &mut self.conflicts {
+            *because = shown(because);
+        }
+        self.caveats = self.caveats.as_deref().map(ferro_security::printable_lines);
+        for retired in [&mut self.deprecated, &mut self.disabled] {
+            retired.iter_mut().for_each(Retired::clean);
+        }
+    }
+
     /// Where its bottle is, at `base` ([`BOTTLES`], or a mirror of it).
     pub fn bottle_url(&self, base: &str) -> Option<String> {
         let bottle = self.bottle.as_ref()?;
@@ -361,7 +386,7 @@ pub(crate) fn retired(value: Option<&Value>) -> Option<Retired> {
     let field = |name: &str| value.get(name).and_then(text);
     Some(Retired {
         date: field(":date").unwrap_or_default(),
-        because: shown(&reason(&field(":because").unwrap_or_default())),
+        because: reason(&field(":because").unwrap_or_default()),
         replacement: field(":replacement_formula").or_else(|| field(":replacement_cask")),
     })
 }
@@ -475,14 +500,14 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             service.insert(field.to_owned(), value.clone());
         }
     }
-    Ok(BrewFormula {
+    let mut formula = BrewFormula {
         name: name.to_owned(),
         version: version::join(&stable, number(get("revision"))),
         version_scheme: number(get("version_scheme")),
         rebuild: number(get("bottle_rebuild")),
         compatibility: number(get("compatibility_version")),
-        description: shown(&string("desc").unwrap_or_default()),
-        homepage: shown(&string("homepage").unwrap_or_default()),
+        description: string("desc").unwrap_or_default(),
+        homepage: string("homepage").unwrap_or_default(),
         source: address(get("stable_url_args")),
         head: address(get("head_url_args")),
         corrected: corrected(get("stable_patches")),
@@ -504,7 +529,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
                     .and_then(|v| v.get(":because"))
                     .and_then(text)
                     .unwrap_or_default();
-                Some((text(parts.first()?)?, shown(&because)))
+                Some((text(parts.first()?)?, because))
             })
             .collect(),
         steps: list(get("post_install_steps"))
@@ -512,7 +537,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             .cloned()
             .collect(),
         service: (!service.is_empty()).then_some(Value::Object(service)),
-        caveats: string("caveats").map(|text| ferro_security::printable_lines(&text)),
+        caveats: string("caveats"),
         deprecated: retired(get("deprecate_args")),
         disabled: retired(get("disable_args")),
         incompatible: get("incompatible") == Some(&Value::Bool(true)),
@@ -521,7 +546,9 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             other => text(other),
         }),
         ruby_post_install: get("post_install_defined") == Some(&Value::Bool(true)),
-    })
+    };
+    formula.clean();
+    Ok(formula)
 }
 
 impl Catalog {

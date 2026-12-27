@@ -233,7 +233,21 @@ impl CaskEntry {
                 }
             }
         }
+        entry.clean();
         Ok(entry)
+    }
+
+    /// Takes off the texts that are shown what would command the terminal, as
+    /// [`BrewFormula::clean`](crate::BrewFormula::clean).
+    pub fn clean(&mut self) {
+        let lines = [&mut self.description, &mut self.homepage];
+        for text in lines.into_iter().chain(&mut self.names) {
+            *text = api::shown(text);
+        }
+        self.caveats = self.caveats.as_deref().map(ferro_security::printable_lines);
+        for retired in [&mut self.deprecated, &mut self.disabled] {
+            retired.iter_mut().for_each(api::Retired::clean);
+        }
     }
 
     /// Takes a field of the catalog; `false` when this FERRO does not know it.
@@ -255,9 +269,9 @@ impl CaskEntry {
                     _ => return Err(format!("{value} is not a SHA-256")),
                 }
             }
-            "names" => self.names = texts(Some(value)).iter().map(|n| api::shown(n)).collect(),
-            "desc" => self.description = api::shown(&string()),
-            "homepage" => self.homepage = api::shown(&string()),
+            "names" => self.names = texts(Some(value)),
+            "desc" => self.description = string(),
+            "homepage" => self.homepage = string(),
             "url_args" => self.urls = texts(Some(value)),
             "url_kwargs" => self.set_url_specs(value),
             "raw_artifacts" => {
@@ -293,9 +307,7 @@ impl CaskEntry {
                 }
             }
             "auto_updates" => self.auto_updates = value == &Value::Bool(true),
-            "raw_caveats" => {
-                self.caveats = text(value).map(|text| ferro_security::printable_lines(&text));
-            }
+            "raw_caveats" => self.caveats = text(value),
             "caveats_rosetta" => self.rosetta = value == &Value::Bool(true),
             "deprecate_args" => self.deprecated = api::retired(Some(value)),
             "disable_args" => self.disabled = api::retired(Some(value)),
@@ -425,6 +437,7 @@ impl CaskEntry {
                 BrewError::Index(format!("{}, in its language: {problem}", self.token))
             })?;
         }
+        localised.clean();
         Ok(localised)
     }
 

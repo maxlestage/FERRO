@@ -678,7 +678,8 @@ impl Ferro {
             add(id.clone(), formula(package, recorded, private));
         }
         for installed in &casks {
-            let record = std::fs::read(self.cask_record(&installed.token))
+            let record = self.cask_record(&installed.token);
+            let record = ferro_platform::read_ordinary(&record, 1 << 20)
                 .ok()
                 .and_then(|text| serde_json::from_slice::<CaskRecord>(&text).ok())
                 .filter(|record| {

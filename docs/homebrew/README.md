@@ -185,25 +185,34 @@ warning: jq is put back at 1.8.2, as Homebrew's catalog of 2026-12-27 described 
 
 - **Installing again puts back the version that is there**, from the cache, or else from the
   servers of Homebrew if they still have it: `ferro brew reinstall`, `ferro install --force`,
-  applications too. Homebrew's own `reinstall` takes the newer version; here that is
-  `ferro upgrade`. The digest, the policy and the [attestations](../commands/README.md#ferro-config)
+  applications too. The digest, the policy and the [attestations](../commands/README.md#ferro-config)
   are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
   package that Homebrew has disabled since can be put back too, and FERRO says that it is.
-- **The services, the steps, what a removal undoes, `info`, `deps`, `missing`** are about the
+- **Called `brew`**, once [Homebrew is put aside](#taking-over-from-homebrew), `reinstall` does as Homebrew's:
+  it takes the newer version when the catalog has one that installs here, and only puts back the one
+  that is there when it has none. A package that is pinned stays as it is: `reinstall` says so, goes
+  on with the others and ends as a failure.
+- **The services, the steps, what a removal undoes, `deps --installed` and `missing`** are about the
   version that is installed.
+- **`info <package>` and `deps <package>`** are about the version Homebrew publishes now, as with
+  Homebrew, and `info` says which one is installed too. About the installed one when the catalog no
+  longer has the package or cannot be had, `info --json=v1` and `--json=v2` too.
 - **The catalog of today comes first** for the version it has. When the other one is used,
   FERRO says so, with its day; `--json` gives it as `described_on`.
 - **Not everything can be put back.** For a package that nothing was kept of (installed by an
   older FERRO or by Homebrew, and already behind the catalog), the newer version takes its
   place, and FERRO says so first; if there is none, it is refused. An application whose vendor
   publishes no fixed file has no digest, and is not put back at an older version; one that
-  updates itself is installed at the version of today.
+  updates itself is installed at the version of today. What a package needs and is not there any
+  more comes at the version of today, and FERRO says so when it was another one.
+- **An installation that was interrupted is put right first**, before FERRO looks at what is there to
+  plan the next one, whatever it is about.
 
 What is kept is in `homebrew/entries` of [FERRO's directory](../architecture/README.md#storage),
 and nothing of it in Homebrew's prefix. It is written before the package is put in place, or,
 for what Homebrew itself installed and FERRO takes care of, before another catalog is
-downloaded, with the next installation, and when Homebrew is put aside. It goes with the version. A file there that is damaged, or was changed, is not
-used, and FERRO says so.
+downloaded, with the next installation, and when Homebrew is put aside. It goes with the version, once no prefix that FERRO used has it. A file there that is damaged, or was
+changed, is not used, and FERRO says so.
 
 ## When Homebrew's servers are gone
 

@@ -124,7 +124,11 @@ impl Worker {
     }
 
     fn plan(&self, want: &Want, stop: &Stop) -> Result<Planned, Refusal> {
-        plan::plan(&self.open(stop)?, want)
+        let mut ferro = self.open(stop)?;
+        // What an interruption left would not look as it is. Whoever is at work there, or
+        // what is in the way, is told when it is done.
+        let _ = ferro.brew_put_right();
+        plan::plan(&ferro, want)
     }
 
     fn show(&mut self, planned: Planned, changed: bool) {
@@ -222,6 +226,7 @@ impl Worker {
                 Ok(ferro) => ferro,
                 Err(error) => return Went::Wrong(error),
             };
+            let _ = ferro.brew_put_right();
             let now = plan::plan(&ferro, &planned.want);
             // Whatever there is to do now, it is not done.
             if stop.asked() {

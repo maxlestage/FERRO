@@ -204,9 +204,9 @@ impl Ferro {
         self.service_info(name).map(|(info, _)| info)
     }
 
-    /// Stops the service of a package: it no longer starts at login.
-    pub fn service_stop(&mut self, name: &str) -> Result<ServiceInfo, Error> {
-        self.lock()?;
+    /// Stops the service of a package: it no longer starts at login. Whatever another FERRO
+    /// does meanwhile, and where nothing can be written too.
+    pub fn service_stop(&self, name: &str) -> Result<ServiceInfo, Error> {
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
         if manager.file(&self.service_name(name)).is_file() {

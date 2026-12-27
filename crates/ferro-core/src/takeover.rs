@@ -276,7 +276,9 @@ impl Ferro {
         name: &str,
         action: ServiceAction,
     ) -> Result<Vec<String>, Error> {
-        self.lock()?;
+        if action != ServiceAction::Stop {
+            self.lock()?;
+        }
         let place = self.brew_place()?;
         let installed = self.brew_need(name)?;
         let keg = &installed.keg;
@@ -374,6 +376,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<BrewDone>, Error> {
         self.lock()?;
+        self.brew_put_right()?;
         let before = self.brew_place()?;
         self.brew_movable(&before)?;
         let packages = before.prefix.all();

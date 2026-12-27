@@ -779,6 +779,32 @@ fn the_packages_of_homebrew_are_beside_the_others() {
     assert_eq!(told(&end.done), ["no app 1.0"]);
 }
 
+/// A plan is not made of what an interruption left, which would seem not to be installed.
+#[test]
+fn what_was_interrupted_is_put_right_before_a_plan() {
+    // It warns, which another test of this program would hear.
+    elsewhere("an_interruption", &[]);
+}
+
+#[test]
+#[ignore = "run by what_was_interrupted_is_put_right_before_a_plan"]
+fn an_interruption() {
+    let Some(mut world) = World::homebrew() else {
+        return;
+    };
+    world.bottle("app", "1.0", &[]);
+    let mut talk = world.talk();
+    talk.done(Want::Install(theirs("app")));
+    world.bottle("app", "1.1", &[]);
+    let prefix = ferro_core::homebrew::Prefix::new(&world.prefix());
+    let directory = prefix.staging().join("app-1-0");
+    let mut journal = ferro_core::homebrew::fs::Journal::open(&directory, "app").unwrap();
+    journal.remove(&prefix.keg("app", "1.0").path).unwrap();
+    drop(journal);
+    let (_, card) = talk.plan(Want::Upgrade(theirs("app")));
+    assert_eq!(told(&card.changes), ["app 1.0 → 1.1"]);
+}
+
 /// The catalog and the command line have several names for one of them; what is told has the
 /// one that is there.
 #[test]

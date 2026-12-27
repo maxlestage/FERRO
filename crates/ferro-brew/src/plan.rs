@@ -374,11 +374,16 @@ impl<'a> Planner<'a> {
         Ok(false)
     }
 
-    /// The installed package `name`, when it is not one of Homebrew's catalog.
-    fn other(&self, name: &str) -> Option<&Installed> {
+    /// The installed package `name`, which can be `homebrew/core/jq`.
+    fn there(&self, name: &str) -> Option<&Installed> {
         let name = name.strip_prefix("homebrew/").unwrap_or(name);
         let name = name.strip_prefix("core/").unwrap_or(name);
-        self.installed.get(name).filter(|here| !is_published(here))
+        self.installed.get(name)
+    }
+
+    /// The same, when it is not one of Homebrew's catalog.
+    fn other(&self, name: &str) -> Option<&Installed> {
+        self.there(name).filter(|here| !is_published(here))
     }
 
     /// Says of `here`, which was asked for and is not one of Homebrew's catalog, that it
@@ -441,9 +446,9 @@ impl<'a> Planner<'a> {
                 }
                 Lookup::Cask(cask) => return Err(BrewError::Cask { name: cask }),
                 Lookup::Unknown => {
-                    return Err(match installed.get(name) {
+                    return Err(match self.there(name) {
                         Some(here) => BrewError::Gone {
-                            name: name.clone(),
+                            name: here.keg.name.clone(),
                             version: here.keg.version.clone(),
                         },
                         None => BrewError::Missing {

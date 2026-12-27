@@ -35,7 +35,7 @@ use crate::brewkept::kept_from;
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
-use crate::othertap::full_name;
+use crate::othertap::{full_name, of_homebrew};
 use crate::policy::Asked;
 use crate::{Error, Ferro};
 
@@ -526,6 +526,11 @@ impl Ferro {
             let of_tap = |here: &Installed| plan::other_tap(here).as_ref() == Some(&tap);
             return Ok(prefix.installed(name).filter(of_tap));
         }
+        // `homebrew/jq` is the one of Homebrew, whether its catalog still has it or not.
+        if let Some(name) = of_homebrew(name) {
+            let theirs = |here: &Installed| !plan::is_another(here);
+            return Ok(self.brew_installed(name)?.filter(theirs));
+        }
         if let Some(installed) = prefix.installed(name) {
             return Ok(Some(installed));
         }
@@ -545,6 +550,12 @@ impl Ferro {
                 .filter(|here| !plan::is_another(here)),
             _ => None,
         })
+    }
+
+    /// What an installed package needs to run, as its receipt says, by the names they have
+    /// here.
+    pub fn brew_needs(&self, package: &Installed) -> Result<Vec<String>, Error> {
+        Ok(self.brew_place()?.prefix.dependencies(package))
     }
 
     /// The name of a package given by any of its names, installed or not.
@@ -1137,6 +1148,28 @@ impl Ferro {
         let alone = self.brew_alone(place)?;
         self.brew_recover(place)?;
         Ok(alone)
+    }
+
+    /// The same, before what an installation changes is looked at to plan it: a package or an
+    /// application whose replacement was interrupted would seem not to be there, or to be
+    /// damaged. Only when there is something to put back; nothing stays locked for it.
+    pub fn brew_put_right(&mut self) -> Result<(), Error> {
+        if !self.brew_is_interrupted()? {
+            return Ok(());
+        }
+        let place = self.brew_place()?;
+        let held = self.lock.is_some();
+        self.lock()?;
+        let settled = self.brew_settle(&place);
+        if !held {
+            self.lock = None;
+        }
+        settled.map(drop)
+    }
+
+    /// Whether an operation on the packages of Homebrew was interrupted, or is under way.
+    pub fn brew_is_interrupted(&self) -> Result<bool, Error> {
+        Ok(self.brew_enabled() && pour::is_interrupted(&self.brew_place()?.prefix))
     }
 
     /// The same, for commands about packages that are installed. With nothing to put back in

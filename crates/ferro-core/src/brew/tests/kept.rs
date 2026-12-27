@@ -2,6 +2,7 @@
 //! no longer has it, or is not there.
 
 use ferro_brew::cask::CaskEntry;
+use ferro_brew::fs::Journal;
 use serde_json::json;
 
 use super::*;
@@ -645,4 +646,351 @@ fn an_application_that_another_needs_does_not_go_without_a_catalog() {
             "{refused:?}"
         );
     }
+}
+
+/// What an interruption leaves when it comes while `of` is being replaced: it is aside.
+fn interrupted(world: &World, name: &str, of: &str) {
+    let prefix = Prefix::new(&world.prefix());
+    let directory = prefix.staging().join(format!("{name}-1-0"));
+    let mut journal = Journal::open(&directory, name).unwrap();
+    journal.remove(&world.prefix().join(of)).unwrap();
+}
+
+#[test]
+fn what_was_interrupted_is_put_right_before_the_next_plan() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    let fonts = world.dir.path().join("fonts").display().to_string();
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), fonts)],
+        ..CaskOptions::default()
+    };
+    let font_only = owned(&["font-test"]);
+    let formulas = vec![a(&world, "1"), world.formula("b", "1", &[])];
+    publish_on(&ferro, 2, formulas, vec![font(&world, "1")]);
+    let plan = ferro.cask_plan(&font_only, Mode::Install, &options);
+    ferro
+        .cask_install(&plan.unwrap(), &options, &mut Silent)
+        .unwrap();
+    publish_on(&ferro, 3, newer(&world), vec![font(&world, "2")]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    nowhere(&mut ferro);
+    ferro.brew_put_right().unwrap();
+    assert!(ferro.lock.is_none());
+
+    interrupted(&world, "a", "Cellar/a/1");
+    interrupted(&world, "font-test", "Caskroom/font-test/.metadata");
+    assert!(ferro.brew_is_interrupted().unwrap());
+    assert!(ferro.brew_installed("a").unwrap().is_none());
+    // Not while another FERRO is at work: it may be what is under way.
+    let mut other = world.ferro();
+    other.alone().unwrap();
+    assert!(matches!(ferro.brew_put_right(), Err(Error::Busy)));
+    drop(other);
+    ferro.brew_put_right().unwrap();
+    // Nothing stays locked for a plan.
+    assert!(ferro.lock.is_none() && !ferro.brew_is_interrupted().unwrap());
+    assert_eq!(
+        install(&mut ferro, &["a"], Mode::Reinstall).unwrap(),
+        ["a 1"]
+    );
+    let plan = ferro.cask_plan(&font_only, Mode::Reinstall, &options);
+    let plan = plan.unwrap();
+    assert_eq!(plan.steps[0].cask.version, "1");
+    ferro.cask_install(&plan, &options, &mut Silent).unwrap();
+}
+
+#[test]
+fn another_prefix_keeps_its_entries() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    let prefix = |ferro: &mut Ferro, name: &str| {
+        let prefix = world.dir.path().join(name).display().to_string();
+        ferro.set_config("homebrew.prefix", &prefix).unwrap();
+    };
+    let bottles = world.server.url("/bottles");
+    ferro.set_config("homebrew.bottles", &bottles).unwrap();
+    prefix(&mut ferro, "other");
+    install(&mut ferro, &["b"], Mode::Install).unwrap();
+    // `a` is not in this one.
+    assert_eq!(kept(&ferro, "formula", "a"), ["1"]);
+    ferro.brew_uninstall(&owned(&["b"]), false).unwrap();
+    assert_eq!(kept(&ferro, "formula", "b"), ["1"]);
+    publish_on(&ferro, 2, newer(&world), Vec::new());
+    install(&mut ferro, &["b"], Mode::Install).unwrap();
+    assert_eq!(kept(&ferro, "formula", "b"), ["1", "2"]);
+
+    prefix(&mut ferro, "prefix");
+    let messages = ferro.brew_postinstall("a").unwrap();
+    assert!(messages[0].contains("those of 1"), "{messages:?}");
+    // With the last one that has it, an entry goes: `b` is taken away from the other one
+    // without FERRO.
+    ferro.brew_uninstall(&owned(&["a"]), false).unwrap();
+    assert_eq!(kept(&ferro, "formula", "a"), [""; 0]);
+    assert_eq!(kept(&ferro, "formula", "b"), ["1", "2"]);
+    ferro.brew_autoremove().unwrap();
+    assert_eq!(kept(&ferro, "formula", "b"), ["2"]);
+    install(&mut ferro, &["b"], Mode::Install).unwrap();
+    fs::remove_dir_all(world.dir.path().join("other/Cellar/b")).unwrap();
+    ferro.brew_uninstall(&owned(&["b"]), false).unwrap();
+    assert_eq!(kept(&ferro, "formula", "b"), [""; 0]);
+}
+
+#[test]
+fn what_is_on_a_disk_that_is_not_there_is_not_gone() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    let (cellar, disk) = (world.prefix().join("Cellar"), world.dir.path().join("disk"));
+    fs::rename(&cellar, world.dir.path().join("away")).unwrap();
+    std::os::unix::fs::symlink(&disk, &cellar).unwrap();
+    let place = ferro.brew_place().unwrap();
+    ferro.brew_sweep(&place);
+    assert_eq!(kept(&ferro, "formula", "a"), ["1"]);
+    fs::rename(world.dir.path().join("away"), &disk).unwrap();
+    assert!(ferro.brew_postinstall("a").is_ok());
+}
+
+#[test]
+fn something_else_in_the_place_of_an_entry_is_not_waited_for_and_goes() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    publish_on(&ferro, 2, newer(&world), Vec::new());
+    let file = entry(&ferro, "formula", "a", "1");
+    let digest = fs::read(&file).unwrap();
+    let pipe = |path: &Path| {
+        let made = std::process::Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+    };
+    let endless = |path: &Path| std::os::unix::fs::symlink("/dev/zero", path).unwrap();
+    let directory = |path: &Path| fs::create_dir_all(path.join("more")).unwrap();
+    let all: [&dyn Fn(&Path); 3] = [&pipe, &endless, &directory];
+    for other in all {
+        fs::remove_file(&file).unwrap();
+        other(&file);
+        let error = ferro.brew_postinstall("a").unwrap_err().to_string();
+        assert!(error.contains("nothing is kept"), "{error}");
+        // The entry can be kept again.
+        publish_on(&ferro, 3, vec![a(&world, "1")], Vec::new());
+        ferro.brew_keep_all(&ferro.brew_known().unwrap().unwrap());
+        assert!(file.symlink_metadata().unwrap().is_file());
+        publish_on(&ferro, 4, newer(&world), Vec::new());
+        ferro.brew_postinstall("a").unwrap();
+        assert_eq!(fs::read(&file).unwrap().len(), digest.len());
+
+        // And what is there goes with the version.
+        let gone = entry(&ferro, "formula", "a", "0.9");
+        other(&gone);
+        ferro.brew_cleanup(false).unwrap();
+        assert!(gone.symlink_metadata().is_err());
+    }
+}
+
+#[test]
+fn what_another_command_is_writing_stays() {
+    let Some(world) = World::new() else { return };
+    let ferro = installed(&world);
+    let of = |process: u32| entry(&ferro, "formula", "a", &format!("2.ferro-{process}-0"));
+    let writing = of(std::process::id());
+    fs::write(&writing, "half").unwrap();
+    let place = ferro.brew_place().unwrap();
+    ferro.brew_sweep(&place);
+    assert!(writing.is_file());
+    // One that was stopped does not go on.
+    let mut ended = std::process::Command::new("true").spawn().unwrap();
+    ended.wait().unwrap();
+    let left = of(ended.id());
+    fs::write(&left, "half").unwrap();
+    ferro.brew_sweep(&place);
+    assert!(writing.is_file() && !left.exists());
+    // Long after, it is another program that has this number.
+    let old = SystemTime::now() - Duration::from_secs(24 * 3600);
+    let file = fs::File::options().write(true).open(&writing).unwrap();
+    file.set_modified(old).unwrap();
+    ferro.brew_sweep(&place);
+    assert_eq!(kept(&ferro, "formula", "a"), ["1"]);
+}
+
+#[test]
+fn an_entry_follows_what_another_program_puts_in_place() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    let again = BrewFormula {
+        steps: vec![json!({ "type": "mkdir_p", "path": { "base": "var", "path": "again" } })],
+        rebuild: 1,
+        ..a(&world, "1")
+    };
+    publish_on(&ferro, 2, vec![again], Vec::new());
+    let read = |ferro: &Ferro| {
+        let entry: Option<crate::brewkept::Entry<BrewFormula>> = ferro.brew_kept("a", "1");
+        entry.unwrap().entry.rebuild
+    };
+    // Compiled again since, but the one that is here is the first.
+    ferro.brew_keep_all(&ferro.brew_known().unwrap().unwrap());
+    assert_eq!(read(&ferro), 0);
+    // Homebrew installs the second one.
+    let mut here = ferro.brew_need("a").unwrap();
+    let path = here.keg.path.join("INSTALL_RECEIPT.json");
+    let receipt: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut later = receipt.clone();
+    later["time"] = json!(here.receipt.time().unwrap() + 3600);
+    fs::write(&path, later.to_string()).unwrap();
+    here = ferro.brew_need("a").unwrap();
+    assert_ne!(here.receipt.time(), receipt["time"].as_i64());
+    ferro.brew_keep_all(&ferro.brew_known().unwrap().unwrap());
+    assert_eq!(read(&ferro), 1);
+    publish_on(&ferro, 3, newer(&world), Vec::new());
+    ferro.brew_postinstall("a").unwrap();
+    assert!(world.prefix().join("var/again").is_dir());
+}
+
+#[test]
+fn homebrews_own_names_are_known_whatever_its_catalog_has() {
+    for catalogs in ALL {
+        let Some(world) = World::new() else { return };
+        let mut ferro = installed(&world);
+        let fonts = world.dir.path().join("fonts").display().to_string();
+        let options = CaskOptions {
+            places: vec![("fontdir".to_owned(), fonts)],
+            ..CaskOptions::default()
+        };
+        let formulas = vec![a(&world, "1"), world.formula("b", "1", &[])];
+        publish_on(&ferro, 1, formulas, vec![font(&world, "1")]);
+        let plan = ferro.cask_plan(&owned(&["font-test"]), Mode::Install, &options);
+        ferro
+            .cask_install(&plan.unwrap(), &options, &mut Silent)
+            .unwrap();
+        catalogs.come(&ferro, newer(&world), vec![font(&world, "2")]);
+        for name in ["homebrew/a", "homebrew/core/a"] {
+            assert_eq!(ferro.brew_need(name).unwrap().keg.name, "a", "{catalogs:?}");
+            assert_eq!(ferro.brew_info(name).unwrap().formula.name, "a");
+            ferro.brew_postinstall(name).unwrap();
+            assert_eq!(
+                install(&mut ferro, &[name], Mode::Reinstall).unwrap(),
+                ["a 1"]
+            );
+        }
+        for name in ["homebrew/font-test", "homebrew/cask/font-test"] {
+            assert_eq!(ferro.cask_info(name).unwrap().cask.token, "font-test");
+            let plan = ferro.cask_plan(&owned(&[name]), Mode::Reinstall, &options);
+            assert_eq!(plan.unwrap().steps[0].cask.version, "1");
+            // One is a package, the other an application.
+            assert!(ferro.brew_installed(name).unwrap().is_none());
+        }
+        ferro
+            .cask_uninstall(&owned(&["homebrew/font-test"]), false, false, &options)
+            .unwrap();
+        // Of an entry that is not there, what the receipt says remains.
+        fs::remove_file(entry(&ferro, "formula", "a", "1")).unwrap();
+        if matches!(catalogs, Catalogs::Dropped) {
+            let gone = ferro.brew_plan(&owned(&["homebrew/a"]), Mode::Reinstall);
+            let gone = gone.unwrap_err().to_string();
+            assert!(gone.contains("a 1") || gone.contains("no longer"), "{gone}");
+        }
+        ferro
+            .brew_uninstall(&owned(&["homebrew/core/a"]), false)
+            .unwrap();
+        assert_eq!(listed(&ferro), ["b"]);
+    }
+}
+
+#[test]
+fn a_dependency_that_comes_back_at_another_version_is_told() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    ferro.brew_uninstall(&owned(&["b"]), true).unwrap();
+    publish_on(&ferro, 2, newer(&world), Vec::new());
+    let plan = ferro.brew_plan(&owned(&["a"]), Mode::Reinstall).unwrap();
+    let steps = plan
+        .steps
+        .iter()
+        .map(|s| (&*s.formula.name, &*s.formula.version));
+    assert_eq!(steps.collect::<Vec<_>>(), [("b", "2"), ("a", "1")]);
+    let told = "a was installed with b 1, which is not here any more: 2 takes its place";
+    assert!(plan.warnings.iter().any(|w| w == told), "{plan:?}");
+}
+
+#[test]
+fn what_belongs_to_root_is_refused_when_it_is_planned() {
+    let Some(world) = World::new() else { return };
+    let ferro = installed(&world);
+    let keg = world.prefix().join("Cellar/a/1");
+    // Only root can give files away: there is nothing to try otherwise.
+    if keg.metadata().unwrap().uid() != 0 {
+        return;
+    }
+    std::os::unix::fs::chown(world.prefix(), Some(1000), None).unwrap();
+    publish_on(&ferro, 2, newer(&world), Vec::new());
+    let place = ferro.brew_place().unwrap();
+    assert_eq!(place.as_homebrew().owner, 1000);
+    let error = ferro.brew_plan(&owned(&["a"]), Mode::Reinstall);
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("part of it belongs to root"), "{error}");
+}
+
+#[test]
+fn as_homebrew_what_is_installed_again_is_the_version_of_today() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = installed(&world);
+    ferro.brew_reinstall_latest();
+    let bottles = world.server.url("/bottles");
+    ferro.set_config("homebrew.bottles", &bottles).unwrap();
+    let fonts = world.dir.path().join("fonts").display().to_string();
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), fonts)],
+        ..CaskOptions::default()
+    };
+    let names = owned(&["font-test"]);
+    publish_on(&ferro, 2, newer(&world), vec![font(&world, "1")]);
+    let plan = ferro.cask_plan(&names, Mode::Install, &options).unwrap();
+    ferro.cask_install(&plan, &options, &mut Silent).unwrap();
+
+    // What the catalog has cannot be installed: the one that is there comes back.
+    let unfit = |formula: BrewFormula| BrewFormula {
+        bottle: None,
+        ..formula
+    };
+    let disabled = CaskEntry {
+        disabled: Some(ferro_brew::Retired {
+            date: "2026-12-02".to_owned(),
+            because: "is discontinued".to_owned(),
+            replacement: None,
+        }),
+        ..font(&world, "2")
+    };
+    publish_on(&ferro, 3, vec![unfit(a(&world, "2"))], vec![disabled]);
+    let plan = ferro.brew_plan(&owned(&["a"]), Mode::Reinstall).unwrap();
+    assert_eq!(plan.steps[0].formula.version, "1");
+    assert!(plan.warnings[0].contains("put back at 1"), "{plan:?}");
+    let plan = ferro.cask_plan(&names, Mode::Reinstall, &options).unwrap();
+    assert_eq!(plan.steps[0].cask.version, "1");
+
+    // It can: that is what was asked for, and there is nothing to say of it.
+    publish_on(&ferro, 4, newer(&world), vec![font(&world, "2")]);
+    let plan = ferro.brew_plan(&owned(&["a"]), Mode::Reinstall).unwrap();
+    assert_eq!(plan.warnings, [""; 0]);
+    let done = install(&mut ferro, &["a"], Mode::Reinstall).unwrap();
+    assert!(done.contains(&"a 2".to_owned()), "{done:?}");
+    let plan = ferro.cask_plan(&names, Mode::Reinstall, &options).unwrap();
+    assert_eq!(plan.steps[0].cask.version, "2");
+    assert_eq!(plan.warnings, [""; 0]);
+}
+
+/// Kept from an index made before the texts were cleaned.
+#[test]
+fn an_older_entry_does_not_command_the_terminal() {
+    let Some(world) = World::new() else { return };
+    let ferro = installed(&world);
+    let file = entry(&ferro, "formula", "a", "1");
+    let text = fs::read_to_string(&file).unwrap();
+    let (_, body) = text.split_once('\n').unwrap();
+    let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
+    body["entry"]["caveats"] = json!("read \u{1b}[2Jthis");
+    let body = body.to_string();
+    let digest = sha256(body.as_bytes());
+    fs::write(&file, format!("ferro-homebrew-entry 1 {digest}\n{body}")).unwrap();
+    Catalogs::Absent.come(&ferro, Vec::new(), Vec::new());
+    let info = ferro.brew_info("a").unwrap();
+    assert_eq!(info.formula.caveats.as_deref(), Some("read [2Jthis"));
 }

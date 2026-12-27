@@ -83,12 +83,28 @@ pub fn relative(from: &Path, target: &Path) -> PathBuf {
     out
 }
 
+/// What the name of a file that [`write_atomically`] is writing has, after its own.
+pub const ASIDE: &str = ".ferro-";
+
+/// Whether nobody goes on with the file at `path`, which has such a name: the FERRO that
+/// wrote it has ended. Another program can have its number since, but not write it for long.
+pub fn is_left_over(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let of = name
+        .rsplit_once(ASIDE)
+        .and_then(|(_, of)| of.split('-').next());
+    let of = of.and_then(|number| number.parse().ok());
+    let age = path.symlink_metadata().and_then(|meta| meta.modified());
+    let age = age.ok().and_then(|written| written.elapsed().ok());
+    !of.is_some_and(ferro_platform::is_running) || age.is_some_and(|age| age.as_secs() > 3600)
+}
+
 /// Writes a file in one step, with the mode and the owner it had. A power cut leaves
 /// the old one or the new one.
 pub fn write_atomically(path: &Path, content: &[u8]) -> Result<(), BrewError> {
     use std::os::unix::fs::{MetadataExt, chown};
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
-    name.push(format!(".ferro-{}", alone()));
+    name.push(format!("{ASIDE}{}", alone()));
     let aside = path.with_file_name(name);
     let write = || -> io::Result<()> {
         ferro_platform::write_flushed(&aside, content)?;
