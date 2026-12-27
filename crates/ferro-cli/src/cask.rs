@@ -47,8 +47,10 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if name.starts_with("homebrew/cask/") {
         return Ok(true);
     }
-    if let Some(name) = of_homebrew(name) {
-        return in_catalog(ferro, name);
+    if let Some(short) = of_homebrew(name) {
+        // One that is here can be gone from the catalog.
+        return Ok(installed(ferro, name)?
+            || (ferro.brew_installed(name)?.is_none() && in_catalog(ferro, short)?));
     }
     if ferro_core::full_name(name).is_some() {
         // Only what is installed is known of another tap.
@@ -74,7 +76,8 @@ fn in_catalog(ferro: &Ferro, name: &str) -> Result<bool, Error> {
 
 /// Whether `name` is an installed application, and no installed package.
 fn installed(ferro: &Ferro, name: &str) -> Result<bool, Error> {
-    Ok((valid_name(name) || ferro_core::full_name(name).is_some())
+    let is_name = valid_name(name) || of_homebrew(name).is_some();
+    Ok((is_name || ferro_core::full_name(name).is_some())
         && ferro.brew_installed(name)?.is_none()
         && ferro.cask_installed(name)?.is_some())
 }

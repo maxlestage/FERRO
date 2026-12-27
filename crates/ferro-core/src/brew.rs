@@ -35,7 +35,7 @@ use crate::brewkept::kept_from;
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::Left;
-use crate::othertap::full_name;
+use crate::othertap::{full_name, of_homebrew};
 use crate::policy::Asked;
 use crate::{Error, Ferro};
 
@@ -504,6 +504,11 @@ impl Ferro {
             let of_tap = |here: &Installed| plan::other_tap(here).as_ref() == Some(&tap);
             return Ok(prefix.installed(name).filter(of_tap));
         }
+        // `homebrew/jq` is the one of Homebrew, whether its catalog still has it or not.
+        if let Some(name) = of_homebrew(name) {
+            let theirs = |here: &Installed| !plan::is_another(here);
+            return Ok(self.brew_installed(name)?.filter(theirs));
+        }
         if let Some(installed) = prefix.installed(name) {
             return Ok(Some(installed));
         }
@@ -523,6 +528,12 @@ impl Ferro {
                 .filter(|here| !plan::is_another(here)),
             _ => None,
         })
+    }
+
+    /// What an installed package needs to run, as its receipt says, by the names they have
+    /// here.
+    pub fn brew_needs(&self, package: &Installed) -> Result<Vec<String>, Error> {
+        Ok(self.brew_place()?.prefix.dependencies(package))
     }
 
     /// The name of a package given by any of its names, installed or not.

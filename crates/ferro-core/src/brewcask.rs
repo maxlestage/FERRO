@@ -22,7 +22,7 @@ use ferro_security::Sha256Hex;
 use crate::brew::{Place, home, made_on, today};
 use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
-use crate::othertap::full_name;
+use crate::othertap::{cask_of_homebrew, full_name};
 use crate::{Error, Ferro, health};
 
 /// What the user accepts, and wants, for casks.
@@ -422,7 +422,7 @@ impl Ferro {
         if !self.brew_enabled() {
             return Ok(None);
         }
-        let token = name.strip_prefix("homebrew/cask/").unwrap_or(name);
+        let token = cask_of_homebrew(name).unwrap_or(name);
         let place = self.brew_place()?;
         if let Some((tap, token)) = full_name(name) {
             let of_tap = |here: &Cask| here.other_tap() == Some(tap.as_str());
