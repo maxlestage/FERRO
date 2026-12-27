@@ -74,9 +74,21 @@ pub struct NotMirrored {
     reached: bool,
     /// What came of the other places.
     instead: String,
+    /// Its own address says that there is nothing there.
+    gone: bool,
 }
 
 impl DownloadError {
+    /// Whether the server says that what was asked for is not there, or no longer: to ask
+    /// again, or later, would not help. A network that is down says nothing of it.
+    pub fn is_gone(&self) -> bool {
+        match self {
+            DownloadError::Status { status, .. } => matches!(status, 404 | 410),
+            DownloadError::NotMirrored(missing) => missing.gone,
+            _ => false,
+        }
+    }
+
     /// The same for an application that is published by language: the command that adds it may
     /// add another one.
     #[must_use]
@@ -87,6 +99,14 @@ impl DownloadError {
             missing.adding = ". It is published by language: a mirror has it in that of the \
                               user who makes it, which may not be yours"
                 .to_owned();
+        }
+        self
+    }
+
+    /// The same, when the address itself of what a mirror does not have was asked.
+    fn gone(mut self, gone: bool) -> DownloadError {
+        if let DownloadError::NotMirrored(missing) = &mut self {
+            missing.gone = gone;
         }
         self
     }
@@ -818,6 +838,28 @@ mod tests {
 
     fn body() -> Vec<u8> {
         (0..200_000u32).flat_map(|n| n.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn what_is_gone_is_not_what_could_not_be_had() {
+        let (server, dir) = (TestServer::start(), TempDir::new("download"));
+        let digest = Sha256Hex::parse(&sha256(b"it")).unwrap();
+        let destination = dir.path().join("it");
+        let empty = dir.path().join("mirror").display().to_string();
+        let error = |mirror: Option<Mirror>, url: &str| {
+            let downloader = downloader(0).with_mirror(mirror);
+            let answer = downloader.known(url, &digest, &destination, &mut |_, _| {});
+            answer.unwrap_err()
+        };
+        for (status, gone) in [(404, true), (410, true), (403, false), (503, false)] {
+            let url = server.refuse("/it", status);
+            for mirror in [None, Mirror::new(&empty, false)] {
+                assert_eq!(error(mirror, &url).is_gone(), gone, "{status}");
+            }
+            // Its own address was not asked: nobody knows.
+            assert!(!error(Mirror::new(&empty, true), &url).is_gone());
+        }
+        assert!(!error(None, "http://127.0.0.1:9/it").is_gone());
     }
 
     #[test]
