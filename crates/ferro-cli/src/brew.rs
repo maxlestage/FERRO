@@ -176,6 +176,8 @@ pub fn run(
             let (new, state) = match refreshed {
                 Refreshed::New => (true, ""),
                 Refreshed::Same => (false, ", nothing new since the last time"),
+                Refreshed::Mirrored => (true, ", from the mirror"),
+                Refreshed::NotNewer => (false, ", the ones here: the mirror has nothing newer"),
                 Refreshed::Older => (
                     false,
                     ", the ones here: the catalog served now is older, and is not taken",

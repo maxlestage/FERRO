@@ -19,8 +19,10 @@ use reqwest::header::{
     ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
 };
 
+mod mirror;
 mod small;
 
+pub use mirror::Mirror;
 pub use small::Small;
 
 /// The target of what is logged when a download failed and is tried again: true for now only.
@@ -49,6 +51,43 @@ pub enum DownloadError {
     /// As asked by its [`Stop`]. What was received stays, for the next time.
     #[error("the download was stopped")]
     Stopped,
+    /// Neither the mirror nor, if it could be asked, its own address has it.
+    #[error("{url} cannot be had: the mirror {mirror} {has}, {instead}{adding}")]
+    NotMirrored {
+        /// How to add it (see [`DownloadError::of`]).
+        adding: String,
+        url: String,
+        mirror: String,
+        has: &'static str,
+        instead: String,
+    },
+    /// Not something a mirror has.
+    #[error(
+        "{url} is not asked: only the mirror {mirror} is (`ferro config set download.mirror_only false` lets the network be used)"
+    )]
+    MirrorOnly { url: String, mirror: String },
+}
+
+impl DownloadError {
+    /// Says how a mirror gets the package this was about, or the system (`--system <tag>`).
+    #[must_use]
+    pub fn of(mut self, package: &str) -> DownloadError {
+        if let DownloadError::NotMirrored { mirror, adding, .. } = &mut self {
+            // The directory behind an address is not known here.
+            let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
+            let directory = if !mirror.starts_with('/') {
+                "<directory>".to_owned()
+            } else if mirror.chars().all(plain) {
+                mirror.clone()
+            } else {
+                format!("'{}'", mirror.replace('\'', "'\\''"))
+            };
+            *adding = format!(
+                ". With a network, `ferro mirror update {directory} {package}` puts it there"
+            );
+        }
+        self
+    }
 }
 
 /// Asks for what is going on to stop at the next moment where nothing is left half done:
@@ -152,7 +191,22 @@ pub enum Answer {
         from: String,
         /// How the server presents it (`Content-Disposition`), which can name the file.
         disposition: Option<String>,
+        /// It is the copy of the mirror (see [`Mirror`]).
+        mirrored: bool,
     },
+}
+
+impl Answer {
+    /// The file, when nothing was said that could be answered by another thing.
+    fn file(self, url: &str) -> Result<Downloaded, DownloadError> {
+        match self {
+            Answer::File { file, .. } => Ok(file),
+            Answer::Unchanged => Err(DownloadError::Status {
+                url: url.to_owned(),
+                status: StatusCode::NOT_MODIFIED.as_u16(),
+            }),
+        }
+    }
 }
 
 /// What the headers of an answer say.
@@ -210,6 +264,11 @@ pub struct Downloader {
     /// The pause before the second attempt; doubled before each of the next ones.
     backoff: Duration,
     stop: Stop,
+    mirror: Option<Mirror>,
+    /// The mirror did not answer.
+    lost: AtomicBool,
+    /// That a copy of the mirror serves instead of what is published was said.
+    told: AtomicBool,
 }
 
 impl Downloader {
@@ -248,6 +307,9 @@ impl Downloader {
             retries: options.retries,
             backoff: Duration::from_millis(500),
             stop: Stop::default(),
+            mirror: None,
+            lost: AtomicBool::new(false),
+            told: AtomicBool::new(false),
         })
     }
 
@@ -286,6 +348,7 @@ impl Downloader {
     /// The headers of what `url` leads to.
     fn head(&self, url: &str) -> Result<reqwest::Response, DownloadError> {
         check_url(url)?;
+        self.allowed(url)?;
         self.runtime.block_on(async {
             let response = self.client.head(url).send().await.map_err(|e| {
                 let mut source: Option<&dyn std::error::Error> = Some(&e);
@@ -329,6 +392,7 @@ impl Downloader {
     ) -> Result<(), E> {
         for (url, _) in &questions {
             check_url(url).map_err(DownloadError::from)?;
+            self.allowed(url)?;
         }
         let mut waiting = questions.into_iter().enumerate();
         self.runtime.block_on(async {
@@ -362,17 +426,24 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Downloaded, DownloadError> {
-        match self.ask(url, &Ask::default(), destination, progress)? {
-            Answer::File { file, .. } => Ok(file),
-            Answer::Unchanged => Err(DownloadError::Status {
-                url: url.to_owned(),
-                status: StatusCode::NOT_MODIFIED.as_u16(),
-            }),
-        }
+        self.ask(url, &Ask::default(), destination, progress)?
+            .file(url)
     }
 
     /// Like [`download`](Self::download), with the conditions of `ask`.
     pub fn ask(
+        &self,
+        url: &str,
+        ask: &Ask<'_>,
+        destination: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Answer, DownloadError> {
+        check_url(url)?;
+        self.published(url, ask, destination, progress)
+    }
+
+    /// The same, from this very address.
+    fn fetch(
         &self,
         url: &str,
         ask: &Ask<'_>,
@@ -437,6 +508,7 @@ impl Downloader {
             compressed: said.compressed,
             from: said.from,
             disposition: said.disposition,
+            mirrored: false,
         })
     }
 
@@ -743,6 +815,7 @@ mod tests {
             compressed,
             from,
             disposition,
+            mirrored: false,
         } = answer
         else {
             panic!("a file");
