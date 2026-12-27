@@ -581,6 +581,44 @@ fn what_cannot_be_had_is_left_out_once_it_is_named() {
     assert!(said.contains(end), "{said}");
 }
 
+/// Each package is held by an open file, as Homebrew holds it, and a terminal of macOS allows
+/// 256 to a program.
+#[test]
+fn more_packages_than_open_files_come_back_at_once() {
+    let Some(world) = World::new() else { return };
+    let names: Vec<String> = (10..80).map(|i| format!("p{i}")).collect();
+    let formulas = names.iter().map(|name| world.formula(name, "1", &[]));
+    world.write(2, formulas.collect());
+    world.ok("brew uninstall server library");
+    let before = installed(&world);
+    let with = |limit: &str, args: &str| {
+        let mut command = world.command("/bin/sh");
+        let script = format!("ulimit {limit} 64 && exec \"$0\" {args}");
+        let ferro = env!("CARGO_BIN_EXE_ferro");
+        command.args(["-c", &script, ferro]).output().unwrap()
+    };
+    let names = names.join(" ");
+    let install = format!("brew install {names}");
+    // Nobody may have more: it is said before anything changes.
+    let went = with("-n", &install);
+    let err = text(&went.stderr);
+    assert!(!went.status.success(), "{err}");
+    assert!(
+        err.contains("allows 64 to a program (`ulimit -Hn`)"),
+        "{err}"
+    );
+    assert_eq!(installed(&world), before);
+    for args in [
+        &install,
+        &format!("brew uninstall {names}"),
+        "rollback --yes",
+    ] {
+        let went = with("-S -n", args);
+        assert!(went.status.success(), "{args}: {}", text(&went.stderr));
+    }
+    assert_eq!(installed(&world).len(), 70);
+}
+
 #[test]
 fn nothing_older_is_undone_unless_it_is_named() {
     let Some(world) = World::new() else { return };

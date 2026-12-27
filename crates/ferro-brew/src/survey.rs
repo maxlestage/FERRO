@@ -881,6 +881,14 @@ fn lock_all(prefix: &Prefix, names: &[String], suffix: &str) -> Result<Locks, Br
     fs::create_dir_all(&dir).map_err(failed("create", &dir))?;
     // In the same order for all: two FERRO cannot each hold what the other wants.
     let names: BTreeSet<&String> = names.iter().collect();
+    // Each lock is an open file, as Homebrew looks for it. A terminal of macOS allows 256.
+    if let Err(limit) = ferro_platform::allow_open_files(names.len()) {
+        return Err(BrewError::Refused(format!(
+            "{} packages are held at once, each by an open file, and this system allows {limit} \
+             to a program (`ulimit -Hn`): raise that limit, or change fewer at once",
+            names.len()
+        )));
+    }
     let mut held = Locks(Vec::new());
     for name in names {
         if !valid_name(name) {
