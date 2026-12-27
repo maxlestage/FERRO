@@ -123,6 +123,9 @@ pub fn run(
         }
         BrewCommand::Reinstall { packages, casks } => {
             let options = Asked::of(casks);
+            if as_brew() {
+                return reinstall_as_brew(ferro, packages, kind, &options, out);
+            }
             install(ferro, packages, Mode::Reinstall, kind, &options, out)?;
         }
         BrewCommand::Upgrade {
@@ -560,6 +563,43 @@ impl Asked {
             ..Asked::default()
         }
     }
+}
+
+/// Installs again as Homebrew does: at the version of today, and none that is pinned.
+fn reinstall_as_brew(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    asked: &Asked,
+    out: &mut Output,
+) -> Result<ExitCode, Error> {
+    ferro.brew_put_right()?;
+    ferro.brew_reinstall_latest();
+    let (_, casks) = cask::split_installed(ferro, names, kind)?;
+    let mut free = Vec::new();
+    let mut pinned = false;
+    for name in names {
+        let version = match casks.contains(name) {
+            true => ferro.cask_installed(name)?.and_then(|cask| cask.pinned),
+            false => ferro.brew_installed(name)?.and_then(|here| here.pinned),
+        };
+        if version.is_some() {
+            pinned = true;
+            // As a failure of one that does not keep the others from it.
+            out.error(&BrewError::Refused(format!(
+                "{name} is pinned: `brew unpin {name}` lets it be installed again"
+            )));
+        } else {
+            free.push(name.clone());
+        }
+    }
+    if !free.is_empty() || !pinned {
+        install(ferro, &free, Mode::Reinstall, kind, asked, out)?;
+    }
+    Ok(match pinned {
+        true => ExitCode::FAILURE,
+        false => ExitCode::SUCCESS,
+    })
 }
 
 /// Before a plan is made: what an interruption left is put back in order, unless nothing is

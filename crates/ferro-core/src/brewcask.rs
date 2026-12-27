@@ -862,7 +862,7 @@ impl Ferro {
             }
             let before = present.as_ref().and_then(|here| here.version.as_ref());
             if let Some(before) = before
-                && (asked && mode == Mode::Reinstall)
+                && (asked && mode == Mode::Reinstall && !self.brew_latest)
                 && !(cask.auto_updates || *before == cask.version)
             {
                 plan.warnings.push(format!(
@@ -943,6 +943,9 @@ impl Ferro {
                         }));
                     }
                     None if cask.version == version || cask.auto_updates => return Ok(None),
+                    None if self.brew_latest && self.cask_installs(ground, cask)? => {
+                        return Ok(None);
+                    }
                     Some(_) => "Homebrew has disabled it since".to_owned(),
                     None => has_now(&token, &cask.version),
                 }
@@ -975,6 +978,15 @@ impl Ferro {
             },
             here,
         }))
+    }
+
+    /// Whether the version of the catalog can be installed here.
+    fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
+        let place = self.brew_place()?;
+        let cask = cask.localised(&languages(ground.linux))?;
+        self.cask_system(&place, ground.options.administrator, |system| {
+            Ok(cask::refusal(&cask, system).is_none())
+        })
     }
 
     /// The order of a step, but for what is only known once it is downloaded.
