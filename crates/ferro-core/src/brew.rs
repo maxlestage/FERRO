@@ -354,7 +354,7 @@ impl Ferro {
             Refreshed::NotNewer => tracing::warn!(
                 "the catalog of Homebrew used now is the one here, of {made}: the mirror has no newer one"
             ),
-            Refreshed::New | Refreshed::Same | Refreshed::Older => return,
+            Refreshed::New | Refreshed::Same | Refreshed::Older | Refreshed::Gone => return,
         }
         // Nothing failed when nobody else is to be asked.
         if !self.config.download.mirror_only {

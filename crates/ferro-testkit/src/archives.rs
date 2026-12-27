@@ -117,11 +117,16 @@ pub fn tar_gz_dated(entries: &[(Entry, u64)]) -> Vec<u8> {
     ))
 }
 
+/// `data`, compressed (`.xz`).
+pub fn xz(data: &[u8]) -> Vec<u8> {
+    let mut encoder = liblzma::write::XzEncoder::new(Vec::new(), 1);
+    encoder.write_all(data).expect("xz");
+    encoder.finish().expect("xz")
+}
+
 /// A `.tar.xz` archive of `entries`.
 pub fn tar_xz(entries: &[Entry]) -> Vec<u8> {
-    let mut encoder = liblzma::write::XzEncoder::new(Vec::new(), 1);
-    encoder.write_all(&tar_bytes(undated(entries))).expect("xz");
-    encoder.finish().expect("xz")
+    xz(&tar_bytes(undated(entries)))
 }
 
 /// A `.zip` archive of `entries` (files, directories and symbolic links).

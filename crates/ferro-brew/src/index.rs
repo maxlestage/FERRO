@@ -2,7 +2,8 @@
 //! downloaded and verified, where one formula or cask is found without reading the
 //! others. It holds nothing that cannot be downloaded again.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ferro_model::Retirement;
@@ -55,6 +56,9 @@ pub struct Hit {
     pub description: String,
     /// Why it is on its way out, if it is.
     pub retired: Option<Retirement>,
+    /// The day of the last catalog for Intel Macs, when it is in that one alone that there is
+    /// a compiled one.
+    pub last: Option<String>,
 }
 
 #[derive(Debug)]
@@ -62,6 +66,18 @@ pub struct Index {
     db: Connection,
     generated_at: i64,
     homebrew_version: String,
+    last: Option<Last>,
+}
+
+/// The last catalog for Intel Macs, beside the one of today.
+#[derive(Debug)]
+struct Last {
+    index: Box<Index>,
+    /// The day it is, when what is in it was asked for: it is given then for what Homebrew
+    /// no longer compiles.
+    asked: Option<String>,
+    /// Whether the package of today of this name can be installed, with all it needs.
+    installs: RefCell<HashMap<String, bool>>,
 }
 
 fn failed(error: &rusqlite::Error) -> BrewError {
@@ -84,6 +100,7 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
         // An index that an earlier FERRO made has it as it was published.
         description: api::shown(&row.get::<_, String>(2)?),
         retired: None,
+        last: None,
     };
     Ok((hit, row.get(3)?))
 }
@@ -151,6 +168,7 @@ impl Index {
                 db,
                 generated_at,
                 homebrew_version,
+                last: None,
             }))
         };
         // Damaged: as if it were not there, it is downloaded again.
@@ -158,6 +176,115 @@ impl Index {
             tracing::warn!("the catalog of Homebrew cannot be read again: {error}");
             None
         }))
+    }
+
+    /// The same, with the last catalog for Intel Macs beside it.
+    #[must_use]
+    pub fn with_last(self, last: Option<Index>) -> Index {
+        let last = last.map(|index| Last {
+            index: Box::new(index),
+            asked: None,
+            installs: RefCell::default(),
+        });
+        Index { last, ..self }
+    }
+
+    /// The same, for who asked for it: a package that Homebrew no longer compiles is that of
+    /// the last catalog for Intel Macs, whole. One that can be installed today, with all it
+    /// needs, stays that of today.
+    #[must_use]
+    pub fn taking_last(mut self, today: &str) -> Index {
+        if let Some(last) = &mut self.last {
+            last.asked = Some(today.to_owned());
+        }
+        self
+    }
+
+    /// The last catalog for Intel Macs, if there is one here.
+    pub fn last(&self) -> Option<&Index> {
+        self.last.as_ref().map(|last| &*last.index)
+    }
+
+    /// The day of that catalog.
+    pub fn last_day(&self) -> Option<String> {
+        self.last()
+            .map(|last| ferro_model::format_date(last.generated_at))
+    }
+
+    /// The last one Homebrew compiled for Intel Macs of this name, when none of today can be
+    /// installed: only told to who did not ask for it.
+    pub fn last_of(&self, name: &str, today: &str) -> Result<Option<BrewFormula>, BrewError> {
+        let Some(last) = self.last() else {
+            return Ok(None);
+        };
+        let formula = match last.resolve(name)? {
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => formula,
+            Lookup::Cask(_) | Lookup::Unknown => return Ok(None),
+        };
+        Ok((!self.installs(&formula.name, today)?).then_some(*formula))
+    }
+
+    /// The catalog that `formula`, which this one gave, is of.
+    pub fn source_of(&self, formula: &BrewFormula) -> &Index {
+        self.last()
+            .filter(|_| formula.last.is_some())
+            .unwrap_or(self)
+    }
+
+    /// Whether what is given is that of the last catalog for Intel Macs too.
+    pub fn takes_last(&self) -> bool {
+        self.asked().is_some()
+    }
+
+    /// What Homebrew says today of a package that this one gave, perhaps as it was then.
+    pub fn of_today(&self, formula: &BrewFormula) -> Result<Option<BrewFormula>, BrewError> {
+        self.published(&formula.name)
+    }
+
+    /// What this version of a package was in the catalog of today, or else in the last one for
+    /// Intel Macs: that one has a compiled one where the other may have it no more.
+    pub fn describes(&self, name: &str, version: &str) -> Result<Option<BrewFormula>, BrewError> {
+        let same = |formula: &BrewFormula| formula.version == version;
+        let now = self.published(name)?.filter(same);
+        let last = match (self.last(), &now) {
+            (Some(last), now) if now.as_ref().is_none_or(|f| f.bottle.is_none()) => {
+                last.published(name)?.filter(same)
+            }
+            _ => None,
+        };
+        Ok(last.or(now))
+    }
+
+    /// Whether the package of today of this name can be installed, with all it needs.
+    fn installs(&self, name: &str, today: &str) -> Result<bool, BrewError> {
+        let known = self.last.as_ref().map(|last| &last.installs);
+        let of = |name: &str| known.and_then(|known| known.borrow().get(name).copied());
+        if let Some(installs) = of(name) {
+            return Ok(installs);
+        }
+        let mut seen = HashSet::new();
+        let mut waiting = vec![name.to_owned()];
+        let mut installs = true;
+        while let Some(name) = waiting.pop() {
+            if of(&name) == Some(true) || !seen.insert(name.clone()) {
+                continue;
+            }
+            let formula = self.published(&name)?.filter(|f| f.is_offered(today));
+            let Some(formula) = formula.filter(|_| of(&name).is_none()) else {
+                installs = false;
+                break;
+            };
+            waiting.extend(formula.dependencies);
+        }
+        if let Some(known) = known {
+            let mut known = known.borrow_mut();
+            match installs {
+                true => known.extend(seen.into_iter().map(|name| (name, true))),
+                // Of the others nothing is known: one of them is in the way.
+                false => drop(known.insert(name.to_owned(), false)),
+            }
+        }
+        Ok(installs)
     }
 
     /// When Homebrew made this catalog (seconds since 1970).
@@ -183,6 +310,23 @@ impl Index {
 
     /// The formula of exactly this name.
     pub fn get(&self, name: &str) -> Result<Option<BrewFormula>, BrewError> {
+        if let Some((last, today)) = self.asked()
+            && !self.installs(name, today)?
+            && let Some(formula) = last.published(name)?
+        {
+            return Ok(Some(formula));
+        }
+        self.published(name)
+    }
+
+    /// The last catalog for Intel Macs, when what is in it was asked for, and the day it is.
+    fn asked(&self) -> Option<(&Index, &str)> {
+        let last = self.last.as_ref()?;
+        Some((&last.index, last.asked.as_deref()?))
+    }
+
+    /// The formula of exactly this name in this catalog.
+    fn published(&self, name: &str) -> Result<Option<BrewFormula>, BrewError> {
         let data: Option<String> = self
             .db
             .prepare_cached("SELECT data FROM formula WHERE name = ?1")
@@ -200,6 +344,24 @@ impl Index {
     /// What `name` leads to: a formula, one of its other names, its former name.
     /// `homebrew/core/<name>` is `<name>`.
     pub fn resolve(&self, name: &str) -> Result<Lookup, BrewError> {
+        let found = self.leads_to(name)?;
+        let Some((last, today)) = self.asked() else {
+            return Ok(found);
+        };
+        match &found {
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. }
+                if formula.last.is_none() && !self.installs(&formula.name, today)? => {}
+            Lookup::Unknown => {}
+            _ => return Ok(found),
+        }
+        // A name can have been that of another one then, or of one that is gone since.
+        Ok(match last.leads_to(name)? {
+            Lookup::Unknown => found,
+            theirs => theirs,
+        })
+    }
+
+    fn leads_to(&self, name: &str) -> Result<Lookup, BrewError> {
         let name = name.trim().to_lowercase();
         let name = name
             .strip_prefix("homebrew/core/")
@@ -319,23 +481,58 @@ impl Index {
 
     /// The formulas matching `query` in their name, their other names or their
     /// description: names first. Those that no longer install are left out.
+    ///
+    /// On an Intel Mac, those of which there is only the last one compiled for these Macs are
+    /// found too, and say so.
     pub fn search(&self, query: &str, today: &str, limit: usize) -> Result<Vec<Hit>, BrewError> {
+        let mut found = self.search_here(query, today, limit)?;
+        if let Some((last, day)) = self.last().zip(self.last_day()) {
+            let mut here = Vec::new();
+            for (rank, hit) in found {
+                // Of those that need another one that is no longer compiled, the last one too.
+                if self.installs(&hit.name, today)? {
+                    here.push((rank, hit));
+                }
+            }
+            for (rank, mut hit) in last.search_here(query, &day, limit)? {
+                if !self.installs(&hit.name, today)? {
+                    hit.last = Some(day.clone());
+                    here.push((rank, hit));
+                }
+            }
+            here.sort_by(|(a, x), (b, y)| {
+                let key = |rank, hit: &Hit| (rank, hit.name.len());
+                (key(*a, x), &x.name).cmp(&(key(*b, y), &y.name))
+            });
+            here.truncate(limit);
+            found = here;
+        }
+        Ok(found.into_iter().map(|(_, hit)| hit).collect())
+    }
+
+    /// Those of this catalog, and how near each is.
+    fn search_here(
+        &self,
+        query: &str,
+        today: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, Hit)>, BrewError> {
         let query = query.trim().to_lowercase();
         let escaped = escaped(&query);
         let found = self
             .db
             .prepare_cached(
-                "SELECT name, version, description, data FROM formula
-                 WHERE (disabled_on IS NULL OR disabled_on > ?3) AND usable
-                   AND (name LIKE ?1 ESCAPE '\\' OR lower(description) LIKE ?1 ESCAPE '\\'
-                        OR name IN (SELECT target FROM other_name
-                                    WHERE kind = 'alias' AND name LIKE ?1 ESCAPE '\\'))
-                 ORDER BY CASE
+                "SELECT name, version, description, data, CASE
                      WHEN name = ?2 THEN 0
                      WHEN name IN (SELECT target FROM other_name WHERE name = ?2) THEN 1
                      WHEN name LIKE ?4 ESCAPE '\\' THEN 2
                      WHEN name LIKE ?1 ESCAPE '\\' THEN 3
-                     ELSE 4 END, length(name), name
+                     ELSE 4 END AS rank FROM formula
+                 WHERE (disabled_on IS NULL OR disabled_on > ?3) AND usable
+                   AND (name LIKE ?1 ESCAPE '\\' OR lower(description) LIKE ?1 ESCAPE '\\'
+                        OR name IN (SELECT target FROM other_name
+                                    WHERE kind = 'alias' AND name LIKE ?1 ESCAPE '\\'))
+                 ORDER BY rank, length(name), name
                  LIMIT ?5",
             )
             .and_then(|mut statement| {
@@ -348,15 +545,17 @@ impl Index {
                             format!("{escaped}%"),
                             i64::try_from(limit).unwrap_or(i64::MAX)
                         ],
-                        hit,
+                        |row| Ok((row.get(4)?, hit(row)?)),
                     )?
-                    .collect()
+                    .collect::<rusqlite::Result<Vec<(i64, _)>>>()
             })
             .map_err(|e| failed(&e))?;
-        Ok(marked(found, |mut formula: BrewFormula| {
+        let (ranks, found): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        let marked = marked(found, |mut formula: BrewFormula| {
             formula.clean();
             leaving::formula(self, &formula, today)
-        }))
+        });
+        Ok(ranks.into_iter().zip(marked).collect())
     }
 
     /// Why the formula, or the cask, of exactly this name is not offered: Homebrew disabled
@@ -374,6 +573,8 @@ impl Index {
                 self.resolve(&name)?
         {
             match formula.disabled.as_ref() {
+                // There is the last one for Intel Macs, which is found.
+                Some(_) if self.last_of(&name, today)?.is_some() => return Ok(None),
                 Some(disabled) if formula.is_disabled(today) => {
                     refused = (formula.name == name).then(|| leaving::refused(disabled));
                 }
@@ -507,10 +708,17 @@ impl Index {
 
     /// Every name, for suggestions.
     pub fn names(&self) -> Result<Vec<String>, BrewError> {
-        self.db
+        let mut names: Vec<String> = self
+            .db
             .prepare_cached("SELECT name FROM formula ORDER BY name")
             .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
-            .map_err(|e| failed(&e))
+            .map_err(|e| failed(&e))?;
+        if let Some((last, _)) = self.asked() {
+            names.extend(last.names()?);
+            names.sort();
+            names.dedup();
+        }
+        Ok(names)
     }
 }
 
@@ -818,5 +1026,168 @@ mod tests {
         assert!(tokens("%").is_empty());
         // Formulas are not mixed with them.
         assert_eq!(index.len().unwrap(), 0);
+    }
+
+    const TODAY: &str = "2026-12-23";
+
+    fn one(name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        BrewFormula {
+            name: name.into(),
+            version: version.into(),
+            description: "video".into(),
+            dependencies: needs.iter().map(|n| (*n).to_owned()).collect(),
+            bottle: Some(crate::Bottle {
+                sha256: "0".repeat(64),
+                cellar: ":any".into(),
+                tag: None,
+            }),
+            ..BrewFormula::default()
+        }
+    }
+
+    /// What Homebrew publishes no compiled package of any more.
+    fn bare(name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        BrewFormula {
+            bottle: None,
+            ..one(name, version, needs)
+        }
+    }
+
+    /// The catalog of today of an Intel Mac, and the last one beside it.
+    fn both(dir: &TempDir, now: Vec<BrewFormula>, then: Vec<BrewFormula>) -> Index {
+        let tag = Tag::parse("sonoma").unwrap();
+        let write = |name: &str, catalog: &Catalog| {
+            let path = dir.path().join(name);
+            Index::write(&path, catalog, &tag).unwrap();
+            Index::open(&path, &tag).unwrap().unwrap()
+        };
+        let then = then.into_iter().map(|formula| BrewFormula {
+            last: Some("2026-08-27".into()),
+            ..formula
+        });
+        let last = Catalog {
+            generated_at: 1_787_864_664,
+            homebrew_version: "6.0.20".into(),
+            formulas: then.collect(),
+            aliases: [("old".to_owned(), "gone".to_owned())].into(),
+            ..Catalog::default()
+        };
+        let today = Catalog {
+            generated_at: 1_797_000_000,
+            homebrew_version: "7".into(),
+            formulas: now,
+            renames: [("before".to_owned(), "tool".to_owned())].into(),
+            ..Catalog::default()
+        };
+        write("today.db", &today).with_last(Some(write("last.db", &last)))
+    }
+
+    #[test]
+    fn the_last_ones_for_intel_macs_are_given_to_who_asks_and_whole() {
+        let dir = TempDir::new("brew-last");
+        let now = vec![
+            one("script", "9", &["runs"]),
+            bare("runs", "9", &[]),
+            one("data", "9", &[]),
+            bare("tool", "9", &["data"]),
+            bare("new", "1", &[]),
+        ];
+        let then = vec![
+            one("script", "1", &["runs"]),
+            one("runs", "1", &["data"]),
+            one("data", "1", &[]),
+            one("tool", "1", &["data", "gone"]),
+            one("gone", "1", &[]),
+        ];
+        let index = both(&dir, now, then);
+        let version = |index: &Index, name: &str| match index.resolve(name).unwrap() {
+            Lookup::Formula(f) | Lookup::Renamed { formula: f, .. } => {
+                assert_eq!(
+                    index.source_of(&f).generated_at() == 1_787_864_664,
+                    f.last.is_some()
+                );
+                f.version
+            }
+            _ => "-".to_owned(),
+        };
+        let all = [
+            "script", "runs", "data", "tool", "before", "new", "gone", "old",
+        ];
+        let versions = |index: &Index| all.map(|name| version(index, name)).join(" ");
+        // Nobody asked: it is the catalog of today, and nothing else.
+        assert_eq!(versions(&index), "9 9 9 9 9 1 - -");
+        assert!(!index.takes_last() && index.names().unwrap().len() == 5);
+        let last = |name: &str| index.last_of(name, TODAY).unwrap().map(|f| f.version);
+        assert_eq!(last("tool").as_deref(), Some("1"));
+        assert_eq!(last("script").as_deref(), Some("1"));
+        assert_eq!((last("data"), last("new")), (None, None));
+
+        // Asked for: whole, but for what installs today with all it needs.
+        let index = index.taking_last(TODAY);
+        assert_eq!(versions(&index), "1 1 9 1 1 1 1 1");
+        assert!(index.takes_last() && index.names().unwrap().len() == 6);
+        let closure = index.closure(&["tool".to_owned()]).unwrap();
+        let closure: Vec<_> = closure.iter().map(|f| (&*f.name, &*f.version)).collect();
+        assert_eq!(closure, [("data", "9"), ("gone", "1"), ("tool", "1")]);
+        let of_today = |name: &str| {
+            let given = index.get(name).unwrap().unwrap();
+            index.of_today(&given).unwrap().map(|f| f.version)
+        };
+        assert_eq!(
+            (of_today("tool"), of_today("gone")),
+            (Some("9".into()), None)
+        );
+    }
+
+    #[test]
+    fn a_search_finds_the_last_ones_for_intel_macs_and_says_so() {
+        let dir = TempDir::new("brew-last-search");
+        let disabled = BrewFormula {
+            disabled: Some(crate::Retired {
+                date: "2026-10-01".into(),
+                because: "is over".into(),
+                replacement: None,
+            }),
+            ..bare("over", "9", &[])
+        };
+        let now = vec![
+            one("script", "9", &["runs"]),
+            bare("runs", "9", &[]),
+            one("video", "9", &[]),
+            disabled,
+        ];
+        let then = vec![
+            one("script", "1", &["runs"]),
+            one("runs", "1", &[]),
+            one("video", "1", &[]),
+            one("over", "1", &[]),
+        ];
+        let index = both(&dir, now, then);
+        let found = |query: &str, limit| {
+            let found = index.search(query, TODAY, limit).unwrap().into_iter();
+            let said = found.map(|h| format!("{} {} {}", h.name, h.version, h.last.is_some()));
+            said.collect::<Vec<_>>()
+        };
+        let all = [
+            "video 9 false",
+            "over 1 true",
+            "runs 1 true",
+            "script 1 true",
+        ];
+        assert_eq!(found("video", 9), all);
+        assert_eq!(found("video", 2), all[..2]);
+        // It is found: there is no reason to give.
+        assert_eq!(index.refused("over", (true, true), TODAY).unwrap(), None);
+        let alone = Index {
+            last: None,
+            ..index
+        };
+        assert!(
+            alone
+                .refused("over", (true, true), TODAY)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(alone.search("runs", TODAY, 9).unwrap(), []);
     }
 }

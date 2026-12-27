@@ -188,6 +188,10 @@ pub fn run(
                     false,
                     ", the ones here: the catalog served now is older, and is not taken",
                 ),
+                Refreshed::Gone => (
+                    false,
+                    ", the ones here: Homebrew publishes no catalog for Intel Macs any more",
+                ),
             };
             if out.json {
                 out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
