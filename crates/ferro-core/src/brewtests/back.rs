@@ -453,7 +453,7 @@ fn a_snapshot_brings_the_packages_of_homebrew_back() {
         .server
         .refuse(&format!("/bottles/lost/blobs/sha256:{digest}"), 404);
     let missing = match ferro.brew_go_back(&back, &mut Silent) {
-        Err(Error::BrewNotHad { missing }) => missing,
+        Err(Error::BrewNotHad { missing, .. }) => missing,
         other => panic!("{other:?}"),
     };
     assert_eq!(missing.len(), 1);
@@ -779,7 +779,8 @@ fn nothing_changes_when_the_network_is_down() {
     for status in [401, 403, 429, 500, 503] {
         world.server.refuse(&path, status);
         let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
-        assert!(matches!(error, Error::BrewUnchanged(_)), "{status} {error}");
+        let again = matches!(error, Error::BrewNotHad { gone: false, .. });
+        assert!(again, "{status} {error}");
         assert_eq!(there(&ferro), ["newer 1.0"]);
     }
     world.server.refuse(&path, 410);
@@ -791,8 +792,13 @@ fn nothing_changes_when_the_network_is_down() {
     assert!(matches!(error, Error::BrewNotHad { .. }), "{error}");
     offline(&mut ferro);
     let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
-    assert!(matches!(error, Error::BrewUnchanged(_)), "{error}");
-    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert!(
+        matches!(error, Error::BrewNotHad { gone: false, .. }),
+        "{error}"
+    );
+    let said = error.to_string();
+    assert!(said.starts_with("nothing was changed: "), "{said}");
+    assert!(said.ends_with(". `--without tool` leaves it out"), "{said}");
     assert_eq!(there(&ferro), ["newer 1.0"]);
 }
 
@@ -861,7 +867,7 @@ fn what_would_lose_its_commands_stays() {
         let mut back = ferro.brew_plan_rollback(&upgrade).unwrap();
         if cleaned {
             let missing = match ferro.brew_go_back(&back, &mut Silent) {
-                Err(Error::BrewNotHad { missing }) => missing,
+                Err(Error::BrewNotHad { missing, .. }) => missing,
                 other => panic!("{other:?}"),
             };
             back = ferro.brew_plan_without(&back, &missing).unwrap();
@@ -1653,6 +1659,99 @@ fn what_was_all_undone_is_said_and_nothing_older_goes() {
         assert_eq!(next.steps[0].name, "old", "{late}: {next:?}");
     }
 }
+
+#[test]
+fn what_is_left_out_stays_with_what_needs_it() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    for (name, needs) in [("base", &[][..]), ("app", &["base"]), ("alone", &[])] {
+        world.publish(name, "1.0", needs);
+    }
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "alone"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    command(&ferro);
+    let names = ["app", "alone", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    let font = ["font-test".to_owned()];
+    ferro.cask_uninstall(&font, false, false, &options).unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert_eq!(back.steps.len(), 4);
+    let out = |ferro: &Ferro, back: &BrewBack, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        ferro.brew_leave_out(back, &names)
+    };
+    let error = out(&ferro, &back, &["other"]).unwrap_err().to_string();
+    assert!(error.contains("`other` is not one of"), "{error}");
+    let back = out(&ferro, &back, &["homebrew/base", "font-test"]).unwrap();
+    let left: Vec<_> = back
+        .left
+        .iter()
+        .map(|l| (l.name.as_str(), l.asked))
+        .collect();
+    assert_eq!(
+        left,
+        [("base", true), ("font-test", true), ("app", false)],
+        "{back:?}"
+    );
+    let said = "it needs base, which is not here: base is left out, as asked";
+    assert_eq!(back.left[2].why, said);
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(there(&ferro), ["alone 1.0"]);
+    assert!(applications(&ferro).is_empty());
+
+    // What the rollback left is still to undo, and nothing older goes with it.
+    command(&ferro);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let names: Vec<_> = back.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["base", "app", "font-test"]);
+    let back = out(&ferro, &back, &["app", "base", "font-test"]).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    let asked = back.left.iter().filter(|left| left.asked);
+    assert_eq!(asked.count(), 3, "{back:?}");
+    assert!(back.further.is_some());
+}
+
+/// The file that cannot be had is that of today's version too.
+#[test]
+fn a_file_that_cannot_be_had_is_asked_for_once() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    command(&ferro);
+    let names = ["app", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    ferro.cleanup(true, false).unwrap();
+    let base = world.catalog.formulas.iter().find(|f| f.name == "base");
+    let digest = &base.unwrap().bottle.as_ref().unwrap().sha256;
+    world
+        .server
+        .refuse(&format!("/bottles/base/blobs/sha256:{digest}"), 404);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let missing = match ferro.brew_go_back(&back, &mut Silent) {
+        Err(Error::BrewNotHad {
+            missing,
+            gone: true,
+        }) => missing,
+        other => panic!("{other:?}"),
+    };
+    let back = ferro.brew_plan_without(&back, &missing).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    assert_eq!(back.left.len(), 2, "{back:?}");
+}
+
 #[test]
 fn what_comes_back_beside_a_newer_one_is_said() {
     if !ready() {

@@ -30,7 +30,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             _ => &[],
         };
         let theirs = |name: &String| name.starts_with("homebrew/") || full_name(name).is_some();
-        if named.iter().any(theirs) {
+        let left_out =
+            matches!(&cli.command, Command::Rollback { without, .. } if !without.is_empty());
+        if left_out || named.iter().any(theirs) {
             return Err(Error::HomebrewDisabled);
         }
         return Ok(None);
@@ -494,6 +496,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             package,
             transaction,
             all,
+            without,
             dry_run,
             yes,
         } => {
@@ -501,11 +504,12 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 package: package.as_deref(),
                 transaction: *transaction,
                 all: *all,
+                without,
                 dry_run: *dry_run,
                 yes: *yes,
             };
             let Some((plan, own)) = back::concerned(ferro, &asked)? else {
-                return Ok(None);
+                return back::only_theirs(without).map(|()| None);
             };
             if own {
                 // What keeps FERRO's own from it is said before anything changes.

@@ -687,6 +687,7 @@ fn own(
             all: true,
             dry_run,
             yes,
+            ..
         } => {
             let _ = package;
             let plans = ferro.plan_rollback_batch(*transaction)?;
@@ -2162,6 +2163,7 @@ fn snapshot(
         SnapshotCommand::Restore {
             name,
             file,
+            without,
             dry_run,
             yes,
         } => {
@@ -2186,7 +2188,11 @@ fn snapshot(
             // The directories of applications are chosen by who has this machine.
             let given = !ferro.is_saved_snapshot(&path);
             let plan = part.map(|part| ferro.brew_plan_restore(part, given));
-            let plan = plan.transpose()?;
+            let plan = match plan.transpose()? {
+                Some(plan) => Some(ferro.brew_leave_out(&plan, without)?),
+                None if stays.is_none() => back::only_theirs(without).map(|()| None)?,
+                None => None,
+            };
             // For a script, which does not see the warning.
             let left = stays.as_ref().map(|why| json!({ "stays": why }));
             if let Some(plan) = plan.as_ref().filter(|_| !*dry_run) {

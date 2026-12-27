@@ -3,13 +3,18 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
-use ferro_testkit::{Entry, TempDir, TestServer, sha256, tar_gz};
+use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 use serde_json::{Value, json};
+
+#[path = "support/pty.rs"]
+#[allow(dead_code)]
+mod pty;
 
 struct World {
     dir: TempDir,
@@ -18,6 +23,17 @@ struct World {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn bottle(name: &str, version: &str) -> Vec<u8> {
+    let command = Entry::bin(&format!("{name}/{version}/bin/{name}"), "#!/bin/sh\n");
+    tar_gz(&[command])
+}
+
+/// Where the server has it.
+fn path(name: &str, version: &str) -> String {
+    let digest = sha256(&bottle(name, version));
+    format!("/{name}/blobs/sha256:{digest}")
 }
 
 /// The managers of services, systemd's and launchd's: a service runs once it was started.
@@ -90,24 +106,6 @@ impl World {
     /// The catalog of this day of December 2026: both packages at the version there is, if
     /// there is one. Those of the second version need one more.
     fn publish(&self, day: i64, versions: &[&str]) {
-        let formula = |name: &str, version: &str, needs: &[&str]| {
-            let command = Entry::bin(&format!("{name}/{version}/bin/{name}"), "#!/bin/sh\n");
-            let bottle = tar_gz(&[command]);
-            let sha256 = sha256(&bottle);
-            let path = format!("/{name}/blobs/sha256:{sha256}");
-            self.server.serve(&path, bottle);
-            BrewFormula {
-                name: name.into(),
-                version: version.into(),
-                dependencies: needs.iter().map(|&need| need.into()).collect(),
-                bottle: Some(Bottle {
-                    sha256,
-                    cellar: ":any".into(),
-                    tag: None,
-                }),
-                ..BrewFormula::default()
-            }
-        };
         let mut formulas = Vec::new();
         for version in versions {
             let needs: &[&str] = match *version {
@@ -118,11 +116,33 @@ impl World {
                 service: Some(
                     json!({ "service_run_args": [["$HOMEBREW_PREFIX/opt/server/bin/server"]] }),
                 ),
-                ..formula("server", version, needs)
+                ..self.formula("server", version, needs)
             });
-            formulas.push(formula("library", version, &[]));
-            formulas.push(formula("more", version, &[]));
+            formulas.push(self.formula("library", version, &[]));
+            formulas.push(self.formula("more", version, &[]));
         }
+        self.write(day, formulas);
+    }
+
+    /// A package of one command, which the server has.
+    fn formula(&self, name: &str, version: &str, needs: &[&str]) -> BrewFormula {
+        let bottle = bottle(name, version);
+        let sha256 = sha256(&bottle);
+        self.server.serve(&path(name, version), bottle);
+        BrewFormula {
+            name: name.into(),
+            version: version.into(),
+            dependencies: needs.iter().map(|&need| need.into()).collect(),
+            bottle: Some(Bottle {
+                sha256,
+                cellar: ":any".into(),
+                tag: None,
+            }),
+            ..BrewFormula::default()
+        }
+    }
+
+    fn write(&self, day: i64, formulas: Vec<BrewFormula>) {
         let catalog = Catalog {
             generated_at: 1_796_083_200 + (day - 1) * 24 * 3600,
             homebrew_version: "7.0.0".into(),
@@ -152,25 +172,30 @@ impl World {
     }
 
     fn run(&self, args: &str, more: &[(&str, &str)]) -> (bool, String, String) {
-        let path = std::env::var("PATH").unwrap_or_default();
-        let bin = self.dir.path().join("bin");
-        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
-            .args(args.split_whitespace())
-            .env_remove("FERRO_AS_BREW")
-            .envs(more.iter().copied())
-            .env("FERRO_HOME", self.home())
-            .env("HOME", self.dir.path())
-            .env("PATH", format!("{}:{path}", bin.display()))
-            .env("NO_COLOR", "1")
-            .env_remove("FERRO_HOMEBREW")
-            .env("HOMEBREW_PREFIX", self.dir.path().join("prefix"))
-            .output()
-            .unwrap();
+        let mut command = self.command(env!("CARGO_BIN_EXE_ferro"));
+        command.args(args.split_whitespace());
+        let output = command.envs(more.iter().copied()).output().unwrap();
         (
             output.status.success(),
             text(&output.stdout),
             text(&output.stderr),
         )
+    }
+
+    /// A program that is about this world.
+    fn command(&self, program: &str) -> Command {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let bin = self.dir.path().join("bin");
+        let mut command = Command::new(program);
+        command
+            .env_remove("FERRO_AS_BREW")
+            .env("FERRO_HOME", self.home())
+            .env("HOME", self.dir.path())
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("NO_COLOR", "1")
+            .env_remove("FERRO_HOMEBREW")
+            .env("HOMEBREW_PREFIX", self.dir.path().join("prefix"));
+        command
     }
 
     fn ok(&self, args: &str) -> String {
@@ -449,6 +474,111 @@ fn without_a_network_nothing_changes_even_with_yes() {
     let (good, _, err) = world.ferro("snapshot restore before --yes");
     assert!(!good && err.contains("nothing was changed"), "{err}");
     assert_eq!(installed(&world), ["more 2"]);
+}
+
+/// The server refuses one file for ever.
+#[test]
+fn what_cannot_be_had_is_left_out_once_it_is_named() {
+    let Some(world) = World::new() else { return };
+    let registries = world.home().join("registries");
+    publish_tool(&world.server, &registries, "test", "own", "1.0.0", &[]);
+    world.ok("install test/own");
+    world.publish(1, &["1"]);
+    world.ok("brew install more");
+    world.ok("snapshot create before");
+    world.ok("uninstall own");
+    world.ok("brew uninstall server library more");
+    world.ok("cleanup --all");
+    world.server.refuse(&path("library", "1"), 403);
+    let nothing: [&str; 0] = [];
+    for asked in ["snapshot restore before --yes", "rollback --yes"] {
+        let (good, _, err) = world.ferro(asked);
+        assert!(
+            !good && err.contains("nothing was changed: library"),
+            "{err}"
+        );
+        assert!(err.contains("`--without library` leaves it out"), "{err}");
+        assert_eq!(installed(&world), nothing);
+        assert!(!world.ok("list").contains("own"));
+        let (good, _, err) = world.ferro(&format!("{asked} --without other"));
+        assert!(!good && err.contains("`other` is not one of"), "{err}");
+    }
+
+    // Whoever is there is asked, once it is shown.
+    let on_a_terminal = |asked: &str, answers: &[&str]| {
+        let mut command = world.command(env!("CARGO_BIN_EXE_ferro"));
+        command.args(asked.split_whitespace());
+        let mut given = 0;
+        pty::run(command, |shown, keys| {
+            if shown.matches("Do this? [y/N]").count() > given {
+                let answer = answers.get(given).unwrap_or(&"n");
+                writeln!(keys, "{answer}").unwrap();
+                given += 1;
+            }
+        })
+    };
+    let (good, shown) = on_a_terminal("snapshot restore before", &["y", "n"]);
+    assert!(!good, "{shown}");
+    let after = shown.split("Do this?").nth(1).unwrap();
+    for line in [
+        "library cannot come back",
+        "answered 403",
+        "server 1 does not come back",
+    ] {
+        assert!(after.contains(line), "{line}: {shown}");
+    }
+    assert_eq!(installed(&world), nothing);
+    let (good, shown) = on_a_terminal("rollback", &["y", "y"]);
+    assert!(!good, "{shown}");
+    assert_eq!(installed(&world), ["more 1"]);
+
+    // What is named does not fail the command, what needs it does. The rest goes on.
+    let (good, out, err) = world.ferro("snapshot restore before --yes --without library");
+    assert!(
+        !good && err.contains("server 1 does not come back"),
+        "{err}"
+    );
+    let end = "But for what stays or does not come back, the environment matches the snapshot.";
+    assert!(
+        out.contains("own") && !out.contains("Nothing to install"),
+        "{out}"
+    );
+    assert!(
+        out.contains("1 package(s) installed, 0 removed: but for what stays"),
+        "{out}"
+    );
+    assert!(world.ok("list").contains("own"));
+    let both = "snapshot restore before --yes --without library --without homebrew/server";
+    let said = world.ok(both);
+    assert!(
+        said.contains("Nothing to install: but for what stays"),
+        "{said}"
+    );
+    world.ok("brew uninstall more");
+    let said = world.ok(both);
+    assert!(
+        said.contains(end) && !said.contains("Nothing to install"),
+        "{said}"
+    );
+    let said = world.json(&format!("{both} --json"));
+    assert_eq!(said["homebrew"]["left"][0]["asked"], true, "{said}");
+    let alone = world.ferro("rollback own --yes --without library");
+    assert!(
+        !alone.0 && alone.2.contains("none of Homebrew's"),
+        "{}",
+        alone.2
+    );
+
+    // All of it is there again.
+    world.server.refuse(&path("library", "1"), 200);
+    let said = world.ok("snapshot restore before --yes");
+    assert!(
+        said.contains("\nThe environment matches the snapshot."),
+        "{said}"
+    );
+    let said = world.ok("snapshot restore before --yes");
+    let end = "Nothing to install: the environment already matches the snapshot.";
+    assert!(said.contains(end), "{said}");
 }
 
 #[test]

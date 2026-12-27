@@ -299,6 +299,10 @@ pub enum Command {
         /// packages, an upgrade, a sync)
         #[arg(long)]
         all: bool,
+        /// Leave this package of Homebrew, or application, as it is, and what cannot come back
+        /// without it (repeatable)
+        #[arg(long, value_name = "PACKAGE")]
+        without: Vec<String>,
         /// Show what would be done, and change nothing
         #[arg(long)]
         dry_run: bool,
@@ -919,6 +923,10 @@ pub enum SnapshotCommand {
         /// A snapshot (or bundle) file, from this machine or another one
         #[arg(long, conflicts_with = "name")]
         file: Option<std::path::PathBuf>,
+        /// Leave this package of Homebrew, or application, as it is, and what cannot come back
+        /// without it (repeatable)
+        #[arg(long, value_name = "PACKAGE")]
+        without: Vec<String>,
         /// Show what would change, and change nothing
         #[arg(long)]
         dry_run: bool,
@@ -1429,7 +1437,8 @@ mod tests {
                 transaction: Some(12),
                 all: false,
                 dry_run: false,
-                yes: false
+                yes: false,
+                ..
             }
         ));
         assert!(Cli::try_parse_from(["ferro", "rollback", "--transaction", "x"]).is_err());

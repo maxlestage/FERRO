@@ -25,6 +25,7 @@ use ferro_brew::{
     unfinished, version,
 };
 use ferro_db::Database;
+use ferro_downloader::DownloadError;
 use ferro_installer::Progress;
 use ferro_model::{TransactionRecord, TransactionStatus};
 use ferro_security::Sha256Hex;
@@ -271,6 +272,9 @@ pub struct BackLeft {
     /// The version it was to have.
     pub wanted: Option<String>,
     pub why: String,
+    /// It was asked to leave it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// What coming back comes to.
@@ -299,12 +303,16 @@ pub struct BrewBack {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(crate) struct Todo {
     wanted: Wanted,
-    /// Those that are not to be tried: their file could not be had.
-    without: BTreeMap<String, String>,
+    /// The versions that are not to be tried, whose file could not be had, and why.
+    without: BTreeMap<(String, String), String>,
+    /// Those that are left out, as it was asked: nothing brings them either.
+    out: BTreeSet<String>,
     /// Of what was undone, what is left alone, and why.
     alone: Vec<BackLeft>,
     /// The same when there was nothing to change: said when nothing else changes.
     already: Vec<BackLeft>,
+    /// What there is to say of all of it.
+    said: Vec<String>,
     undoes: Undoes,
     /// The operations whose packages are as before already, and what brought them there.
     settled: Vec<(i64, Option<i64>)>,
@@ -327,8 +335,10 @@ impl Todo {
         Todo {
             wanted: self.wanted.clone(),
             without: self.without.clone(),
+            out: self.out.clone(),
             alone: self.alone.clone(),
             already: self.already.clone(),
+            said: self.said.clone(),
             undoes: self.undoes.clone(),
             settled: self.settled.clone(),
             services: self.services.clone(),
@@ -336,10 +346,11 @@ impl Todo {
         }
     }
 
-    pub(crate) fn for_all(wanted: Wanted, services: Vec<String>) -> Todo {
+    pub(crate) fn for_all(wanted: Wanted, services: Vec<String>, said: Vec<String>) -> Todo {
         Todo {
             wanted,
             services,
+            said,
             ..Todo::default()
         }
     }
@@ -809,6 +820,7 @@ impl Ferro {
                 now: now.map(str::to_owned),
                 wanted,
                 why,
+                asked: false,
             };
             let here = self.brew_state(&place, application, &name);
             let now = here.as_ref().map(|(state, _)| state.version.as_str());
@@ -948,6 +960,7 @@ impl Ferro {
         let system = self.brew_system(&place, index.as_ref(), &today)?;
         let mut back = BrewBack {
             left: std::mem::take(&mut todo.alone),
+            warnings: todo.said.clone(),
             ..BrewBack::default()
         };
         todo.alone.clone_from(&back.left);
@@ -1032,7 +1045,7 @@ impl Ferro {
                 let found = index
                     .as_ref()
                     .ok_or_else(|| "Homebrew's catalog is not here".to_owned());
-                let found = found.and_then(|index| self.brew_brings(index, &system, &need));
+                let found = found.and_then(|index| self.brew_brings(index, &system, &need, &todo));
                 match found {
                     Ok(plan) => {
                         for mut step in plan.steps {
@@ -1111,6 +1124,7 @@ impl Ferro {
                 application: true,
                 now: step.replaces,
                 wanted: Some(step.cask.version),
+                asked: false,
             });
         }
 
@@ -1363,7 +1377,7 @@ impl Ferro {
         system: &plan::System<'_>,
         here: Option<&Installed>,
         wanted: &BrewState,
-        without: &BTreeMap<String, String>,
+        without: &BTreeMap<(String, String), String>,
     ) -> Result<Way, String> {
         let BrewState { name, version, .. } = wanted;
         if let Some(here) = here {
@@ -1391,7 +1405,7 @@ impl Ferro {
                 tap => format!("it came from {tap}, which only Homebrew can install from"),
             });
         }
-        if let Some(why) = without.get(name) {
+        if let Some(why) = without.get(&(name.clone(), version.clone())) {
             return Err(why.clone());
         }
         let current = index.and_then(|index| index.get(name).ok().flatten());
@@ -1441,6 +1455,7 @@ impl Ferro {
         index: &Index,
         system: &plan::System<'_>,
         need: &str,
+        todo: &Todo,
     ) -> Result<Plan, String> {
         if let Ok(Lookup::Renamed { formula, .. }) = index.resolve(need) {
             return Err(format!("Homebrew calls it {} now", formula.name));
@@ -1452,6 +1467,15 @@ impl Ferro {
         if let Some(other) = plan.steps.iter().find(|step| step.replaces.is_some()) {
             let name = &other.formula.name;
             return Err(format!("{name} would have to be upgraded for it"));
+        }
+        for Step { formula, .. } in &plan.steps {
+            if todo.out.contains(&formula.name) {
+                return Err(format!("{} is left out, as asked", formula.name));
+            }
+            let file = (formula.name.clone(), formula.version.clone());
+            if let Some(why) = todo.without.get(&file) {
+                return Err(why.clone());
+            }
         }
         // Otherwise it would be looked for again and again.
         match plan.steps.iter().any(|step| step.formula.name == need) {
@@ -1517,6 +1541,7 @@ impl Ferro {
             now: here.and_then(|here| here.version.clone()),
             wanted: wanted.map(|wanted| wanted.version.clone()),
             why,
+            asked: false,
         };
         for (token, wanted) in &todo.wanted.applications {
             let Some(here) = caskroom::installed(&place.prefix, token) else {
@@ -1550,6 +1575,7 @@ impl Ferro {
                 wanted: None,
                 why: format!("{} needs it, and stays", needed_by.join(", ")),
                 name,
+                asked: false,
             });
         }
         let going = gone
@@ -1584,13 +1610,13 @@ impl Ferro {
         index: Option<&Index>,
         here: Option<&Cask>,
         wanted: &BrewState,
-        (without, going): (&BTreeMap<String, String>, &[Cask]),
+        (without, going): (&BTreeMap<(String, String), String>, &[Cask]),
     ) -> Result<CaskStep, String> {
         let BrewState { name, version, .. } = wanted;
         if here.is_some_and(|here| !here.is_published()) || wanted.from.is_some() {
             return Err("Homebrew does not publish it".to_owned());
         }
-        if let Some(why) = without.get(name) {
+        if let Some(why) = without.get(&(name.clone(), version.clone())) {
             return Err(why.clone());
         }
         let current = index.and_then(|index| index.cask(name).ok().flatten());
@@ -1646,10 +1672,67 @@ impl Ferro {
         missing: &[(String, String)],
     ) -> Result<BrewBack, Error> {
         let mut todo = back.todo.to_plan();
-        todo.without.extend(missing.iter().cloned());
-        let undoes = back.undoes.clone();
-        let back = self.brew_plan_back(todo)?;
-        Ok(BrewBack { undoes, ..back })
+        for (name, why) in missing {
+            let mut steps = back.steps.iter().filter(|step| step.name == *name);
+            let version = steps.find_map(|step| step.then.clone()).unwrap_or_default();
+            todo.without.insert((name.clone(), version), why.clone());
+        }
+        self.brew_plan_rest(back, todo)
+    }
+
+    /// The same plan, but for these packages and applications, which stay as they are, and
+    /// for what needs one of them that is not here.
+    pub fn brew_leave_out(&self, back: &BrewBack, names: &[String]) -> Result<BrewBack, Error> {
+        if names.is_empty() || back.finished {
+            return Ok(back.clone());
+        }
+        let mut todo = back.todo.to_plan();
+        let place = self.brew_place()?;
+        for name in names {
+            let name = name.strip_prefix("homebrew/").unwrap_or(name);
+            let package = todo.wanted.packages.remove(name);
+            let application = todo.wanted.applications.remove(name);
+            let part = back.steps.iter().any(|step| step.name == *name)
+                || back.left.iter().any(|left| left.name == *name)
+                || back.undoes.iter().any(|record| record.package == *name);
+            if package.is_none() && application.is_none() && !part {
+                let why = format!("`{name}` is not one of Homebrew's packages that this is about");
+                return Err(BrewError::Refused(why).into());
+            }
+            todo.out.insert(name.to_owned());
+            todo.services.retain(|service| service != name);
+            for left in todo.alone.iter_mut().chain(&mut todo.already) {
+                left.asked |= left.name == *name;
+            }
+            for (application, wanted) in [(false, package), (true, application)] {
+                let Some(wanted) = wanted else { continue };
+                let step = |step: &&BackStep| step.name == *name && step.application == application;
+                let stays =
+                    |left: &&BackLeft| left.name == *name && left.application == application;
+                if back.steps.iter().any(|s| step(&s)) || back.left.iter().any(|l| stays(&l)) {
+                    let here = self.brew_state(&place, application, name);
+                    todo.alone.push(BackLeft {
+                        name: name.to_owned(),
+                        application,
+                        now: here.map(|(state, _)| state.version),
+                        wanted: wanted.map(|wanted| wanted.version),
+                        why: "it is left out, as asked".to_owned(),
+                        asked: true,
+                    });
+                }
+            }
+        }
+        self.brew_plan_rest(back, todo)
+    }
+
+    /// Plans what is left of `back` to do.
+    fn brew_plan_rest(&self, back: &BrewBack, todo: Todo) -> Result<BrewBack, Error> {
+        let mut again = self.brew_plan_back(todo)?;
+        again.undoes.clone_from(&back.undoes);
+        if again.is_empty() && !back.is_empty() {
+            again.further = self.brew_further(&back.undoes, None)?;
+        }
+        Ok(again)
     }
 
     // ----- Coming back -------------------------------------------------------------------
@@ -1705,17 +1788,22 @@ impl Ferro {
             }
         }
         self.go_on(0, of)?;
-        // The others would do without a package only because the network is down.
-        if let Some((name, error)) = failed.iter().find(|(_, error)| !is_gone(error)) {
+        let network = |error: &Error| match error {
+            Error::Download(DownloadError::Io { .. } | DownloadError::Setup(_)) => false,
+            error => matches!(error, Error::Download(_)) || is_gone(error),
+        };
+        if let Some((name, error)) = failed.iter().find(|(_, error)| !network(error)) {
             return Err(Error::BrewUnchanged(format!("{name}: {error}")));
         }
+        // The others would do without a package only because the network is down.
+        let gone = failed.iter().all(|(_, error)| is_gone(error));
         let missing = failed.into_iter().map(|(name, e)| (name, e.to_string()));
         let mut missing: Vec<(String, String)> = missing.collect();
         if missing.is_empty() {
             missing = no_place(&prefix, &mut todo, &staged)?;
         }
         if !missing.is_empty() {
-            return Err(Error::BrewNotHad { missing });
+            return Err(Error::BrewNotHad { missing, gone });
         }
         pour::flush(&staged).map_err(|error| Error::BrewUnchanged(error.to_string()))?;
         self.brew_keep_steps(index.as_ref(), &todo.pours);
@@ -2198,6 +2286,7 @@ fn left(name: &str, here: Option<&Installed>, wanted: Option<&BrewState>, why: S
         now: here.map(|here| here.keg.version.clone()),
         wanted: wanted.map(|wanted| wanted.version.clone()),
         why,
+        asked: false,
     }
 }
 

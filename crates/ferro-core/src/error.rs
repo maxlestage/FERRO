@@ -27,10 +27,14 @@ pub enum Error {
         what: &'static str,
         source: Box<Error>,
     },
-    /// Files that packages are to come back from: which packages, and why.
-    #[error("nothing was changed: {}", missing.iter().map(|(name, why)| format!("{name} cannot come back: {why}")).collect::<Vec<_>>().join("; "))]
-    BrewNotHad { missing: Vec<(String, String)> },
-    /// Something else kept packages from coming back: no network, a full disk.
+    /// Files that packages are to come back from: which packages, and why. `gone`: to try
+    /// again would not help.
+    #[error("nothing was changed: {}. {}", missing.iter().map(|(name, why)| format!("{name} cannot come back: {why}")).collect::<Vec<_>>().join("; "), without(missing))]
+    BrewNotHad {
+        missing: Vec<(String, String)>,
+        gone: bool,
+    },
+    /// Something else kept packages from coming back, whichever they are: a full disk.
     #[error("nothing was changed: {0}")]
     BrewUnchanged(String),
     /// As it was asked to (see [`crate::Ferro::set_stop`]): `done` packages of the `of` are
@@ -346,4 +350,15 @@ fn not_updated(failed: usize, policy: Option<&str>) -> String {
     });
     let said = registries.into_iter().chain(policy.map(str::to_owned));
     said.collect::<Vec<_>>().join("; ")
+}
+
+/// How to have the others all the same.
+fn without(missing: &[(String, String)]) -> String {
+    match missing {
+        [(name, _)] => format!("`--without {name}` leaves it out"),
+        [(name, _), ..] => {
+            format!("`--without {name}`, and the same for each, leaves them out")
+        }
+        [] => String::new(),
+    }
 }
