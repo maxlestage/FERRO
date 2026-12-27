@@ -637,3 +637,32 @@ fn a_long_rollback_that_was_stopped_goes_on() {
     assert_eq!(back.steps.len(), 26 - done);
     assert_eq!(there(&ferro).len(), 26);
 }
+
+#[test]
+fn a_dependency_that_has_another_name_now_is_said() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    command(&ferro);
+    ferro.brew_uninstall(&["app".to_owned()], false).unwrap();
+    command(&ferro);
+    ferro.brew_autoremove().unwrap();
+    drop(ferro);
+    world.catalog.formulas.retain(|f| f.name != "base");
+    world.publish("newbase", "1.1", &[]);
+    world.publish("app", "1.1", &["newbase"]);
+    let renames = &mut world.catalog.renames;
+    renames.insert("base".into(), "newbase".into());
+    let ferro = world.ferro();
+    let back = ferro.brew_plan_rollback(&BrewUndo::Package("app".to_owned()));
+    let back = back.unwrap();
+    assert!(back.is_empty());
+    let said = "it needs base, which is not here: Homebrew calls it newbase now";
+    assert_eq!(why(&back), [("app", said)]);
+}

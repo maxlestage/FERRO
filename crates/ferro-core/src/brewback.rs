@@ -18,7 +18,8 @@ use ferro_brew::plan::{self, Kept, Mode, Plan, Planner, Step};
 use ferro_brew::pour::{self, Linking, Staged};
 use ferro_brew::survey::{self, Cask};
 use ferro_brew::{
-    BrewError, BrewFormula, CaskEntry, Index, Installed, Need, Prefix, Receipt, unfinished, version,
+    BrewError, BrewFormula, CaskEntry, Index, Installed, Lookup, Need, Prefix, Receipt, unfinished,
+    version,
 };
 use ferro_db::Database;
 use ferro_installer::Progress;
@@ -1057,6 +1058,9 @@ impl Ferro {
         system: &plan::System<'_>,
         need: &str,
     ) -> Result<Plan, String> {
+        if let Ok(Lookup::Renamed { formula, .. }) = index.resolve(need) {
+            return Err(format!("Homebrew calls it {} now", formula.name));
+        }
         let planned = Planner::new(index, system)
             .and_then(|planner| planner.plan(&[need.to_owned()], Mode::Install));
         let mut plan = planned.map_err(|error| error.to_string())?;
@@ -1068,9 +1072,10 @@ impl Ferro {
             let name = &other.formula.name;
             return Err(format!("{name} would have to be upgraded for it"));
         }
-        match plan.steps.is_empty() || !plan.renames.is_empty() {
-            true => Err("it has another name here".to_owned()),
-            false => Ok(plan),
+        // Otherwise it would be looked for again and again.
+        match plan.steps.iter().any(|step| step.formula.name == need) {
+            true if plan.renames.is_empty() => Ok(plan),
+            _ => Err("Homebrew has another one in its place now".to_owned()),
         }
     }
 
