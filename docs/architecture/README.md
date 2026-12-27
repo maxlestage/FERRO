@@ -343,15 +343,27 @@ Macs. The first time that it serves, it becomes an index like that of the signed
 and its name has the first digits of its digest: another FERRO, with another file, makes its own.
 
 `Index` always answers with the catalog of today, and knows the other one: `last_of` gives the last entry
-of a package that today's catalog cannot install, and `taking_last` gives another view of the same
+of a package that today's catalog cannot install, under the name it had then if it was renamed since,
+and `taking_last` gives another view of the same
 index, where such a package is wholly the one of 27 August. Only `--last-intel` plans on that view; so
 nothing else can take a last version by mistake, and there is no other rule to keep in mind. An entry
 of it carries its day (`BrewFormula::last`), through the plan, the policy and what is [kept of each
-installed version](#storage): that is how it is known later, without the option, for what it is.
+installed version](#storage): that is how it is known later, without the option, for what it is. What an
+earlier FERRO kept without the day is compared with the file: the same version with the same SHA-256.
+What today's catalog says of a version that did not change since is what describes it, always: of
+the last entry it only takes the file that Homebrew no longer publishes. Without the option, the file
+changes nothing else than what is said.
+
+What is planned is a last entry only with libraries it can work with: none older than the one that is
+there, nor of another `compatibility_version`. An entry without any counts as before the first: it
+does not go with a library that has 2 or more.
 
 When Homebrew answers that it has no catalog for these Macs any more (404 or 410), the one that is there
 stays; if none is, an empty one of the day of the last takes its place, so that any that would be
-published later is newer. Every other failure is one, as before.
+published later is newer. The answer is written down beside it, and believed for five minutes: a server
+can be wrong for a moment, and the next command after that asks again. Until a catalog comes, FERRO says
+that there is none, or that it was not given, and calls nothing up to date. Every other failure is one, as
+before.
 
 ## Mirrors
 

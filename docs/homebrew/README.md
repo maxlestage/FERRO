@@ -102,6 +102,9 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   FERRO cannot see nor undo what they do: it says so and asks first. Without a terminal,
   it refuses and gives the command to type. The same goes for an application whose
   removal needs a program of its own: refused before anything is touched, if not allowed.
+  With several names, FERRO's own packages among them or not, it asks before it installs any:
+  refused, nothing is installed. In an upgrade the applications stay as they are, and the
+  packages are upgraded.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
   needs a form to be filled in, keyboard layouts, and what writes outside the places of
   the user.
@@ -187,8 +190,7 @@ warning: jq is put back at 1.8.2, as Homebrew's catalog of 2026-12-27 described 
 
 - **Installing again puts back the version that is there**, from the cache, or else from the
   servers of Homebrew if they still have it: `ferro brew reinstall`, `ferro install --force`,
-  applications too. The digest, the policy and the [attestations](../commands/README.md#ferro-config)
-  are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
+  applications too. The digest and the policy are asked for as for any installation. The package stays pinned, linked and asked for as it was. A
   package that Homebrew has disabled since can be put back too, and FERRO says that it is.
 - **Called `brew`**, once [Homebrew is put aside](#taking-over-from-homebrew), `reinstall` does as Homebrew's:
   it takes the newer version when the catalog has one that installs here, and only puts back the one
@@ -255,24 +257,29 @@ Install all the same? [y/N]
   and said.
 - **The catalog of today comes first.** What Homebrew still publishes for these Macs is taken from it,
   if all it needs is there too; if not, the package is wholly the one of 27 August. A library that is
-  already there is never replaced by an older one, and nothing is installed that was compiled
-  with another version of its interface than the one there is.
+  already there is never replaced by an older one. FERRO refuses a package compiled with a library whose
+  interface has another number (`compatibility_version`) than the one there is, and warns when that
+  library has the same number but is older than the one it was compiled with.
+- **Renamed since**, it is found by both names, and it is still one of the last ones once
+  Homebrew's new name is its own.
 - **The word of FERRO, not of Homebrew.** Homebrew keeps no signed catalog of that day. This one was
   made from the text of its formulas at the last commit of that evening, and is in FERRO for Intel Macs.
   Each file comes from Homebrew's servers and is checked by the SHA-256 written in its formula, but no
   signature of Homebrew says that this list is right. So a policy with `require_signed_registry` refuses
   them, and `allow_last_intel = false` in [`[versions]`](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
-  refuses them alone. The [attestations](../commands/README.md#ferro-config), when they are asked for,
-  are asked of these files as of any other.
+  refuses them alone. No build attestation is looked for, as for any package of Homebrew:
+  `security.attestations` is about FERRO's own packages, and a policy with `require_attestation` refuses
+  all those of Homebrew.
 - **How long.** As long as Homebrew's servers have the files, which nobody promises: they are not
   FERRO's. A file that was installed stays in the cache as [any other](#coming-back). It goes on
-  without any catalog of Homebrew, the day it publishes none for these Macs.
+  without any catalog of Homebrew, the day it publishes none for these Macs: FERRO then says so, asks
+  again every few minutes in case it was a mistake, and calls nothing up to date.
 - **For macOS 14 and later**, as Homebrew's of that day.
 - **Homebrew understands the result**: the receipts are those it wrote then.
 
 On 27 December 2026, 8,267 packages of Homebrew could be installed on an Intel Mac with this option and
 all they need, instead of about 2,400. Its list has all those that had a file for these Macs on 27
-August, 8,382. conda-forge and MacPorts still build for Intel Macs: for a program that faces the
+August, 8,383. conda-forge and MacPorts still build for Intel Macs: for a program that faces the
 Internet each day, look there first. [How the list is
 made](../development/README.md#the-last-catalog-for-intel-macs).
 
