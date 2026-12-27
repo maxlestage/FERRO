@@ -224,6 +224,26 @@ is_described() {
     done <<<"$list"
 }
 
+# When one command changes several packages: whether each is the old or the new one in what
+# FERRO says ($list), with every file it has in it, and once in order ($1) nothing else.
+is_mixed() {
+    case "$name" in *-several) ;; *) return 1 ;; esac
+    local one state was
+    for one in dnsmasq jq; do
+        was=
+        for state in old new; do
+            [ "$(grep "^$one " <<<"$list")" = "$(grep "^$one " "$work/$state.said")" ] || continue
+            ! grep "/Cellar/$one/" "$work/$state" | grep -E '^[0-9a-f]{64} |is whole$' |
+                grep -qvxFf "$work/found" || continue
+            [ -z "${1:-}" ] ||
+                [ "$(grep "/$one[/ ]" "$work/found")" = "$(grep "/$one[/ ]" "$work/$state")" ] ||
+                continue
+            was=$state
+        done
+        [ -n "$was" ] || return 1
+    done
+}
+
 # What FERRO says of files that are not there any more, or not known any more.
 lost="not all as they were installed|the files of .* are not there|its files are missing|is not recorded: it stays there"
 
@@ -275,6 +295,8 @@ judge() {
     "${kind}_picture" >"$work/found"
     if [ "$way" = older ]; then
         : # It put nothing in order by itself.
+    elif is_mixed; then
+        : # Some of them are done.
     elif [ "$list" != "$(cat "$work/old.said")" ] && [ "$list" != "$(cat "$work/new.said")" ]; then
         broken "$when" "after the restart, neither the old nor the new is said installed: $(echo "$list" | tr '\n' ' ')"
     elif ! is_there old && ! is_there new; then
@@ -307,6 +329,8 @@ judge() {
         state=old
     elif cmp -s "$work/found" "$work/new" && [ "$list" = "$(cat "$work/new.said")" ]; then
         state=new
+    elif is_mixed ordered; then
+        state=mixed
     elif [ "$way" = older ] && was_said; then
         # What it had deleted cannot come back: it is enough that it is said. What it
         # had left must all be there.
@@ -530,8 +554,9 @@ try() {
         all_were
         at=$(wc -l <"$work/points")
     fi
-    printf '%-23s %4s changes, %4s old, %4s new, %4s neither, %4s said lost, %4s problems\n' "$name" "$at" \
-        "${counts[$name-old]:-0}" "${counts[$name-new]:-0}" "${counts[$name-neither]:-0}" \
+    printf '%-23s %4s changes, %4s old, %4s new, %4s mixed, %4s neither, %4s said lost, %4s problems\n' "$name" "$at" \
+        "${counts[$name-old]:-0}" "${counts[$name-new]:-0}" "${counts[$name-mixed]:-0}" \
+        "${counts[$name-neither]:-0}" \
         "${counts[$name-said]:-0}" \
         "${counts[$name]:-0}"
     [ ! -f "$work/reasons-$name" ] || sed 's/^/    /' "$work/reasons-$name"
@@ -655,6 +680,17 @@ brew_switch() { f switch $package "$version"; }
 brew_upgraded() { brew_second && "$ferro" upgrade $package; }
 brew_removed() { brew_first && "$ferro" uninstall $package; }
 brew_rollback() { f rollback --yes; }
+brew_saved() { brew_second && "$ferro" snapshot create before && "$ferro" upgrade $package; }
+brew_restore() { f snapshot restore before --yes; }
+# Two packages, of which some may be done and others not.
+brew_both() {
+    local package version
+    for package in dnsmasq jq; do
+        version=${!package}
+        brew_second || return 1
+    done
+    "$ferro" upgrade dnsmasq jq
+}
 package=jq version=${jq:-}
 try brew-install nothing brew_install
 try brew-upgrade brew_second brew_upgrade
@@ -664,6 +700,8 @@ try brew-switch brew_older brew_switch
 try brew-undo-upgrade brew_upgraded brew_rollback
 try brew-undo-remove brew_removed brew_rollback
 try brew-undo-install brew_first brew_rollback
+try brew-undo-snapshot brew_saved brew_restore
+try brew-undo-several brew_both brew_rollback
 try brew-cleaned-upgrade brew_second brew_cleaned
 try brew-copied-install nothing brew_install
 try brew-copied-upgrade brew_second brew_upgrade
