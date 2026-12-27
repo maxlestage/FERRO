@@ -458,6 +458,7 @@ pub const GUIDE: [(&str, &[&str]); 24] = [
         &[
             "ferro policy test --file team.toml",
             "ferro policy apply team.toml",
+            "ferro policy follow company",
             "ferro policy show",
             "ferro policy clear",
         ],

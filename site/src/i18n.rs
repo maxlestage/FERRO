@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 51],
+    pub history_list: [(&'static str, &'static str); 52],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.53 · ",
+        "Version 0.54 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -595,7 +595,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Policies",
-                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and build attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused. For a whole machine, an administrator puts the same file in /etc/ferro/policy.toml.",
+                "ferro policy apply team.toml writes the rules of an environment or a team: registries and packages allowed or denied, versions and pre-releases, signed registries and build attestations required, processors and systems, builds, services and their hardening. They are checked before every installation, upgrade, restoration and rollback; ferro policy test lists the installed packages that break one, and a refusal always says which rule refused. For a whole machine, an administrator puts the same file in /etc/ferro/policy.toml. For many machines, a signed registry carries it: ferro policy follow company.",
             ),
             (
                 "Other registries",
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.53: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.54: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1174,11 +1174,15 @@ pub const EN: Texts = Texts {
             "0.53",
             "One policy for a whole machine: the rules an administrator puts in /etc/ferro/policy.toml hold for every account, profile and FERRO home. They are asked along with those of each environment, and neither loosens the other. A refusal says which of the two refuses, and whom to ask. If a new file cannot be read, the last one that could be holds. A folder placed by hand under the name official, homebrew or file no longer passes for one of FERRO's sources.",
         ),
+        (
+            "0.54",
+            "The rules of a company, without a tool to place files: a signed registry carries the policy, each person follows it once with ferro policy follow, and it holds for all their profiles. ferro update takes the newer rules and says what changed; no other command looks for them. A network that is away, a registry that is gone, expired or signed by someone else: the rules that are there stay. ferro uninstall checks every name before it removes anything.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.53.",
+        lead: "Short answers, true to FERRO 0.54.",
     },
     faq_list: [
         (
@@ -1316,7 +1320,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.53 · ",
+        "Version 0.54 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2021,7 +2025,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Politiques",
-                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations de compilation exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour en arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé. Pour toute une machine, un administrateur pose le même fichier dans /etc/ferro/policy.toml.",
+                "ferro policy apply equipe.toml écrit les règles d'un environnement ou d'une équipe : registres et paquets autorisés ou interdits, versions et préversions, registres signés et attestations de compilation exigés, processeurs et systèmes, compilations, services et leur durcissement. Elles sont vérifiées avant chaque installation, mise à niveau, restauration et retour en arrière ; ferro policy test liste les paquets installés qui en enfreignent une, et un refus dit toujours quelle règle a refusé. Pour toute une machine, un administrateur pose le même fichier dans /etc/ferro/policy.toml. Pour beaucoup de machines, un registre signé le porte : ferro policy follow entreprise.",
             ),
             (
                 "D'autres registres",
@@ -2231,7 +2235,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.53 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.54 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2612,11 +2616,15 @@ pub const FR: Texts = Texts {
             "0.53",
             "Une seule politique pour toute une machine : les règles qu'un administrateur pose dans /etc/ferro/policy.toml valent pour chaque compte, chaque profil et chaque dossier de FERRO. Elles s'ajoutent à celles de chaque environnement, et aucune n'assouplit l'autre. Un refus dit laquelle des deux refuse, et à qui s'adresser. Si un nouveau fichier est illisible, le dernier qui a pu être lu reste en vigueur. Un dossier posé à la main sous le nom official, homebrew ou file ne passe plus pour une source de FERRO.",
         ),
+        (
+            "0.54",
+            "Les règles d'une entreprise, sans outil pour poser des fichiers : un registre signé porte la politique, chacun la suit une fois avec ferro policy follow, et elle vaut pour tous ses profils. ferro update prend les nouvelles règles et dit ce qui a changé ; aucune autre commande ne les cherche. Un réseau absent, un registre disparu, expiré ou signé par quelqu'un d'autre : les règles qui sont là restent. ferro uninstall vérifie tous les noms avant de retirer quoi que ce soit.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.53.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.54.",
     },
     faq_list: [
         (
@@ -2762,7 +2770,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.53 · ",
+        "Versión 0.54 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3455,7 +3463,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Políticas",
-                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones, incluidas las preliminares, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración o vuelta atrás; ferro policy test lista los paquetes instalados que incumplen alguna, y un rechazo siempre dice qué regla lo rechazó. Para toda una máquina, un administrador pone el mismo archivo en /etc/ferro/policy.toml.",
+                "ferro policy apply equipo.toml escribe las reglas de un entorno o de un equipo: registros y paquetes permitidos o prohibidos, versiones, incluidas las preliminares, registros firmados y atestaciones exigidos, procesadores y sistemas, compilaciones, servicios y su refuerzo. Se comprueban antes de cada instalación, actualización, restauración o vuelta atrás; ferro policy test lista los paquetes instalados que incumplen alguna, y un rechazo siempre dice qué regla lo rechazó. Para toda una máquina, un administrador pone el mismo archivo en /etc/ferro/policy.toml. Para muchas máquinas, lo lleva un registro firmado: ferro policy follow empresa.",
             ),
             (
                 "Otros registros",
@@ -3662,7 +3670,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.53: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.54: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4040,11 +4048,15 @@ pub const ES: Texts = Texts {
             "0.53",
             "Una sola política para toda una máquina: las reglas que un administrador pone en /etc/ferro/policy.toml valen para cada cuenta, cada perfil y cada carpeta de FERRO. Se suman a las de cada entorno, y ninguna suaviza la otra. Un rechazo dice cuál de las dos rechaza, y a quién dirigirse. Si un archivo nuevo no se puede leer, sigue en vigor el último que se pudo leer. Una carpeta puesta a mano con el nombre official, homebrew o file ya no pasa por una fuente de FERRO.",
         ),
+        (
+            "0.54",
+            "Las reglas de una empresa, sin herramienta para poner archivos: un registro firmado lleva la política, cada persona la sigue una vez con ferro policy follow, y vale para todos sus perfiles. ferro update toma las reglas nuevas y dice qué ha cambiado; ninguna otra orden las busca. Una red ausente, un registro desaparecido, caducado o firmado por otra persona: las reglas que están ahí se quedan. ferro uninstall comprueba todos los nombres antes de quitar nada.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.53.",
+        lead: "Respuestas breves, fieles a FERRO 0.54.",
     },
     faq_list: [
         (
