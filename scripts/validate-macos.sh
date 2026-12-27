@@ -423,6 +423,15 @@ starts() {
 }
 
 # What Homebrew last compiled for Intel Macs: refused, then taken by who asks.
+# Every library is there, says Homebrew. It also compares with the formula of today, which
+# has gone on without these Macs (openssl@4 when these need openssl@3): that is not a fault.
+whole() {
+    brew linkage --test "$1" > "$work/linkage" 2>&1 && return
+    cat "$work/linkage"
+    grep -q . "$work/linkage" || return 1
+    ! grep -v '^ ' "$work/linkage" | grep -Evq '^(Undeclared|Indirect) dependencies with linkage:$'
+}
+
 last() {
     $intel || return 0
     part "What Homebrew last compiled for Intel Macs"
@@ -452,7 +461,7 @@ last() {
     cut -d ' ' -f 1 "$work/before" | comm -13 - "$work/names" > "$work/came"
     # What reads its input would take the names that are left, and nothing would say so.
     while IFS= read -r name; do
-        check "$name: no library is missing (brew linkage)" brew linkage --test "$name" < /dev/null
+        check "$name: no library is missing (brew linkage)" whole "$name" < /dev/null
         check "$name: signatures" signed "$prefix/opt/$name" < /dev/null
     done < "$work/came"
     for name in "${list[@]}"; do
