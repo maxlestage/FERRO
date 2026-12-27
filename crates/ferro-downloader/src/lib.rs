@@ -22,7 +22,7 @@ use reqwest::header::{
 mod mirror;
 mod small;
 
-pub use mirror::Mirror;
+pub use mirror::{Mirror, MirrorState};
 pub use small::Small;
 
 /// The target of what is logged when a download failed and is tried again: true for now only.
@@ -70,15 +70,33 @@ pub struct NotMirrored {
     url: String,
     mirror: String,
     has: &'static str,
+    /// It can be put there.
+    reached: bool,
     /// What came of the other places.
     instead: String,
 }
 
 impl DownloadError {
+    /// The same for an application that is published by language: the command that adds it may
+    /// add another one.
+    #[must_use]
+    pub fn of_languages(mut self) -> DownloadError {
+        if let DownloadError::NotMirrored(missing) = &mut self
+            && missing.reached
+        {
+            missing.adding = ". It is published by language: a mirror has it in that of the \
+                              user who makes it, which may not be yours"
+                .to_owned();
+        }
+        self
+    }
+
     /// Says how a mirror gets the package this was about, or the system (`--system <tag>`).
     #[must_use]
     pub fn of(mut self, package: &str) -> DownloadError {
-        if let DownloadError::NotMirrored(missing) = &mut self {
+        if let DownloadError::NotMirrored(missing) = &mut self
+            && missing.reached
+        {
             let mirror = &missing.mirror;
             // The directory behind an address is not known here.
             let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
@@ -261,6 +279,37 @@ impl std::ops::Deref for Runtime {
     }
 }
 
+/// Follows the redirections that are as secure as the address.
+fn secure() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            attempt.error("too many redirections")
+        } else if check_url(attempt.url().as_str()).is_err() {
+            // An HTTPS address must not lead to a plain HTTP one.
+            let target = attempt.url().to_string();
+            attempt.error(InsecureTarget(target))
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+fn client(
+    timeout: Duration,
+    redirects: reqwest::redirect::Policy,
+) -> Result<reqwest::Client, DownloadError> {
+    reqwest::Client::builder()
+        .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(timeout)
+        .read_timeout(timeout)
+        // Where a file came from is nobody's business, and a `Referer` that is
+        // asked for must stay the same through the redirections.
+        .referer(false)
+        .redirect(redirects)
+        .build()
+        .map_err(|e| DownloadError::Setup(e.to_string()))
+}
+
 #[derive(Debug)]
 pub struct Downloader {
     client: reqwest::Client,
@@ -271,51 +320,30 @@ pub struct Downloader {
     /// The pause before the second attempt; doubled before each of the next ones.
     backoff: Duration,
     stop: Stop,
+    timeout: Duration,
     mirror: Option<Mirror>,
-    /// The mirror did not answer.
-    lost: AtomicBool,
+    /// Asks the mirror, when what it has can be had elsewhere.
+    hurried: Option<reqwest::Client>,
     /// That a copy of the mirror serves instead of what is published was said.
     told: AtomicBool,
 }
 
 impl Downloader {
     pub fn new(options: Options) -> Result<Self, DownloadError> {
-        let redirects = reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 10 {
-                attempt.error("too many redirections")
-            } else if check_url(attempt.url().as_str()).is_err() {
-                // An HTTPS address must not lead to a plain HTTP one.
-                let target = attempt.url().to_string();
-                attempt.error(InsecureTarget(target))
-            } else {
-                attempt.follow()
-            }
-        });
-        let client = |redirects| {
-            reqwest::Client::builder()
-                .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
-                .connect_timeout(options.timeout)
-                .read_timeout(options.timeout)
-                // Where a file came from is nobody's business, and a `Referer` that is
-                // asked for must stay the same through the redirections.
-                .referer(false)
-                .redirect(redirects)
-                .build()
-                .map_err(|e| DownloadError::Setup(e.to_string()))
-        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DownloadError::Setup(e.to_string()))?;
         Ok(Downloader {
-            client: client(redirects)?,
-            direct: client(reqwest::redirect::Policy::none())?,
+            client: client(options.timeout, secure())?,
+            direct: client(options.timeout, reqwest::redirect::Policy::none())?,
             runtime: Runtime(Some(runtime)),
             retries: options.retries,
             backoff: Duration::from_millis(500),
             stop: Stop::default(),
+            timeout: options.timeout,
             mirror: None,
-            lost: AtomicBool::new(false),
+            hurried: None,
             told: AtomicBool::new(false),
         })
     }
@@ -457,6 +485,24 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Answer, DownloadError> {
+        self.fetch_by(
+            (&self.client, self.retries),
+            url,
+            ask,
+            destination,
+            progress,
+        )
+    }
+
+    /// The same, by this client, tried again so many times.
+    fn fetch_by(
+        &self,
+        (client, retries): (&reqwest::Client, u32),
+        url: &str,
+        ask: &Ask<'_>,
+        destination: &Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
         if *ask != Ask::default() && !ask.resume {
@@ -471,7 +517,7 @@ impl Downloader {
         let said = loop {
             match self
                 .runtime
-                .block_on(self.attempt(url, ask, &part, progress))
+                .block_on(self.attempt(client, url, ask, &part, progress))
             {
                 Ok(Some(received)) => break received,
                 Ok(None) => return Ok(Answer::Unchanged),
@@ -479,7 +525,7 @@ impl Downloader {
                     let _ = fs::remove_file(&part);
                     return Err(error);
                 }
-                Err(Failure::Retry(error)) if attempt >= self.retries => {
+                Err(Failure::Retry(error)) if attempt >= retries => {
                     // What was received stays in the `.part` file: the next run
                     // resumes from it.
                     return Err(error);
@@ -536,6 +582,7 @@ impl Downloader {
     /// answer says; `None` when the file did not change.
     async fn attempt(
         &self,
+        client: &reqwest::Client,
         url: &str,
         ask: &Ask<'_>,
         part: &Path,
@@ -545,7 +592,7 @@ impl Downloader {
         let write = |e| Failure::Fatal(io_error(part, e));
 
         let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-        let mut request = self.client.get(url);
+        let mut request = client.get(url);
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }

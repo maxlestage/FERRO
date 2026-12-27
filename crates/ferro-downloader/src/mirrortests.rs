@@ -194,8 +194,10 @@ fn a_mirror_that_is_not_there_changes_nothing() {
     let two = Two::new();
     two.published.serve("/tool", "tool");
     let gone = two.dir.path().join("unplugged");
-    let gone = downloader(Mirror::new(gone.to_str().unwrap(), false));
-    assert_eq!(two.known(&gone).unwrap(), "tool");
+    let gone = |only| downloader(Mirror::new(gone.to_str().unwrap(), only));
+    assert_eq!(two.known(&gone(false)).unwrap(), "tool");
+    let error = two.known(&gone(true)).unwrap_err();
+    assert!(error.contains("unplugged is not there"), "{error}");
 
     // A server is not waited for again and again.
     let server = TestServer::start();
@@ -214,6 +216,66 @@ fn a_mirror_that_is_not_there_changes_nothing() {
     let asked = two.published.asked().len();
     assert_eq!(two.known(&there).unwrap(), "tool");
     assert_eq!(two.published.asked().len(), asked);
+}
+
+/// One command has several downloaders, and waits once for a mirror that says nothing.
+#[test]
+fn a_mirror_that_says_nothing_is_waited_for_once() {
+    let two = Two::new();
+    two.published.serve("/tool", "tool");
+    let server = TestServer::start();
+    let place = format!("/{}", Mirror::file(&digest("tool")));
+    server.serve(&place, "tool");
+    server.hold(&place);
+    let state = MirrorState::default();
+    let asker = |only| {
+        let options = Options {
+            timeout: Duration::from_secs(1),
+            retries: 3,
+        };
+        let mirror = Mirror::new(&server.url("/"), only).unwrap().sharing(&state);
+        Downloader::new(options).unwrap().with_mirror(Some(mirror))
+    };
+    for _ in 0..3 {
+        assert_eq!(two.known(&asker(false)).unwrap(), "tool");
+    }
+    assert_eq!(server.hits(&place), 1);
+    // To have it put there would change nothing.
+    let error = two.known(&asker(true)).unwrap_err();
+    assert!(error.contains("does not answer"), "{error}");
+    assert!(!error.contains("ferro mirror update"), "{error}");
+    server.release(&place);
+}
+
+/// What is under a digest is only known once it is read, and there may be no end to it.
+#[test]
+fn a_file_too_large_does_not_keep_the_right_one_from_coming() {
+    let two = Two::new();
+    two.published.serve("/tool", "tool");
+    let name = Mirror::file(&digest("tool"));
+    two.put(&name, "");
+    let file = two.dir.path().join("mirror").join(&name);
+    let file = File::options().write(true).open(file).unwrap();
+    file.set_len(LARGEST as u64 + 1).unwrap();
+    assert_eq!(
+        two.known(&downloader(Some(two.mirror(false)))).unwrap(),
+        "tool"
+    );
+
+    // A disk that is full before its end.
+    #[cfg(target_os = "linux")]
+    {
+        file.set_len(100).unwrap();
+        fs::remove_dir_all(two.dir.path().join("received")).unwrap();
+        fs::create_dir(two.dir.path().join("received")).unwrap();
+        let part = two.dir.path().join("received/tool.mirror.part");
+        std::os::unix::fs::symlink("/dev/full", part).unwrap();
+        assert_eq!(
+            two.known(&downloader(Some(two.mirror(false)))).unwrap(),
+            "tool"
+        );
+        assert_eq!(two.published.hits("/tool"), 2);
+    }
 }
 
 #[test]

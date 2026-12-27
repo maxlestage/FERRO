@@ -11,15 +11,46 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use ferro_security::{Hasher, Sha256Hex, check_url};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, CONTENT_RANGE, RANGE};
 
 use crate::{
-    Answer, Ask, DownloadError, Downloaded, Downloader, NotMirrored, io_error, part_path,
-    public_token,
+    Answer, Ask, DownloadError, Downloaded, Downloader, NotMirrored, client, io_error, part_path,
+    public_token, secure,
 };
+
+/// How long a mirror is waited for when what it has can be had elsewhere: a disk that sleeps
+/// takes some seconds to answer.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// How long one that did not answer is no longer asked: more than a command takes, less than
+/// an interface stays open.
+const LOST: Duration = Duration::from_secs(5 * 60);
+/// The largest file that is taken from a mirror: more than any package or application. One
+/// of any size could be there, and what it is is only known once it is read.
+const LARGEST: usize = 32 << 30;
+
+/// What is known of a mirror, by all those of a command who ask it: its clones are the same.
+#[derive(Clone, Debug, Default)]
+pub struct MirrorState(Arc<Mutex<Option<Instant>>>);
+
+impl MirrorState {
+    /// It did not answer a moment ago.
+    fn is_lost(&self) -> bool {
+        let lost = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lost.is_some_and(|at| at.elapsed() < LOST)
+    }
+
+    /// It does not answer. Whether that was not known.
+    fn lose(&self) -> bool {
+        let known = self.is_lost();
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        !known
+    }
+}
 
 /// Where a mirror is, and what it has under a name.
 #[derive(Clone, Debug)]
@@ -29,6 +60,7 @@ pub struct Mirror {
     only: bool,
     /// An address, and the directory of the mirror that has what is published under it.
     names: Vec<(String, &'static str)>,
+    state: MirrorState,
 }
 
 #[derive(Clone, Debug)]
@@ -63,7 +95,31 @@ impl Mirror {
             place,
             only,
             names: Vec::new(),
+            state: MirrorState::default(),
         })
+    }
+
+    /// Whether it answers is known by all those who share `state`.
+    #[must_use]
+    pub fn sharing(mut self, state: &MirrorState) -> Mirror {
+        self.state = state.clone();
+        self
+    }
+
+    /// The same, and nothing else is asked.
+    #[must_use]
+    pub fn alone(mut self) -> Mirror {
+        self.only = true;
+        self
+    }
+
+    /// Whether it can be asked, and what to say of it when something is not there.
+    fn lacks(&self) -> (bool, &'static str) {
+        match &self.place {
+            Place::Directory(directory) if !directory.is_dir() => (false, "is not there"),
+            Place::Address(_) if self.state.is_lost() => (false, "does not answer"),
+            _ => (true, "does not have it"),
+        }
     }
 
     /// What is published under `address` is in its `directory`, under the same names.
@@ -98,12 +154,18 @@ impl Mirror {
 
 const ALONE: &str = "and nothing else is asked (`download.mirror_only`)";
 
-fn not_mirrored(url: &str, mirror: &Mirror, has: &'static str, instead: String) -> DownloadError {
+fn not_mirrored(
+    url: &str,
+    mirror: &Mirror,
+    (reached, has): (bool, &'static str),
+    instead: String,
+) -> DownloadError {
     DownloadError::NotMirrored(Box::new(NotMirrored {
         adding: String::new(),
         url: url.to_owned(),
         mirror: mirror.to_string(),
         has,
+        reached,
         instead,
     }))
 }
@@ -117,6 +179,9 @@ fn passes(error: &DownloadError) -> bool {
 impl Downloader {
     /// Looks in this mirror too.
     pub fn with_mirror(mut self, mirror: Option<Mirror>) -> Self {
+        let spared = |it: &Mirror| !it.only && matches!(it.place, Place::Address(_));
+        self.hurried = (mirror.as_ref().filter(|it| spared(it)))
+            .and_then(|_| client(self.timeout.min(PATIENCE), secure()).ok());
         self.mirror = mirror;
         self
     }
@@ -166,8 +231,8 @@ impl Downloader {
         // What came of one is not continued with the other.
         let aside = destination.with_added_extension("mirror");
         let limited = Ask {
-            limit: ask.limit,
-            resume: ask.resume,
+            limit: Some(ask.limit.unwrap_or(LARGEST)),
+            resume: ask.resume || *ask == Ask::default(),
             ..Ask::default()
         };
         let mut lies = false;
@@ -196,8 +261,8 @@ impl Downloader {
             lies = true;
         }
         let has = match lies {
-            true => "has a wrong one",
-            false => "does not have it",
+            true => (true, "has a wrong one"),
+            false => mirror.lacks(),
         };
         let missing = |instead: String| not_mirrored(url, mirror, has, instead);
         if mirror.only {
@@ -241,10 +306,10 @@ impl Downloader {
             return self.fetch(url, ask, destination, progress);
         };
         let error = if mirror.only {
-            not_mirrored(url, mirror, "does not have it", ALONE.to_owned())
+            None
         } else {
             match self.fetch(url, ask, destination, progress) {
-                Err(error) if passes(&error) => error,
+                Err(error) if passes(&error) => Some(error),
                 answer => return answer,
             }
         };
@@ -259,7 +324,9 @@ impl Downloader {
                 file, compressed, ..
             }) => {
                 // It may be older: it never serves without a word.
-                if !mirror.only && !self.told.swap(true, Ordering::Relaxed) {
+                if let Some(error) = error
+                    && !self.told.swap(true, Ordering::Relaxed)
+                {
                     tracing::warn!("{error}: the mirror {mirror} is asked instead");
                 }
                 Ok(Answer::File {
@@ -271,7 +338,8 @@ impl Downloader {
                     mirrored: true,
                 })
             }
-            _ => Err(error),
+            _ => Err(error
+                .unwrap_or_else(|| not_mirrored(url, mirror, mirror.lacks(), ALONE.to_owned()))),
         }
     }
 
@@ -287,45 +355,59 @@ impl Downloader {
         let Some(mirror) = &self.mirror else {
             return Ok(None);
         };
-        if self.lost.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
         let lost = |why: String| {
-            if !self.lost.swap(true, Ordering::Relaxed) {
+            if mirror.state.lose() {
                 tracing::warn!("the mirror {mirror} cannot be used: {why}");
             }
         };
-        match &mirror.place {
-            Place::Nowhere => Ok(None),
+        let taken = match &mirror.place {
+            Place::Nowhere => return Ok(None),
             Place::Directory(directory) if !directory.is_dir() => {
                 lost("the directory is not there".to_owned());
+                return Ok(None);
+            }
+            Place::Directory(directory) => self
+                .copy(&directory.join(name), ask.limit, destination, progress)
+                .map(|file| {
+                    file.map(|file| Answer::File {
+                        file,
+                        etag: None,
+                        compressed: false,
+                        from: name.to_owned(),
+                        disposition: None,
+                        mirrored: true,
+                    })
+                }),
+            Place::Address(_) if mirror.state.is_lost() => return Ok(None),
+            Place::Address(address) => {
+                let by = match &self.hurried {
+                    Some(client) => (client, 0),
+                    None => (&self.client, self.retries),
+                };
+                let url = format!("{address}/{name}");
+                self.fetch_by(by, &url, ask, destination, progress)
+                    .map(Some)
+            }
+        };
+        match taken {
+            Err(DownloadError::Status {
+                status: 403 | 404 | 410,
+                ..
+            }) => Ok(None),
+            Err(error @ DownloadError::TooLarge { .. }) => {
+                tracing::warn!("the mirror {mirror} has something too large: {error}");
                 Ok(None)
             }
-            Place::Directory(directory) => {
-                let file = self.copy(&directory.join(name), ask.limit, destination, progress)?;
-                Ok(file.map(|file| Answer::File {
-                    file,
-                    etag: None,
-                    compressed: false,
-                    from: name.to_owned(),
-                    disposition: None,
-                    mirrored: true,
-                }))
+            // Too large for the disk, for instance: the right one may not be.
+            Err(error @ DownloadError::Io { .. }) if !mirror.only => {
+                tracing::warn!("what the mirror {mirror} has could not be received: {error}");
+                Ok(None)
             }
-            Place::Address(address) => {
-                match self.fetch(&format!("{address}/{name}"), ask, destination, progress) {
-                    Ok(answer) => Ok(Some(answer)),
-                    Err(DownloadError::Status {
-                        status: 403 | 404 | 410,
-                        ..
-                    }) => Ok(None),
-                    Err(error) if passes(&error) => {
-                        lost(error.to_string());
-                        Ok(None)
-                    }
-                    Err(error) => Err(error),
-                }
+            Err(error) if passes(&error) => {
+                lost(error.to_string());
+                Ok(None)
             }
+            taken => taken,
         }
     }
 
@@ -376,10 +458,18 @@ impl Downloader {
                     return unread(error);
                 }
             };
-            hasher.update(&buffer[..read]);
-            to.write_all(&buffer[..read])
-                .map_err(|e| io_error(&part, e))?;
             bytes += read as u64;
+            // It may be longer than it was.
+            if limit.is_some_and(|limit| bytes > limit as u64) {
+                let _ = fs::remove_file(&part);
+                return Ok(None);
+            }
+            hasher.update(&buffer[..read]);
+            if let Err(error) = to.write_all(&buffer[..read]) {
+                // It takes the room of the right one.
+                let _ = fs::remove_file(&part);
+                return Err(io_error(&part, error));
+            }
             progress(bytes, Some(meta.len()));
         }
         fs::rename(&part, destination).map_err(|e| io_error(destination, e))?;
