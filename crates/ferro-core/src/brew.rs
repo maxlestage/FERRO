@@ -1117,6 +1117,28 @@ impl Ferro {
         Ok(alone)
     }
 
+    /// The same, before what an installation changes is looked at to plan it: a package or an
+    /// application whose replacement was interrupted would seem not to be there, or to be
+    /// damaged. Only when there is something to put back; nothing stays locked for it.
+    pub fn brew_put_right(&mut self) -> Result<(), Error> {
+        if !self.brew_is_interrupted()? {
+            return Ok(());
+        }
+        let place = self.brew_place()?;
+        let held = self.lock.is_some();
+        self.lock()?;
+        let settled = self.brew_settle(&place);
+        if !held {
+            self.lock = None;
+        }
+        settled.map(drop)
+    }
+
+    /// Whether an operation on the packages of Homebrew was interrupted, or is under way.
+    pub fn brew_is_interrupted(&self) -> Result<bool, Error> {
+        Ok(self.brew_enabled() && pour::is_interrupted(&self.brew_place()?.prefix))
+    }
+
     /// The same, for commands about packages that are installed. With nothing to put back in
     /// order, they are looked for before anything is written: the prefix may be of someone
     /// else, or not be there.

@@ -32,6 +32,16 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         }
         return Ok(None);
     }
+    // Whose package a name is, and what is there, is looked at first. What keeps it from that
+    // is told when Homebrew's are changed.
+    let changes = match &cli.command {
+        Command::Install { dry_run, .. } | Command::Upgrade { dry_run, .. } => !dry_run,
+        Command::Uninstall { .. } => true,
+        _ => false,
+    };
+    if changes && !cli.explain {
+        let _ = ferro.brew_put_right();
+    }
     match &cli.command {
         Command::Install {
             packages,

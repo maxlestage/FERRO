@@ -376,6 +376,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<BrewDone>, Error> {
         self.lock()?;
+        self.brew_put_right()?;
         let before = self.brew_place()?;
         self.brew_movable(&before)?;
         let packages = before.prefix.all();

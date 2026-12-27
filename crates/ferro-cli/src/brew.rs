@@ -148,6 +148,7 @@ pub fn run(
             zap,
             yes,
         } => {
+            put_right(ferro, false, out)?;
             let (mut packages, casks) = cask::split_installed(ferro, packages, kind)?;
             if *force {
                 let there = ferro.brew_place()?.prefix;
@@ -554,6 +555,21 @@ impl Asked {
     }
 }
 
+/// Before a plan is made: what an interruption left is put back in order, unless nothing is
+/// to change, and it is only told.
+fn put_right(ferro: &mut Ferro, dry_run: bool, out: &Output) -> Result<(), Error> {
+    if !dry_run {
+        return ferro.brew_put_right();
+    }
+    if ferro.brew_is_interrupted()? {
+        out.warning(
+            "an operation was interrupted, or is under way: what is shown is without it, and \
+             the next command that changes something puts it right first",
+        );
+    }
+    Ok(())
+}
+
 /// Installs, installs again or upgrades, and shows it.
 pub fn install(
     ferro: &mut Ferro,
@@ -565,6 +581,7 @@ pub fn install(
 ) -> Result<(), Error> {
     // The packages of FERRO's own registries may have been first.
     out.go_on()?;
+    put_right(ferro, asked.dry_run, out)?;
     let all = names.is_empty();
     let (packages, casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
@@ -1673,6 +1690,9 @@ fn bundle(
         }
         names(&listed, out);
         return Ok(ExitCode::SUCCESS);
+    }
+    if let BrewBundleCommand::Install = command {
+        put_right(ferro, false, out)?;
     }
     let needs = ferro.brew_bundle_needs(&file, options.upgrade)?;
     if let BrewBundleCommand::Check = command {
