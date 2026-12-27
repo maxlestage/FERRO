@@ -33,7 +33,22 @@ pub fn text_of(directory: &Path) -> Result<Option<String>, String> {
             "its file is there as `{name}`, and must be named exactly `RULES.policy`"
         ));
     }
-    crate::read_if_there(&directory.join(PLACE), crate::LARGEST)
+    match is_there(directory) {
+        true => crate::read_if_there(&directory.join(PLACE), crate::LARGEST),
+        false => Ok(None),
+    }
+}
+
+/// Whether something has exactly this name: a disk that ignores the case would open the
+/// directory of a package in its place.
+fn is_there(directory: &Path) -> bool {
+    let place = Path::new(PLACE);
+    let formulas = directory.join(place.parent().unwrap_or(place));
+    let Ok(mut there) = std::fs::read_dir(formulas) else {
+        // Reading it says why.
+        return true;
+    };
+    there.any(|entry| entry.is_ok_and(|entry| Some(&*entry.file_name()) == place.file_name()))
 }
 
 /// The name of the file, when it is not in capitals as it must be.

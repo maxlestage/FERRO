@@ -1078,11 +1078,14 @@ fn a_policy_whose_name_is_not_in_capitals_is_told_of() {
     company.add(&mut ferro);
     let error = ferro.policy_to_follow("company").unwrap_err().to_string();
     assert!(error.contains(expected), "{error}");
-    // Where both can be, the good one counts; and a package can have that name.
-    company.rules(NO_TOOL).sign();
+    // Where both can be, the good one counts: on the disk of a Mac, they are one file.
+    if !company.directory.join(PLACE).exists() {
+        company.rules(NO_TOOL).sign();
+        std::fs::remove_file(company.directory.join(PLACE)).unwrap();
+    }
+    // A package can have that name.
     std::fs::remove_file(&lower).unwrap();
     std::fs::create_dir(&lower).unwrap();
-    std::fs::remove_file(company.directory.join(PLACE)).unwrap();
     company.sign();
 }
 
