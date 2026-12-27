@@ -8,8 +8,8 @@ use std::path::Path;
 
 use crate::Error;
 
-/// Writes it in one step where that leaves its mode, its owner and its group as they were, and
-/// in place otherwise. One cut short in between is no policy: it is refused when it is read.
+/// Writes it in one step where that leaves its mode, its owner, its group, its access list and
+/// its attributes as they were, and in place otherwise. One cut short in between is no policy: it is refused when it is read.
 pub(super) fn write(path: &Path, text: &str) -> Result<(), Error> {
     let written = match replace(path, text) {
         Ok(true) => Ok(()),
@@ -36,22 +36,33 @@ fn is_only_there(error: &io::Error) -> bool {
 }
 
 /// Puts a new file in its place; `false`, with nothing changed, when this user cannot give it
-/// the owner and the group of the one that is there.
+/// all that the one that is there has.
 fn replace(path: &Path, text: &str) -> io::Result<bool> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = path.with_file_name(format!(".{name}.ferro.tmp"));
+    // What is not a file has nothing to keep.
+    let there = fs::metadata(path).ok().filter(fs::Metadata::is_file);
     let put = || {
+        if there.is_some() {
+            match ferro_platform::make_like(path, &temporary) {
+                Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(false),
+                made => made?,
+            }
+        }
         // On the disk before it takes the place of the other.
         ferro_platform::write_flushed(&temporary, text)?;
-        if let Ok(there) = fs::metadata(path) {
+        if let Some(there) = &there {
             let whose = |meta: &fs::Metadata| (meta.uid(), meta.gid());
             // Each on its own: a user can give a file to a group of theirs, and to nobody else.
             let _ = chown(&temporary, None, Some(there.gid()));
             let _ = chown(&temporary, Some(there.uid()), None);
-            if whose(&fs::metadata(&temporary)?) != whose(&there) {
+            if whose(&fs::metadata(&temporary)?) != whose(there) {
                 return Ok(false);
             }
             fs::set_permissions(&temporary, there.permissions())?;
+            if !matches!(ferro_platform::is_like(path, &temporary), Ok(true)) {
+                return Ok(false);
+            }
         }
         fs::rename(&temporary, path)?;
         Ok(true)

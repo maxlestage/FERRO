@@ -443,6 +443,98 @@ fn a_policy_that_is_shared_stays_that_of_its_owner() {
     set(&shared, 0o755);
 }
 
+/// Someone let another user read it, or marked it for a tool of theirs: neither is lost, and a
+/// new file does not get what its directory gives.
+#[test]
+fn a_policy_that_is_replaced_keeps_its_access_list_and_its_attributes() {
+    use rustix::fs::{XattrFlags, getxattr, setxattr};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let world = World::new();
+    world.ok(&["list"]);
+    let (policy, rules) = (world.policy(), world.dir.path().join("rules.toml"));
+    let apply = |at: usize| {
+        let text = format!("# {at}\n[packages]\ndeny = [\"other\"]\n");
+        std::fs::write(&rules, &text).unwrap();
+        world.ok(&["policy", "apply", rules.to_str().unwrap()]);
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), text);
+    };
+    std::fs::write(&policy, "# old\n").unwrap();
+    std::fs::set_permissions(&policy, PermissionsExt::from_mode(0o640)).unwrap();
+    #[cfg(target_os = "linux")]
+    let list = {
+        let entry = |tag: u16, may: u16, who: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &may.to_le_bytes(),
+                &who.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let nobody = u32::MAX;
+        let mut list = 2u32.to_le_bytes().to_vec();
+        for (tag, may, who) in [
+            (1, 6, nobody),
+            (2, 4, 52_001),
+            (4, 0, nobody),
+            (16, 4, nobody),
+            (32, 0, nobody),
+        ] {
+            list.extend(entry(tag, may, who));
+        }
+        list
+    };
+    #[cfg(target_os = "linux")]
+    let (name, listed) = {
+        let given = "system.posix_acl_default";
+        let listed = setxattr(world.home(), given, &list, XattrFlags::empty()).is_ok();
+        // Without a list, it does not get one.
+        apply(0);
+        let name = "system.posix_acl_access";
+        assert!(getxattr(&policy, name, &mut [0; 256][..]).is_err());
+        (
+            name,
+            listed && setxattr(&policy, name, &list, XattrFlags::empty()).is_ok(),
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let listed = {
+        let chmod = Command::new("/bin/chmod")
+            .args(["+a", "everyone deny execute"])
+            .arg(&policy)
+            .status();
+        chmod.unwrap().success()
+    };
+    let marked = setxattr(&policy, "user.team", b"blue", XattrFlags::empty()).is_ok();
+    let has = |name: &str| {
+        let mut value = [0; 256];
+        let size = getxattr(&policy, name, &mut value[..]).unwrap();
+        value[..size].to_vec()
+    };
+    #[cfg(target_os = "linux")]
+    let lists = || has(name);
+    #[cfg(target_os = "macos")]
+    let lists = || {
+        let shown = Command::new("/bin/ls").arg("-le").arg(&policy).output();
+        let shown = text(&shown.unwrap().stdout);
+        assert!(shown.contains("everyone deny execute"), "{shown}");
+        shown.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    for (at, mode) in [(1, 0o640), (2, 0o440)] {
+        std::fs::set_permissions(&policy, PermissionsExt::from_mode(mode)).unwrap();
+        let before = std::fs::metadata(&policy).unwrap();
+        let list = listed.then(lists);
+        apply(at);
+        if marked {
+            assert_eq!(has("user.team"), b"blue");
+        }
+        assert_eq!(listed.then(lists), list);
+        let after = std::fs::metadata(&policy).unwrap();
+        assert_eq!(after.mode(), before.mode());
+        // Another file in its place, and not that one cut short for a while.
+        assert_ne!(after.ino(), before.ino());
+    }
+}
+
 #[test]
 fn a_file_to_check_must_be_a_policy() {
     let world = World::new();
