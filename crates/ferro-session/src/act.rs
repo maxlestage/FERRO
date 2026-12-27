@@ -1,10 +1,13 @@
 //! The changes, once they were agreed to.
 
 use std::collections::BTreeSet;
+use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use ferro_config::Paths;
+use ferro_core::homebrew::caskroom::{Answer, Call, Runner, System};
 use ferro_core::{BrewAccess, Error, Ferro, Progress, ServiceAction, Stop};
 use ferro_messages::{End, How, Id, Kind, Reason, Source, Step, Tell, Trouble, Want};
 
@@ -24,6 +27,20 @@ pub(crate) struct Worker {
     /// The last plan that was shown, and its number.
     shown: Option<(u64, Planned)>,
     number: u64,
+}
+
+/// The programs that applications need, but for those that only the administrator can run.
+/// No plan that has one is agreed to here: nobody would answer `sudo`.
+#[derive(Debug)]
+struct Unprivileged;
+
+impl Runner for Unprivileged {
+    fn run(&self, call: &Call) -> io::Result<Answer> {
+        match call.root {
+            true => Err(io::ErrorKind::PermissionDenied.into()),
+            false => System.run(call),
+        }
+    }
 }
 
 /// What a part comes to.
@@ -83,6 +100,7 @@ impl Worker {
         let mut ferro = Ferro::open(self.paths.clone())?;
         ferro.set_stop(stop.clone());
         ferro.share_brew(self.access.clone());
+        ferro.set_runner(Arc::new(Unprivileged));
         Ok(ferro)
     }
 
@@ -416,5 +434,18 @@ impl Progress for Telling {
 
     fn receiving(&mut self, package: &str, received: u64, total: Option<u64>) {
         self.downloading(package, received, total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_run_as_the_administrator() {
+        let call = Call::new("/bin/sh").args(["-c", "echo done"]);
+        assert_eq!(Unprivileged.run(&call).unwrap().stdout, "done\n");
+        let refused = Unprivileged.run(&call.root(true)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
     }
 }
