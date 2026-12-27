@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::Read as _;
 use std::path::Path;
 
-use ferro_model::{Formula, PackageSpec, Version, parse_version};
+use ferro_model::{Formula, PackageSpec, Version, parse_version, written_version};
 use ferro_security::printable;
 
 pub mod carried;
@@ -570,7 +570,8 @@ impl RegistrySet {
         }
         let matching: Vec<_> = named.iter().filter(matches).collect();
         if matching.is_empty() {
-            let mut available: Vec<String> = named.iter().map(|(_, _, v)| v.to_string()).collect();
+            let mut available: Vec<String> =
+                named.iter().map(|(_, _, v)| written_version(v)).collect();
             available.dedup();
             return Err(RegistryError::NoSuchVersion {
                 name: name.to_owned(),
@@ -1393,7 +1394,11 @@ bin = ["{name}"]
                 None => new.push(formula.package.name.to_string()),
             }
         }
-        assert!(new.iter().all(|name| name == "tmux"), "{new:?}");
+        assert!(
+            new.iter()
+                .all(|name| ["openjdk", "tmux"].contains(&name.as_str())),
+            "{new:?}"
+        );
     }
 
     #[test]

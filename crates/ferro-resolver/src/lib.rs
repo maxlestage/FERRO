@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use ferro_model::{Dependency, Version, VersionReq};
+use ferro_model::{Dependency, Version, VersionReq, written_version};
 
 /// A version of a package that can be installed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -153,7 +153,7 @@ impl<E: fmt::Display> fmt::Display for Failure<E> {
                 if let Some(pinned) = pinned {
                     write!(f, "\n  - it is pinned at {pinned}")?;
                 }
-                let available: Vec<String> = available.iter().map(ToString::to_string).collect();
+                let available: Vec<String> = available.iter().map(written_version).collect();
                 if available.is_empty() {
                     write!(f, "\n  available: none")
                 } else {
@@ -237,7 +237,7 @@ pub fn resolve<P: Provider>(
                 state.constraints.push(Constraint {
                     package: dependency.name.as_str().to_owned(),
                     requirement: Requirement {
-                        from: format!("{name} {} (installed)", installed.version),
+                        from: format!("{name} {} (installed)", written_version(&installed.version)),
                         req: dependency.req.clone(),
                     },
                     owner: Some(name.clone()),
@@ -367,7 +367,7 @@ impl<P: Provider> Resolver<'_, P> {
                 continue;
             }
             let mut next = state.clone();
-            let label = format!("{name} {}", option.version);
+            let label = format!("{name} {}", written_version(&option.version));
             if option.action != Action::Keep {
                 // Replaced: what the installed version needed no longer matters.
                 next.constraints

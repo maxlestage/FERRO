@@ -78,6 +78,9 @@ struct Written {
 struct Line {
     repository: String,
     latest: Option<String>,
+    /// The same, of four numbers: FERRO 0.56 and older read no such version, and would leave
+    /// aside the whole file because of it.
+    newest: Option<String>,
     released: Option<String>,
     by: Option<String>,
     #[serde(default)]
@@ -108,6 +111,11 @@ fn check_days(days: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn has_four_numbers(version: &str) -> bool {
+    let numbers = version.split(['+', '-']).next().unwrap_or(version);
+    numbers.split('.').count() > 3
+}
+
 fn check_name(name: &str) -> Result<(), String> {
     let checked = PackageName::new(name).map(drop);
     checked.map_err(|error| printable(&error.to_string(), 200))
@@ -123,7 +131,8 @@ impl Line {
             let shown = printable(address, 300);
             return Err(format!("`{shown}` is not the address of a repository"));
         }
-        if let Some(version) = &self.latest {
+        let latest = self.latest.or(self.newest);
+        if let Some(version) = &latest {
             crate::withdrawn::check_version(version)?;
         }
         for day in self.released.iter().chain(&self.checked) {
@@ -141,7 +150,7 @@ impl Line {
             Some(_) => None,
         };
         Ok(Project {
-            release: match (self.latest, self.released, by_file) {
+            release: match (latest, self.released, by_file) {
                 (Some(version), Some(on), Some(by_file)) => Some(Release {
                     version,
                     on,
@@ -206,7 +215,12 @@ impl Projects {
                 keys.extend(value.map(|value| format!("{key} = {}", quoted(value))));
             };
             let release = project.release.as_ref();
-            add("latest", release.map(|release| release.version.as_str()));
+            let version = release.map(|release| release.version.as_str());
+            let key = match version.is_some_and(has_four_numbers) {
+                true => "newest",
+                false => "latest",
+            };
+            add(key, version);
             add("released", release.map(|release| release.on.as_str()));
             add("by", release.filter(|r| r.by_file).map(|_| "file"));
             for (key, days) in [
@@ -353,6 +367,23 @@ checked = "2026-12-28"
         assert_eq!(projects.checked(go), "2026-12-28");
         assert_eq!(projects.checked(&projects.packages["gone"]), "2026-12-21");
         assert_eq!(projects.packages["tool"].instead.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_version_of_four_numbers_is_not_said_to_an_older_ferro() {
+        let text = FILE.replace("latest = \"1.4.4\"", "newest = \"25.0.5.1+2\"");
+        let projects = Projects::read(&text).unwrap();
+        let release = projects.packages["mkcert"].release.as_ref().unwrap();
+        assert_eq!(release.version, "25.0.5.1+2");
+        // Under the key that it reads, it would leave aside the whole file.
+        assert_eq!(projects.to_text(), text);
+        for (version, four) in [
+            ("3.15.3+20261215", false),
+            ("1.2.3-a.b.c", false),
+            ("1.2.3.4", true),
+        ] {
+            assert_eq!(has_four_numbers(version), four, "{version}");
+        }
     }
 
     #[test]

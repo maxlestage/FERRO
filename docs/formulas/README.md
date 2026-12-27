@@ -68,11 +68,14 @@ and `ferro formula bump --run` do, isolated.
 
 ### Versions
 
-A version is one to three numbers: `1.2` and `1` count as `1.2.0` and `1.0.0`. Zeros
+A version is one to four numbers: `1.2` and `1` count as `1.2.0` and `1.0.0`. Zeros
 may come first, as in a date (`2026.07.04` is after `2026.7.3` and before `2026.12.12`),
 and one lowercase letter may come last: `3.8a` is after `3.8` and before `3.8b`, `3.8.1`
-and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. The text of the formula
-is kept as it is written, in the addresses and in what FERRO shows.
+and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. What follows a `+` tells two
+builds of one version apart: `3.15.3+20261215` is after `3.15.3+20261124` and before `3.15.4`,
+and `25.0.5.1+2` after `25.0.5+8`. The text of the formula
+is kept as it is written, in the addresses and in what FERRO shows. (FERRO 0.56 and earlier read
+no version of four numbers: they leave out the formulas that have one, and those alone.)
 
 ### Dependencies
 
@@ -434,6 +437,7 @@ checked = "2026-12-28"     # the day the projects were asked
 |---|---|
 | `repository` | The `package.repository` of the formula when it was asked. Once the formula has another one, the line says nothing any more |
 | `latest`, `released` | The latest release, and its day. `by = "file"`: the day of its file, where the vendor gives no other |
+| `newest` | In place of `latest` for a version of four numbers (`25.0.5.1+2`): FERRO 0.56 and earlier, which cannot read it, would leave aside the whole file |
 | `archived`, `missing` | The days it was seen archived, or was not found: the first ones, at most three |
 | `checked` | When this project did not answer the last time, the day it did |
 | `instead` | Written by hand, and kept: another package to use, of this registry or of Homebrew (`homebrew/other`) |

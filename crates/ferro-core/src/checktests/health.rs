@@ -794,7 +794,7 @@ fn a_release_without_a_version_is_not_the_end_of_the_releases() {
     github(&world, "tool", false, Some(("v1.2.3", "2026-01-01")));
     ask(&world, "2026-12-07");
     let known = lines(&world);
-    for tag in ["nightly", "v1.2.3.4"] {
+    for tag in ["nightly", "v1.2.3.4.5"] {
         github(&world, "tool", false, Some((tag, "2026-12-13")));
         let looks = ask(&world, "2026-12-14");
         assert_eq!(

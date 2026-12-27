@@ -12,7 +12,9 @@ pub use formula::{
     ArchiveFormat, Binary, Build, Dependencies, FORMULA_SCHEMA, Formula, Install, Origin,
     PackageMeta, PlatformSupport, Service, Source, SourceKind, Test, origin,
 };
-pub use name::{Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version};
+pub use name::{
+    Dependency, NameError, PackageName, PackageSpec, VersionSpec, parse_version, written_version,
+};
 pub use platform::{Arch, Os, Platform};
 pub use record::{
     InstalledFile, InstalledPackage, PackageState, Snapshot, Tap, TapKind, TransactionRecord,
