@@ -4679,3 +4679,80 @@ fn update_is_brief_when_much_changes() {
     assert!(said.contains("p19 1.0.0 and 3 more"), "{said}");
     assert!(!said.contains("p20"), "{said}");
 }
+
+/// Makes all that is installed, and was, packages of the official registry.
+fn made_official(world: &World) {
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    for table in ["installed", "transactions"] {
+        let official = format!("UPDATE {table} SET registry = 'official'");
+        database.execute(&official, []).unwrap();
+    }
+}
+
+/// `python@3.14`, for `ferro install`, is FERRO's own `python3.14`: so it is for the others.
+#[test]
+fn a_package_of_a_line_answers_to_its_name_at_homebrew() {
+    let world = World::new();
+    world.publish("python3.14", "3.14.1", &[]);
+    world.ok(&["install", "test/python3.14"]);
+    // Another registry has its own: only FERRO's official one is meant.
+    let said = world.fails(&["verify", "python@3.14"]);
+    assert!(said.contains("is not installed"), "{said}");
+    made_official(&world);
+    let same = |arguments: &str| {
+        let run = |name: &str| {
+            let of_name = arguments.replace("NAME", name);
+            let of_name: Vec<&str> = of_name.split(' ').collect();
+            let output = world.ferro(&of_name);
+            let said = text(&output.stdout) + &text(&output.stderr);
+            (output.status.code(), said)
+        };
+        let (ours, theirs) = (run("python3.14"), run("python@3.14"));
+        assert_eq!(theirs, ours, "{arguments}");
+        ours
+    };
+    let version = "3.14.1";
+    for (arguments, code, expected) in [
+        ("info NAME", 0, "python3.14"),
+        ("why NAME", 0, version),
+        ("why --tree NAME", 0, version),
+        ("versions NAME", 0, version),
+        ("verify NAME", 0, "1 verified"),
+        ("audit NAME", 0, version),
+        ("graph NAME", 0, version),
+        ("upgrade --dry-run NAME", 0, "python3.14"),
+        ("--explain uninstall NAME", 0, "python3.14"),
+        ("switch NAME 3.14.0", 1, "python3.14"),
+        ("services info NAME", 1, "python3.14"),
+        ("rollback --dry-run NAME", 0, "python3.14"),
+        ("pin NAME", 0, "pinned at 3.14.1"),
+    ] {
+        let (got, said) = same(arguments);
+        assert_eq!(got, Some(code), "{arguments}: {said}");
+        assert!(said.contains(expected), "{arguments}: {said}");
+    }
+    // Both names are of one package.
+    let said = world.ok(&["verify", "python3.14", "python@3.14"]);
+    assert!(said.contains("1 package checked"), "{said}");
+    let sbom = world.json(&["sbom", "python@3.14"]);
+    assert!(sbom.to_string().contains("python3.14"), "{sbom}");
+    let said = world.ok(&["unpin", "python@3.14"]);
+    assert!(said.contains("python3.14   unpinned"), "{said}");
+
+    // The `python` that goes from line to line is another one, in this very version too.
+    world.publish("python", "3.14", &[]);
+    world.ok(&["install", "test/python"]);
+    made_official(&world);
+    world.ok(&["uninstall", "python@3.14"]);
+    let left = |name: &str| world.home().join("packages").join(name).exists();
+    assert!(!left("python") && left("python3.14"));
+    world.ok(&["uninstall", "python@3.14"]);
+    assert!(!left("python3.14"));
+
+    // Gone, it is still the one a rollback brings back.
+    world.ok(&["rollback", "python@3.14"]);
+    assert!(left("python3.14"));
+    // It is not another line.
+    let said = world.fails(&["uninstall", "python@3.13"]);
+    assert!(said.contains("python 3.13 is not kept"), "{said}");
+}

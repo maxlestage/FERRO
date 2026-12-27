@@ -89,7 +89,9 @@ A package is a name (`ripgrep`), a name and a version (`node@22` is any 22.x.y,
 formula file (`./tool.toml`). A name FERRO's own registries do not have is looked for in
 the catalog of Homebrew; `homebrew/<name>` always means that one (see
 [the packages of Homebrew](../homebrew/README.md)). `python@3.14` is the package of that line,
-`python3.14`, when FERRO has it. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
+`python3.14`, when FERRO has it; the commands about what is installed (`upgrade`, `uninstall`,
+`verify`, `why`, `pin`, `rollback`…) understand it too. The package of Homebrew of this very name is
+meant first when it is installed. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
 its name: its commands are not those of `python`.
 
 | Option | Effect |

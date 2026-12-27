@@ -14,6 +14,7 @@ mod graph;
 mod here;
 mod interrupt;
 mod mirror;
+mod named;
 mod othertap;
 mod output;
 mod policy;
@@ -55,9 +56,9 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
         shell::hook_env(shell);
         return ExitCode::SUCCESS;
     }
-    let cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
+    let mut cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
     let mut out = Output::new(cli.quiet, cli.json);
-    let code = match answer(&cli, machine_policy, &mut out) {
+    let code = match answer(&mut cli, machine_policy, &mut out) {
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
@@ -77,7 +78,7 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
 }
 
 fn answer(
-    cli: &Cli,
+    cli: &mut Cli,
     machine_policy: &Path,
     out: &mut Output,
 ) -> Result<ExitCode, ferro_core::Error> {
@@ -279,6 +280,7 @@ fn answer(
         json: cli.json,
         to: administrator::on_standard_error,
     }));
+    named::own(&ferro, &mut cli.command)?;
     out.configure(ferro.config());
     // The interface says them itself.
     if !matches!(cli.command, Command::Ui) {
