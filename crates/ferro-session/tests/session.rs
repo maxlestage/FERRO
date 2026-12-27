@@ -1233,6 +1233,34 @@ fn applications() {
     );
     let end = talk.done(Want::Remove(application("font-test")));
     assert_eq!(told(&end.done), ["no font-test 1.0"]);
+
+    // One that only a program of its own removes is not shown as if it could be.
+    for (name, sudo, reason) in [
+        ("font-root", true, Reason::Administrator),
+        ("font-own", false, Reason::Maker),
+    ] {
+        world.cask(name, "1.0", json!({ "font": [format!("{name}.ttf")] }));
+        let archive = zip(&[
+            Entry::file(&format!("{name}.ttf"), "a font"),
+            Entry::bin("remove.sh", "#!/bin/sh\nexit 9\n"),
+        ]);
+        let digest = sha256(&archive);
+        let url = world.server.serve(&format!("/{name}.zip"), archive);
+        let font = world.catalog.casks.last_mut().unwrap();
+        (font.urls, font.sha256) = (vec![url], Some(digest));
+        let script = json!({ "executable": "remove.sh", "sudo": sudo });
+        let uninstall = json!({ "uninstall": [{ "script": script }] });
+        font.artifacts.push(uninstall);
+        world.write();
+        let end = talk.done(Want::Install(application(name)));
+        assert_eq!(told(&end.done), [format!("{name} 1.0")], "{end:?}");
+        talk.session.ask(Ask::Plan(Want::Remove(application(name))));
+        let trouble = talk.trouble();
+        assert_eq!(trouble.reason, reason, "{trouble:?}");
+        let command = format!("ferro uninstall homebrew/cask/{name}");
+        assert_eq!(trouble.commands, [command]);
+        assert!(names(&talk.lists().installed).contains(&name));
+    }
 }
 
 #[cfg(target_os = "linux")]

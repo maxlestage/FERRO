@@ -194,7 +194,7 @@ pub(crate) fn plan(ferro: &Ferro, want: &Want) -> Result<Planned, Refusal> {
         Want::UpgradeAll => upgrade_all(ferro, &mut planned)?,
         Want::Remove(id) => {
             planned.command = format!("ferro uninstall {}", installed(ferro, id)?);
-            planned.parts.push(removal(ferro, id)?);
+            planned.parts.push(removal(ferro, id, &planned.command)?);
         }
         Want::Start(id) | Want::Stop(id) => {
             let start = matches!(want, Want::Start(_));
@@ -396,14 +396,16 @@ fn theirs(
         }),
         Kind::Application => ferro.cask_plan(&names, mode, &options()).map(applications),
     };
-    let part = part.map_err(|error| {
-        let trouble = trouble::of(&error, Some(name), command);
-        match trouble.reason {
-            Reason::Failed => Refusal::Error(error),
-            _ => Refusal::Trouble(trouble),
-        }
-    })?;
-    Ok(part)
+    part.map_err(|error| refused(error, name, command))
+}
+
+/// Why `name` cannot be changed from here.
+fn refused(error: Error, name: &str, command: &str) -> Refusal {
+    let trouble = trouble::of(&error, Some(name), command);
+    match trouble.reason {
+        Reason::Failed => Refusal::Error(error),
+        _ => Refusal::Trouble(trouble),
+    }
 }
 
 /// Everything that can be brought up to date from here, FERRO's packages first, then
@@ -535,7 +537,7 @@ fn sift(
     Ok(())
 }
 
-fn removal(ferro: &Ferro, id: &Id) -> Result<Part, Refusal> {
+fn removal(ferro: &Ferro, id: &Id, command: &str) -> Result<Part, Refusal> {
     let name = &id.name;
     let mut warnings = Vec::new();
     let stopped = || "its service is stopped".to_owned();
@@ -596,6 +598,9 @@ fn removal(ferro: &Ferro, id: &Id) -> Result<Part, Refusal> {
         },
         _ => {
             let cask = ferro.cask_installed(name)?.ok_or_else(missing)?;
+            // What would need the administrator, or a program of its maker, is known now.
+            let can = ferro.cask_can_go(name, &options());
+            can.map_err(|error| refused(error, name, command))?;
             cask.version.unwrap_or_default()
         }
     };

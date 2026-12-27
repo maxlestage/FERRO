@@ -639,6 +639,18 @@ fn put(
     Ok(done)
 }
 
+/// Whether [`uninstall`] would refuse, before it touches anything.
+pub fn can_be_removed(context: &Context<'_>, cask: &Cask) -> Result<(), BrewError> {
+    let old = Old::of(context, cask)?;
+    let before = Context {
+        places: &old.places,
+        ..*context
+    };
+    let site = old.site();
+    let (artifacts, _) = read_installed(&before, cask, old.version, site.only_path);
+    removable(&before, site, &artifacts)
+}
+
 /// Removes an installed cask, whoever installed it. The files of the user stay: see
 /// [`zap`].
 pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> {
