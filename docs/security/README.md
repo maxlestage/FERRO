@@ -175,7 +175,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Interfaces that are other programs.** `ferro session`, a hidden command, answers a program
   of the same user through two pipes: no port is opened, and whoever can start it could start
   `ferro install` as well. What it is asked is data (a package, a text, the number of a plan
-  that was shown), never a command; it is under the same policies, verifies the same, and never
+  that was shown), never a command, nor the file of a formula; it is under the same policies, verifies the same, and never
   runs `sudo` nor the program of a maker. See [how it
   works](../architecture/README.md#an-installation).
 - **Known vulnerabilities.** `ferro audit --vulnerabilities` lists those known of the

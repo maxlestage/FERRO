@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use ferro_session::messages::{
     Ask, Card, Change, End, Hello, How, Id, Kind, Lists, PROTOCOL, Reason, Source, Step, Tell,
-    Want, What,
+    Trouble, Want, What,
 };
 use ferro_testkit::{Entry, TempDir, TestServer, publish_source, publish_tool};
 use serde_json::Value;
@@ -188,6 +188,14 @@ impl Talk {
         })
     }
 
+    fn trouble(&mut self) -> Trouble {
+        self.until(|told| match told {
+            Tell::Trouble(trouble) => Some(trouble.clone()),
+            Tell::Plan { .. } | Tell::End(_) => panic!("{told:?}"),
+            _ => None,
+        })
+    }
+
     /// Agrees to it as soon as it is shown.
     fn go(&mut self, want: Want) -> Card {
         let (plan, card) = self.plan(want);
@@ -335,6 +343,46 @@ fn what_is_no_message_is_answered_and_the_session_goes_on() {
     talk.write(br#"{"search": {"number": 2, "text": "", "within": ["names"]}}"#);
     talk.until(|told| matches!(told, Tell::Found(found) if found.number == 2).then_some(()));
     talk.leaves();
+}
+
+/// A formula says where what it installs comes from. The file of one is not a package that a
+/// registry has, and would be shown as if it were.
+#[test]
+fn the_file_of_a_formula_is_not_installed_from_here() {
+    let world = World::new();
+    let file = world.publish("app", &[]);
+    let here = world.dir.path().join("here");
+    std::fs::create_dir(&here).unwrap();
+    for name in ["mine.toml", "app"] {
+        std::fs::rename(&file, here.join(name)).unwrap();
+        std::fs::copy(here.join(name), &file).unwrap();
+    }
+    let mut command = world.command(&["session"]);
+    command.current_dir(&here);
+    let mut talk = Talk::with(command);
+    let whole = here.join("mine.toml").display().to_string();
+    for name in [&whole, "mine.toml", "./mine.toml", "../here/mine.toml"] {
+        talk.ask(&Ask::Plan(Want::Install(own(name))));
+        let trouble = talk.trouble();
+        assert!(trouble.text.contains("is a file"), "{trouble:?}");
+        // Nowhere else is it one either.
+        for want in [Want::Upgrade, Want::Remove] {
+            talk.ask(&Ask::Plan(want(own(name))));
+            talk.trouble();
+        }
+    }
+    // The path of one is nothing in Homebrew's catalog; and a file named as a package is not
+    // taken for it.
+    let id = Id {
+        source: Source::Homebrew,
+        ..own(&whole)
+    };
+    talk.ask(&Ask::Plan(Want::Install(id)));
+    talk.trouble();
+    let (_, card) = talk.plan(Want::Install(own("app")));
+    assert_eq!(card.command, "ferro install app");
+    talk.leaves();
+    assert!(world.installed().is_empty());
 }
 
 /// One that cannot be opened is no reason to say nothing.
@@ -654,10 +702,7 @@ fn only_messages_are_written_and_nothing_else_reads_what_is_asked() {
         } else {
             // What it runs is to be read first: it is not built from here.
             talk.ask(&Ask::Plan(Want::Install(own("built"))));
-            let trouble = talk.until(|told| match told {
-                Tell::Trouble(trouble) => Some(trouble.clone()),
-                _ => None,
-            });
+            let trouble = talk.trouble();
             assert_eq!(trouble.reason, Reason::Build);
             assert_eq!(trouble.commands, ["ferro install built"]);
         }
