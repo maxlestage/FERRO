@@ -195,8 +195,8 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
     unfit(formula, system)
 }
 
-/// The same, whether Homebrew disabled it or not.
-fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
+/// The same, whether Homebrew disabled it or not: for who had it already.
+pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     let refused = |reason: String| {
         Some(BrewError::Unavailable {
             name: formula.name.clone(),

@@ -495,6 +495,23 @@ fn data_directories(root: &Path, formula: &BrewFormula) -> Vec<PathBuf> {
     directories
 }
 
+/// The databases that `formula` would find made already, and the version that made each,
+/// where it says it: an older version may not read what a newer one wrote.
+pub fn data(root: &Path, formula: &BrewFormula) -> Vec<(PathBuf, Option<String>)> {
+    let directories = data_directories(root, formula).into_iter();
+    directories
+        .map(|directory| {
+            let made_by = made_by(&directory);
+            (directory, made_by)
+        })
+        .collect()
+}
+
+/// Whether two versions are of the same major one, whose databases are the same.
+pub fn is_same_major(one: &str, other: &str) -> bool {
+    major(one) == major(other)
+}
+
 /// What a PostgreSQL database says of the version that made it.
 fn made_by(directory: &Path) -> Option<String> {
     let text = fs::read_to_string(directory.join("PG_VERSION")).ok()?;

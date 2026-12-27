@@ -217,6 +217,15 @@ const SEEN_WITHDRAWALS: &str = "
         PRIMARY KEY (registry, withdrawal)
     )";
 
+/// What an operation on a package of Homebrew found before it, to undo it: these packages
+/// have no line of their own here, the prefix says what is installed. Not a step of the schema
+/// either: the operations of an older FERRO only have no line in it.
+const BEFORE: &str = "
+    CREATE TABLE IF NOT EXISTS homebrew_before (
+        operation INTEGER PRIMARY KEY,
+        state     TEXT NOT NULL
+    )";
+
 fn schema_of(connection: &Connection) -> rusqlite::Result<u32> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
@@ -1065,6 +1074,35 @@ impl Database {
         Ok(id)
     }
 
+    /// Opens a line of the history with what was there before it, both or none.
+    pub fn begin_from(
+        &mut self,
+        action: &str,
+        package: &str,
+        version: &str,
+        before: &str,
+    ) -> Result<i64, DbError> {
+        let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
+        run(self, "SAVEPOINT together")?;
+        self.within(|db| {
+            run(db, BEFORE)?;
+            let id = db.begin(action, package, version)?;
+            let sql = "INSERT OR REPLACE INTO homebrew_before (operation, state) VALUES (?1, ?2)";
+            db.connection.execute(sql, params![id, before])?;
+            Ok(id)
+        })
+    }
+
+    /// What was there before an operation, when it was kept.
+    pub fn before(&self, id: i64) -> Result<Option<String>, DbError> {
+        if !self.has_table("homebrew_before")? {
+            return Ok(None);
+        }
+        let sql = "SELECT state FROM homebrew_before WHERE operation = ?1";
+        let state = self.connection.query_row(sql, [id], |row| row.get(0));
+        Ok(state.optional()?)
+    }
+
     /// Closes a line of the history.
     pub fn finish(
         &self,
@@ -1183,6 +1221,13 @@ impl Database {
             "UPDATE transactions SET reverts = ?1 WHERE id = ?2",
             params![id, by],
         )?;
+        Ok(())
+    }
+
+    /// Says that operation `by` is a part of undoing `id`, and does not undo it itself.
+    pub fn mark_part(&self, id: i64, by: i64) -> Result<(), DbError> {
+        let sql = "UPDATE transactions SET reverts = ?1 WHERE id = ?2";
+        self.connection.execute(sql, params![id, by])?;
         Ok(())
     }
 
@@ -1761,6 +1806,23 @@ mod tests {
         end(&db, id, TransactionStatus::Committed);
         begin(&db, "switch", "other");
         assert_eq!(db.cloned().unwrap().files, 2);
+    }
+
+    #[test]
+    fn what_was_there_before_an_operation_is_kept_with_it() {
+        let mut db = Database::in_memory().unwrap();
+        let old = db.begin("brew-upgrade", "jq", "1.8").unwrap();
+        assert_eq!(db.before(old).unwrap(), None);
+        db.start_batch();
+        let id = db.begin_from("brew-upgrade", "jq", "1.9", "1.8").unwrap();
+        let other = db.begin_from("brew-install", "tree", "2", "none").unwrap();
+        assert_eq!(db.before(id).unwrap().as_deref(), Some("1.8"));
+        assert_eq!(db.before(other).unwrap().as_deref(), Some("none"));
+        assert_eq!(db.before(old).unwrap(), None);
+        let batch = db.transaction(id).unwrap().unwrap().batch.unwrap();
+        assert_eq!(db.batch(batch).unwrap().len(), 2);
+        // An older FERRO opens it all the same.
+        assert_eq!(db.schema_version().unwrap(), 13);
     }
 
     #[test]
