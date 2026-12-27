@@ -1427,6 +1427,31 @@ fn what_another_one_needs_comes_as_it_is_today() {
     assert_eq!(held(&ferro), ["app 1.0 asked", "base 2.0 asked"]);
 }
 
+/// The pin was of the version that does not come back.
+#[test]
+fn a_pin_is_put_back_only_on_the_version_that_had_it() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    ferro.brew_pin("app", true).unwrap();
+    ferro.brew_pin("base", true).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["app", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    let kept = world.root().join("homebrew/entries/formula/base");
+    std::fs::remove_dir_all(kept).unwrap();
+    drop(ferro);
+    world.publish("base", "2.0", &[]);
+    let mut ferro = world.ferro();
+    let back = ferro.brew_plan_restore(&taken.homebrew.unwrap(), false);
+    ferro.brew_go_back(&back.unwrap(), &mut Silent).unwrap();
+    assert_eq!(held(&ferro), ["app 1.0 pinned asked", "base 2.0"]);
+}
 #[test]
 fn what_comes_back_beside_a_newer_one_is_said() {
     if !ready() {

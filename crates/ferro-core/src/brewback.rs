@@ -164,9 +164,9 @@ pub(crate) struct Undoes {
     pub applications: BTreeMap<String, Vec<i64>>,
     /// The packages that come with those, for them: which operation that is a part of undoing.
     pub parts: BTreeMap<String, i64>,
-    /// Those to pin once they are in place.
-    pub pinned: HashSet<String>,
-    pub pinned_applications: HashSet<String>,
+    /// Those to pin once they are in place, by the version that was pinned.
+    pub pinned: BTreeMap<String, String>,
+    pub pinned_applications: BTreeMap<String, String>,
 }
 
 /// The versions that may be asked to come back.
@@ -1235,7 +1235,9 @@ impl Ferro {
         }
         let pinned = |wanted: &BTreeMap<String, Option<BrewState>>| {
             let pinned = wanted.values().flatten().filter(|wanted| wanted.pinned);
-            pinned.map(|wanted| wanted.name.clone()).collect()
+            pinned
+                .map(|wanted| (wanted.name.clone(), wanted.version.clone()))
+                .collect()
         };
         todo.undoes.pinned = pinned(&todo.wanted.packages);
         todo.undoes.pinned_applications = pinned(&todo.wanted.applications);

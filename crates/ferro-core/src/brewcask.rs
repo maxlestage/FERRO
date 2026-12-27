@@ -1169,7 +1169,7 @@ impl Ferro {
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
                 Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
-                    if undoes.pinned_applications.contains(&cask.token)
+                    if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
                             pour::pin_cask(&place.prefix, &cask.token, &cask.version)
                     {
