@@ -1,0 +1,65 @@
+name: Most requested
+
+# What people ask most of Homebrew, installed with FERRO on real Macs that have a real
+# Homebrew, which says whether it is right: see scripts/most-requested.sh. The 200 packages
+# and the 100 applications most asked for, or more by hand. Each week and by hand, never when
+# something is pushed: GitHub has few of these Macs, and this takes three of them for an hour.
+on:
+  schedule:
+    - cron: "23 4 * * 6"
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: How many packages
+        default: "200"
+      applications:
+        description: How many applications, for two Macs
+        default: "100"
+      after:
+        description: Leave out this many of the most asked for, tried before
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: most-requested
+  cancel-in-progress: false
+
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: packages, kind: packages, share: 1/1 }
+          - { name: applications 1, kind: applications, share: 1/2 }
+          - { name: applications 2, kind: applications, share: 2/2 }
+    steps:
+      # The table is printed before GitHub ends the job.
+      - run: echo "UNTIL=$(($(date +%s) + 52 * 60))" >> "$GITHUB_ENV"
+      # What is installed here is started: it finds no token.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # Without a cache: one kept after programs of others ran here is not to be built from.
+      - run: cargo build --locked --release --bin ferro
+      # The latest one, checked against its SHA-256 by its installer.
+      - name: Rythme
+        run: |
+          curl -fsSL --retry 3 https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh -o "$RUNNER_TEMP/rythme.sh"
+          sh "$RUNNER_TEMP/rythme.sh" --dir "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/rythme" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: scripts/most-requested.sh "$KIND" --top="$TOP" --after="$AFTER" --share="$SHARE"
+        env:
+          KIND: ${{ matrix.kind }}
+          SHARE: ${{ matrix.share }}
+          TOP: ${{ matrix.kind == 'packages' && (inputs.packages || '200') || inputs.applications || '100' }}
+          AFTER: ${{ inputs.after || '0' }}
+          # The image has gh, node, git and many others: they are to be tried too.
+          EMPTY: "1"
