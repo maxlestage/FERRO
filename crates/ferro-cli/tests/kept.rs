@@ -376,6 +376,87 @@ fn a_snapshot_is_restored_whole_or_says_what_is_not() {
     let (good, _, err) = world.ferro("snapshot restore before --yes");
     assert!(good && err.contains("Homebrew stay as they are"), "{err}");
     assert_eq!(installed(&world), ["library 1", "server 1"]);
+    // To a script too.
+    for how in ["--dry-run", "--yes"] {
+        let said = world.json(&format!("snapshot restore before {how} --json"));
+        let why = "this snapshot says nothing of them";
+        assert_eq!(said["homebrew"]["stays"], why, "{said}");
+    }
+}
+
+#[test]
+fn a_service_is_started_again_once_it_is_accepted() {
+    let Some(world) = World::new() else { return };
+    let on = world.dir.path().join("bin/on");
+    world.ok("services start server");
+    world.ok("snapshot create before");
+    world.ok("services stop server");
+    assert!(!on.exists());
+    let line = "server (homebrew), its service started again";
+    let said = world.ok("snapshot restore before --dry-run");
+    assert!(said.contains(line), "{said}");
+    assert!(!said.contains("are those of the snapshot"), "{said}");
+    let plan = world.json("snapshot restore before --dry-run --json");
+    assert_eq!(plan["homebrew"]["services"], json!(["server"]), "{plan}");
+    // Nothing else changes, and it is asked all the same.
+    let (good, _, err) = world.ferro("snapshot restore before");
+    assert!(!good && err.contains("Nothing was changed"), "{err}");
+    assert!(!on.exists());
+    // From a file that someone gave too.
+    let given = world.dir.path().join("given.toml").display().to_string();
+    std::fs::copy(world.home().join("snapshots/before.toml"), &given).unwrap();
+    let said = world.ok(&format!("snapshot restore --file {given} --dry-run"));
+    assert!(said.contains(line), "{said}");
+    let done = world.json("snapshot restore before --yes --json");
+    assert_eq!(done["services_started"], json!(["server"]), "{done}");
+    assert!(on.exists());
+    let same = world.ok("snapshot restore before --dry-run");
+    assert!(same.contains("are those of the snapshot"), "{same}");
+}
+
+#[test]
+fn without_a_network_nothing_changes_even_with_yes() {
+    let Some(world) = World::new() else { return };
+    world.ok("snapshot create before");
+    world.ok("brew uninstall server library");
+    world.publish(2, &["2"]);
+    world.ok("brew install more");
+    world.ok("cleanup --all");
+    let file = world.home().join("config.toml");
+    let config = std::fs::read_to_string(&file).unwrap();
+    let config = config.replace(&world.server.url(""), "http://127.0.0.1:9");
+    std::fs::write(&file, config).unwrap();
+    let (good, _, err) = world.ferro("snapshot restore before --yes");
+    assert!(!good && err.contains("nothing was changed"), "{err}");
+    assert_eq!(installed(&world), ["more 2"]);
+}
+
+#[test]
+fn nothing_older_is_undone_unless_it_is_named() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &["2"]);
+    world.ok("brew uninstall server library");
+    world.ok("brew install more");
+    // `brew upgrade more`.
+    let rack = world.dir.path().join("prefix/Cellar/more");
+    std::fs::rename(rack.join("2"), rack.join("3")).unwrap();
+    let mut hint = String::new();
+    for _ in 0..2 {
+        let (good, _, err) = world.ferro("rollback --yes");
+        assert!(
+            !good && err.contains("more stays at 3: it changed"),
+            "{err}"
+        );
+        let of = |line: &str| line.split('`').nth(1).map(str::to_owned);
+        let found = err.lines().find(|line| line.contains("--transaction"));
+        hint = found.and_then(of).unwrap();
+        assert_eq!(installed(&world), ["more 3"]);
+    }
+    let said = world.json("rollback --dry-run --json");
+    let id = said["further"]["operation"]["id"].as_i64().unwrap();
+    assert_eq!(hint, format!("ferro rollback --transaction {id} --all"));
+    world.ok(&format!("rollback --transaction {id} --all --yes"));
+    assert_eq!(installed(&world), ["library 1", "more 3", "server 1"]);
 }
 
 #[test]

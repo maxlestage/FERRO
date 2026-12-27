@@ -688,8 +688,8 @@ fn own(
             dry_run,
             yes,
         } => {
-            let _ = (package, transaction);
-            let plans = ferro.plan_rollback_batch()?;
+            let _ = package;
+            let plans = ferro.plan_rollback_batch(*transaction)?;
             for rollback in &plans {
                 out.rollback_plan(rollback, *dry_run);
             }
@@ -723,7 +723,7 @@ fn own(
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let restored = ferro.rollback_batch(true, out)?;
+            let restored = ferro.rollback_batch(*transaction, true, out)?;
             if out.json {
                 let done: Vec<_> = plans
                     .iter()
@@ -2174,7 +2174,7 @@ fn snapshot(
                     .map(|s| s.name.clone())
                     .ok_or_else(|| ferro_core::Error::UnknownSnapshot("(none)".to_owned()))?,
             };
-            let (_, bundle) = ferro.snapshot(&which)?;
+            let (path, bundle) = ferro.snapshot(&which)?;
             out.banner();
             let diff = ferro.bundle_diff(&bundle)?;
             // Homebrew's are planned, shown and accepted before anything changes.
@@ -2183,10 +2183,15 @@ fn snapshot(
                 out.warning(&format!("the packages of Homebrew stay as they are: {why}"));
             }
             let part = bundle.homebrew.as_ref().filter(|_| stays.is_none());
-            let plan = part.map(|part| ferro.brew_plan_restore(part)).transpose()?;
+            // The directories of applications are chosen by who has this machine.
+            let given = !ferro.is_saved_snapshot(&path);
+            let plan = part.map(|part| ferro.brew_plan_restore(part, given));
+            let plan = plan.transpose()?;
+            // For a script, which does not see the warning.
+            let left = stays.as_ref().map(|why| json!({ "stays": why }));
             if let Some(plan) = plan.as_ref().filter(|_| !*dry_run) {
                 back::show(ferro, plan, out)?;
-                if !plan.is_empty() && !out.agreed(*yes, "Do this?") {
+                if plan.changes() && !out.agreed(*yes, "Do this?") {
                     return Ok(ExitCode::FAILURE);
                 }
             }
@@ -2196,6 +2201,8 @@ fn snapshot(
                     if let Some(plan) = plan {
                         let planned = back::Went::Planned(plan).json();
                         said["homebrew"] = json!(planned);
+                    } else if let Some(left) = left {
+                        said["homebrew"] = left;
                     }
                     out.json(&said);
                 } else {
@@ -2208,7 +2215,7 @@ fn snapshot(
                     }
                     if let Some(plan) = &plan {
                         back::show(ferro, plan, out)?;
-                        if plan.is_empty() && plan.left.is_empty() {
+                        if !plan.changes() && plan.left.is_empty() {
                             out.line("The packages of Homebrew are those of the snapshot.");
                         }
                     }
@@ -2233,8 +2240,8 @@ fn snapshot(
             }
             let mut restored = ferro.snapshot_restore(&bundle, out)?;
             restored.synced.taps_added = added;
-            if let Some(part) = part {
-                let (started, problems) = ferro.brew_restore_services(part);
+            if let back::Went::Done(plan, _) = &went {
+                let (started, problems) = ferro.brew_restore_services(&plan.services);
                 restored.services_started.extend(started);
                 restored.warnings.extend(problems);
             }
@@ -2242,6 +2249,8 @@ fn snapshot(
                 let mut said = json!(restored);
                 if part.is_some() {
                     said["homebrew"] = json!(went.json());
+                } else if let Some(left) = left {
+                    said["homebrew"] = left;
                 }
                 out.json(&said);
             } else {

@@ -7,19 +7,22 @@
 //! what is there stays.
 //!
 //! Everything is downloaded, verified and prepared first. Then versions change, and what is
-//! missing comes, what the others need first; what is to go goes last. Each package is then
-//! as it was or as it is to be, whole, wherever this stops, and the same command goes on.
+//! missing comes, what the others need first; what is to go goes last, but for the applications,
+//! which may have the place of those that come. Each package is then as it was or as it is to
+//! be, whole, wherever this stops, and the same command goes on.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use ferro_brew::caskroom;
+use ferro_brew::link::{self, Conflict};
 use ferro_brew::plan::{self, Kept, Mode, Plan, Planner, Step};
 use ferro_brew::pour::{self, Linking, Staged};
+use ferro_brew::service::State;
 use ferro_brew::survey::{self, Cask};
 use ferro_brew::{
-    BrewError, BrewFormula, CaskEntry, Index, Installed, Lookup, Need, Prefix, Receipt, unfinished,
-    version,
+    BrewError, BrewFormula, CaskEntry, Index, Installed, Keg, Lookup, Need, Prefix, Receipt,
+    unfinished, version,
 };
 use ferro_db::Database;
 use ferro_installer::Progress;
@@ -32,6 +35,7 @@ use crate::brewcask::{CaskDone, CaskOptions, CaskPlan, CaskStep, Fetched, has_di
 use crate::brewkept::Entry;
 use crate::maintain::ROLLBACK_DEPTH;
 use crate::policy::Asked;
+use crate::rollback::is_undoable;
 use crate::{Error, Ferro};
 
 /// A package of Homebrew, or an application, as it was.
@@ -160,6 +164,9 @@ pub(crate) struct Undoes {
     pub applications: BTreeMap<String, Vec<i64>>,
     /// The packages that come with those, for them: which operation that is a part of undoing.
     pub parts: BTreeMap<String, i64>,
+    /// Those to pin once they are in place.
+    pub pinned: HashSet<String>,
+    pub pinned_applications: HashSet<String>,
 }
 
 /// The versions that may be asked to come back.
@@ -229,6 +236,20 @@ pub struct BackStep {
     pub then: Option<String>,
     #[serde(flatten)]
     pub by: BackBy,
+    /// What changes besides its version: linked, pinned, asked for, or not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<&'static str>,
+    /// Where an application goes, when it is not where they go here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, String>,
+}
+
+/// An operation to undo, by its number, to go further back.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct Further {
+    pub operation: TransactionRecord,
+    /// Whether its command did others.
+    pub all: bool,
 }
 
 /// One that does not, and stays as it is.
@@ -249,8 +270,13 @@ pub struct BrewBack {
     pub steps: Vec<BackStep>,
     pub left: Vec<BackLeft>,
     pub warnings: Vec<String>,
+    /// The services to start again once it is done.
+    pub services: Vec<String>,
     /// The operations of the history that are undone.
     pub undoes: Vec<TransactionRecord>,
+    /// What came before, when nothing of these can be undone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub further: Option<Further>,
     #[serde(skip)]
     pub(crate) todo: Todo,
 }
@@ -264,6 +290,12 @@ pub(crate) struct Todo {
     /// Of what was undone, what is left alone, and why.
     alone: Vec<BackLeft>,
     undoes: Undoes,
+    /// The operations whose packages are as before already, and what brought them there.
+    settled: Vec<(i64, Option<i64>)>,
+    /// The services that are to run.
+    pub services: Vec<String>,
+    /// The packages that nobody else may change meanwhile: those that do, and what they need.
+    held: Vec<String>,
     switches: Vec<String>,
     pours: Plan,
     /// Those of `pours` that nobody asked to come back: the others need them.
@@ -281,22 +313,49 @@ impl Todo {
             without: self.without.clone(),
             alone: self.alone.clone(),
             undoes: self.undoes.clone(),
+            settled: self.settled.clone(),
+            services: self.services.clone(),
             ..Todo::default()
         }
     }
 
-    pub(crate) fn for_all(wanted: Wanted) -> Todo {
+    pub(crate) fn for_all(wanted: Wanted, services: Vec<String>) -> Todo {
         Todo {
             wanted,
+            services,
             ..Todo::default()
         }
     }
 }
 
 impl BrewBack {
-    /// Whether there is nothing to do.
+    /// Whether no package changes.
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
+    }
+
+    /// Whether it does the same as `other`, with the same packages.
+    fn is_as(&self, other: &BrewBack) -> bool {
+        let what = |back: &BrewBack| {
+            let steps = back.steps.iter().map(|step| BackStep {
+                by: match &step.by {
+                    // Whoever downloaded it since.
+                    BackBy::Installing { day, .. } => BackBy::Installing {
+                        cached: false,
+                        day: day.clone(),
+                    },
+                    by => by.clone(),
+                },
+                ..step.clone()
+            });
+            (steps.collect::<Vec<_>>(), back.todo.held.clone())
+        };
+        what(self) == what(other)
+    }
+
+    /// Whether there is something to accept.
+    pub fn changes(&self) -> bool {
+        !self.steps.is_empty() || !self.services.is_empty()
     }
 }
 
@@ -315,6 +374,8 @@ pub struct BrewBackDone {
     pub done: Vec<BackStep>,
     /// What there is to know of each.
     pub notes: Vec<(String, String)>,
+    /// Those that stayed in the end: something changed meanwhile.
+    pub left: Vec<BackLeft>,
 }
 
 /// Which operations are undone.
@@ -325,6 +386,8 @@ pub enum BrewUndo {
     /// The last one of this package, or application.
     Package(String),
     Operation(i64),
+    /// All those of the command that did this one.
+    Command(i64),
 }
 
 /// A package as it will be, once all is done.
@@ -434,8 +497,7 @@ impl Ferro {
     fn brew_undone(db: &Database) -> Result<ComesBack, Error> {
         let mut back = ComesBack::default();
         for record in Self::brew_undoable(db)? {
-            let before = db.before(record.id)?;
-            match before.and_then(|text| serde_json::from_str::<Before>(&text).ok()) {
+            match before(db, &record) {
                 Some(before) => {
                     if let Some(was) = before.was {
                         back.add(before.application, &was.name, &was.version);
@@ -499,10 +561,51 @@ impl Ferro {
     // ----- Undoing -----------------------------------------------------------------------
 
     /// What undoing operations on Homebrew's packages comes to. [`BrewUndo::Last`]: those of
-    /// the last command that are still to undo, as a whole; the ones before it when what it
-    /// changed is as it was already.
+    /// the last command that are still to undo, as a whole. Never the ones before it: when
+    /// nothing of it can be undone, [`BrewBack::further`] says how to go there.
     pub fn brew_plan_rollback(&self, which: &BrewUndo) -> Result<BrewBack, Error> {
         self.policy_usable()?;
+        let mut back = self.brew_plan_undoing(which)?;
+        if back.is_empty() {
+            let name = match which {
+                BrewUndo::Package(name) => Some(name.as_str()),
+                _ => None,
+            };
+            back.further = self.brew_further(&back.undoes, name)?;
+        }
+        Ok(back)
+    }
+
+    /// The operation to undo before those, on any package, or on this one.
+    fn brew_further(
+        &self,
+        undoes: &[TransactionRecord],
+        name: Option<&str>,
+    ) -> Result<Option<Further>, Error> {
+        let Some(first) = undoes.iter().map(|record| record.id).min() else {
+            return Ok(None);
+        };
+        let command = undoes.iter().find_map(|record| record.batch);
+        let mut history = self.db.history(u32::MAX)?;
+        history.retain(|record| {
+            record.id < first
+                && (record.batch.is_none() || record.batch != command)
+                && name.is_none_or(|name| record.package == name)
+                && (is_undoable(record) || is_to_undo(&self.db, record))
+        });
+        let mut history = history.into_iter();
+        Ok(history.next().map(|operation| Further {
+            all: name.is_none()
+                && operation.batch.is_some()
+                && history.any(|record| record.batch == operation.batch),
+            operation,
+        }))
+    }
+
+    fn brew_plan_undoing(&self, which: &BrewUndo) -> Result<BrewBack, Error> {
+        let to_undo = |record: &TransactionRecord| is_to_undo(&self.db, record);
+        // Its packages may all be as they were, and only the history not say so yet.
+        let settled = |back: &BrewBack| back.is_empty() && back.left.is_empty();
         match which {
             BrewUndo::Operation(id) => {
                 let id = *id;
@@ -529,32 +632,39 @@ impl Ferro {
                 }
                 self.brew_undo(vec![record])
             }
-            BrewUndo::Package(name) => {
-                let mut history = self.db.history(u32::MAX)?;
-                history.retain(|r| r.package == *name && is_to_undo(&self.db, r));
-                match history.into_iter().next() {
-                    Some(record) => self.brew_undo(vec![record]),
-                    None => Err(Error::NothingToRollBackFor(name.clone())),
+            BrewUndo::Command(id) => {
+                let record = self.db.transaction(*id)?;
+                let record = record.ok_or(Error::UnknownTransaction(*id))?;
+                let command = match record.batch {
+                    Some(batch) => self.db.batch(batch)?,
+                    None => vec![record],
+                };
+                let command: Vec<_> = command.into_iter().filter(to_undo).collect();
+                match command.is_empty() {
+                    true => self.brew_plan_undoing(&BrewUndo::Operation(*id)),
+                    false => self.brew_undo(command),
                 }
             }
-            BrewUndo::Last => {
-                let history = self.db.history(u32::MAX)?;
-                let undoable = |r: &&TransactionRecord| is_to_undo(&self.db, r);
-                let mut seen = HashSet::new();
-                for record in history.iter().filter(undoable) {
-                    let of = |r: &TransactionRecord| r.batch.map_or((0, r.id), |b| (1, b));
-                    if !seen.insert(of(record)) {
-                        continue;
+            BrewUndo::Package(name) => {
+                let history = self.db.history(u32::MAX)?.into_iter();
+                for record in history.filter(|r| r.package == *name && to_undo(r)) {
+                    let back = self.brew_undo(vec![record])?;
+                    if !settled(&back) {
+                        return Ok(back);
                     }
-                    let command = history.iter().filter(undoable);
-                    let command = command.filter(|r| of(r) == of(record)).cloned();
-                    let back = self.brew_undo(command.collect())?;
-                    // What was left alone the first time is told once: the command before
-                    // comes next.
-                    let done =
-                        |r: &TransactionRecord| of(r) == of(record) && r.reverted_by.is_some();
-                    let told = back.left.is_empty() || history.iter().any(done);
-                    if !(back.is_empty() && told) {
+                }
+                Err(Error::NothingToRollBackFor(name.clone()))
+            }
+            BrewUndo::Last => {
+                let mut history = self.db.history(u32::MAX)?;
+                history.retain(to_undo);
+                while let Some(last) = history.first() {
+                    let of = |r: &TransactionRecord| r.batch.map_or((0, r.id), |b| (1, b));
+                    let last = of(last);
+                    let (command, others) = history.into_iter().partition(|r| of(r) == last);
+                    history = others;
+                    let back = self.brew_undo(command)?;
+                    if !settled(&back) {
                         return Ok(back);
                     }
                 }
@@ -563,10 +673,18 @@ impl Ferro {
         }
     }
 
-    /// Whether this operation of the history was on a package of Homebrew.
-    pub fn is_of_homebrew(&self, id: i64) -> Result<bool, Error> {
-        let record = self.db.transaction(id)?;
-        Ok(record.is_some_and(|record| record.action.starts_with("brew-")))
+    /// Whether this operation of the history was on a package of Homebrew, and whether one is
+    /// to undo on a package of FERRO's own. `all`: any of those of its command.
+    pub fn whose_operation(&self, id: i64, all: bool) -> Result<(bool, bool), Error> {
+        let Some(record) = self.db.transaction(id)? else {
+            return Ok((false, true));
+        };
+        let records = match record.batch.filter(|_| all) {
+            Some(batch) => self.db.batch(batch)?,
+            None => vec![record],
+        };
+        let theirs = |r: &TransactionRecord| r.action.starts_with("brew-");
+        Ok((records.iter().any(theirs), records.iter().any(is_undoable)))
     }
 
     /// What undoing these operations comes to: each package is again what the first of them
@@ -576,12 +694,14 @@ impl Ferro {
         let place = self.brew_place()?;
         let history = self.db.history(u32::MAX)?;
         let mut todo = Todo::default();
+        let found = |record: &TransactionRecord| before(&self.db, record);
+        // As before already, and not because it was being undone.
+        let mut already = Vec::new();
         // By kind and name: what the first one found, and the last one.
         type Changes = BTreeMap<(bool, String), (Option<Before>, Vec<TransactionRecord>)>;
         let mut changes = Changes::new();
         for record in &records {
-            let before = self.db.before(record.id)?;
-            let before = before.and_then(|text| serde_json::from_str::<Before>(&text).ok());
+            let before = found(record);
             let application = match &before {
                 Some(before) => before.application,
                 None => place.prefix.installed(&record.package).is_none(),
@@ -633,8 +753,31 @@ impl Ferro {
                 }
             };
             let was = before.was.as_ref().map(|was| was.version.clone());
-            // Already as it was: put back by hand, or never changed.
             if was.as_deref() == now {
+                let cut = history
+                    .iter()
+                    .filter(|r| r.id > end.id && r.package == name);
+                let cut = cut
+                    .filter(|r| r.status != TransactionStatus::Committed)
+                    .find(|r| found(r).is_some_and(|before| before.undoing));
+                let ids = of.iter().map(|record| record.id);
+                todo.settled
+                    .extend(ids.map(|id| (id, cut.map(|cut| cut.id))));
+                if cut.is_none() {
+                    // Put back by hand, or never changed.
+                    let why = match (&was, end.action.as_str()) {
+                        (Some(was), "brew-install") if *was == end.version => {
+                            "it was only installed again: there is nothing to go back to"
+                        }
+                        _ => "it is as it was before already",
+                    };
+                    already.push(left(now, was, why.to_owned()));
+                } else if !application {
+                    // It was interrupted before it was held as it was.
+                    todo.wanted.packages.insert(name.clone(), before.was);
+                } else {
+                    todo.wanted.applications.insert(name.clone(), before.was);
+                }
                 continue;
             }
             let after = (end.action != "brew-uninstall").then_some(end.version.as_str());
@@ -651,14 +794,6 @@ impl Ferro {
                 let ours = last_put(&history, &name, &state.version);
                 if time.is_some_and(|time| ours.is_some_and(|ours| time > ours)) {
                     let why = "another program installed it again since".to_owned();
-                    todo.alone.push(left(now, was, why));
-                    continue;
-                }
-                if state.pinned {
-                    let why = format!(
-                        "it is pinned at {} (`ferro unpin {name}` releases it)",
-                        state.version
-                    );
                     todo.alone.push(left(now, was, why));
                     continue;
                 }
@@ -681,6 +816,9 @@ impl Ferro {
             undoes.insert(name.clone(), ids);
         }
         let mut back = self.brew_plan_back(todo)?;
+        if back.is_empty() {
+            back.left.extend(already);
+        }
         back.undoes = records;
         back.undoes.reverse();
         Ok(back)
@@ -735,6 +873,10 @@ impl Ferro {
             let way = match (now, wanted) {
                 (None, None) => continue,
                 (Some(now), Some(wanted)) if now.keg.version == wanted.version => continue,
+                // Its user holds it since.
+                (Some(now), _) if now.pinned.is_some() => {
+                    Err(held_since(name, now.pinned.as_deref()))
+                }
                 (Some(now), None) => self.brew_way_out(&place, now).map(|()| None),
                 (now, Some(wanted)) => self
                     .brew_way_back(&place, index.as_ref(), &system, now, wanted, &todo.without)
@@ -759,10 +901,35 @@ impl Ferro {
         // What would then lack something, or be with what it was not made for, does not: until
         // the others do without it.
         let mut more = Plan::default();
+        let mut taken: BTreeMap<String, Vec<Conflict>> = BTreeMap::new();
+        for (name, way) in &ways {
+            let linked = |wanted: &BrewState| wanted.linked;
+            if let Way::Switch(version) = way
+                && todo.wanted.packages[name].as_ref().is_some_and(linked)
+            {
+                let keg = place.prefix.keg(name, version);
+                taken.insert(name.clone(), link::conflicts(&place.prefix, &keg)?);
+            }
+        }
         loop {
             let then = states(&place.prefix, &here, &ways, &going, &more);
-            let Some((name, why)) =
-                self.brew_in_the_way(&place, &then, &here, (&ways, &going), &used)
+            let moves = moves(&place.prefix, &ways);
+            let gives = Gives {
+                prefix: &place.prefix,
+                wanted: &todo.wanted,
+                moves: &moves,
+                going: &going,
+            };
+            let blocked = || {
+                let mut ways = ways.keys();
+                ways.find_map(|name| {
+                    let why = gives.not(taken.get(name)?)?;
+                    Some((name.clone(), format!("its commands would go, as {why}")))
+                })
+            };
+            let Some((name, why)) = self
+                .brew_in_the_way(&place, &then, &here, (&ways, &going), &used)
+                .or_else(blocked)
             else {
                 // What those that come need, and that nothing brings.
                 let lacking = then.iter().find_map(|(name, state)| {
@@ -777,7 +944,11 @@ impl Ferro {
                 let found = found.and_then(|index| self.brew_brings(index, &system, &need));
                 match found {
                     Ok(plan) => {
-                        for step in plan.steps {
+                        for mut step in plan.steps {
+                            // Not at the version it had, but asked for as it was.
+                            let wanted = todo.wanted.packages.get(&step.formula.name);
+                            step.on_request =
+                                wanted.is_some_and(|w| w.as_ref().is_some_and(|w| w.explicit));
                             let known = |s: &Step| s.formula.name == step.formula.name;
                             if !more.steps.iter().any(known) {
                                 back.warnings.push(format!(
@@ -815,23 +986,44 @@ impl Ferro {
         let then = states(&place.prefix, &here, &ways, &going, &more);
         back.warnings.extend(unsure(&then, &todo.wanted));
 
-        // An application without a package that it needs would not work.
-        let (applications, lacking): (Vec<_>, Vec<_>) = applications.into_iter().partition(|s| {
-            let mut needs = s.cask.depends_on.formulas.iter();
-            needs.all(|need| then.contains_key(&place.prefix.current_name(need.clone())))
-        });
-        for step in lacking {
+        // An application without a package, or another application, that it needs would not work.
+        let mut applications = applications;
+        loop {
+            let coming: HashSet<&str> = applications
+                .iter()
+                .map(|step| step.cask.token.as_str())
+                .collect();
+            let is_here = |need: &String| {
+                let need = caskroom::current_name(&place.prefix, need);
+                coming.contains(need.as_str())
+                    || (caskroom::installed(&place.prefix, &need).is_some()
+                        && !gone.contains(&need))
+            };
+            let lacks = |step: &CaskStep| {
+                let needs = &step.cask.depends_on;
+                let package = needs
+                    .formulas
+                    .iter()
+                    .find(|need| !then.contains_key(&place.prefix.current_name((*need).clone())));
+                package
+                    .or_else(|| needs.casks.iter().find(|need| !is_here(need)))
+                    .cloned()
+            };
+            let lacking = applications.iter().map(lacks).enumerate();
+            let Some((i, need)) = lacking.into_iter().find_map(|(i, need)| Some((i, need?))) else {
+                break;
+            };
+            let step = applications.remove(i);
             back.left.push(BackLeft {
-                why: format!(
-                    "it needs {}, which are not all here",
-                    step.cask.depends_on.formulas.join(", ")
-                ),
+                why: format!("it needs {need}, which is not here"),
                 name: step.cask.token,
                 application: true,
                 now: step.replaces,
                 wanted: Some(step.cask.version),
             });
         }
+
+        casks_in_order(&mut applications);
 
         // What the others need comes first, and goes last.
         let names = in_order(then.keys(), &then);
@@ -845,8 +1037,16 @@ impl Ferro {
             application: false,
             now: here.get(name).map(|here| here.keg.version.clone()),
             then: then.map(str::to_owned),
+            also: match (&by, here.get(name), todo.wanted.packages.get(name)) {
+                (BackBy::Switching | BackBy::Installing { .. }, Some(here), Some(Some(wanted))) => {
+                    marks(here, wanted)
+                }
+                _ => Vec::new(),
+            },
             by,
+            places: BTreeMap::new(),
         };
+        let (mut switches, mut pours, mut removals) = (Vec::new(), Vec::new(), Vec::new());
         for name in &names {
             if let Some(Way::Switch(version)) = ways.get(name) {
                 back.steps
@@ -854,7 +1054,7 @@ impl Ferro {
                 let kept = self.brew_kept::<BrewFormula>(name, version);
                 let warning = |kept: &Entry<_>| data_warning(&place, &kept.entry, here.get(name));
                 back.warnings.extend(kept.as_ref().and_then(warning));
-                todo.switches.push(name.clone());
+                switches.push(name.clone());
             }
         }
         for name in &names {
@@ -866,7 +1066,7 @@ impl Ferro {
                 };
                 let version = &brought.formula.version;
                 back.steps.push(step(name, by, Some(version)));
-                todo.pours.steps.push(brought.clone());
+                pours.push(brought.clone());
             }
             let Some(Way::Pour(formula, kept, old)) = ways.get(name) else {
                 continue;
@@ -893,7 +1093,7 @@ impl Ferro {
                     )),
                 }
             }
-            todo.pours.steps.push(Step {
+            pours.push(Step {
                 formula: (**formula).clone(),
                 on_request: wanted.is_none_or(|wanted| wanted.explicit),
                 replaces: here.get(name).map(|here| here.keg.version.clone()),
@@ -915,6 +1115,11 @@ impl Ferro {
                     cached: cached(step.cask.sha256.as_deref()),
                     day: None,
                 },
+                also: Vec::new(),
+                places: match &todo.wanted.applications[&step.cask.token] {
+                    Some(wanted) => self.cask_elsewhere(&wanted.places)?,
+                    None => BTreeMap::new(),
+                },
             });
         }
         for token in &gone {
@@ -925,6 +1130,8 @@ impl Ferro {
                 now,
                 then: None,
                 by: BackBy::Removing,
+                also: Vec::new(),
+                places: BTreeMap::new(),
             });
         }
         let now = states(
@@ -937,19 +1144,97 @@ impl Ferro {
         let order = in_order(now.keys(), &now);
         for name in order.iter().rev().filter(|name| going.contains(name)) {
             back.steps.push(step(name, BackBy::Removing, None));
-            todo.removals.push(name.clone());
+            removals.push(name.clone());
         }
         // For a rollback, how a package is held is no reason to come back.
+        let mut unlinked = Vec::new();
+        let moves = moves(&place.prefix, &ways);
         for (name, wanted) in &todo.wanted.packages {
             let (Some(now), Some(wanted)) = (here.get(name), wanted) else {
                 continue;
             };
-            let to = marks(now, wanted);
-            if now.keg.version == wanted.version && !to.is_empty() {
+            if now.keg.version != wanted.version {
+                continue;
+            }
+            if now.pinned.is_some() && !wanted.pinned {
+                back.warnings
+                    .push(format!("{name} was pinned since, and stays pinned"));
+            }
+            let mut to = marks(now, wanted);
+            if to.contains(&LINKED) {
+                let gives = Gives {
+                    prefix: &place.prefix,
+                    wanted: &todo.wanted,
+                    moves: &moves,
+                    going: &going,
+                };
+                if let Some(why) = gives.not(&link::conflicts(&place.prefix, &now.keg)?) {
+                    let why = format!("not linked, as {why}");
+                    back.left.push(left(name, Some(now), Some(wanted), why));
+                    to.retain(|to| *to != LINKED);
+                    unlinked.push(name.clone());
+                }
+            }
+            if !to.is_empty() {
                 let by = BackBy::Marking { to };
                 back.steps.push(step(name, by, Some(&wanted.version)));
             }
         }
+        for (token, wanted) in &todo.wanted.applications {
+            let now = caskroom::installed(&place.prefix, token);
+            let (Some(now), Some(wanted)) = (now, wanted) else {
+                continue;
+            };
+            if now.version.as_ref() != Some(&wanted.version) {
+                continue;
+            }
+            if now.pinned.is_some() && !wanted.pinned {
+                back.warnings
+                    .push(format!("{token} was pinned since, and stays pinned"));
+            }
+            let to = marks_of_application(&now, wanted);
+            if !to.is_empty() {
+                back.steps.push(BackStep {
+                    name: token.clone(),
+                    application: true,
+                    now: now.version.clone(),
+                    then: now.version,
+                    by: BackBy::Marking { to },
+                    also: Vec::new(),
+                    places: BTreeMap::new(),
+                });
+            }
+        }
+        for name in unlinked {
+            if let Some(Some(wanted)) = todo.wanted.packages.get_mut(&name) {
+                wanted.linked = false;
+            }
+        }
+        let changing = back.steps.iter().filter(|step| !step.application);
+        let changing: Vec<&String> = changing.map(|step| &step.name).collect();
+        // What they need too, as Homebrew does: it would remove it at the same moment.
+        todo.held = in_order(changing.iter().copied(), &then);
+        todo.held.extend(removals.iter().cloned());
+        let unlink = pours.iter().flat_map(|step: &Step| step.unlink.iter());
+        todo.held.extend(unlink.cloned());
+        if !todo.services.is_empty() {
+            let running = self.brew_services()?.into_iter();
+            let running = running.filter(|service| matches!(service.state, State::Running { .. }));
+            let running: HashSet<String> = running.map(|service| service.name).collect();
+            let services = todo.services.iter();
+            let services = services.filter(|name| !running.contains(*name));
+            let services = services.filter(|name| then.contains_key(*name));
+            back.services = services.cloned().collect();
+        }
+        let pinned = |wanted: &BTreeMap<String, Option<BrewState>>| {
+            let pinned = wanted.values().flatten().filter(|wanted| wanted.pinned);
+            pinned.map(|wanted| wanted.name.clone()).collect()
+        };
+        todo.undoes.pinned = pinned(&todo.wanted.packages);
+        todo.undoes.pinned_applications = pinned(&todo.wanted.applications);
+        todo.switches = switches;
+        todo.pours.steps = pours;
+        todo.removals = removals;
         todo.applications = applications;
         todo.gone = gone;
         back.todo = todo;
@@ -1063,10 +1348,7 @@ impl Ferro {
         }
         let planned = Planner::new(index, system)
             .and_then(|planner| planner.plan(&[need.to_owned()], Mode::Install));
-        let mut plan = planned.map_err(|error| error.to_string())?;
-        for step in &mut plan.steps {
-            step.on_request = false;
-        }
+        let plan = planned.map_err(|error| error.to_string())?;
         let plan = self.brew_allowed(plan).map_err(|error| error.to_string())?;
         if let Some(other) = plan.steps.iter().find(|step| step.replaces.is_some()) {
             let name = &other.formula.name;
@@ -1130,33 +1412,30 @@ impl Ferro {
         aside: &mut Vec<BackLeft>,
     ) -> Result<(Vec<CaskStep>, Vec<String>), Error> {
         let (mut steps, mut gone) = (Vec::new(), Vec::new());
+        let stays = |token: &str, here: Option<&Cask>, wanted: Option<&BrewState>, why| BackLeft {
+            name: token.to_owned(),
+            application: true,
+            now: here.and_then(|here| here.version.clone()),
+            wanted: wanted.map(|wanted| wanted.version.clone()),
+            why,
+        };
         for (token, wanted) in &todo.wanted.applications {
-            let here = caskroom::installed(&place.prefix, token);
-            let now = here.as_ref().and_then(|here| here.version.clone());
-            let result = match (&here, wanted) {
-                (None, None) => continue,
-                (Some(_), Some(wanted)) if now.as_ref() == Some(&wanted.version) => continue,
-                (Some(here), None) if !here.is_published() => {
-                    Err("Homebrew does not publish it, and it could not come back".to_owned())
-                }
-                (Some(_), None) => match self.cask_can_go(token, &CaskOptions::default()) {
-                    Ok(()) => {
-                        gone.push(token.clone());
-                        continue;
-                    }
-                    Err(error) => Err(error.to_string()),
-                },
-                (here, Some(wanted)) => self.cask_back(place, index, here.as_ref(), wanted, todo),
+            let Some(here) = caskroom::installed(&place.prefix, token) else {
+                continue;
             };
-            match result {
-                Ok(step) => steps.push(step),
-                Err(why) => aside.push(BackLeft {
-                    name: token.clone(),
-                    application: true,
-                    now,
-                    wanted: wanted.as_ref().map(|wanted| wanted.version.clone()),
-                    why,
-                }),
+            if wanted.is_some() {
+                continue;
+            }
+            let can = match here.is_published() {
+                _ if here.pinned.is_some() => Err(held_since(token, here.pinned.as_deref())),
+                true => self
+                    .cask_can_go(token, &CaskOptions::default())
+                    .map_err(|error| error.to_string()),
+                false => Err("Homebrew does not publish it, and it could not come back".to_owned()),
+            };
+            match can {
+                Ok(()) => gone.push(token.clone()),
+                Err(why) => aside.push(stays(token, Some(&here), None, why)),
             }
         }
         // One that another application needs stays with it.
@@ -1174,6 +1453,28 @@ impl Ferro {
                 name,
             });
         }
+        let going = gone
+            .iter()
+            .filter_map(|token| caskroom::installed(&place.prefix, token));
+        let going: Vec<Cask> = going.collect();
+        for (token, wanted) in &todo.wanted.applications {
+            let Some(wanted) = wanted else { continue };
+            let here = caskroom::installed(&place.prefix, token);
+            let here = here.as_ref();
+            if here.is_some_and(|here| here.version.as_ref() == Some(&wanted.version)) {
+                continue;
+            }
+            // Its user holds it since.
+            let pinned = here.and_then(|here| here.pinned.as_deref());
+            let step = match pinned {
+                Some(_) => Err(held_since(token, pinned)),
+                None => self.cask_back(place, index, here, wanted, (&todo.without, &going)),
+            };
+            match step {
+                Ok(step) => steps.push(step),
+                Err(why) => aside.push(stays(token, here, Some(wanted), why)),
+            }
+        }
         Ok((steps, gone))
     }
 
@@ -1184,13 +1485,13 @@ impl Ferro {
         index: Option<&Index>,
         here: Option<&Cask>,
         wanted: &BrewState,
-        todo: &Todo,
+        (without, going): (&BTreeMap<String, String>, &[Cask]),
     ) -> Result<CaskStep, String> {
         let BrewState { name, version, .. } = wanted;
         if here.is_some_and(|here| !here.is_published()) || wanted.from.is_some() {
             return Err("Homebrew does not publish it".to_owned());
         }
-        if let Some(why) = todo.without.get(name) {
+        if let Some(why) = without.get(name) {
             return Err(why.clone());
         }
         let current = index.and_then(|index| index.cask(name).ok().flatten());
@@ -1214,7 +1515,7 @@ impl Ferro {
             );
         }
         for other in &entry.conflicts {
-            let going = matches!(todo.wanted.applications.get(other), Some(None));
+            let going = going.iter().any(|going| going.token == *other);
             if !going && caskroom::installed(&place.prefix, other).is_some() {
                 return Err(format!("it cannot be there together with {other}"));
             }
@@ -1229,7 +1530,7 @@ impl Ferro {
             kept: Some(homebrew_version),
         };
         let options = options(Some(wanted));
-        self.cask_fits(place, step, options)
+        self.cask_fits(place, step, options, going)
             .map_err(|error| match error {
                 Error::Homebrew(error) => match *error {
                     BrewError::Unavailable { reason, .. } => reason,
@@ -1277,48 +1578,43 @@ impl Ferro {
             let name = tasks.first().map(|task| task.name.clone());
             return Err(BrewError::Busy(name.unwrap_or_default()).into());
         }
-        let again = back.todo.to_plan();
-        let mut names: Vec<String> = back.todo.wanted.packages.keys().cloned().collect();
-        names.extend(back.todo.more.iter().map(|(name, _)| name.clone()));
-        let locks = survey::locked(&prefix, &names)?;
+        let locks = survey::locked(&prefix, &back.todo.held)?;
         // The policies too are looked at again.
         self.policy_usable()?;
-        let now = self.brew_plan_back(again)?;
-        let same = |one: &BrewBack, other: &BrewBack| {
-            let what = |back: &BrewBack| {
-                let steps = back.steps.iter();
-                let steps = steps.map(|s| (s.name.clone(), s.now.clone(), s.then.clone()));
-                steps.collect::<Vec<_>>()
-            };
-            what(one) == what(other)
-        };
-        if !same(&now, back) {
+        let now = self.brew_plan_back(back.todo.to_plan())?;
+        if !now.is_as(back) {
             let what = "what is installed, or allowed, has changed meanwhile: run it again";
             return Err(BrewError::Refused(what.to_owned()).into());
         }
-        let todo = now.todo;
+        let mut todo = now.todo;
 
         let index = self.brew_catalog(&todo.pours)?;
-        let (staged, missing) = self.brew_stage_all(&place, &todo.pours, true, progress)?;
+        let (staged, failed) = self.brew_stage_all(&place, &todo.pours, true, progress)?;
         let name = |i: usize| todo.pours.steps[i].formula.name.clone();
-        let missing = missing.into_iter().map(|(i, error)| (name(i), error));
-        let mut missing: Vec<(String, Error)> = missing.collect();
+        let failed = failed.into_iter().map(|(i, error)| (name(i), error));
+        let mut failed: Vec<(String, Error)> = failed.collect();
         let mut fetched: Vec<Fetched> = Vec::new();
         for step in &todo.applications {
             self.go_on(0, of)?;
             match self.cask_fetch(&step.cask, progress) {
                 Ok(file) => fetched.push(file),
-                Err(error) => missing.push((step.cask.token.clone(), error)),
+                Err(error) => failed.push((step.cask.token.clone(), error)),
             }
         }
         self.go_on(0, of)?;
-        if !missing.is_empty() {
-            let missing = missing.into_iter().map(|(name, e)| (name, e.to_string()));
-            return Err(Error::BrewNotHad {
-                missing: missing.collect(),
-            });
+        // The others would do without a package only because the network is down.
+        if let Some((name, error)) = failed.iter().find(|(_, error)| !is_gone(error)) {
+            return Err(Error::BrewUnchanged(format!("{name}: {error}")));
         }
-        pour::flush(&staged)?;
+        let missing = failed.into_iter().map(|(name, e)| (name, e.to_string()));
+        let mut missing: Vec<(String, String)> = missing.collect();
+        if missing.is_empty() {
+            missing = no_place(&prefix, &mut todo, &staged)?;
+        }
+        if !missing.is_empty() {
+            return Err(Error::BrewNotHad { missing });
+        }
+        pour::flush(&staged).map_err(|error| Error::BrewUnchanged(error.to_string()))?;
         self.brew_keep_steps(index.as_ref(), &todo.pours);
 
         let mut did = BrewBackDone::default();
@@ -1328,21 +1624,45 @@ impl Ferro {
         drop(alone);
         let changed =
             changed.and_then(|()| self.casks_come_back(&todo, fetched, &mut did, progress));
-        let changed = changed.and_then(|()| self.brew_let_go(&place, &todo));
+        let changed = changed.and_then(|()| self.brew_let_go(&place, back, &todo, &mut did));
         // Whatever happened: those that came back are held as they were.
-        self.brew_hold(&place, &todo, &mut did)?;
-        did.done = back.steps.clone();
+        let held = self.brew_hold(&place, &todo, &mut did);
+        let stayed = |step: &&BackStep| {
+            let mut left = did.left.iter();
+            step.application || !left.any(|left| left.name == step.name)
+        };
+        did.done = back.steps.iter().filter(stayed).cloned().collect();
         if !self.brew_adopted()? {
             self.brew_adopt()?;
         }
         if let Some(index) = &index {
             self.brew_keep_all(index);
         }
+        if changed.is_ok() && held.is_ok() {
+            self.brew_close(&todo)?;
+        }
         self.brew_sweep(&place);
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
-        changed.map(|()| did)
+        // What stopped it is what there is to know.
+        changed.and(held).map(|()| did)
+    }
+
+    /// Closes the operations whose packages were as before without any change.
+    fn brew_close(&self, todo: &Todo) -> Result<(), Error> {
+        let undoes = todo.undoes.packages.values();
+        let undoes = undoes.chain(todo.undoes.applications.values()).flatten();
+        let mut undone = None;
+        for id in undoes {
+            undone = undone.or(self.db.transaction(*id)?.and_then(|r| r.reverted_by));
+        }
+        for (id, cut) in &todo.settled {
+            if let Some(by) = cut.or(undone) {
+                self.db.mark_settled(*id, by)?;
+            }
+        }
+        Ok(())
     }
 
     /// Changes the versions, and puts in place what is missing. A failure stops there: those
@@ -1379,6 +1699,13 @@ impl Ferro {
                 let failed = TransactionStatus::Failed;
                 self.db.finish(id, failed, Some(&error.to_string()))?;
                 return Err(partly(done, "as before", error.into()));
+            }
+            // Before the history says that it is undone. What another one has the place of
+            // comes at the end.
+            if let Some(now) = prefix.installed(name)
+                && let Err(error) = brew_mark(prefix, now, wanted)
+            {
+                tracing::debug!("{name}: {error}");
             }
             let from = format!("from {}", here.keg.version);
             self.brew_done(id, Some(&from), undone)?;
@@ -1421,7 +1748,23 @@ impl Ferro {
         did: &mut BrewBackDone,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
+        let usual = CaskOptions::default();
+        // One that goes may have the place of one that comes. Those that one still here needs
+        // wait for it to change.
+        let mut first = match todo.applications.is_empty() {
+            true => Vec::new(),
+            false => todo.gone.clone(),
+        };
+        while let Err(Error::BrewNeeded { name, .. }) = self.cask_removal(&first, false) {
+            first.retain(|gone| *gone != name);
+        }
+        let after = todo.gone.iter().filter(|gone| !first.contains(gone));
+        let after: Vec<String> = after.cloned().collect();
         let mut done = Vec::new();
+        if !first.is_empty() {
+            let how = (false, false);
+            done = self.cask_uninstall_with(&first, how, &usual, &todo.undoes)?;
+        }
         for (step, file) in todo.applications.iter().zip(fetched) {
             let wanted = todo.wanted.applications.get(&step.cask.token);
             let options = options(wanted.and_then(Option::as_ref));
@@ -1438,9 +1781,10 @@ impl Ferro {
                 partly(before.collect(), "as before", error)
             })?);
         }
-        if !todo.gone.is_empty() {
-            let (gone, options) = (&todo.gone, CaskOptions::default());
-            done.extend(self.cask_uninstall_with(gone, (false, false), &options, &todo.undoes)?);
+        if !after.is_empty() {
+            let how = (false, false);
+            let gone = self.cask_uninstall_with(&after, how, &usual, &todo.undoes)?;
+            done.extend(gone);
         }
         for cask in done {
             let left = cask.remaining.into_iter();
@@ -1452,22 +1796,57 @@ impl Ferro {
         Ok(())
     }
 
-    /// Removes what is to go, once nothing needs it any more.
-    fn brew_let_go(&mut self, place: &Place, todo: &Todo) -> Result<(), Error> {
+    /// Removes what is to go, once nothing needs it any more. Homebrew may have worked since
+    /// the locks were let go for the applications.
+    fn brew_let_go(
+        &mut self,
+        place: &Place,
+        back: &BrewBack,
+        todo: &Todo,
+        did: &mut BrewBackDone,
+    ) -> Result<(), Error> {
         if todo.removals.is_empty() {
             return Ok(());
         }
         let _alone = self.brew_settle(place)?;
         let _locks = survey::locked(&place.prefix, &todo.removals)?;
-        let index = self.brew_known().ok().flatten();
-        let mut done = Vec::new();
+        let mut going: Vec<(String, Installed)> = Vec::new();
         for name in &todo.removals {
-            self.go_on(done.len(), todo.removals.len())?;
             let Some(here) = place.prefix.installed(name) else {
                 continue;
             };
+            let planned = back
+                .steps
+                .iter()
+                .find(|s| !s.application && s.name == *name);
+            let same = planned.and_then(|step| step.now.as_ref()) == Some(&here.keg.version);
+            if same && here.pinned.is_none() {
+                going.push((name.clone(), here));
+            } else {
+                let why = "it changed meanwhile".to_owned();
+                did.left.push(left(name, Some(&here), None, why));
+            }
+        }
+        loop {
+            let names: Vec<String> = going.iter().map(|(name, _)| name.clone()).collect();
+            let Err(error) = self.brew_removal(&names, false) else {
+                break;
+            };
+            let Error::BrewNeeded { name, needed_by } = error else {
+                return Err(error);
+            };
+            let why = format!("{} needs it, and stays", needed_by.join(", "));
+            let here = going.iter().find(|(gone, _)| *gone == name);
+            let here = here.map(|(_, here)| here);
+            did.left.push(left(&name, here, None, why));
+            going.retain(|(gone, _)| *gone != name);
+        }
+        let index = self.brew_known().ok().flatten();
+        let mut done = Vec::new();
+        for (name, here) in &going {
+            self.go_on(done.len(), going.len())?;
             let undoes = todo.undoes.packages.get(name);
-            if let Err(error) = self.brew_remove(place, &here, index.as_ref(), undoes) {
+            if let Err(error) = self.brew_remove(place, here, index.as_ref(), undoes) {
                 return Err(partly(done, "removed", error));
             }
             done.push(format!("{name} {}", here.keg.version));
@@ -1490,10 +1869,24 @@ impl Ferro {
             held.extend(here.filter(there).map(|here| (here, wanted)));
         }
         held.retain(|(here, wanted)| !marks(here, wanted).is_empty());
-        if held.is_empty() {
+        let mut applications: Vec<(Cask, &BrewState)> = Vec::new();
+        for wanted in todo.wanted.applications.values().flatten() {
+            let here = caskroom::installed(prefix, &wanted.name);
+            let there = |here: &Cask| here.version.as_ref() == Some(&wanted.version);
+            applications.extend(here.filter(there).map(|here| (here, wanted)));
+        }
+        applications.retain(|(here, wanted)| !marks_of_application(here, wanted).is_empty());
+        if held.is_empty() && applications.is_empty() {
             return Ok(());
         }
         let _alone = self.brew_settle(place)?;
+        let tokens: Vec<String> = applications.iter().map(|(c, _)| c.token.clone()).collect();
+        let _rooms = survey::casks_locked(prefix, &tokens)?;
+        for (here, wanted) in applications {
+            if let Err(error) = brew_mark_application(prefix, &here, wanted) {
+                did.notes.push((wanted.name.clone(), error.to_string()));
+            }
+        }
         let names: Vec<String> = held.iter().map(|(here, _)| here.keg.name.clone()).collect();
         let _locks = survey::locked(prefix, &names)?;
         // Those that give their place first.
@@ -1549,15 +1942,149 @@ fn brew_mark(prefix: &Prefix, mut here: Installed, wanted: &BrewState) -> Result
         here.receipt.set_on_request(wanted.explicit);
         here.receipt.write(&here.keg.path)?;
     }
-    let version = Some(&here.keg.version);
-    if here.pinned.is_some() != wanted.pinned || (wanted.pinned && here.pinned.as_ref() != version)
-    {
-        pour::pin(prefix, &here.keg, wanted.pinned)?;
+    // Never the contrary: a pin that was put since is meant.
+    if wanted.pinned && here.pinned.as_ref() != Some(&here.keg.version) {
+        pour::pin(prefix, &here.keg, true)?;
     }
     if here.linked != wanted.linked {
         pour::relink(prefix, &here.keg, wanted.linked, false)?;
     }
     Ok(())
+}
+
+/// The same for an application.
+fn brew_mark_application(
+    prefix: &Prefix,
+    here: &Cask,
+    wanted: &BrewState,
+) -> Result<(), BrewError> {
+    if here.on_request != wanted.explicit {
+        caskroom::ask_for(prefix, &here.token, wanted.explicit)?;
+    }
+    if wanted.pinned && here.pinned.as_ref() != Some(&wanted.version) {
+        pour::pin_cask(prefix, &here.token, &wanted.version)?;
+    }
+    Ok(())
+}
+
+/// Whether what a package, or an application, comes from is gone for good, or not what
+/// Homebrew signed: to try again would not help.
+fn is_gone(error: &Error) -> bool {
+    match error {
+        Error::Download(error) => error.is_gone(),
+        Error::Homebrew(error) => matches!(
+            **error,
+            BrewError::Bottle { .. }
+                | BrewError::Relocation { .. }
+                | BrewError::PrefixTooLong { .. }
+                | BrewError::Unavailable { .. }
+        ),
+        _ => false,
+    }
+}
+
+/// The prepared packages that would take the place of one whose commands are linked, and
+/// could not have theirs: it is only known once they are here. Those that go give theirs
+/// first.
+fn no_place(
+    prefix: &Prefix,
+    todo: &mut Todo,
+    staged: &[Staged],
+) -> Result<Vec<(String, String)>, Error> {
+    let switches = todo.switches.iter().filter_map(|name| {
+        let wanted = todo.wanted.packages.get(name)?.as_ref()?;
+        Some((name.clone(), Some(prefix.keg(name, &wanted.version))))
+    });
+    let pours = todo.pours.steps.iter();
+    let pours = pours.map(|step| (step.formula.name.clone(), None));
+    let moves: Moves = switches.chain(pours).collect();
+    let mut without = Vec::new();
+    for (step, staged) in todo.pours.steps.iter_mut().zip(staged) {
+        if step.linking != Linking::Full {
+            continue;
+        }
+        let name = &step.formula.name;
+        let keg = Keg {
+            path: staged.path().to_path_buf(),
+            ..prefix.keg(name, &step.formula.version)
+        };
+        let conflicts = link::conflicts_of(prefix, &keg, &step.formula)?;
+        for owner in conflicts.iter().filter_map(|c| c.owner.as_ref()) {
+            if todo.removals.contains(&owner.name) && !step.unlink.contains(&owner.name) {
+                step.unlink.push(owner.name.clone());
+            }
+        }
+        let gives = Gives {
+            prefix,
+            wanted: &todo.wanted,
+            moves: &moves,
+            going: &step.unlink,
+        };
+        let was_linked = step.replaces.is_some() && prefix.linked(name).is_some();
+        if let Some(why) = gives.not(&conflicts).filter(|_| was_linked) {
+            without.push((name.clone(), format!("its commands would go, as {why}")));
+        }
+    }
+    Ok(without)
+}
+
+/// The packages whose version changes, with the one they go back to when it is still here.
+type Moves = BTreeMap<String, Option<Keg>>;
+
+fn moves(prefix: &Prefix, ways: &BTreeMap<String, Way>) -> Moves {
+    let to = |(name, way): (&String, &Way)| {
+        let keg = match way {
+            Way::Switch(version) => Some(prefix.keg(name, version)),
+            Way::Pour(..) => None,
+        };
+        (name.clone(), keg)
+    };
+    ways.iter().map(to).collect()
+}
+
+/// Whether those that are linked give their places in the end.
+struct Gives<'a> {
+    prefix: &'a Prefix,
+    wanted: &'a Wanted,
+    moves: &'a Moves,
+    going: &'a [String],
+}
+
+impl Gives<'_> {
+    /// Why one of these places will not be free, if so.
+    fn not(&self, conflicts: &[Conflict]) -> Option<String> {
+        conflicts.iter().find_map(|Conflict { path, owner }| {
+            let Some(owner) = owner else {
+                return Some(format!("{} is in the way", path.display()));
+            };
+            let name = &owner.name;
+            let wanted = self.wanted.packages.get(name).and_then(Option::as_ref);
+            let there = wanted.is_some_and(|wanted| {
+                self.moves.contains_key(name)
+                    || self.prefix.active(name).map(|keg| keg.version)
+                        == Some(wanted.version.clone())
+            });
+            let has = |keg: &Keg| {
+                let below = path.strip_prefix(self.prefix.root()).unwrap_or(path);
+                keg.path.join(below).symlink_metadata().is_ok()
+            };
+            let gives = self.going.contains(name)
+                || (there && wanted.is_some_and(|wanted| !wanted.linked))
+                || match self.moves.get(name) {
+                    Some(Some(keg)) => !has(keg),
+                    // They were linked together then.
+                    Some(None) => true,
+                    None => false,
+                };
+            (!gives).then(|| format!("{} belongs to {name}, which stays linked", path.display()))
+        })
+    }
+}
+
+/// Why what its user pinned since stays.
+fn held_since(name: &str, version: Option<&str>) -> String {
+    let version = version.unwrap_or_default();
+    format!("it is pinned at {version} (`ferro unpin {name}` releases it)")
 }
 
 fn left(name: &str, here: Option<&Installed>, wanted: Option<&BrewState>, why: String) -> BackLeft {
@@ -1592,28 +2119,57 @@ fn reads_its_data(place: &Place, formula: &BrewFormula) -> Result<(), String> {
     Ok(())
 }
 
+const LINKED: &str = "linked";
+
 /// How `here` is to be held, that it is not.
 fn marks(here: &Installed, wanted: &BrewState) -> Vec<&'static str> {
     let mut to = Vec::new();
     if here.receipt.on_request() != wanted.explicit {
-        to.push(match wanted.explicit {
-            true => "asked for",
-            false => "a dependency",
-        });
+        to.push(asked_for(wanted));
     }
     if here.linked != wanted.linked {
         to.push(match wanted.linked {
-            true => "linked",
+            true => LINKED,
             false => "not linked",
         });
     }
-    if (here.pinned.as_ref() == Some(&here.keg.version)) != wanted.pinned {
-        to.push(match wanted.pinned {
-            true => "pinned",
-            false => "not pinned",
-        });
+    // Not the contrary: a pin that was put since stays.
+    if wanted.pinned && here.pinned.as_ref() != Some(&wanted.version) {
+        to.push("pinned");
     }
     to
+}
+
+fn marks_of_application(here: &Cask, wanted: &BrewState) -> Vec<&'static str> {
+    let mut to = Vec::new();
+    if here.on_request != wanted.explicit {
+        to.push(asked_for(wanted));
+    }
+    if wanted.pinned && here.pinned.as_ref() != Some(&wanted.version) {
+        to.push("pinned");
+    }
+    to
+}
+
+fn asked_for(wanted: &BrewState) -> &'static str {
+    match wanted.explicit {
+        true => "asked for",
+        false => "a dependency",
+    }
+}
+
+/// Puts each application after those it needs.
+fn casks_in_order(steps: &mut Vec<CaskStep>) {
+    let mut waiting = std::mem::take(steps);
+    while !waiting.is_empty() {
+        let waits = |step: &CaskStep| {
+            let mut needs = step.cask.depends_on.casks.iter();
+            needs.any(|need| waiting.iter().any(|other| other.cask.token == *need))
+        };
+        // Two that need each other: whichever.
+        let next = waiting.iter().position(|step| !waits(step)).unwrap_or(0);
+        steps.push(waiting.remove(next));
+    }
 }
 
 /// That what a newer version wrote may not suit the one that comes back.

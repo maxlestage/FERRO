@@ -1014,6 +1014,12 @@ impl Ferro {
             let id = self.brew_begin(action, (&formula.name, &formula.version), &before)?;
             match self.brew_put(place, step, staged, overwrite) {
                 Ok(package) => {
+                    // Before the history says that it is undone: a pin is not to be lost.
+                    if undoes.pinned.contains(&formula.name)
+                        && let Err(error) = pour::pin(&place.prefix, &package.keg, true)
+                    {
+                        tracing::warn!("{} is not pinned: {error}", formula.name);
+                    }
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
                     self.brew_done(id, detail.as_deref(), undoes.packages.get(&formula.name))?;
                     if let Some(undone) = undoes.parts.get(&formula.name) {

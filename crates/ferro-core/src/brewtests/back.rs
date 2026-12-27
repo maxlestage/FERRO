@@ -37,6 +37,84 @@ fn why(back: &BrewBack) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// How each package that is installed is held.
+fn held(ferro: &Ferro) -> Vec<String> {
+    let all = ferro.brew_list().unwrap().into_iter();
+    all.map(|p| {
+        let pinned = if p.pinned.is_some() { " pinned" } else { "" };
+        let linked = if p.linked { "" } else { " unlinked" };
+        let asked = if p.receipt.on_request() { " asked" } else { "" };
+        format!("{} {}{pinned}{linked}{asked}", p.keg.name, p.keg.version)
+    })
+    .collect()
+}
+
+/// The same for the applications.
+fn applications(ferro: &Ferro) -> Vec<String> {
+    let all = ferro.cask_list().unwrap().into_iter();
+    all.map(|c| {
+        let pinned = if c.pinned.is_some() { " pinned" } else { "" };
+        let asked = if c.on_request { " asked" } else { "" };
+        format!("{} {}{pinned}{asked}", c.token, c.version.unwrap())
+    })
+    .collect()
+}
+
+/// A package that has these commands.
+fn with_commands(world: &mut World, name: &str, version: &str, commands: &[&str]) {
+    world.publish(name, version, &[]);
+    let command = |command: &&str| {
+        let path = format!("{name}/{version}/bin/{command}");
+        Entry::bin(&path, &format!("#!/bin/sh\necho {name} {version}\n"))
+    };
+    let bottle = tar_gz(&commands.iter().map(command).collect::<Vec<_>>());
+    let digest = sha256(&bottle);
+    let path = format!("/bottles/{name}/blobs/sha256:{digest}");
+    world.server.serve(&path, bottle);
+    let formula = world.catalog.formulas.iter_mut().find(|f| f.name == name);
+    formula.unwrap().bottle.as_mut().unwrap().sha256 = digest;
+}
+
+/// Fonts go in a directory of the test.
+fn in_fonts(world: &World) -> CaskOptions {
+    let fonts = world.dir.path().join("fonts").display().to_string();
+    CaskOptions {
+        places: vec![("fontdir".to_owned(), fonts)],
+        ..CaskOptions::default()
+    }
+}
+
+/// Another program, which works on the prefix when a step of FERRO begins.
+struct Meanwhile<'a> {
+    name: &'a str,
+    step: Step,
+    does: Box<dyn FnMut() + 'a>,
+}
+
+impl Progress for Meanwhile<'_> {
+    fn step(&mut self, name: &str, step: Step) {
+        if name == self.name && step == self.step {
+            (self.does)();
+        }
+    }
+    fn downloading(&mut self, _: &str, _: u64, _: Option<u64>) {}
+}
+
+/// As `brew install late` leaves it: it needs `lib`.
+fn brew_installs_late(prefix: &ferro_brew::Prefix) {
+    let keg = prefix.keg("late", "1.0");
+    std::fs::create_dir_all(&keg.path).unwrap();
+    let receipt = serde_json::json!({
+        "source": { "tap": "homebrew/core" },
+        "poured_from_bottle": true,
+        "installed_on_request": true,
+        "runtime_dependencies": [{
+            "full_name": "lib", "version": "1.0", "pkg_version": "1.0", "declared_directly": true,
+        }],
+    });
+    std::fs::write(keg.path.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+}
+
 #[test]
 fn an_upgrade_is_undone_with_what_came_with_it() {
     if !ready() {
@@ -366,7 +444,7 @@ fn a_snapshot_brings_the_packages_of_homebrew_back() {
     let after = there(&ferro);
 
     let part = read.homebrew.unwrap();
-    let back = ferro.brew_plan_restore(&part).unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
     assert!(back.left.is_empty(), "{back:?}");
     // One file is no longer served: nothing changes, and it is said.
     let kept = ferro.brew_kept::<BrewFormula>("lost", "1.0").unwrap();
@@ -395,7 +473,7 @@ fn a_snapshot_brings_the_packages_of_homebrew_back() {
     assert_eq!(app.receipt.needs()[0].version, "1.0");
     assert!(run(&world.root(), "app").starts_with("app 1.0 "));
     // Nothing else is left to do.
-    let back = ferro.brew_plan_restore(&part).unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
     let left: Vec<&str> = back.steps.iter().map(|step| step.name.as_str()).collect();
     assert_eq!(left, ["lost"]);
 }
@@ -444,7 +522,9 @@ fn an_application_comes_back_where_it_was() {
         .cask_uninstall(&names, false, false, &options)
         .unwrap();
     assert_eq!(read(), None);
-    let back = ferro.brew_plan_restore(&before.homebrew.unwrap()).unwrap();
+    let back = ferro
+        .brew_plan_restore(&before.homebrew.unwrap(), false)
+        .unwrap();
     assert_eq!(back.steps.len(), 1, "{back:?}");
     command(&ferro);
     undo(&mut ferro, &BrewUndo::Last).unwrap();
@@ -523,7 +603,9 @@ fn two_that_take_the_same_place_change_it() {
     let (_, _, before) = ferro.snapshot_create(Some("before")).unwrap();
     ferro.brew_uninstall(&["one".to_owned()], false).unwrap();
     install(&mut ferro, &["two"], Mode::Install).unwrap();
-    let back = ferro.brew_plan_restore(&before.homebrew.unwrap()).unwrap();
+    let back = ferro
+        .brew_plan_restore(&before.homebrew.unwrap(), false)
+        .unwrap();
     let done = ferro.brew_go_back(&back, &mut Silent).unwrap();
     // The other one gave its place first: there is nothing to say of it.
     assert!(done.notes.is_empty(), "{:?}", done.notes);
@@ -665,4 +747,672 @@ fn a_dependency_that_has_another_name_now_is_said() {
     assert!(back.is_empty());
     let said = "it needs base, which is not here: Homebrew calls it newbase now";
     assert_eq!(why(&back), [("app", said)]);
+}
+
+#[test]
+fn nothing_changes_when_the_network_is_down() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    world.publish("tool", "1.0", &[]);
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    ferro.brew_uninstall(&["tool".to_owned()], false).unwrap();
+    drop(ferro);
+    world.publish("newer", "1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["newer"], Mode::Install).unwrap();
+    ferro.cleanup(true, false).unwrap();
+    let kept = ferro.brew_kept::<BrewFormula>("tool", "1.0").unwrap();
+    let digest = kept.entry.bottle.unwrap().sha256;
+    let path = format!("/bottles/tool/blobs/sha256:{digest}");
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert_eq!(back.steps.len(), 2, "{back:?}");
+    ferro.set_config("download.retries", "0").unwrap();
+    // It may be there again in a moment, or for someone else.
+    for status in [401, 403, 429, 500, 503] {
+        world.server.refuse(&path, status);
+        let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+        assert!(matches!(error, Error::BrewUnchanged(_)), "{status} {error}");
+        assert_eq!(there(&ferro), ["newer 1.0"]);
+    }
+    world.server.refuse(&path, 410);
+    let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::BrewNotHad { .. }), "{error}");
+    // Another file in its place.
+    world.server.serve(&path, b"other".to_vec());
+    let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::BrewNotHad { .. }), "{error}");
+    offline(&mut ferro);
+    let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::BrewUnchanged(_)), "{error}");
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert_eq!(there(&ferro), ["newer 1.0"]);
+}
+
+#[test]
+fn the_directories_of_a_file_that_was_given_are_not_used() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let options = in_fonts(&world);
+    let chosen = &options.places[0].1;
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, file, taken) = ferro.snapshot_create(None).unwrap();
+    assert!(ferro.is_saved_snapshot(&file));
+    let given = world.dir.path().join("given.toml");
+    std::fs::write(&given, taken.to_toml()).unwrap();
+    assert!(!ferro.is_saved_snapshot(&given));
+    let part = taken.homebrew.unwrap();
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+
+    // One's own: it is shown.
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert_eq!(back.steps[0].places["fontdir"], *chosen);
+    assert!(back.warnings.is_empty(), "{back:?}");
+    let back = ferro.brew_plan_restore(&part, true).unwrap();
+    assert!(back.steps[0].places.is_empty(), "{back:?}");
+    assert!(
+        back.warnings[0].contains("font-test: the directories"),
+        "{back:?}"
+    );
+    let json = serde_json::to_string(&back.steps).unwrap();
+    assert!(!json.contains(chosen.as_str()), "{json}");
+}
+
+#[test]
+fn what_would_lose_its_commands_stays() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    with_commands(&mut world, "app", "1.0", &["app", "tool"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let mut part = taken.homebrew.unwrap();
+    drop(ferro);
+    with_commands(&mut world, "app", "1.1", &["app"]);
+    with_commands(&mut world, "other", "1.0", &["tool"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    let upgrade = BrewUndo::Operation(ferro.history(1).unwrap()[0].id);
+    command(&ferro);
+    install(&mut ferro, &["other"], Mode::Install).unwrap();
+    // Its version is still here, then it is to be put in place again.
+    for cleaned in [false, true] {
+        if cleaned {
+            ferro.brew_cleanup(false).unwrap();
+        }
+        let mut back = ferro.brew_plan_rollback(&upgrade).unwrap();
+        if cleaned {
+            let missing = match ferro.brew_go_back(&back, &mut Silent) {
+                Err(Error::BrewNotHad { missing }) => missing,
+                other => panic!("{other:?}"),
+            };
+            back = ferro.brew_plan_without(&back, &missing).unwrap();
+        }
+        assert!(back.is_empty(), "{back:?}");
+        let said = why(&back)[0].1.to_owned();
+        assert!(said.contains("belongs to other, which stays"), "{said}");
+        assert_eq!(run(&world.root(), "app"), "app 1.1\n");
+        assert_eq!(run(&world.root(), "tool"), "other 1.0\n");
+    }
+    // When the other one goes, it has its place, from the cache as from the `Cellar`.
+    for by_switching in [false, true] {
+        let back = ferro.brew_plan_restore(&part, false).unwrap();
+        assert!(back.left.is_empty(), "{back:?}");
+        assert_eq!(back.steps[0].by == BackBy::Switching, by_switching);
+        let done = ferro.brew_go_back(&back, &mut Silent).unwrap();
+        assert!(done.notes.is_empty(), "{done:?}");
+        assert_eq!(there(&ferro), ["app 1.0"]);
+        assert_eq!(run(&world.root(), "tool"), "app 1.0\n");
+        install(&mut ferro, &[], Mode::Upgrade).unwrap();
+        install(&mut ferro, &["other"], Mode::Install).unwrap();
+    }
+
+    // At the same version, only its links are missing: they cannot be made either.
+    ferro.brew_link("app", false, false).unwrap();
+    ferro.brew_switch("app", "1.0").unwrap();
+    let other = BrewState::of(&ferro.brew_installed("other").unwrap().unwrap());
+    part.packages.push(other);
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    assert!(why(&back)[0].1.contains("not linked, as"), "{back:?}");
+}
+
+#[test]
+fn what_is_pinned_since_stays() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let options = in_fonts(&world);
+    world.publish("app", "1.0", &[]);
+    world.publish("same", "1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "same"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    drop(ferro);
+    world.publish("app", "1.1", &[]);
+    world.publish("extra", "1.0", &[]);
+    font(&mut world, "2.0", true);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    install(&mut ferro, &["extra"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Upgrade, &options).unwrap();
+    for name in ["app", "extra", "same"] {
+        ferro.brew_pin(name, true).unwrap();
+    }
+    let prefix = ferro.brew_place().unwrap().prefix;
+    ferro_brew::pour::pin_cask(&prefix, "font-test", "2.0").unwrap();
+    let before = (held(&ferro), applications(&ferro));
+    let part = taken.homebrew.unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    let left = why(&back);
+    for (name, version) in [("app", "1.1"), ("extra", "1.0"), ("font-test", "2.0")] {
+        let said = format!("it is pinned at {version} (`ferro unpin {name}` releases it)");
+        assert!(left.contains(&(name, said.as_str())), "{left:?}");
+    }
+    assert_eq!(back.warnings, ["same was pinned since, and stays pinned"]);
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!((held(&ferro), applications(&ferro)), before);
+    // Nor does it go, if it was not there then.
+    let mut without = part;
+    without.applications.clear();
+    let back = ferro.brew_plan_restore(&without, false).unwrap();
+    let said = "it is pinned at 2.0 (`ferro unpin font-test` releases it)";
+    assert!(why(&back).contains(&("font-test", said)), "{back:?}");
+}
+
+#[test]
+fn an_application_is_held_as_it_was() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let prefix = ferro.brew_place().unwrap().prefix;
+    ferro_brew::pour::pin_cask(&prefix, "font-test", "1.0").unwrap();
+    assert_eq!(applications(&ferro), ["font-test 1.0 pinned asked"]);
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    let pin = world.root().join("var/homebrew/pinned_casks/font-test");
+    // As Homebrew writes it.
+    let said = Path::new("../../../Caskroom/font-test/1.0");
+    assert_eq!(std::fs::read_link(&pin).unwrap(), said);
+
+    let released = |ferro: &mut Ferro| {
+        std::fs::remove_file(&pin).unwrap();
+        ferro_brew::caskroom::ask_for(&prefix, "font-test", false).unwrap();
+        assert_eq!(applications(ferro), ["font-test 1.0"]);
+    };
+    released(&mut ferro);
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    let to = vec!["asked for", "pinned"];
+    assert_eq!(back.steps[0].by, BackBy::Marking { to });
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(applications(&ferro), ["font-test 1.0 pinned asked"]);
+
+    // The same when it was not there any more.
+    released(&mut ferro);
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(applications(&ferro), ["font-test 1.0 pinned asked"]);
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert!(back.is_empty() && back.left.is_empty(), "{back:?}");
+}
+
+#[test]
+fn an_application_has_its_place_from_the_one_that_goes() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let mut other = world.catalog.casks[0].clone();
+    other.token = "font-other".into();
+    other.conflicts = vec!["font-test".into()];
+    world.catalog.casks[0].conflicts = vec!["font-other".into()];
+    world.catalog.casks.insert(0, other);
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+    let plan = ferro.cask_plan(&["font-other".to_owned()], Mode::Install, &options);
+    ferro
+        .cask_install(&plan.unwrap(), &options, &mut Silent)
+        .unwrap();
+    assert_eq!(applications(&ferro), ["font-other 1.0 asked"]);
+    let part = taken.homebrew.unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert!(back.left.is_empty(), "{back:?}");
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(applications(&ferro), ["font-test 1.0 asked"]);
+    assert!(world.dir.path().join("fonts/Test.ttf").exists());
+}
+
+#[test]
+fn an_application_comes_back_only_with_what_it_needs() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    world.publish("lib", "1.0", &[]);
+    let archive = tar_gz(&[Entry::file("fonts/App.ttf", "app")]);
+    let mut app = world.catalog.casks[0].clone();
+    app.token = "a-app".into();
+    app.sha256 = Some(sha256(&archive));
+    app.urls = vec![world.server.serve("/fonts/app.tar.gz", archive)];
+    app.artifacts = vec![serde_json::json!({ "font": ["fonts/App.ttf"] })];
+    app.depends_on.casks = vec!["font-test".into()];
+    app.depends_on.formulas = vec!["lib".into()];
+    world.catalog.casks.insert(0, app);
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["lib"], Mode::Install).unwrap();
+    let plan = ferro.cask_plan(&["a-app".to_owned()], Mode::Install, &options);
+    ferro
+        .cask_install(&plan.unwrap(), &options, &mut Silent)
+        .unwrap();
+    let all = ["a-app 1.0 asked", "font-test 1.0"];
+    assert_eq!(applications(&ferro), all);
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    // A package, or an application, that another one needs stays, whatever a snapshot says.
+    let mut without = part.clone();
+    let applications_then = &mut without.applications;
+    applications_then.retain(|application| application.name == "a-app");
+    let back = ferro.brew_plan_restore(&without, false).unwrap();
+    assert_eq!(why(&back), [("font-test", "a-app needs it, and stays")]);
+    assert!(back.is_empty(), "{back:?}");
+    let mut without = part.clone();
+    without.packages.clear();
+    let back = ferro.brew_plan_restore(&without, false).unwrap();
+    assert_eq!(why(&back), [("lib", "a-app needs it, and stays")]);
+    assert!(back.is_empty(), "{back:?}");
+
+    for name in ["a-app", "font-test"] {
+        command(&ferro);
+        let name = [name.to_owned()];
+        ferro.cask_uninstall(&name, false, false, &options).unwrap();
+    }
+    command(&ferro);
+    let app = BrewUndo::Package("a-app".into());
+    let back = ferro.brew_plan_rollback(&app).unwrap();
+    let said = "it needs font-test, which is not here";
+    assert_eq!(why(&back), [("a-app", said)]);
+    // Together, what is needed first.
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    let order: Vec<&str> = back.steps.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(order, ["font-test", "a-app"]);
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(applications(&ferro), all);
+
+    // Without the package neither.
+    ferro
+        .cask_uninstall(&["a-app".to_owned()], false, false, &options)
+        .unwrap();
+    ferro.brew_uninstall(&["lib".to_owned()], false).unwrap();
+    let back = ferro.brew_plan_rollback(&app).unwrap();
+    let said = "it needs lib, which is not here";
+    assert_eq!(why(&back), [("a-app", said)]);
+}
+
+#[test]
+fn homebrew_is_kept_from_what_changes_and_from_nothing_else() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    world.publish("apart", "1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "apart"], Mode::Install).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    ferro.brew_uninstall(&["app".to_owned()], false).unwrap();
+    let prefix = ferro.brew_place().unwrap().prefix;
+    let locked = |name: &str| ferro_brew::survey::locked(&prefix, &[name.to_owned()]);
+    // `brew upgrade apart` is at work.
+    let _theirs = locked("apart").unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    let base = std::cell::Cell::new(None);
+    let mut progress = Meanwhile {
+        name: "app",
+        step: Step::Install,
+        does: Box::new(|| base.set(Some(locked("base").is_ok()))),
+    };
+    ferro.brew_go_back(&back, &mut progress).unwrap();
+    drop(progress);
+    // It could not remove what `app` was about to need.
+    assert_eq!(base.get(), Some(false));
+    assert_eq!(there(&ferro), ["apart 1.0", "app 1.0", "base 1.0"]);
+
+    // Of one that is to go too.
+    let mut without = part.clone();
+    without.packages.retain(|package| package.name != "app");
+    ferro.brew_link("base", false, false).unwrap();
+    let _app = locked("app").unwrap();
+    let back = ferro.brew_plan_restore(&without, false).unwrap();
+    let busy = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(busy.to_string().contains("working on app"), "{busy}");
+    // Before anything of the others changed.
+    assert!(!ferro.brew_installed("base").unwrap().unwrap().linked);
+}
+
+#[test]
+fn what_is_needed_since_does_not_go() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    world.publish("lib", "1.0", &[]);
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["font-test".to_owned()];
+    ferro
+        .cask_uninstall(&names, false, false, &options)
+        .unwrap();
+    install(&mut ferro, &["lib"], Mode::Install).unwrap();
+    let back = ferro.brew_plan_restore(&taken.homebrew.unwrap(), false);
+    let back = back.unwrap();
+    assert_eq!(back.steps.len(), 2, "{back:?}");
+    let prefix = ferro.brew_place().unwrap().prefix;
+    let mut progress = Meanwhile {
+        name: "font-test",
+        step: Step::Install,
+        does: Box::new(|| brew_installs_late(&prefix)),
+    };
+    let done = ferro.brew_go_back(&back, &mut progress).unwrap();
+    assert_eq!(there(&ferro), ["late 1.0", "lib 1.0"]);
+    assert_eq!(done.done.len(), 1, "{done:?}");
+    assert_eq!(done.left[0].name, "lib");
+    assert_eq!(done.left[0].why, "late needs it, and stays");
+}
+
+#[test]
+fn what_changed_since_the_question_is_not_done() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["app", "other"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    drop(ferro);
+    // A policy that came meanwhile, then a package.
+    let mut ferro = world.ferro();
+    let back = ferro.brew_plan_restore(&taken.homebrew.unwrap(), false);
+    let back = back.unwrap();
+    assert_eq!(back.steps.len(), 2);
+    let policy = ferro.policy_file();
+    std::fs::write(&policy, "[packages]\ndeny = [\"other\"]\n").unwrap();
+    let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(error.to_string().contains("run it again"), "{error}");
+    assert!(there(&ferro).is_empty());
+    std::fs::remove_file(&policy).unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["other"], Mode::Install).unwrap();
+    let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
+    assert!(error.to_string().contains("run it again"), "{error}");
+    assert_eq!(there(&ferro), ["other 1.0"]);
+}
+
+#[test]
+fn a_command_that_cannot_be_undone_says_what_came_before() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("one", "1.0", &[]);
+    world.publish("three", "1.0", &[]);
+    world.publish("two", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["one", "three"], Mode::Install).unwrap();
+    let first = ferro.history(1).unwrap()[0].id;
+    command(&ferro);
+    install(&mut ferro, &["two"], Mode::Install).unwrap();
+    // `brew upgrade two`.
+    let prefix = ferro.brew_place().unwrap().prefix;
+    let (old, new) = (prefix.keg("two", "1.0"), prefix.keg("two", "1.1"));
+    std::fs::rename(old.path, new.path).unwrap();
+    // As often as it is asked, nothing older goes in its place.
+    for _ in 0..2 {
+        command(&ferro);
+        let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+        assert!(back.is_empty() && why(&back)[0].0 == "two", "{back:?}");
+        let further = back.further.unwrap();
+        assert_eq!((further.operation.id, further.all), (first, true));
+    }
+    let all = ["one 1.0", "three 1.0", "two 1.1"];
+    assert_eq!(there(&ferro), all);
+    // Installed again: there is nothing to go back to, and it is said.
+    command(&ferro);
+    install(&mut ferro, &["one"], Mode::Reinstall).unwrap();
+    command(&ferro);
+    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+    assert!(back.is_empty());
+    let said = "it was only installed again: there is nothing to go back to";
+    assert_eq!(why(&back), [("one", said)]);
+    assert!(back.further.is_some());
+    assert_eq!(there(&ferro), all);
+    // Once it is named.
+    let back = undo(&mut ferro, &BrewUndo::Command(first)).unwrap();
+    assert_eq!(back.undoes.len(), 2);
+    assert!(!there(&ferro).contains(&"three 1.0".to_owned()));
+}
+
+#[test]
+fn what_was_interrupted_before_it_was_held_is_held() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    ferro.brew_pin("app", true).unwrap();
+    command(&ferro);
+    let names = ["app", "other"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    // It ends as the second one is about to be put in place.
+    command(&ferro);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let mut progress = Meanwhile {
+        name: "other",
+        step: Step::Install,
+        does: Box::new(|| panic!("the power goes")),
+    };
+    let went = std::panic::AssertUnwindSafe(|| ferro.brew_go_back(&back, &mut progress));
+    assert!(std::panic::catch_unwind(went).is_err());
+    drop(progress);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.brew_put_right().unwrap();
+    assert_eq!(held(&ferro), ["app 1.0 pinned asked"]);
+    command(&ferro);
+    undo(&mut ferro, &BrewUndo::Last).unwrap();
+    let both = ["app 1.0 pinned asked", "other 1.0 asked"];
+    assert_eq!(held(&ferro), both);
+
+    // Later still: it is in place, and the history does not say that it is undone.
+    ferro.brew_pin("app", false).unwrap();
+    ferro.brew_uninstall(&names[1..], false).unwrap();
+    ferro.brew_link("app", false, false).unwrap();
+    command(&ferro);
+    install(&mut ferro, &["other"], Mode::Install).unwrap();
+    ferro.brew_pin("other", true).unwrap();
+    command(&ferro);
+    let prefix = ferro.brew_place().unwrap().prefix;
+    let asked = Before::of(&prefix, "other");
+    let removed = ferro
+        .brew_begin("brew-uninstall", ("other", "1.0"), &asked)
+        .unwrap();
+    ferro.brew_done(removed, None, None).unwrap();
+    ferro.brew_pin("other", false).unwrap();
+    command(&ferro);
+    let undoing = Before::of(&prefix, "other").undoing(true);
+    let cut = ferro
+        .brew_begin("brew-install", ("other", "1.0"), &undoing)
+        .unwrap();
+    ferro
+        .db
+        .finish(cut, TransactionStatus::Failed, None)
+        .unwrap();
+    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+    let to = vec!["pinned"];
+    assert_eq!(back.steps[0].by, BackBy::Marking { to });
+    assert_eq!(held(&ferro)[1], "other 1.0 pinned asked");
+    let record = ferro.db.transaction(removed).unwrap().unwrap();
+    assert_eq!(record.reverted_by, Some(cut));
+}
+
+#[test]
+fn a_version_that_is_still_here_is_held_at_once() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    ferro.brew_pin("app", true).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    ferro.brew_pin("app", false).unwrap();
+    ferro.brew_uninstall(&["other".to_owned()], false).unwrap();
+    drop(ferro);
+    world.publish("app", "1.1", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    let back = ferro.brew_plan_restore(&taken.homebrew.unwrap(), false);
+    let back = back.unwrap();
+    assert_eq!(back.steps[0].by, BackBy::Switching);
+    let mut progress = Meanwhile {
+        name: "other",
+        step: Step::Install,
+        does: Box::new(|| panic!("the power goes")),
+    };
+    let went = std::panic::AssertUnwindSafe(|| ferro.brew_go_back(&back, &mut progress));
+    assert!(std::panic::catch_unwind(went).is_err());
+    drop(progress);
+    assert_eq!(held(&ferro), ["app 1.0 pinned asked"]);
+}
+
+#[test]
+fn how_a_package_is_held_is_shown_with_its_version() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    drop(ferro);
+    world.publish("app", "1.1", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    ferro.brew_link("app", false, false).unwrap();
+    command(&ferro);
+    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+    assert_eq!(back.steps[0].also, ["linked"]);
+    assert_eq!(held(&ferro), ["app 1.0 asked"]);
+}
+
+/// The version of today comes in the place of one that nothing describes.
+#[test]
+fn what_another_one_needs_comes_as_it_is_today() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["base"], Mode::Install).unwrap();
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["app", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    // As when Homebrew itself had installed it.
+    let kept = world.root().join("homebrew/entries/formula/base");
+    std::fs::remove_dir_all(kept).unwrap();
+    drop(ferro);
+    world.publish("base", "2.0", &[]);
+    let mut ferro = world.ferro();
+    let part = taken.homebrew.unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert_eq!(why(&back)[0].0, "base", "{back:?}");
+    assert!(back.warnings[0].contains("2.0 comes with it"), "{back:?}");
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(held(&ferro), ["app 1.0 asked", "base 2.0 asked"]);
+}
+
+#[test]
+fn what_comes_back_beside_a_newer_one_is_said() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    drop(ferro);
+    world.publish("base", "1.1", &[]);
+    world.publish("app", "1.1", &["base"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &[], Mode::Upgrade).unwrap();
+    let back = ferro
+        .brew_plan_rollback(&BrewUndo::Package("app".to_owned()))
+        .unwrap();
+    let said = "app 1.0 comes back with base 1.1 (it was 1.0): check that it still works";
+    assert_eq!(back.warnings, [said]);
 }

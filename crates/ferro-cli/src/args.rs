@@ -285,13 +285,15 @@ pub enum Command {
         command: TapCommand,
     },
     /// Undo the last operation, the last of a package, the whole last command (--all),
-    /// or the one given. For packages of Homebrew, always the whole last command
+    /// or the one given. For packages of Homebrew, always the whole last command. Nothing older
+    /// is undone in its place: it is named with --transaction
     Rollback {
         /// Undo the last operation of this package
         #[arg(conflicts_with_all = ["transaction", "all"])]
         package: Option<String>,
-        /// The number of the operation to undo (see `ferro history`)
-        #[arg(long, value_name = "ID", conflicts_with = "all")]
+        /// The number of the operation to undo (see `ferro history`); with --all, every
+        /// operation of the command that did it
+        #[arg(long, value_name = "ID")]
         transaction: Option<i64>,
         /// Undo every operation of the last command (an installation of several
         /// packages, an upgrade, a sync)
