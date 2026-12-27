@@ -1227,7 +1227,7 @@ async fn asked(name entry)
   end
 end
 
-fn ask(file)
+fn answer_for(file)
   catalog = parse_json(read_file(file)?)?
   wrong = 0
   for some in chunks(entries(catalog.formulae) 40) do
@@ -1307,7 +1307,7 @@ end
 fn main()
   done = match args()
     ["make" folder out] -> make(folder out)
-    ["ask" file] -> ask(file)
+    ["ask" file] -> answer_for(file)
     ["compare" folder file] -> compare(folder file)
     _ -> Err("make, ask or compare, then what they take")
   end

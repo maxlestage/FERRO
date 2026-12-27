@@ -49,7 +49,7 @@ fn status_of(error) = match captures(error "^the server answered ([0-9]+):")
 end
 
 ## What an address answers: {status data}.
-fn ask(url) = match http_get(url headers(url))
+fn answer_of(url) = match http_get(url headers(url))
   Err(error) -> {status: status_of(error) data: {}}
   Ok(answer) -> {status: "200" data: unwrap_or(parse_json(answer) {})}
 end
@@ -86,7 +86,7 @@ async fn told(name)
   repository = value_of(formula "repository")
   match api(repository)
     None -> line([name "-" if repository == "" then "no repository" else repository])
-    Some(place) -> row(name place ask(place.project) ask(place.release))
+    Some(place) -> row(name place answer_of(place.project) answer_of(place.release))
   end
 end
 
@@ -101,7 +101,7 @@ fn main()
   end
   # What a name that nobody has answers.
   nobody = "https://api.github.com/repos/maxlestage/no-such-repository-for-ferro"
-  print(line(["(nobody)" ask(nobody).status]))
+  print(line(["(nobody)" answer_of(nobody).status]))
 end
 
 test "GitHub and GitLab are asked, and nobody else"
