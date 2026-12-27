@@ -375,16 +375,21 @@ finishers() {
     check "gcloud-cli: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes gcloud-cli
     gone gcloud-cli "$prefix/bin/gcloud" "$prefix/bin/bq" "$sdk"
 
-    # Of the administrator before: its user gets it back.
-    sudo mkdir -p "$HOME/.parsec" && sudo chown root:wheel "$HOME/.parsec"
     check "parsec: install --yes" "$ferro" brew install --cask --yes parsec
     check "parsec: Homebrew sees it" brew list --cask --versions parsec
     check "parsec: signature" codesign --verify --deep --strict /Applications/Parsec.app
     check "parsec: accepted by Gatekeeper" spctl --assess --type execute /Applications/Parsec.app
-    check "parsec: ~/.parsec is the user's" owner "$(id -un):staff" "$HOME/.parsec"
     check "parsec: uninstall --zap" "$ferro" brew uninstall --cask --zap --yes parsec
     gone parsec /Applications/Parsec.app "$HOME/.parsec"
     check "macOS no longer knows it" not pkgutil --pkg-info tv.parsec.www
+
+    # What an installer put there as the administrator is given to the user, all of it.
+    check "mamp: install --yes" "$ferro" brew install --cask --yes mamp
+    check "mamp: Homebrew sees it" brew list --cask --versions mamp
+    check "mamp: it is the user's" owner "$(id -un):staff" /Applications/MAMP
+    check "mamp: and all that is in it" not grep -q . <(find /Applications/MAMP ! -user "$(id -un)")
+    check "mamp: uninstall --yes" "$ferro" brew uninstall --cask --yes mamp
+    gone mamp /Applications/MAMP "/Applications/MAMP PRO"
 
     local remover
     for remover in "brew uninstall --cask" "$ferro brew uninstall --cask --yes"; do
