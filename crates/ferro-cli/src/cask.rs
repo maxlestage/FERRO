@@ -27,16 +27,28 @@ pub fn split(
     let (mut packages, mut casks) = (Vec::new(), Vec::new());
     for name in names {
         match !kind.formula && is_cask(ferro, name)? {
-            true => casks.push(name.clone()),
+            // `homebrew/name` is said of both.
+            true => casks.push(match of_homebrew(name) {
+                Some(token) => format!("homebrew/cask/{token}"),
+                None => name.clone(),
+            }),
             false => packages.push(name.clone()),
         }
     }
     Ok((packages, casks))
 }
 
+/// What `homebrew/name` names, in the catalog of Homebrew.
+fn of_homebrew(name: &str) -> Option<&str> {
+    name.strip_prefix("homebrew/").filter(|n| valid_name(n))
+}
+
 fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if name.starts_with("homebrew/cask/") {
         return Ok(true);
+    }
+    if let Some(name) = of_homebrew(name) {
+        return in_catalog(ferro, name);
     }
     if ferro_core::full_name(name).is_some() {
         // Only what is installed is known of another tap.
@@ -48,6 +60,11 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     if ferro.cask_installed(name)?.is_some() {
         return Ok(true);
     }
+    in_catalog(ferro, name)
+}
+
+/// Whether Homebrew's catalog has an application of this name, and no package.
+fn in_catalog(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     Ok(match ferro.brew_index()?.resolve(name)? {
         Lookup::Formula(_) | Lookup::Renamed { .. } => false,
         Lookup::Cask(_) => true,
@@ -346,9 +363,13 @@ pub fn json(cask: &Cask) -> Value {
 pub fn list_line(cask: &Cask, versions: bool) -> String {
     match versions {
         true => format!(
-            "{:<16} {}  (homebrew cask)",
+            "{:<16} {}  ({} cask)",
             cask.token,
-            cask.version.as_deref().unwrap_or("?")
+            cask.version.as_deref().unwrap_or("?"),
+            match cask.from_file {
+                true => othertap::source("file"),
+                false => cask.other_tap().unwrap_or("homebrew"),
+            }
         ),
         false => cask.token.clone(),
     }

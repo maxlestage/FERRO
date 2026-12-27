@@ -215,6 +215,15 @@ pub(crate) fn text(value: &Value) -> Option<String> {
     value.as_str().map(|s| decode(s).1.to_owned())
 }
 
+/// The most that is shown of what is written on one line: the longest is far from it.
+const LONGEST: usize = 1_000;
+
+/// A text that is only shown, on one line. Whoever writes a package chooses it, and no
+/// terminal must obey it.
+pub(crate) fn shown(text: &str) -> String {
+    ferro_security::printable(text, LONGEST)
+}
+
 /// A list, or a single value as a list of one.
 fn list(value: Option<&Value>) -> Vec<&Value> {
     match value {
@@ -352,7 +361,7 @@ pub(crate) fn retired(value: Option<&Value>) -> Option<Retired> {
     let field = |name: &str| value.get(name).and_then(text);
     Some(Retired {
         date: field(":date").unwrap_or_default(),
-        because: reason(&field(":because").unwrap_or_default()),
+        because: shown(&reason(&field(":because").unwrap_or_default())),
         replacement: field(":replacement_formula").or_else(|| field(":replacement_cask")),
     })
 }
@@ -472,8 +481,8 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
         version_scheme: number(get("version_scheme")),
         rebuild: number(get("bottle_rebuild")),
         compatibility: number(get("compatibility_version")),
-        description: string("desc").unwrap_or_default(),
-        homepage: string("homepage").unwrap_or_default(),
+        description: shown(&string("desc").unwrap_or_default()),
+        homepage: shown(&string("homepage").unwrap_or_default()),
         source: address(get("stable_url_args")),
         head: address(get("head_url_args")),
         corrected: corrected(get("stable_patches")),
@@ -495,7 +504,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
                     .and_then(|v| v.get(":because"))
                     .and_then(text)
                     .unwrap_or_default();
-                Some((text(parts.first()?)?, because))
+                Some((text(parts.first()?)?, shown(&because)))
             })
             .collect(),
         steps: list(get("post_install_steps"))
@@ -503,7 +512,7 @@ fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
             .cloned()
             .collect(),
         service: (!service.is_empty()).then_some(Value::Object(service)),
-        caveats: string("caveats"),
+        caveats: string("caveats").map(|text| ferro_security::printable_lines(&text)),
         deprecated: retired(get("deprecate_args")),
         disabled: retired(get("disable_args")),
         incompatible: get("incompatible") == Some(&Value::Bool(true)),
@@ -714,6 +723,24 @@ mod tests {
                 .as_deref(),
             Some("all")
         );
+    }
+
+    #[test]
+    fn no_text_of_the_catalog_commands_the_terminal() {
+        let raw = serde_json::json!({
+            "stable_version": "1",
+            "desc": "A \u{1b}[2Jtool\nof\u{202e} ours",
+            "homepage": "https://example.com/\u{7}",
+            "caveats": "First:\n\tone \u{1b}]0;x\u{7}\r\nthen\u{202e} two",
+            "deprecate_args": { ":date": "2026-01-01", ":because": "is \u{1b}[31mold" },
+            "conflicts": [["other", { ":because": "both\u{1b}c have it" }]],
+        });
+        let read = formula("tool", &raw, &tags().0).unwrap();
+        assert_eq!(read.description, "A [2Jtool of ours");
+        assert_eq!(read.homepage, "https://example.com/");
+        assert_eq!(read.caveats.unwrap(), "First:\n\tone ]0;x\nthen two");
+        assert_eq!(read.deprecated.unwrap().because, "is [31mold");
+        assert_eq!(read.conflicts[0].1, "both c have it");
     }
 
     #[test]

@@ -338,8 +338,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 for package in &packages {
                     let version = package.pinned.as_deref().unwrap_or_default();
                     out.line(&format!(
-                        "{:<14} {version:<10} (homebrew)",
-                        package.keg.name
+                        "{:<14} {version:<10} ({})",
+                        package.keg.name,
+                        othertap::origin(package)
                     ));
                 }
                 Ok(())
@@ -628,7 +629,11 @@ fn list_line(package: &Installed, versions: bool, dependencies: bool) -> String 
     if !versions && !dependencies {
         return name.clone();
     }
-    let mut line = format!("{name:<16} {}  (homebrew)", package.keg.version);
+    let mut line = format!(
+        "{name:<16} {}  ({})",
+        package.keg.version,
+        othertap::origin(package)
+    );
     if dependencies {
         if !package.receipt.on_request() {
             line.push_str("  (dependency)");
@@ -669,8 +674,9 @@ fn why(ferro: &Ferro, name: &str, out: &Output) -> Result<(), Error> {
         }
     };
     out.line(&format!(
-        "{}  (homebrew)",
-        out.paint_bold(&format!("{name} {}", package.keg.version))
+        "{}  ({})",
+        out.paint_bold(&format!("{name} {}", package.keg.version)),
+        othertap::origin(&package)
     ));
     let how = if asked {
         "asked for"

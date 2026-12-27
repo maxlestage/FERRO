@@ -2,6 +2,8 @@
 //! which FERRO cannot install: those that have a newer version in their tap, and those that
 //! nobody can compare.
 
+use ferro_core::homebrew::Installed;
+use ferro_core::homebrew::plan::other_tap;
 use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared, TapOutdated};
 use serde_json::{Value, json};
 
@@ -239,6 +241,13 @@ pub fn source(from: &str) -> &str {
         "file" => "a file",
         tap => tap,
     }
+}
+
+/// Where the installed `package` comes from, beside its name.
+pub fn origin(package: &Installed) -> String {
+    let from = package.receipt.from_file().then(|| "file".to_owned());
+    let from = other_tap(package).or(from);
+    from.as_deref().map_or("homebrew", source).to_owned()
 }
 
 /// The row `Installed` of a package of Homebrew's catalog, when another one has its place.
