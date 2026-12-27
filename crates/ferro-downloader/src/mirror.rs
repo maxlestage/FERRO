@@ -167,6 +167,7 @@ fn not_mirrored(
         has,
         reached,
         instead,
+        gone: false,
     }))
 }
 
@@ -264,12 +265,12 @@ impl Downloader {
             true => (true, "has a wrong one"),
             false => mirror.lacks(),
         };
-        let missing = |instead: String| not_mirrored(url, mirror, has, instead);
+        let missing = |instead: String, gone| not_mirrored(url, mirror, has, instead).gone(gone);
         if mirror.only {
-            return Err(missing(ALONE.to_owned()));
+            return Err(missing(ALONE.to_owned(), false));
         }
         match self.fetch(url, ask, destination, progress) {
-            Err(error) if passes(&error) => Err(missing(format!("and {error}"))),
+            Err(error) if passes(&error) => Err(missing(format!("and {error}"), error.is_gone())),
             answer => answer,
         }
     }

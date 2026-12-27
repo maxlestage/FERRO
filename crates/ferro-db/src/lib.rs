@@ -1224,6 +1224,13 @@ impl Database {
         Ok(())
     }
 
+    /// Records that nothing is left to undo of `id` since `by`, which did not undo it itself.
+    pub fn mark_settled(&self, id: i64, by: i64) -> Result<(), DbError> {
+        let sql = "UPDATE transactions SET reverted_by = ?1 WHERE id = ?2";
+        self.connection.execute(sql, params![by, id])?;
+        Ok(())
+    }
+
     /// Says that operation `by` is a part of undoing `id`, and does not undo it itself.
     pub fn mark_part(&self, id: i64, by: i64) -> Result<(), DbError> {
         let sql = "UPDATE transactions SET reverts = ?1 WHERE id = ?2";

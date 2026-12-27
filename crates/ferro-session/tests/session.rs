@@ -359,7 +359,7 @@ fn a_plan_is_shown_then_done() {
     let lists = talk.lists();
     assert_eq!(names(&lists.installed), ["app", "base"]);
     // One agreement is undone at once.
-    assert_eq!(world.ferro().plan_rollback_batch().unwrap().len(), 2);
+    assert_eq!(world.ferro().plan_rollback_batch(None).unwrap().len(), 2);
     assert_eq!(row(&lists.installed, "base").needed_by, 1);
     // The same agreement is not used twice.
     talk.session.ask(Ask::Go { plan });

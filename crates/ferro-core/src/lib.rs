@@ -73,7 +73,9 @@ use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
 pub use audit::{Audit, Provenance};
 pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
 pub use brewaccess::BrewAccess;
-pub use brewback::{BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewState, BrewUndo};
+pub use brewback::{
+    BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewState, BrewUndo, Further,
+};
 pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,

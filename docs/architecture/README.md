@@ -255,7 +255,7 @@ linked, pinned), not what it left: the prefix, which `brew` changes too, is aske
 rollback and the restoration of a snapshot are the same thing there: how each package is to be is
 compared with how it is; what cannot be so is left out, with its reason; then come the links that go
 from one version to the other, the archives put in place, and the removals, in that order, each
-in one step. The plan is made again under the lock, and nothing is done if it is another one.
+in one step (an application that goes, before those that come: it may have their place). The plan is made again under the lock, and nothing is done if it is another one.
 Interrupted between two packages, the same command goes on: those that are as they were are no
 longer to be changed.
 

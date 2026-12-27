@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::fs::{Journal, failed, is_link, is_real_dir, present, remove_any, resolved};
 use crate::survey::{self, Cask};
-use crate::{BrewError, Prefix, valid_name};
+use crate::{BrewError, Prefix, Receipt, valid_name};
 use artifact::{Artifact, Phase, Site};
 
 pub use container::{may_need, needs};
@@ -276,6 +276,18 @@ pub fn current_name(prefix: &Prefix, token: &str) -> String {
     token.to_owned()
 }
 
+/// Writes down that the user asked for an installed cask, or that it only came for others.
+pub fn ask_for(prefix: &Prefix, token: &str, asked: bool) -> Result<(), BrewError> {
+    let records = prefix.root().join("Caskroom").join(token).join(".metadata");
+    let Some(mut receipt) = Receipt::read(&records) else {
+        return Err(BrewError::Refused(format!(
+            "what is written of {token} cannot be read"
+        )));
+    };
+    receipt.set_on_request(asked);
+    receipt.write(&records)
+}
+
 /// The cask `token` as it is installed, whoever installed it.
 pub fn installed(prefix: &Prefix, token: &str) -> Option<Cask> {
     let room = prefix.root().join("Caskroom").join(token);
@@ -458,6 +470,15 @@ impl<'a> Old<'a> {
 /// Whether a cask can be installed, or upgraded, before it is downloaded: what it has
 /// is understood and allowed, and its places are free.
 pub fn check(context: &Context<'_>, order: &Order<'_>) -> Result<(), BrewError> {
+    check_without(context, order, &[])
+}
+
+/// The same, once the casks `going` are removed.
+pub fn check_without(
+    context: &Context<'_>,
+    order: &Order<'_>,
+    going: &[Cask],
+) -> Result<(), BrewError> {
     let cask = installed(context.prefix, order.token);
     let old = cask
         .as_ref()
@@ -474,31 +495,39 @@ pub fn check(context: &Context<'_>, order: &Order<'_>) -> Result<(), BrewError> 
     let artifacts = read(&new, order)?;
     let mut replaced = Vec::new();
     if let Some(old) = &old {
-        let before = Context {
-            places: &old.places,
-            ..*context
-        };
-        let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
-        removable(&before, old.site(), &removed)?;
-        // Not what the user put there since.
-        let theirs = removed.iter().filter(|artifact| match artifact {
-            Artifact::Moved { source, target, .. } => {
-                (is_link(source) && resolved(source) == *target) || resolved(target) == *source
-            }
-            Artifact::Linked { source, target, .. } => {
-                (is_link(target) && resolved(target) == *source)
-                    || matches!(context.owner(target), Some((name, true)) if name == order.token)
-            }
-            _ => false,
-        });
-        replaced = theirs
-            .flat_map(|artifact| targets(std::slice::from_ref(artifact)))
-            .collect();
+        replaced = frees(context, old)?;
+    }
+    for cask in going {
+        replaced.extend(frees(context, &Old::of(context, cask)?)?);
     }
     for artifact in &artifacts {
         artifact::check(&new, order.token, artifact, order.adopt, &replaced)?;
     }
     Ok(())
+}
+
+/// The places that an installed cask leaves when it goes, if it can.
+fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError> {
+    let before = Context {
+        places: &old.places,
+        ..*context
+    };
+    let (removed, _) = read_installed(&before, old.cask, old.version, old.only_path.as_deref());
+    removable(&before, old.site(), &removed)?;
+    // Not what the user put there since.
+    let theirs = removed.iter().filter(|artifact| match artifact {
+        Artifact::Moved { source, target, .. } => {
+            (is_link(source) && resolved(source) == *target) || resolved(target) == *source
+        }
+        Artifact::Linked { source, target, .. } => {
+            (is_link(target) && resolved(target) == *source)
+                || matches!(context.owner(target), Some((name, true)) if name == old.cask.token)
+        }
+        _ => false,
+    });
+    Ok(theirs
+        .flat_map(|artifact| targets(std::slice::from_ref(artifact)))
+        .collect())
 }
 
 /// Opens what was downloaded, whose digest was verified, as `order` says: a file, or

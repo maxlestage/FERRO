@@ -28,8 +28,11 @@ pub enum Error {
         source: Box<Error>,
     },
     /// Files that packages are to come back from: which packages, and why.
-    #[error("nothing was changed: {}", missing.iter().map(|(name, why)| format!("{name} cannot be had again: {why}")).collect::<Vec<_>>().join("; "))]
+    #[error("nothing was changed: {}", missing.iter().map(|(name, why)| format!("{name} cannot come back: {why}")).collect::<Vec<_>>().join("; "))]
     BrewNotHad { missing: Vec<(String, String)> },
+    /// Something else kept packages from coming back: no network, a full disk.
+    #[error("nothing was changed: {0}")]
+    BrewUnchanged(String),
     /// As it was asked to (see [`crate::Ferro::set_stop`]): `done` packages of the `of` are
     /// in place, the first ones of the plan, and nothing of the others is.
     #[error("stopped, as asked: {done} of {of} package{} done", if *of == 1 { "" } else { "s" })]

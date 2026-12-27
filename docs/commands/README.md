@@ -743,9 +743,12 @@ too, but for what it says of Homebrew's packages. `create` never replaces a snap
 
 The packages and applications of Homebrew that FERRO takes care of are in it too: their
 version, whether they were asked for, linked, pinned, and their services that were running.
-`restore` shows what changes for them, and asks (`--yes` accepts); those that cannot be put
-back at their version are said first, stay as they are, and the command ends as a failure.
-Those installed since are removed, as FERRO's own are.
+`restore` shows what changes for them, the services to start included, and asks (`--yes`
+accepts); those that cannot be put back at their version are said first, stay as they are, and
+the command ends as a failure. Those installed since are removed, as FERRO's own are, unless they
+are pinned. The directories that were chosen for applications (`--appdir`) are shown and used again
+for a snapshot saved here; those of a file (`--file`) are not, and it is said.
+With `--json`, `homebrew` holds the plan, or `stays`: why nothing of them changes.
 [How long, and what cannot come back](../homebrew/README.md#coming-back).
 
 A snapshot of FERRO 0.58 or before says nothing of them: they stay. Those versions read a
@@ -758,7 +761,7 @@ put a version back, as soon as it is not installed.
 Puts back in order what was interrupted, as any command that changes something does,
 removes what is left of it (staging directories, unfinished downloads), and removes the
 cached artifacts nothing needs: neither an installed package, those of Homebrew included,
-nor `ferro rollback` of one of the last 20 operations, or of the last command that changed
+nor `ferro rollback` of one of the last 20 operations, or of the last command not undone yet that changed
 packages of Homebrew (the version an installation replaced, a removed package). The cache is the
 same for the default environment and every
 isolated profile: what any of them needs stays, and all of it does while the database of
@@ -1620,7 +1623,7 @@ of that package (whatever came after it); with `--all`, every operation of the l
 command (an installation of several packages, an upgrade, a sync: the operations of
 one command share a batch in the history), most recent first, each one planned again
 just before it is undone; with `--transaction <id>`, that operation (its number in
-`ferro history`). `--dry-run` shows what would happen. A version that was built from source is built again, after the same
+`ferro history`), and with `--all` too, every operation of the command that did it. `--dry-run` shows what would happen. A version that was built from source is built again, after the same
 confirmation as `install` (`--yes`).
 
 | Undone operation | What the rollback does |
@@ -1646,7 +1649,9 @@ did not keep what they changed. Only what FERRO manages is restored.
 For the packages and applications of [Homebrew](../homebrew/README.md#coming-back), the whole last
 command is undone, dependencies included, with or without `--all`: one of its packages alone would
 often not go with the others. What changes is shown and asked for (`--yes` accepts). What changed since,
-or cannot be had again, is left as it is and said, and the exit code is then `1`. Without an
+or cannot come back, is left as it is and said, and the exit code is then `1`. When it is so of the
+whole command, nothing older is undone in its place, however often it is asked: FERRO names the command
+before it, to be undone with `--transaction <id>` (`further` in `--json`). Without an
 argument, the last operation decides whose packages it is about; `--all` undoes both when the
 last command changed both. What they did under FERRO 0.58 or before can be undone when it replaced
 a version; for the rest, those did not write what was there before.

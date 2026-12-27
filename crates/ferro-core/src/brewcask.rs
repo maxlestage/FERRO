@@ -3,7 +3,7 @@
 //! As for the packages, nothing is kept in FERRO's database: a cask is installed when
 //! its directory in the `Caskroom` says so, whoever installed it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1001,12 +1001,14 @@ impl Ferro {
     }
 
     /// A step in the language of the user, once it is known that nothing is in its way here:
-    /// without a password nor a program of the vendor, which nobody accepted.
+    /// without a password nor a program of the vendor, which nobody accepted. `going`: those
+    /// that leave their places first.
     pub(crate) fn cask_fits(
         &self,
         place: &Place,
         step: CaskStep,
         options: CaskOptions,
+        going: &[Cask],
     ) -> Result<CaskStep, Error> {
         let ground = self.cask_ground(options)?;
         let cask = step.cask.localised(&languages(ground.linux))?;
@@ -1016,8 +1018,25 @@ impl Ferro {
         })?;
         self.cask_allowed(&cask, !step.on_request)?;
         let step = CaskStep { cask, ..step };
-        caskroom::check(&ground.context(), &self.cask_order(&step, &ground))?;
+        caskroom::check_without(&ground.context(), &self.cask_order(&step, &ground), going)?;
         Ok(step)
+    }
+
+    /// Of the directories chosen for an application, those that are not the ones of here.
+    pub(crate) fn cask_elsewhere(
+        &self,
+        places: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let usual = self.cask_ground(CaskOptions::default())?.places;
+        let mut elsewhere = BTreeMap::new();
+        for (key, path) in places.iter().filter(|(key, _)| *key != "languages") {
+            let chosen = usual.clone().choose(key, path)?.get(key);
+            if chosen != usual.get(key) {
+                let chosen = chosen.unwrap_or_default();
+                elsewhere.insert(key.clone(), chosen.display().to_string());
+            }
+        }
+        Ok(elsewhere)
     }
 
     /// Whether the version of the catalog can be installed here.
@@ -1150,6 +1169,12 @@ impl Ferro {
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
                 Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
+                    if undoes.pinned_applications.contains(&cask.token)
+                        && let Err(error) =
+                            pour::pin_cask(&place.prefix, &cask.token, &cask.version)
+                    {
+                        tracing::warn!("{} is not pinned: {error}", cask.token);
+                    }
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
                     let undone = undoes.applications.get(&cask.token);
                     self.brew_done(id, detail.as_deref(), undone)?;

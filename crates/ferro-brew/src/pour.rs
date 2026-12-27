@@ -12,7 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ferro_archive::{InPrefix, Limits};
+use ferro_archive::{ArchiveError, InPrefix, Limits};
 use ferro_model::ArchiveFormat;
 use ferro_platform::Twins;
 
@@ -149,7 +149,19 @@ fn prepare(
         },
         &mut twins,
     )
-    .map_err(|e| refused(e.to_string()))?;
+    .map_err(|error| match error {
+        // The disk, not the package.
+        ArchiveError::Io {
+            action,
+            path,
+            source,
+        } => BrewError::Io {
+            action,
+            path,
+            source,
+        },
+        error => refused(error.to_string()),
+    })?;
     // Exactly the package it is said to be.
     let only = |dir: &Path| -> Option<String> {
         let mut entries = fs::read_dir(dir).ok()?.flatten();
@@ -740,8 +752,26 @@ pub fn relink(prefix: &Prefix, keg: &Keg, linked: bool, overwrite: bool) -> Resu
 /// Holds a package at its version (as `brew pin`), or releases it.
 pub fn pin(prefix: &Prefix, keg: &Keg, pinned: bool) -> Result<(), BrewError> {
     let record = prefix.pin_record(&keg.name);
-    in_a_journal(prefix, &keg.name, |journal| {
-        journal.remove(&record).map_err(failed("remove", &record))?;
+    hold(prefix, &keg.name, &record, &keg.path, pinned)
+}
+
+/// The same for a cask, at the version that is installed.
+pub fn pin_cask(prefix: &Prefix, token: &str, version: &str) -> Result<(), BrewError> {
+    let record = prefix.root().join("var/homebrew/pinned_casks").join(token);
+    let room = prefix.root().join("Caskroom").join(token);
+    hold(prefix, token, &record, &room.join(version), true)
+}
+
+/// Makes `record` say, or no longer, that `held` stays.
+fn hold(
+    prefix: &Prefix,
+    name: &str,
+    record: &Path,
+    held: &Path,
+    pinned: bool,
+) -> Result<(), BrewError> {
+    in_a_journal(prefix, name, |journal| {
+        journal.remove(record).map_err(failed("remove", record))?;
         if !pinned {
             return Ok(());
         }
@@ -750,8 +780,8 @@ pub fn pin(prefix: &Prefix, keg: &Keg, pinned: bool) -> Result<(), BrewError> {
             .create_dir_all(directory)
             .map_err(failed("create", directory))?;
         journal
-            .symlink(&relative(directory, &keg.path), &record)
-            .map_err(failed("write", &record))
+            .symlink(&relative(directory, held), record)
+            .map_err(failed("write", record))
     })
 }
 

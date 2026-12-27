@@ -293,17 +293,26 @@ Do this? [y/N]
 
 - **[`ferro rollback`](../commands/README.md#ferro-rollback-package---all----transaction-id)** undoes the
   last command that changed packages or applications of Homebrew, as a whole, with what came or
-  went for them: an upgrade, an installation, a removal. The one before it comes next.
+  went for them: an upgrade, an installation, a removal. The one before it comes next, once this one is
+  undone. When nothing of it can be, nothing older is undone in its place: FERRO says why, and which
+  command goes further back.
 - **[`ferro snapshot`](../commands/README.md#ferro-snapshot)** writes down all of them with the rest:
   versions, asked for or only needed, linked, pinned, and the services that run. `restore` makes them
-  that again.
+  that again. All of it is in what it shows before it asks, the services to start and the directories
+  chosen for applications too.
 - **The same version, or nothing.** What cannot come back stays as it is, and FERRO says so before it
-  changes anything, with the reason; the command then ends as a failure. No other version takes its
-  place.
+  changes anything, with the reason; the command then ends as a failure. There is one exception: when a
+  package that comes back needs another one that is not there, and that cannot come at the version it
+  had, the one of today comes with it, and FERRO says which.
 - **Everything is there first.** The files are downloaded and checked before the first package changes.
-  Each package then goes from one version to the other in one step.
+  Without a network, with a full disk or after Ctrl+C at that moment, nothing is changed. The others come
+  back without a file only when it is no longer published, or is not the one Homebrew signed, and once
+  that is accepted. Each package then goes from one version to the other in one step.
+- **No command is lost.** A version whose commands are now those of another package, which stays, does
+  not come back.
 - **What someone changed since is left alone**: another version, one that `brew` installed again, one
-  that is pinned, or a dependency that was asked for since. So is a library that a program was put
+  that is pinned (at the version it is to have, it stays pinned), or a dependency that was asked for
+  since. So is a library that a program was put
   in place with, if the program stays and an older library may not do; and what comes from another
   tap.
 - **Homebrew understands the result**: links, pins and receipts are those it writes.
@@ -312,8 +321,8 @@ How long one can come back:
 
 | What is needed | How long it is kept |
 |---|---|
-| The version before, in the prefix: nothing else is needed | Until `ferro brew cleanup`, or `brew cleanup`, which `brew upgrade` runs by itself: FERRO removes none without being asked |
-| What the catalog said of a version | As long as it is installed, in a saved snapshot, or in one of the last 20 operations of the history; all of the last command, however many packages it changed |
+| The version before, in the prefix: nothing else is needed | Until the next upgrade of the package, which keeps the one it replaces and removes those before; or until `ferro brew cleanup`, or `brew cleanup`, which `brew upgrade` runs by itself |
+| What the catalog said of a version | As long as it is installed, in a saved snapshot, or in one of the last 20 operations of the history; all of the last command that is not undone yet, however many packages it changed and whatever came after |
 | Its file, in the cache | The same, but for snapshots. `ferro cleanup --all` and `ferro cache clear` take it away |
 | Its file, elsewhere | As long as Homebrew's servers, or your [mirror](../commands/README.md#ferro-mirror), have it |
 
@@ -326,8 +335,9 @@ An installation script of an application is not undone, and the steps that Homeb
 installation are not run again for a version that is still in the prefix, as `brew switch` did.
 
 The data of a program (a database in `var`, its settings in `etc`) stays as it is: going back to a
-version does not take it back. FERRO refuses to bring back a database of another major version than the
-one that made its files, and warns of the others.
+version does not take it back. The files of PostgreSQL say which major version made them: FERRO refuses to
+bring back another one. Those of the others (MySQL, Redis) do not: it only warns that the older version may
+refuse them.
 
 ## When Homebrew's servers are gone
 

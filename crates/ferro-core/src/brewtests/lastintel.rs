@@ -188,7 +188,7 @@ fn one_that_was_removed_comes_back_by_a_rollback_which_says_what_it_is() {
     // On a machine that never had it, no list of packages brings it.
     let mut other = self::world();
     let ferro = other.intel(since);
-    let back = ferro.brew_plan_restore(&taken).unwrap();
+    let back = ferro.brew_plan_restore(&taken, true).unwrap();
     let left: Vec<_> = back.left.iter().map(|l| (&*l.name, &*l.why)).collect();
     let why = "nothing is kept of 1.0, and Homebrew has 2.0 now";
     assert!(

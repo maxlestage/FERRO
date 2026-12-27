@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ferro_brew::service::State;
 use ferro_brew::{BrewFormula, CaskEntry, valid_name, valid_version};
@@ -252,8 +252,9 @@ impl Ferro {
     }
 
     /// What making the packages of Homebrew what a snapshot says comes to. Those it does not
-    /// have are removed, as for FERRO's own.
-    pub fn brew_plan_restore(&self, part: &BrewPart) -> Result<BrewBack, Error> {
+    /// have are removed, as for FERRO's own. `given`: it is not one that was saved here, and
+    /// does not choose the directories of applications.
+    pub fn brew_plan_restore(&self, part: &BrewPart, given: bool) -> Result<BrewBack, Error> {
         self.policy_usable()?;
         let place = self.brew_place()?;
         let mut wanted = Wanted::default();
@@ -272,11 +273,26 @@ impl Ferro {
             };
             wanted.packages.insert(name, Some(state));
         }
+        let mut elsewhere = Vec::new();
         for state in &part.applications {
-            let state = state.clone();
+            let mut state = state.clone();
+            if given {
+                // One that is not even a directory counts too.
+                let theirs = self.cask_elsewhere(&state.places);
+                if !theirs.is_ok_and(|theirs| theirs.is_empty()) {
+                    elsewhere.push(state.name.clone());
+                }
+                state.places.retain(|key, _| key == "languages");
+            }
             wanted.applications.insert(state.name.clone(), Some(state));
         }
-        let mut back = self.brew_plan_back(Todo::for_all(wanted))?;
+        let mut back = self.brew_plan_back(Todo::for_all(wanted, part.services.clone()))?;
+        if !elsewhere.is_empty() {
+            back.warnings.push(format!(
+                "{}: the directories this file chose are not used, those of here are",
+                elsewhere.join(", ")
+            ));
+        }
         let root = place.prefix.root().display().to_string();
         if part.prefix != root {
             back.warnings.push(format!(
@@ -287,11 +303,18 @@ impl Ferro {
         Ok(back)
     }
 
-    /// Starts again the services of Homebrew's packages that ran when a snapshot was taken:
-    /// those that were started, and why others were not.
-    pub fn brew_restore_services(&mut self, part: &BrewPart) -> (Vec<String>, Vec<String>) {
+    /// Whether `file` was saved by this FERRO: not a file that someone gave.
+    pub fn is_saved_snapshot(&self, file: &Path) -> bool {
+        let real = |path: &Path| fs::canonicalize(path).ok();
+        real(&self.snapshots_dir())
+            .is_some_and(|saved| real(file).is_some_and(|file| file.parent() == Some(&saved)))
+    }
+
+    /// Starts again the services of Homebrew's packages that a plan names
+    /// ([`BrewBack::services`]): those that were started, and why others were not.
+    pub fn brew_restore_services(&mut self, services: &[String]) -> (Vec<String>, Vec<String>) {
         let (mut started, mut problems) = (Vec::new(), Vec::new());
-        if part.services.is_empty() {
+        if services.is_empty() {
             return (started, problems);
         }
         let running: Vec<String> = match self.brew_services() {
@@ -301,7 +324,7 @@ impl Ferro {
                 .collect(),
             Err(_) => Vec::new(),
         };
-        for name in part.services.iter().filter(|name| !running.contains(name)) {
+        for name in services.iter().filter(|name| !running.contains(name)) {
             match self.brew_service(name, ServiceAction::Start) {
                 Ok(_) => started.push(name.clone()),
                 Err(error) => {

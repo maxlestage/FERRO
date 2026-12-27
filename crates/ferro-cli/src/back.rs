@@ -3,7 +3,9 @@
 
 use std::process::ExitCode;
 
-use ferro_core::{BackBy, BackStep, BrewBack, BrewBackDone, BrewUndo, Error, Ferro};
+use ferro_core::{
+    BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewUndo, Error, Ferro, Further,
+};
 use ferro_model::TransactionRecord;
 use serde_json::{Value, json};
 
@@ -22,9 +24,13 @@ pub struct Undo<'a> {
 /// `None`: it is about those alone.
 pub fn concerned(ferro: &Ferro, asked: &Undo) -> Result<Option<(BrewBack, bool)>, Error> {
     if let Some(id) = asked.transaction {
-        return Ok(match ferro.is_of_homebrew(id)? {
-            true => Some((ferro.brew_plan_rollback(&BrewUndo::Operation(id))?, false)),
-            false => None,
+        let which = match asked.all {
+            true => BrewUndo::Command(id),
+            false => BrewUndo::Operation(id),
+        };
+        return Ok(match ferro.whose_operation(id, asked.all)? {
+            (true, own) => Some((ferro.brew_plan_rollback(&which)?, own)),
+            (false, _) => None,
         });
     }
     let named = asked.package;
@@ -81,7 +87,7 @@ pub fn rollback(
         out.note(&out.paint_bold("Dry run: nothing was changed."));
         return Ok(Went::Planned(back));
     }
-    if !back.is_empty() && !out.agreed(asked.yes, "Do this?") {
+    if back.changes() && !out.agreed(asked.yes, "Do this?") {
         return Ok(Went::Refused);
     }
     let gone = perform(ferro, back, asked.yes, false, out)?;
@@ -110,15 +116,19 @@ pub enum Went {
 impl Went {
     /// For `--json`; nothing when it was refused.
     pub fn json(&self) -> Option<Value> {
-        let (back, notes) = match self {
+        let (back, done) = match self {
             Went::Refused => return None,
             Went::Planned(back) => (back, None),
-            Went::Done(back, done) => (back, Some(&done.notes)),
+            Went::Done(back, done) => (back, Some(done)),
         };
         let mut said = json!(back);
         said["source"] = json!("homebrew");
-        said["dry_run"] = json!(notes.is_none());
-        said["notes"] = json!(notes.into_iter().flatten().collect::<Vec<_>>());
+        said["dry_run"] = json!(done.is_none());
+        said["notes"] = json!(done.map(|done| &done.notes[..]).unwrap_or_default());
+        if let Some(done) = done {
+            said["steps"] = json!(done.done);
+            said["left"] = json!(back.left.iter().chain(&done.left).collect::<Vec<_>>());
+        }
         Some(said)
     }
 
@@ -126,7 +136,9 @@ impl Went {
     pub fn code(&self) -> ExitCode {
         match self {
             Went::Planned(_) => ExitCode::SUCCESS,
-            Went::Done(back, _) if back.left.is_empty() => ExitCode::SUCCESS,
+            Went::Done(back, done) if back.left.is_empty() && done.left.is_empty() => {
+                ExitCode::SUCCESS
+            }
             _ => ExitCode::FAILURE,
         }
     }
@@ -170,12 +182,16 @@ fn perform(
         // What each lacks is said with the plan.
         let names: Vec<&str> = missing.iter().map(|(name, _)| name.as_str()).collect();
         out.warning(&format!(
-            "{} cannot be had again. Nothing was changed yet; without it:",
-            names.join(", ")
+            "{} cannot come back. Nothing was changed yet; without {}:",
+            names.join(", "),
+            match names.len() {
+                1 => "it",
+                _ => "them",
+            }
         ));
         back = ferro.brew_plan_without(&back, &missing)?;
         show(ferro, &back, out)?;
-        if !back.is_empty() && !out.agreed(yes, "Do this?") {
+        if back.changes() && !out.agreed(yes, "Do this?") {
             return Ok(Went::Refused);
         }
     }
@@ -186,14 +202,12 @@ pub fn show(ferro: &Ferro, back: &BrewBack, out: &Output) -> Result<(), Error> {
     for step in &back.steps {
         out.note(&format!("  {}", line(step)));
     }
-    for left in &back.left {
-        let stays = match (&left.now, &left.wanted) {
-            (Some(now), _) => format!("{} stays at {now}", left.name),
-            (None, Some(wanted)) => format!("{} {wanted} does not come back", left.name),
-            (None, None) => format!("{} stays as it is", left.name),
-        };
-        out.warning(&format!("{stays}: {}", left.why));
+    for service in &back.services {
+        out.note(&format!(
+            "  {service} (homebrew), its service started again"
+        ));
     }
+    show_left(&back.left, out);
     for warning in &back.warnings {
         out.warning(warning);
     }
@@ -201,7 +215,30 @@ pub fn show(ferro: &Ferro, back: &BrewBack, out: &Output) -> Result<(), Error> {
         let root = ferro.brew_place()?.prefix.root().display().to_string();
         out.step(&format!("In {root}"));
     }
+    if let Some(Further { operation, all }) = &back.further {
+        let action = &operation.action;
+        out.hint(&format!(
+            "What came before is not undone unless you name it: `ferro rollback --transaction {}{}` undoes {} {} {}{}.",
+            operation.id,
+            if *all { " --all" } else { "" },
+            action.strip_prefix("brew-").unwrap_or(action),
+            operation.package,
+            operation.version,
+            if *all { ", and the others of that command" } else { "" },
+        ));
+    }
     Ok(())
+}
+
+fn show_left(left: &[BackLeft], out: &Output) {
+    for left in left {
+        let stays = match (&left.now, &left.wanted) {
+            (Some(now), _) => format!("{} stays at {now}", left.name),
+            (None, Some(wanted)) => format!("{} {wanted} does not come back", left.name),
+            (None, None) => format!("{} stays as it is", left.name),
+        };
+        out.warning(&format!("{stays}: {}", left.why));
+    }
 }
 
 fn line(step: &BackStep) -> String {
@@ -212,7 +249,7 @@ fn line(step: &BackStep) -> String {
     let name = &step.name;
     let then = step.then.as_deref().unwrap_or_default();
     let now = step.now.as_deref().unwrap_or_default();
-    match &step.by {
+    let mut line = match &step.by {
         BackBy::Switching => format!("{name} {now} → {then} ({what}), which is still here"),
         BackBy::Installing { cached, day } => {
             let mut line = match now {
@@ -230,7 +267,14 @@ fn line(step: &BackStep) -> String {
         }
         BackBy::Removing => format!("{name} {now} ({what}), removed"),
         BackBy::Marking { to } => format!("{name} {now} ({what}): {}", to.join(", ")),
+    };
+    if !step.also.is_empty() {
+        line.push_str(&format!("; {}", step.also.join(", ")));
     }
+    for (key, path) in &step.places {
+        line.push_str(&format!("; {key}: {path}"));
+    }
+    line
 }
 
 fn show_done(done: &BrewBackDone, out: &Output) {
@@ -249,6 +293,7 @@ fn show_done(done: &BrewBackDone, out: &Output) {
     if !done.done.is_empty() {
         out.summary(done.done.len(), "as before");
     }
+    show_left(&done.left, out);
 }
 
 /// What `ferro snapshot create` says of Homebrew's: what could not come back.

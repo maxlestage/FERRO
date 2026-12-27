@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 56],
+    pub history_list: [(&'static str, &'static str); 57],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.58 · ",
+        "Version 0.59 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -579,7 +579,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "History and undo",
-                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a specific one, and --dry-run shows it first.",
+                "Every operation is recorded. ferro history lists them; ferro rollback undoes the last one (an installation is removed, an upgrade goes back to the previous version, a removal is installed again), --transaction undoes a specific one, and --dry-run shows it first. For Homebrew's packages, it undoes the last command as a whole, with what came or went for them; what cannot come back is said first.",
             ),
             (
                 "Reproduce an environment",
@@ -587,7 +587,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Snapshots and recovery",
-                "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks.",
+                "ferro snapshot create writes the whole environment down: packages at their versions, registries and keys, pins, running services, the machine. ferro snapshot restore brings it back exactly, or changes nothing, and starts its services again; --file restores one taken on another machine, export writes it as TOML or JSON. ferro rollback <package> undoes the last operation of a package, ferro rollback --all every operation of the last command. ferro clean counts what can go before anything goes, then asks. Homebrew's packages and applications are part of it: each comes back at the same version, or stays as it is with the reason.",
             ),
             (
                 "Isolated profiles",
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.58: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.59: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1194,11 +1194,15 @@ pub const EN: Texts = Texts {
             "0.58",
             "The languages, straight from those who publish them: Python (the newest, and 3.12 to 3.15 side by side), OpenJDK, rustup and the .NET SDK, on Mac and Linux, without Homebrew. 132 packages in FERRO's own registry. A new build of the same Python, with newer libraries, comes as an ordinary upgrade.",
         ),
+        (
+            "0.59",
+            "Coming back, for Homebrew's packages too: ferro rollback undoes the last command as a whole, with the packages it brought or took away, and a snapshot puts packages and applications back at the same version. The plan is shown first, and what cannot come back is said before anything changes. On Intel Macs, a package Homebrew no longer compiles is named when FERRO has its own.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.58.",
+        lead: "Short answers, true to FERRO 0.59.",
     },
     faq_list: [
         (
@@ -1336,7 +1340,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.58 · ",
+        "Version 0.59 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2042,7 +2046,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Historique et retour en arrière",
-                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, un paquet supprimé est réinstallé), --transaction en annule une précise, et --dry-run la montre d'abord.",
+                "Chaque opération est enregistrée. ferro history les liste ; ferro rollback annule la dernière (une installation est retirée, une mise à niveau revient à la version précédente, un paquet supprimé est réinstallé), --transaction en annule une précise, et --dry-run la montre d'abord. Pour les paquets de Homebrew, il annule la dernière commande en entier, avec ce qu'elle avait apporté ou retiré ; ce qui ne peut pas revenir est dit d'abord.",
             ),
             (
                 "Reproduire un environnement",
@@ -2050,7 +2054,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Instantanés et récupération",
-                "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande.",
+                "ferro snapshot create note tout l'environnement : paquets à leur version, registres et clés, épinglages, services actifs, machine. ferro snapshot restore le rétablit exactement, ou ne change rien, et relance ses services ; --file en restaure un pris sur une autre machine, export l'écrit en TOML ou en JSON. ferro rollback <paquet> annule la dernière opération d'un paquet, ferro rollback --all toutes celles de la dernière commande. ferro clean compte ce qui peut partir avant que rien ne parte, puis demande. Les paquets et applications de Homebrew en font partie : chacun revient à la même version, ou reste tel quel avec la raison.",
             ),
             (
                 "Profils isolés",
@@ -2268,7 +2272,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.58 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.59 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2669,11 +2673,15 @@ pub const FR: Texts = Texts {
             "0.58",
             "Les langages, pris chez ceux qui les publient : Python (la dernière version, et 3.12 à 3.15 côte à côte), OpenJDK, rustup et le SDK .NET, sur Mac et Linux, sans Homebrew. 132 paquets dans le registre propre à FERRO. Une nouvelle compilation du même Python, avec des bibliothèques plus récentes, arrive comme une mise à jour ordinaire.",
         ),
+        (
+            "0.59",
+            "Revenir en arrière, aussi avec les paquets de Homebrew : ferro rollback annule la dernière commande en entier, avec les paquets qu'elle avait apportés ou retirés, et un instantané remet les paquets et les applications à la même version. Le plan est montré d'abord, et ce qui ne peut pas revenir est dit avant que rien ne change. Sur les Mac Intel, quand Homebrew ne compile plus un paquet et que FERRO a le sien, il le dit.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.58.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.59.",
     },
     faq_list: [
         (
@@ -2819,7 +2827,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.58 · ",
+        "Versión 0.59 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3516,7 +3524,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Historial y deshacer",
-                "Cada operación queda registrada. ferro history las lista; ferro rollback deshace la última (una instalación se quita, una actualización vuelve a la versión anterior, una eliminación se reinstala), --transaction deshace una concreta y --dry-run la muestra antes.",
+                "Cada operación queda registrada. ferro history las lista; ferro rollback deshace la última (una instalación se quita, una actualización vuelve a la versión anterior, una eliminación se reinstala), --transaction deshace una concreta y --dry-run la muestra antes. Con los paquetes de Homebrew, deshace la última orden entera, con lo que trajo o quitó; lo que no puede volver se dice antes.",
             ),
             (
                 "Reproducir un entorno",
@@ -3524,7 +3532,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Instantáneas y recuperación",
-                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, paquetes fijados, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean calcula lo que se puede borrar antes de borrar nada, y luego pregunta.",
+                "ferro snapshot create anota todo el entorno: paquetes en su versión, registros y claves, paquetes fijados, servicios activos, la máquina. ferro snapshot restore lo restablece exactamente, o no cambia nada, y vuelve a iniciar sus servicios; --file restaura una tomada en otra máquina, export la escribe en TOML o JSON. ferro rollback <paquete> deshace la última operación de un paquete, ferro rollback --all todas las del último comando. ferro clean calcula lo que se puede borrar antes de borrar nada, y luego pregunta. Los paquetes y aplicaciones de Homebrew forman parte de ella: cada uno vuelve a la misma versión, o se queda como está con el motivo.",
             ),
             (
                 "Perfiles aislados",
@@ -3739,7 +3747,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.58: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.59: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4137,11 +4145,15 @@ pub const ES: Texts = Texts {
             "0.58",
             "Los lenguajes, tomados de quienes los publican: Python (la última versión, y de 3.12 a 3.15 una al lado de otra), OpenJDK, rustup y el SDK de .NET, en Mac y Linux, sin Homebrew. 132 paquetes en el registro propio de FERRO. Una nueva compilación del mismo Python, con bibliotecas más recientes, llega como una actualización corriente.",
         ),
+        (
+            "0.59",
+            "Volver atrás, también con los paquetes de Homebrew: ferro rollback deshace la última orden entera, con los paquetes que trajo o quitó, y una instantánea devuelve los paquetes y las aplicaciones a la misma versión. El plan se muestra primero, y lo que no puede volver se dice antes de que nada cambie. En los Mac Intel, cuando Homebrew ya no compila un paquete y FERRO tiene el suyo, lo dice.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.58.",
+        lead: "Respuestas breves, fieles a FERRO 0.59.",
     },
     faq_list: [
         (

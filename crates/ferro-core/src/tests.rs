@@ -3296,10 +3296,10 @@ fn a_required_attestation_is_verified_before_a_rollback_changes_anything() {
     };
     let both = (Some("2.0.0".to_owned()), Some("1.0.0".to_owned()));
     // The package that would go first is still there: all is verified before.
-    let error = ferro.rollback_batch(false, &mut Silent).unwrap_err();
+    let error = ferro.rollback_batch(None, false, &mut Silent).unwrap_err();
     assert!(matches!(error, Error::NotAttested { .. }), "{error}");
     assert_eq!(versions(&ferro), both);
-    let upgraded = ferro.plan_rollback_batch().unwrap();
+    let upgraded = ferro.plan_rollback_batch(None).unwrap();
     let upgraded = upgraded.iter().find(|r| r.target.package == "tool");
     let error = ferro.rollback(upgraded.unwrap(), &mut Silent).unwrap_err();
     assert!(matches!(error, Error::NotAttested { .. }), "{error}");
@@ -3377,7 +3377,7 @@ fn a_rollback_asks_nobody_for_attestations_that_are_not_required() {
     ferro.install(&plan, &mut Silent).unwrap();
     ferro.end_batch();
     assert_eq!(world.server.hits("/attestation.json"), 4);
-    let undone = ferro.rollback_batch(false, &mut Silent).unwrap();
+    let undone = ferro.rollback_batch(None, false, &mut Silent).unwrap();
     let versions: Vec<_> = undone.into_iter().flatten().map(|p| p.version).collect();
     assert_eq!(versions, ["1.0.0", "1.0.0"]);
     assert_eq!(world.server.hits("/attestation.json"), 4);
@@ -3599,12 +3599,17 @@ fn rollback_undoes_a_package_or_a_whole_command() {
     install(&mut ferro, &["other", "third"], InstallOptions::default()).unwrap();
     ferro.end_batch();
 
-    let plans = ferro.plan_rollback_batch().unwrap();
+    let plans = ferro.plan_rollback_batch(None).unwrap();
     let mut names: Vec<&str> = plans.iter().map(|r| r.target.package.as_str()).collect();
     names.sort();
     assert_eq!(names, ["other", "third"]);
+    // A command that is not the last one is known by one of its operations.
+    let first = ferro.history(3).unwrap()[2].id;
+    let named = |id| ferro.plan_rollback_batch(Some(id)).unwrap();
+    assert_eq!(named(first)[0].target.package, "tool");
+    assert_eq!(named(plans[1].target.id).len(), 2);
     ferro.start_batch();
-    ferro.rollback_batch(false, &mut Silent).unwrap();
+    ferro.rollback_batch(None, false, &mut Silent).unwrap();
     ferro.end_batch();
     let left: Vec<String> = ferro
         .db

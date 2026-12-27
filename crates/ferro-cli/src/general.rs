@@ -517,7 +517,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             };
             if own {
                 // What keeps FERRO's own from it is said before anything changes.
-                ferro.plan_rollback_batch()?;
+                ferro.plan_rollback_batch(*transaction)?;
             }
             // Homebrew's first: it is what a question is asked about.
             let went = back::rollback(ferro, plan, &asked, out)?;

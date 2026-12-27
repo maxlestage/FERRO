@@ -47,6 +47,14 @@ pub struct Rollback {
     pub build: bool,
 }
 
+/// Whether an operation on one of FERRO's own packages may still be undone.
+pub(crate) fn is_undoable(record: &TransactionRecord) -> bool {
+    record.status == TransactionStatus::Committed
+        && record.reverted_by.is_none()
+        && record.reverts.is_none()
+        && matches!(record.action.as_str(), "install" | "uninstall")
+}
+
 impl Ferro {
     /// Decides how to undo operation `id`, or the last operation not undone yet (a
     /// rollback itself is skipped: rolling back again walks further back in time).
@@ -192,47 +200,42 @@ impl Ferro {
     /// Versions kept side by side are undone by their own commands.
     pub fn last_undoable(&self, name: Option<&str>) -> Result<Option<TransactionRecord>, Error> {
         let mut history = self.db.history(u32::MAX)?.into_iter();
-        Ok(history.find(|r| {
-            name.is_none_or(|name| r.package == name)
-                && r.status == TransactionStatus::Committed
-                && r.reverted_by.is_none()
-                && r.reverts.is_none()
-                && matches!(r.action.as_str(), "install" | "uninstall")
-        }))
+        Ok(history.find(|r| name.is_none_or(|name| r.package == name) && is_undoable(r)))
     }
 
     /// Every operation of the last command that can still be undone (an
     /// installation of several packages, an upgrade, a sync), most recent first,
-    /// each with how it would be undone. Operations recorded before batches existed
+    /// each with how it would be undone. `of`: those of the command that did this operation,
+    /// which may be one on a package of Homebrew. Operations recorded before batches existed
     /// stand alone.
-    pub fn plan_rollback_batch(&self) -> Result<Vec<Rollback>, Error> {
-        let last = self.plan_rollback(None)?;
+    pub fn plan_rollback_batch(&self, of: Option<i64>) -> Result<Vec<Rollback>, Error> {
+        let mut id = of;
+        if let Some(of) = of {
+            let record = self.db.transaction(of)?;
+            let batch = record.ok_or(Error::UnknownTransaction(of))?.batch;
+            let command = batch.map(|batch| self.db.batch(batch)).transpose()?;
+            let first = command.iter().flatten().find(|r| is_undoable(r));
+            id = first.map(|r| r.id).or(id);
+        }
+        let last = self.plan_rollback(id)?;
         let Some(batch) = last.target.batch else {
             return Ok(vec![last]);
         };
-        self.db
-            .batch(batch)?
-            .into_iter()
-            .filter(|r| {
-                r.status == TransactionStatus::Committed
-                    && r.reverted_by.is_none()
-                    && r.reverts.is_none()
-                    && matches!(r.action.as_str(), "install" | "uninstall")
-            })
-            .map(|r| self.plan_rollback(Some(r.id)))
-            .collect()
+        let command = self.db.batch(batch)?.into_iter().filter(is_undoable);
+        command.map(|r| self.plan_rollback(Some(r.id))).collect()
     }
 
-    /// Undoes every operation of the last command, most recent first, each planned
+    /// Undoes every operation of the last command, or of this one, most recent first, each planned
     /// again just before it is undone (the earlier ones changed the state). Stops at
     /// the first that cannot be undone; those undone stay undone, each one being its
     /// own transaction. Returns the packages installed again.
     pub fn rollback_batch(
         &mut self,
+        of: Option<i64>,
         accept_builds: bool,
         progress: &mut dyn Progress,
     ) -> Result<Vec<Option<InstalledPackage>>, Error> {
-        let plans = self.plan_rollback_batch()?;
+        let plans = self.plan_rollback_batch(of)?;
         // All of them before anything changes, as for an installation.
         for rollback in &plans {
             self.attest_again(rollback)?;

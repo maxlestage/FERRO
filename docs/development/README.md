@@ -130,8 +130,10 @@ install again, remove and switch, for Homebrew's package, 512 changes, all, 1,54
 ext4, no problem found. What is kept of applications was not tried.
 
 The same day, `ferro rollback` of an upgrade (by links), of a removal (from the cache) and of an
-installation, for Homebrew's package: 302 changes, all, 912 cuts on ext4, no problem found.
-Several packages at once were not tried, nor was the restoration of a snapshot.
+installation, the restoration of a snapshot, and `ferro rollback` of an upgrade of two of
+Homebrew's packages at once: 567 changes, all, 1,711 cuts on ext4, no problem found. With two
+packages, one may be back and the other not: each is the old or the new one, whole, and the same
+command goes on. Applications were not tried.
 
 In 42 of the 58 cuts, 0.39 was stopped while it deleted the files of a package it still
 said was installed: what is gone cannot come back. FERRO puts back what is left and says
