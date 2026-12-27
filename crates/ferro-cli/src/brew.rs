@@ -228,18 +228,18 @@ pub fn run(
                     out.line("");
                 }
                 let (_, casks) = cask::split(ferro, std::slice::from_ref(name), kind)?;
-                if casks.is_empty() {
+                let Some(cask) = casks.first() else {
                     let info = ferro.brew_info(name)?;
                     said.push(info_json(&info));
                     if !out.json {
                         show_info(ferro, &info, out)?;
                     }
-                } else {
-                    let info = ferro.cask_info(name)?;
-                    said.push(cask::info_json(&info));
-                    if !out.json {
-                        cask::show_info(&info, out);
-                    }
+                    continue;
+                };
+                let info = ferro.cask_info(cask)?;
+                said.push(cask::info_json(&info));
+                if !out.json {
+                    cask::show_info(&info, out);
                 }
             }
             match (out.json, packages.len()) {
@@ -610,7 +610,8 @@ pub fn install(
             // The same words as `ferro outdated`.
             let over = nothing
                 && match all {
-                    true => gets_nothing_newer(ferro),
+                    // A warning told of those that stay as they are.
+                    true => !plan.warnings.is_empty() || gets_nothing_newer(ferro),
                     false => !plan.over.is_empty() || !next.over.is_empty(),
                 };
             // Not even that there is nothing: another one has it, which is said below.

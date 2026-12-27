@@ -255,9 +255,9 @@ impl CaskEntry {
                     _ => return Err(format!("{value} is not a SHA-256")),
                 }
             }
-            "names" => self.names = texts(Some(value)),
-            "desc" => self.description = string(),
-            "homepage" => self.homepage = string(),
+            "names" => self.names = texts(Some(value)).iter().map(|n| api::shown(n)).collect(),
+            "desc" => self.description = api::shown(&string()),
+            "homepage" => self.homepage = api::shown(&string()),
             "url_args" => self.urls = texts(Some(value)),
             "url_kwargs" => self.set_url_specs(value),
             "raw_artifacts" => {
@@ -293,7 +293,9 @@ impl CaskEntry {
                 }
             }
             "auto_updates" => self.auto_updates = value == &Value::Bool(true),
-            "raw_caveats" => self.caveats = text(value),
+            "raw_caveats" => {
+                self.caveats = text(value).map(|text| ferro_security::printable_lines(&text));
+            }
             "caveats_rosetta" => self.rosetta = value == &Value::Bool(true),
             "deprecate_args" => self.deprecated = api::retired(Some(value)),
             "disable_args" => self.disabled = api::retired(Some(value)),

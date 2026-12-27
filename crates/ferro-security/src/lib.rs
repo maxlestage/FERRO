@@ -52,6 +52,12 @@ pub fn printable(text: &str, limit: usize) -> String {
     line
 }
 
+/// The same for a text of several lines, which stay as they are.
+pub fn printable_lines(text: &str) -> String {
+    let shown = |c: &char| is_plain(*c) || matches!(c, '\n' | '\t');
+    text.chars().filter(shown).collect()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SecurityError {
     #[error("`{0}` is not a SHA-256 digest: 64 hexadecimal characters are expected")]
