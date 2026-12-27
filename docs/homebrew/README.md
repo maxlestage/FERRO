@@ -486,8 +486,9 @@ formula or its cask, in the public repository of the tap on GitHub.
 - **Only its version is read, as text.** The Ruby of the file is never run, and nothing is
   installed. What a source, a test or the development version says is not taken for it. When
   a formula does not say it, it is the one in its address, as for Homebrew, if there is only
-  one way to read it. A version that is computed, or that is not the same for every system, is
-  said to be unknown: FERRO does not guess.
+  one way to read it. A version that is computed, that is not the same for every system, or
+  that comes from an address changed on the way (`url "…".sub(…)`, `**options`) is said to be
+  unknown: FERRO does not guess.
 - **The repository** is the one Homebrew recorded for the tap, in its copy of it, also once
   `ferro brew retire` put that aside. When it is not recorded (a tap made on this machine, one
   whose copy is gone), nobody is asked: the repository that has the usual name can be of someone

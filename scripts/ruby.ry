@@ -116,6 +116,12 @@ fn statements(text)
   for w in flat_map(words_of(text) parted) do
     if contains(["\"" "'" "`"] w) then return Err(trouble("text that never ends" line w))
     ends = w == "\n" or w == ";"
+    # A line that goes on with a dot, after a comment or an empty line.
+    if words == [] and done != [] and matches(w "\\s*&?[.][A-Za-z_]\\w*[?!]?") then
+      words = done[-1].words
+      first = done[-1].line
+      done = take(done (len(done) - 1))
+    end
     if ends and depth == 0 and words != [] and not contains(joining words[-1]) then
       done = push(done {line: first words})
       words = []
@@ -247,6 +253,9 @@ end
 test "statements end with the line, outside of brackets and of what asks for more"
   words = map(unwrap(statements("a 1,\n  2 # b\nc(\n  3\n)\nd; e")) fn(one) = [one.line one.words])
   assert_eq(words [[1 ["a" "1" "," "2"]] [3 ["c" "(" "3" ")"]] [6 ["d"]] [6 ["e"]]])
+  # What a comment is in the middle of is one statement.
+  words = map(unwrap(statements("a \"b\"\n  # c\n\n  .d\n  &.e(1)\nf")) fn(one) = [one.line one.words])
+  assert_eq(words [[1 ["a" "\"b\"" ".d" "&.e" "(" "1" ")"]] [6 ["f"]]])
 end
 
 test "blocks hold what is written in them"

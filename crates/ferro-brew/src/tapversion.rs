@@ -199,6 +199,16 @@ fn names(before: What<'_>) -> bool {
     )
 }
 
+/// Whether what comes after `before` belongs to it, and is not an `if` after a statement.
+fn asks_for_more(before: What<'_>) -> bool {
+    match before {
+        What::Sign(sign) => !matches!(sign, b')' | b']' | b'}'),
+        What::Word(word) => tokens::is_open_ended(word),
+        What::Label(_) => true,
+        _ => false,
+    }
+}
+
 impl<'a> Reader<'a> {
     fn new(tokens: &'a [Token<'a>]) -> Reader<'a> {
         Reader {
@@ -474,7 +484,8 @@ impl<'a> Reader<'a> {
         let at = self.at;
         match (self.place(), word) {
             (Place::Outside, "cask") => {
-                let What::Text(token) = self.what(at + 1) else {
+                let (What::Text(token), What::Word("do")) = (self.what(at + 1), self.what(at + 2))
+                else {
                     return Err(Unknown::Form(self.line(at)));
                 };
                 self.is(Sort::Cask, token)
@@ -542,38 +553,77 @@ impl<'a> Reader<'a> {
         to(self).push(said);
     }
 
-    /// `url "…", tag: "v1.2"`.
+    /// `url "…", tag: "v1.2"`. Known only when nothing is done to either text (`.sub(…)`, `+`,
+    /// another text), and when every option has its name: `**options` can hold a tag.
     fn address(&mut self) {
         let mut at = self.at + 1;
+        let bracket = self.what(at) == What::Sign(b'(');
+        at += usize::from(bracket);
+        // Whether an argument stops at `at`.
+        let stops = |at: usize| match self.what(at) {
+            What::Sign(b',') => true,
+            What::Sign(b')') => bracket,
+            _ => !bracket && self.is_over(at),
+        };
+        let mut known = stops(at + 1);
         let mut address = match self.what(at) {
             What::Text(address) => version_of_address(address),
-            _ => None,
-        };
-        let tag_at = |at: usize| match self.what(at) {
-            What::Text(tag) => version_of_tag(tag),
             _ => None,
         };
         let mut depth = 0u32;
         // To its end, over the lines it goes on to. Where another statement begins, it ends:
         // each address would read all of those that come after it otherwise.
         while at < self.tokens.len() {
+            let before = self.what(at - 1);
             match self.what(at) {
-                What::Word(word) if BEFORE_ANOTHER.contains(&word) && !names(self.what(at - 1)) => {
+                What::Word(word) if BEFORE_ANOTHER.contains(&word) && !names(before) => {
+                    known = false;
+                    break;
+                }
+                What::Word("if" | "unless") if depth == 0 && !names(before) => {
+                    known &= stops(at) && !asks_for_more(before);
+                    break;
+                }
+                What::Sign(b')') if bracket && depth == 0 => {
+                    at += 1;
+                    known &= self.is_over(at);
                     break;
                 }
                 What::Sign(b'(' | b'[' | b'{') => depth += 1,
                 What::Sign(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
-                What::Sign(b';') => break,
-                What::Line if depth == 0 && !matches!(self.what(at - 1), What::Sign(b',')) => break,
-                What::Label("tag") => address = tag_at(at + 1),
-                // As it was written before: `:tag => "v1.2"`.
-                What::Symbol("tag") if self.what(at + 1) == What::Sign(b'~') => {
-                    address = tag_at(at + 2);
+                What::Sign(b',') if depth == 0 => {
+                    let next = at + 1 + usize::from(self.what(at + 1) == What::Line);
+                    let (option, value) = match (self.what(next), self.what(next + 1)) {
+                        (What::Label(option), _) => (option, next + 1),
+                        // As it was written before: `:tag => "v1.2"`.
+                        (What::Symbol(option), What::Sign(b'~')) => (option, next + 2),
+                        _ => {
+                            known = false;
+                            break;
+                        }
+                    };
+                    if option == "tag" {
+                        address = match self.what(value) {
+                            What::Text(tag) if stops(value + 1) => version_of_tag(tag),
+                            _ => None,
+                        };
+                    }
                 }
+                What::Sign(b';') => break,
+                What::Line if depth == 0 && !bracket => match before {
+                    What::Sign(b')' | b']' | b'}') if self.ends(at) => break,
+                    What::Sign(_) => {}
+                    _ if self.ends(at) => {
+                        known &= !asks_for_more(before);
+                        break;
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
             at += 1;
         }
+        let address = address.filter(|_| known);
         self.say(address, at, |reader| &mut reader.addresses);
     }
 
