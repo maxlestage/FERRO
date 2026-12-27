@@ -397,7 +397,15 @@ for Homebrew's. What is written goes in an order that holds at any moment:
 2. the files, one by one: written in `partial/`, read again from the disk, flushed, then renamed;
 3. once all of them are on the disk, the catalogs that name them, each replaced in one step. What
    announces FERRO (`*.tar.gz.json`) goes away before what it announces is replaced, and comes back last;
-4. `mirror.json` again, with what is there.
+4. `mirror.json` again, with what is there;
+5. last, for a system that was taken away (`--without-system`), what was only its own is removed: what
+   announces FERRO, FERRO, the catalog, then the files. `leaving` names the system in `mirror.json` until
+   that is done, for the next `update` to go on.
+
+Which files are only its own is not guessed: `mirror.json` has, for each file, the systems it was ever
+there for (`systems`), also for those of before that no catalog names any more (`older`). A file
+goes when none of its systems is asked for and the plan of this day does not need it; one without
+`systems`, from a FERRO of before, stays.
 
 So a catalog never names, among the packages of the mirror, one whose file is not there. When a file
 cannot be had, what needs it is not said to be there, and nothing is removed. A plan says why it cannot be

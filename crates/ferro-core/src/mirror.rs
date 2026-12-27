@@ -102,6 +102,12 @@ struct Made {
     systems: Vec<MirrorSystem>,
     /// By their SHA-256.
     files: BTreeMap<String, FileThere>,
+    /// Those of before that are still there, by their SHA-256, with the systems they were for.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    older: BTreeMap<String, Vec<String>>,
+    /// The systems it is no longer for, until all that was only theirs is removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    leaving: Vec<String>,
 }
 
 /// The catalog of FERRO in a mirror.
@@ -122,6 +128,9 @@ struct FileThere {
     /// `None`: nobody attests it.
     #[serde(skip_serializing_if = "Option::is_none")]
     attested: Option<Attested>,
+    /// The systems it is there for, or was. None: a FERRO of before did not say.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    systems: Vec<String>,
 }
 
 /// What a mirror has of the build attestations of a file, for whom some are looked for.
@@ -139,6 +148,10 @@ enum Attested {
 }
 
 impl FileThere {
+    fn is_unsaid(&self) -> bool {
+        self.systems.is_empty()
+    }
+
     /// What there is to know before a machine that requires attestations relies on it.
     fn unattested(&self) -> Option<String> {
         let why = match self.attested? {
@@ -218,6 +231,15 @@ pub struct Counted {
 }
 
 impl Counted {
+    /// Both.
+    pub fn and(self, other: &Counted) -> Counted {
+        Counted {
+            files: self.files + other.files,
+            bytes: self.bytes.saturating_add(other.bytes),
+            unknown: self.unknown + other.unknown,
+        }
+    }
+
     fn add(&mut self, bytes: Option<u64>) {
         self.files += 1;
         match bytes {
@@ -301,6 +323,21 @@ fn read(text: &[u8], place: &str) -> Result<Document, Error> {
 }
 
 impl Made {
+    /// The systems that each file it knows is there for, or was: those of now, and of before.
+    fn known(&self) -> impl Iterator<Item = (&String, &Vec<String>)> {
+        let files = self
+            .files
+            .iter()
+            .map(|(digest, file)| (digest, &file.systems));
+        files.chain(&self.older)
+    }
+
+    /// Those it is for, and those it is not quite rid of.
+    fn systems(&self) -> impl Iterator<Item = &String> {
+        let systems = self.systems.iter().map(|system| &system.system);
+        systems.chain(&self.leaving)
+    }
+
     /// Others may have written it: it is shown.
     fn clean(&mut self) {
         let clean = |text: &mut String| *text = printable(text, 300);
@@ -312,9 +349,13 @@ impl Made {
         let files = std::mem::take(&mut self.files).into_iter();
         let files = files.map(|(digest, mut file)| {
             clean(&mut file.of);
+            file.systems.iter_mut().for_each(clean);
             (printable(&digest, 100), file)
         });
         self.files = files.collect();
+        for systems in self.older.values_mut().chain([&mut self.leaving]) {
+            systems.iter_mut().for_each(clean);
+        }
         for system in &mut self.systems {
             clean(&mut system.system);
             system.homebrew.iter_mut().for_each(clean);

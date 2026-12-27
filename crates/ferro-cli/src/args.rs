@@ -729,6 +729,9 @@ pub enum MirrorCommand {
         /// A system to add to those it is for; can be repeated
         #[arg(long, value_name = "SYSTEM")]
         system: Vec<String>,
+        /// A system it is no longer for: what only that one needed is removed; can be repeated
+        #[arg(long, value_name = "SYSTEM")]
+        without_system: Vec<String>,
         /// Also remove the files that nothing needs any more
         #[arg(long)]
         prune: bool,

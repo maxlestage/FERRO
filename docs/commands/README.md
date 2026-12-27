@@ -1324,6 +1324,7 @@ out (`left_out` with `--json`), and says so when nothing is left to install.
 ferro mirror create /media/disk/mirror              # what is installed here, for this system
 ferro mirror create /media/disk/mirror ripgrep cmake firefox --system arm64_tahoe
 ferro mirror update /media/disk/mirror              # the versions of today; finishes what was interrupted
+ferro mirror update /media/disk/mirror --without-system arm64_sonoma   # no longer for that system
 ferro mirror show /media/disk/mirror                # or https://mirror.example.org
 ferro mirror verify /media/disk/mirror              # reads every file and every signature again
 ```
@@ -1341,6 +1342,7 @@ Homebrew and of FERRO; and FERRO itself. The name of a package is looked for as 
 | Option | |
 |---|---|
 | `--system <system>` | For this system, and not this one: `arm64_tahoe`, `sonoma`, `x86_64_linux`, `arm64_linux`…, as Homebrew calls them. Can be repeated; `update` adds it to those of the mirror |
+| `--without-system <system>` | `update` only: the mirror is no longer for this system. Its catalog, its FERRO and the files that only it needed, those of before too, are removed once you agreed; what another system needs, or needed, stays. Can be repeated, and given with `--system`. The last system is not taken away: remove the directory |
 | `--prune` | `update` only: removes the files that nothing needs any more, once you agreed. Without it, it says how much they weigh. [Nothing is removed](#when-something-is-no-longer-published) when they may be the last there are |
 | `--dry-run` | Says what would be downloaded, and its size, and writes nothing there |
 | `--yes` | Without asking. Without a terminal, nothing is downloaded nor removed unless it is given |
@@ -1435,6 +1437,11 @@ and no link nor permission is needed: exFAT and FAT disks will do, but for files
 FAT, which are named as missing. `mirror.json` says what was asked for and what is there: no
 address, no path, no name of a user or a machine.
 
+The files of a system that is taken away go last, once `mirror.json` no longer names it. Stopped before
+that, the mirror still serves all its systems; stopped in the middle, those that stay, and the next
+`update` removes the rest. A mirror made by a FERRO that did not have `--without-system` does not say
+which system each file is for: FERRO tells it, and leaves these files until `--prune`.
+
 ### When something is no longer published
 
 That is what a mirror is for: `ferro mirror update` goes on with what can still be had.
@@ -1449,7 +1456,8 @@ The exit code is 1 when a server did not answer, as it may the next time, and 0 
 there is no longer any.
 
 `--prune` removes nothing at all as long as one of these cannot be had, or a package that the mirror
-had, of a registry that is not here any more for instance: FERRO says which. A mirror of what is
+had, of a registry that is not here any more for instance: FERRO says which. `--without-system` still removes
+what was only for that system. A mirror of what is
 installed no longer asks for what is not installed on the machine that updates it: this is named
 before you agree. To keep a package whatever is installed, name it.
 

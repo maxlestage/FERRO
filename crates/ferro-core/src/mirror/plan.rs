@@ -14,8 +14,9 @@ use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use super::{
-    Asked, Counted, DOCUMENT, Document, LARGEST, LeftOut, MirrorPackage, MirrorSystem, Named,
-    OfficialThere, Piece, Work, document_in, expired, files_in, fill, io_error, refused, whole,
+    Asked, Counted, DOCUMENT, Document, FileThere, LARGEST, LeftOut, Made, MirrorPackage,
+    MirrorSystem, Named, OfficialThere, Piece, Work, document_in, expired, files_in, fill,
+    io_error, refused, whole,
 };
 use crate::brew::made_on;
 use crate::catalog::{self, ARCHIVE, Publisher};
@@ -30,6 +31,8 @@ pub struct MirrorAsk {
     pub packages: Vec<String>,
     /// None, for a new one: this one.
     pub systems: Vec<String>,
+    /// Those it is no longer for: what only they needed goes away.
+    pub without: Vec<String>,
 }
 
 /// What making a mirror, or bringing it up to date, comes to.
@@ -42,6 +45,11 @@ pub struct MirrorPlan {
     pub download: Counted,
     /// Files that nothing asked for needs any more.
     pub unneeded: Counted,
+    /// The systems it is no longer for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<String>,
+    /// What only they needed, which goes whatever else is there to do.
+    pub leaving: Counted,
     /// The bytes that can still be written there, when it is known.
     pub room: Option<u64>,
     pub notes: Vec<String>,
@@ -60,6 +68,9 @@ pub struct MirrorPlan {
     /// What the mirror said then.
     #[serde(skip)]
     pub(super) before: Option<Document>,
+    /// The files to remove, by their name in the mirror: what announces others first.
+    #[serde(skip)]
+    pub(super) going: Vec<String>,
     #[serde(skip)]
     pub(super) pieces: Vec<Piece>,
     /// Catalogs, by their name in the mirror: put there once their files are.
@@ -215,7 +226,8 @@ impl Ferro {
 
         let mut asked = before.clone().map(|b| b.asked).unwrap_or_default();
         asked.installed |= ask.create && ask.packages.is_empty();
-        let tags = self.mirror_systems(&mut asked, &ask.systems)?;
+        let made = before.as_ref().and_then(|before| before.made.as_ref());
+        let tags = self.mirror_systems(&mut asked, ask, made)?;
         for name in self.mirror_names(&ask.packages)? {
             if !asked.packages.contains(&name) {
                 asked.packages.push(name);
@@ -322,6 +334,20 @@ impl Ferro {
         told.notes.retain(|note| said.insert(note.clone()));
         told.uncertain.retain(|why| said.insert(why.clone()));
 
+        let needed = &pieces.known;
+        let (without, going) = made.map_or_else(Default::default, |made| {
+            left_behind(made, &asked.systems, &tags, needed)
+        });
+        if !without.is_empty()
+            && made.is_some_and(|made| made.files.values().any(FileThere::is_unsaid))
+        {
+            told.notes.push(
+                "this mirror was made by a FERRO that did not say which system each file is for: \
+                 those that only one needed stay until `--prune`"
+                    .to_owned(),
+            );
+        }
+
         let mut plan = MirrorPlan {
             room: ferro_platform::room(existing(&directory)),
             directory,
@@ -329,12 +355,15 @@ impl Ferro {
             there: Counted::default(),
             download: Counted::default(),
             unneeded: Counted::default(),
+            without,
+            leaving: Counted::default(),
             notes: told.notes,
             dropped,
             uncertain: told.uncertain,
             missed: told.missed,
             asked,
             before,
+            going,
             pieces: pieces.all,
             catalogs,
             official,
@@ -373,16 +402,32 @@ impl Ferro {
             plan.download.add(bytes);
         }
         let needed: BTreeSet<&str> = plan.pieces.iter().map(|p| p.digest.as_str()).collect();
+        for name in &plan.going {
+            let there = std::fs::symlink_metadata(plan.directory.join(name));
+            if !is_attestation(name)
+                && let Ok(there) = there
+            {
+                plan.leaving.add(Some(there.len()));
+            }
+        }
+        let going: BTreeSet<&str> = (plan.going.iter())
+            .filter_map(|name| name.rsplit('/').next())
+            .collect();
         for (digest, bytes) in &there {
-            if !needed.contains(digest.as_str()) {
+            if !needed.contains(digest.as_str()) && !going.contains(digest.as_str()) {
                 plan.unneeded.add(Some(*bytes));
             }
         }
     }
 
-    /// The systems of a mirror, with those named now.
-    fn mirror_systems(&self, asked: &mut Asked, named: &[String]) -> Result<Vec<Tag>, Error> {
-        for name in named {
+    /// The systems of a mirror, with those named now, and without those that are taken away.
+    fn mirror_systems(
+        &self,
+        asked: &mut Asked,
+        ask: &MirrorAsk,
+        made: Option<&Made>,
+    ) -> Result<Vec<Tag>, Error> {
+        for name in &ask.systems {
             if Tag::parse(name).is_none() {
                 let all: Vec<String> = Tag::all().map(|tag| tag.to_string()).collect();
                 return Err(refused(format!(
@@ -393,6 +438,26 @@ impl Ferro {
             if !asked.systems.contains(name) {
                 asked.systems.push(name.clone());
             }
+        }
+        for name in &ask.without {
+            if ask.systems.contains(name) {
+                return Err(refused(format!("`{name}` is both to add and to take away")));
+            }
+            // Taken away already, by one that did not finish: its files may be there.
+            let had = made.is_some_and(|made| made.systems().any(|system| system == name));
+            if !had && !asked.systems.contains(name) {
+                return Err(refused(format!(
+                    "it is not for `{name}`: it is for {}",
+                    asked.systems.join(", ")
+                )));
+            }
+            asked.systems.retain(|system| system != name);
+        }
+        if asked.systems.is_empty() && !ask.without.is_empty() {
+            return Err(refused(
+                "it would be for no system: remove its directory instead, or name another one with \
+                 `--system`",
+            ));
         }
         if asked.systems.is_empty() {
             let here = Tag::of(self.platform, self.macos_version().as_deref());
@@ -1091,6 +1156,45 @@ fn compared(
         }
     }
     dropped.into_iter().collect()
+}
+
+/// The systems a mirror is no longer for, and the files that only they needed: neither those of
+/// now (`needed`), nor those of before that another one had too.
+fn left_behind(
+    made: &Made,
+    asked: &[String],
+    tags: &[Tag],
+    needed: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    let gone: BTreeSet<&String> = made.systems().filter(|it| !asked.contains(it)).collect();
+    let platforms: Vec<Platform> = tags.iter().map(Tag::platform).collect();
+    let mut names = Vec::new();
+    for tag in gone.iter().filter_map(|system| Tag::parse(system)) {
+        if !platforms.contains(&tag.platform()) {
+            let archive = crate::selfupdate::archive_of(tag.platform());
+            let endings = [".json", "", ".sigstore.json", ".sha256"];
+            names.extend(endings.map(|ending| format!("{}/{archive}{ending}", super::FERRO)));
+        }
+        names.push(brew_catalog(&tag));
+    }
+    // Two systems have the same FERRO.
+    let mut said = BTreeSet::new();
+    names.retain(|name| said.insert(name.clone()));
+    for (digest, systems) in made.known() {
+        let theirs = !systems.is_empty() && !systems.iter().any(|it| asked.contains(it));
+        if theirs
+            && !needed.contains(digest)
+            && let Ok(digest) = Sha256Hex::parse(digest)
+        {
+            names.push(Mirror::attestation(digest.as_str()));
+            names.push(Mirror::file(&digest));
+        }
+    }
+    (gone.into_iter().cloned().collect(), names)
+}
+
+pub(super) fn is_attestation(name: &str) -> bool {
+    name.starts_with("attestations/")
 }
 
 /// The name of the catalog of Homebrew in a mirror.
