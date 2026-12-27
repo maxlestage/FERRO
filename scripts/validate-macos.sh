@@ -176,8 +176,9 @@ upgrade() {
         check "$name: its newer version is seen too" grep -qx "$name" "$work/ours"
     done
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
-    # A few: the image has large ones.
-    some=$(comm -12 "$work/theirs" "$work/ours" | grep -Ev '/|gcc|llvm|python|openssl' | head -n 4)
+    comm -12 "$work/theirs" "$work/ours" > "$work/both"
+    # `tree`, which is removed and brought back further on, and a few: the image has large ones.
+    some="tree $(grep -Ev '/|gcc|llvm|python|openssl|^tree$' "$work/both" | head -n 3)"
     # Those made old above can come; most others can no longer, on Intel.
     $intel && some=$past
     # On Intel, Homebrew also counts what it no longer compiles.
@@ -188,8 +189,8 @@ upgrade() {
     else
         check "Homebrew and FERRO see the same to upgrade" diff "$work/theirs" "$work/ours"
     fi
-    check "there is something to upgrade" test -n "$some"
-    [ -n "$some" ] || return
+    check "there is something to upgrade" grep -qx tree "$work/both"
+    grep -qx tree "$work/both" || return
     check "a snapshot before" "$ferro" snapshot create before
     state $some > "$work/state"
     check "upgrade $(echo $some)" "$ferro" brew upgrade $some
