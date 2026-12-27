@@ -235,8 +235,8 @@ Do this? [y/N]
 - **[`ferro rollback`](../commands/README.md#ferro-rollback-package---all----transaction-id)** undoes the
   last command that changed packages or applications of Homebrew, as a whole, with what came or
   went for them: an upgrade, an installation, a removal. The one before it comes next, once this one is
-  undone. When nothing of it can be, nothing older is undone in its place: FERRO says why, and which
-  command goes further back.
+  undone. When nothing of it can be, or when it was all undone already by a rollback that was cut at its
+  very end, nothing older is undone in its place: FERRO says why, and which command goes further back.
 - **[`ferro snapshot`](../commands/README.md#ferro-snapshot)** writes down all of them with the rest:
   versions, asked for or only needed, linked, pinned, and the services that run. `restore` makes them
   that again. All of it is in what it shows before it asks, the services to start and the directories
@@ -247,8 +247,14 @@ Do this? [y/N]
   had, the one of today comes with it, and FERRO says which.
 - **Everything is there first.** The files are downloaded and checked before the first package changes.
   Without a network, with a full disk or after Ctrl+C at that moment, nothing is changed. The others come
-  back without a file only when it is no longer published, or is not the one Homebrew signed, and once
-  that is accepted. Each package then goes from one version to the other in one step.
+  back without a file only once that is accepted: at a terminal, FERRO names those it could not have and
+  asks. With `--yes`, `ferro snapshot restore` goes on without what is no longer published, or is not the
+  file Homebrew signed, and nothing else does. Each package then goes from one version to the other in
+  one step.
+- **One file does not keep the rest back.** `--without <package>`, for `rollback` and `snapshot restore`,
+  leaves that one as it is, and what cannot come back without it. FERRO's own packages of a snapshot
+  are restored too.
+- **A pin comes back with its version**, and is not put on another one that comes in its place.
 - **No command is lost.** A version whose commands are now those of another package, which stays, does
   not come back.
 - **What someone changed since is left alone**: another version, one that `brew` installed again, one
@@ -263,7 +269,7 @@ How long one can come back:
 | What is needed | How long it is kept |
 |---|---|
 | The version before, in the prefix: nothing else is needed | Until the next upgrade of the package, which keeps the one it replaces and removes those before; or until `ferro brew cleanup`, or `brew cleanup`, which `brew upgrade` runs by itself |
-| What the catalog said of a version | As long as it is installed, in a saved snapshot, or in one of the last 20 operations of the history; all of the last command that is not undone yet, however many packages it changed and whatever came after |
+| What the catalog said of a version | As long as it is installed, in a saved snapshot, or in a command that has one of the last 20 operations of the history; all of the last command that is not undone yet, however many packages it changed and whatever came after; and what is left of one whose undoing was stopped, until it is finished or the package changes |
 | Its file, in the cache | The same, but for snapshots. `ferro cleanup --all` and `ferro cache clear` take it away |
 | Its file, elsewhere | As long as Homebrew's servers, or your [mirror](../commands/README.md#ferro-mirror), have it |
 
