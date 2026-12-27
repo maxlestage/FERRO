@@ -1,7 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::time::Instant;
 
 use ferro_testkit::{Entry, TempDir, tar_gz, zip};
 use serde_json::json;
@@ -14,6 +15,15 @@ type Reply = Box<dyn Fn(&Call) -> Option<Answer>>;
 struct Mac {
     calls: RefCell<Vec<Call>>,
     reply: Reply,
+    /// When it is, for who asks.
+    begun: Instant,
+    /// Whether what is asked to close takes all the time it is given.
+    silent: Cell<bool>,
+}
+
+fn is_quit(call: &Call) -> bool {
+    let mut args = call.args.iter().map(|a| a.to_string_lossy());
+    args.any(|arg| arg.contains("app.quit()"))
 }
 
 impl std::fmt::Debug for Mac {
@@ -43,6 +53,8 @@ impl Mac {
         Mac {
             calls: RefCell::default(),
             reply: Box::new(reply),
+            begun: Instant::now(),
+            silent: Cell::default(),
         }
     }
 
@@ -76,6 +88,19 @@ impl Runner for Mac {
             ("xargs" | "true", _) => says("").unwrap(),
             _ => fails("").unwrap(),
         })
+    }
+
+    fn now(&self) -> Instant {
+        // Each request to close that is not answered lasts as long as it may.
+        let calls = self.calls.borrow();
+        let asked = calls.iter().filter(|call| is_quit(call));
+        let spent: Duration = asked.filter_map(|call| call.limit).sum();
+        self.begun
+            + if self.silent.get() {
+                spent
+            } else {
+                Duration::ZERO
+            }
     }
 
     fn wait(&self, _: Duration) {}
@@ -827,6 +852,40 @@ fn an_application_that_changes_its_name_stays_allowed() {
         marks.iter().any(|mark| mark.contains(" '01c1;")),
         "{marks:?}"
     );
+}
+
+/// UTM, after its command was started on a machine where nobody accepts its first question:
+/// it is there, and answers nothing.
+#[test]
+fn an_application_that_does_not_answer_is_not_waited_for() {
+    let world = World::with(false, |call| match call.program.file_name()?.to_str()? {
+        "who" => says("ada console Dec 23 10:21\n"),
+        "osascript" if is_quit(call) => fails(""),
+        "osascript" => says(""),
+        _ => None,
+    });
+    world.mac.silent.set(true);
+    let artifacts = app_artifacts();
+    world
+        .install(
+            &order("x", "1.0", &artifacts),
+            &bundle("1.0", "com.example.x"),
+        )
+        .unwrap();
+    let done = world.uninstall("x").unwrap();
+    let calls = world.mac.calls.borrow();
+    let asked: Duration = calls
+        .iter()
+        .filter(|c| is_quit(c))
+        .filter_map(|c| c.limit)
+        .sum();
+    assert!(asked <= Duration::from_secs(10), "{asked:?}");
+    assert!(
+        done.notes.concat().contains("com.example.x did not close"),
+        "{:?}",
+        done.notes
+    );
+    assert!(!world.path("Applications/X.app").exists());
 }
 
 #[test]

@@ -195,6 +195,11 @@ pub trait Runner: std::fmt::Debug {
     /// An error is a program that could not be started; one that fails is an answer.
     fn run(&self, call: &Call) -> io::Result<Answer>;
 
+    /// What time it is.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
     /// Lets time pass, for a program to end.
     fn wait(&self, time: Duration) {
         std::thread::sleep(time);

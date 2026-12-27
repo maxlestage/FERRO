@@ -74,8 +74,12 @@ function run(argv) {
 fn script(text: &str, argument: &str) -> Call {
     Call::new("/usr/bin/osascript")
         .args(["-l", "JavaScript", "-e", text, argument])
-        .within(Duration::from_secs(30))
+        .within(ANSWER)
 }
+
+/// How long an application may take to close: it may ask what to do with a document. One
+/// that answers nothing is not waited for longer than that in all.
+const ANSWER: Duration = Duration::from_secs(10);
 
 /// The directives of a stanza, whatever their form.
 fn groups(value: &Value) -> impl Iterator<Item = &serde_json::Map<String, Value>> {
@@ -656,9 +660,14 @@ impl Work<'_> {
             ));
             return Ok(());
         }
-        // Ten seconds: it may ask what to do with a document.
+        let end = self.context.runner.now() + ANSWER;
         for _ in 0..20 {
-            let asked = self.context.runner.run(&script(QUIT, application));
+            let left = end.saturating_duration_since(self.context.runner.now());
+            if left.is_zero() {
+                break;
+            }
+            let asked = script(QUIT, application).within(left.max(Duration::from_secs(1)));
+            let asked = self.context.runner.run(&asked);
             if asked.is_ok_and(|answer| answer.success) && !self.running(application) {
                 if self.upgrade {
                     self.reopen.push(application.to_owned());
