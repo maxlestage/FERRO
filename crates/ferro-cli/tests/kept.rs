@@ -143,10 +143,21 @@ impl World {
 
     /// Whether it went well, what it answered and what it said.
     fn ferro(&self, args: &str) -> (bool, String, String) {
+        self.run(args, &[])
+    }
+
+    /// The same under the name `brew`, once Homebrew is put aside.
+    fn brew(&self, args: &str) -> (bool, String, String) {
+        self.run(&format!("brew {args}"), &[("FERRO_AS_BREW", "1")])
+    }
+
+    fn run(&self, args: &str, more: &[(&str, &str)]) -> (bool, String, String) {
         let path = std::env::var("PATH").unwrap_or_default();
         let bin = self.dir.path().join("bin");
         let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
             .args(args.split_whitespace())
+            .env_remove("FERRO_AS_BREW")
+            .envs(more.iter().copied())
             .env("FERRO_HOME", self.home())
             .env("HOME", self.dir.path())
             .env("PATH", format!("{}:{path}", bin.display()))
@@ -212,7 +223,24 @@ fn every_command_knows_the_version_that_is_installed() {
         let done = world.json("brew reinstall server --json");
         assert_eq!(done["plan"][0]["version"], "1", "{done}");
         assert_eq!(done["plan"][0]["described_on"], "2026-12-01", "{done}");
+        // For scripts, what is known is said too, without a catalog as well.
+        let said = world.json("brew info server library --json=v2");
+        let server = &said["formulae"][0];
+        assert_eq!(server["installed"][0]["version"], "1", "{at}: {said}");
+        assert_eq!(server["outdated"], json!(at == 0), "{at}: {said}");
+        assert_eq!(
+            world.json("brew info --installed --json=v1")[0]["name"],
+            "library"
+        );
+        assert_eq!(world.ok("brew missing"), "", "{at}");
+
         if at == 0 {
+            // As with Homebrew, these are about what an upgrade would bring.
+            let info = world.json("brew info server --json");
+            assert_eq!(info["package"]["version"], "2", "{info}");
+            assert_eq!(info["installed"]["version"], "1", "{info}");
+            assert_eq!(info["described_on"], Value::Null, "{info}");
+            assert_eq!(world.ok("brew deps server"), "library\nmore\n");
             continue;
         }
 
@@ -250,4 +278,90 @@ fn what_homebrew_installed_is_kept_once_it_is_aside() {
     for name in ["server", "library"] {
         assert!(entries.join(name).join("1").is_file(), "{name}");
     }
+}
+
+#[test]
+fn as_brew_a_package_is_installed_again_as_homebrew_does() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &["2"]);
+    world.ok("brew pin library");
+    // A pinned one stays, and does not keep the others from it.
+    let (good, out, err) = world.brew("reinstall library");
+    assert!(!good && err.contains("library is pinned"), "{out}{err}");
+    world.ok("brew unpin library");
+    world.ok("brew pin server");
+    let (good, out, err) = world.brew("reinstall server library");
+    assert!(!good && err.contains("server is pinned"), "{out}{err}");
+    assert!(!err.contains("put back"), "{err}");
+    let versions = world.ok("brew list --versions");
+    assert!(versions.contains("library 2"), "{versions}");
+    assert!(versions.contains("server 1"), "{versions}");
+    world.ok("brew unpin server");
+
+    // Under its own name, FERRO keeps the version.
+    let (good, _, err) = world.ferro("brew reinstall server");
+    assert!(good && err.contains("server is put back at 1"), "{err}");
+    let (good, out, err) = world.brew("reinstall server");
+    assert!(good && !err.contains("warning"), "{out}{err}");
+    assert!(world.ok("brew list --versions").contains("server 2"));
+    // Without one that can be installed, the one that is there comes back.
+    world.publish(3, &[]);
+    let (good, out, err) = world.brew("reinstall server");
+    assert!(
+        good && err.contains("server is put back at 2"),
+        "{out}{err}"
+    );
+}
+
+#[test]
+fn the_full_name_of_a_package_that_homebrew_dropped_is_known() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &[]);
+    for name in ["homebrew/server", "homebrew/core/server"] {
+        world.ok(&format!("brew postinstall {name}"));
+        world.ok(&format!("services start {name}"));
+        world.ok(&format!("services stop {name}"));
+        assert!(world.ok(&format!("info {name}")).contains("2026-12-01"));
+        let done = world.json(&format!("brew reinstall {name} --json"));
+        assert_eq!(done["plan"][0]["version"], "1", "{done}");
+    }
+    world.ok("uninstall homebrew/server");
+    world.ok("brew uninstall homebrew/core/library");
+    assert_eq!(world.ok("brew list"), "");
+}
+
+#[test]
+fn a_dependency_with_another_name_now_is_not_missing() {
+    let Some(world) = World::new() else { return };
+    let prefix = world.dir.path().join("prefix");
+    // As Homebrew does: the former name leads to the package.
+    let cellar = prefix.join("Cellar");
+    std::fs::rename(cellar.join("library"), cellar.join("renamed")).unwrap();
+    std::os::unix::fs::symlink("renamed", cellar.join("library")).unwrap();
+    std::fs::remove_file(prefix.join("opt/library")).unwrap();
+    for name in ["library", "renamed"] {
+        let link = prefix.join("opt").join(name);
+        std::os::unix::fs::symlink("../Cellar/renamed/1", link).unwrap();
+    }
+    world.publish(2, &["2"]);
+    assert_eq!(world.json("brew missing --json"), json!({}));
+    let deps = world.json("brew deps --installed --json");
+    assert_eq!(deps["server"], json!(["renamed"]), "{deps}");
+    let listed = world.json("brew list --json");
+    let server = listed.as_array().unwrap().iter();
+    let server = server.clone().find(|p| p["name"] == "server").unwrap();
+    assert_eq!(server["dependencies"], json!(["renamed"]), "{listed}");
+    assert!(world.ok("list --dependencies").contains("needs: renamed"));
+}
+
+#[test]
+fn what_cannot_be_kept_is_said_once() {
+    let Some(world) = World::new() else { return };
+    // A user who is root can write everywhere: a file is in the place of the directory.
+    let entries = world.home().join("homebrew/entries");
+    std::fs::remove_dir_all(&entries).unwrap();
+    std::fs::write(&entries, "").unwrap();
+    let (good, out, err) = world.ferro("brew reinstall server library");
+    assert!(good, "{out}{err}");
+    assert_eq!(err.matches("is not kept").count(), 1, "{err}");
 }
