@@ -402,10 +402,12 @@ for Homebrew's. What is written goes in an order that holds at any moment:
    announces FERRO, FERRO, the catalog, then the files. `leaving` names the system in `mirror.json` until
    that is done, for the next `update` to go on.
 
-Which files are only its own is not guessed: `mirror.json` has, for each file, the systems it was ever
-there for (`systems`), also for those of before that no catalog names any more (`older`). A file
-goes when none of its systems is asked for and the plan of this day does not need it; one without
-`systems`, from a FERRO of before, stays.
+Which files are only its own is not guessed: `known`, in `mirror.json`, has the systems each file was ever
+there for, also those of before that no catalog names any more. It is written before a file is brought. A
+file goes when none of its systems is asked for and the plan of this day does not need it. One that is
+there and not in `known`, from a FERRO of before, stays: it is only noted once every system the
+mirror had was looked at with it, on a day when nothing was missing: each needs it, or has another file for
+the same version of the same package.
 
 So a catalog never names, among the packages of the mirror, one whose file is not there. When a file
 cannot be had, what needs it is not said to be there, and nothing is removed. A plan says why it cannot be

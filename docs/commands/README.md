@@ -1439,8 +1439,10 @@ address, no path, no name of a user or a machine.
 
 The files of a system that is taken away go last, once `mirror.json` no longer names it. Stopped before
 that, the mirror still serves all its systems; stopped in the middle, those that stay, and the next
-`update` removes the rest. A mirror made by a FERRO that did not have `--without-system` does not say
-which system each file is for: FERRO tells it, and leaves these files until `--prune`.
+`update` removes the rest. Which systems a file is for is noted before it is brought. FERRO does not know
+it of a file brought by a FERRO of before that did not note it, until an `update` finds that each system of
+the mirror needs it, or has another file for the same version. `--without-system` leaves the files it does
+not know, and says how many: only `--prune` removes them.
 
 ### When something is no longer published
 

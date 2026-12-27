@@ -75,6 +75,13 @@ struct Document {
     /// `None`: it was never finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     made: Option<Made>,
+    /// The systems each file is there for, or was, by its SHA-256: written before it is brought.
+    /// One that is there and not here, which a FERRO of before brought, may be for any of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    known: BTreeMap<String, Vec<String>>,
+    /// The systems it is no longer for, until all that was only theirs is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leaving: Vec<String>,
 }
 
 /// What a mirror is to have.
@@ -102,12 +109,6 @@ struct Made {
     systems: Vec<MirrorSystem>,
     /// By their SHA-256.
     files: BTreeMap<String, FileThere>,
-    /// Those of before that are still there, by their SHA-256, with the systems they were for.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    older: BTreeMap<String, Vec<String>>,
-    /// The systems it is no longer for, until all that was only theirs is removed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    leaving: Vec<String>,
 }
 
 /// The catalog of FERRO in a mirror.
@@ -128,9 +129,6 @@ struct FileThere {
     /// `None`: nobody attests it.
     #[serde(skip_serializing_if = "Option::is_none")]
     attested: Option<Attested>,
-    /// The systems it is there for, or was. None: a FERRO of before did not say.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    systems: Vec<String>,
 }
 
 /// What a mirror has of the build attestations of a file, for whom some are looked for.
@@ -148,10 +146,6 @@ enum Attested {
 }
 
 impl FileThere {
-    fn is_unsaid(&self) -> bool {
-        self.systems.is_empty()
-    }
-
     /// What there is to know before a machine that requires attestations relies on it.
     fn unattested(&self) -> Option<String> {
         let why = match self.attested? {
@@ -319,25 +313,31 @@ fn read(text: &[u8], place: &str) -> Result<Document, Error> {
         *name = printable(name, 300);
     }
     document.made.iter_mut().for_each(Made::clean);
+    let systems = document.known.values_mut().flatten();
+    systems
+        .chain(&mut document.leaving)
+        .for_each(|name| *name = printable(name, 300));
+    let mut known: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (digest, systems) in std::mem::take(&mut document.known) {
+        // Nobody else writes them in capitals: two names of one file are one.
+        if let Ok(digest) = Sha256Hex::parse(&digest) {
+            known.entry(digest.to_string()).or_default().extend(systems);
+        }
+    }
+    document.known = known;
     Ok(document)
 }
 
-impl Made {
-    /// The systems that each file it knows is there for, or was: those of now, and of before.
-    fn known(&self) -> impl Iterator<Item = (&String, &Vec<String>)> {
-        let files = self
-            .files
-            .iter()
-            .map(|(digest, file)| (digest, &file.systems));
-        files.chain(&self.older)
-    }
-
-    /// Those it is for, and those it is not quite rid of.
+impl Document {
+    /// Those it is for, or was, and those it is not quite rid of.
     fn systems(&self) -> impl Iterator<Item = &String> {
-        let systems = self.systems.iter().map(|system| &system.system);
-        systems.chain(&self.leaving)
+        let made = self.made.iter().flat_map(|made| &made.systems);
+        let made = made.map(|system| &system.system);
+        self.asked.systems.iter().chain(made).chain(&self.leaving)
     }
+}
 
+impl Made {
     /// Others may have written it: it is shown.
     fn clean(&mut self) {
         let clean = |text: &mut String| *text = printable(text, 300);
@@ -349,13 +349,13 @@ impl Made {
         let files = std::mem::take(&mut self.files).into_iter();
         let files = files.map(|(digest, mut file)| {
             clean(&mut file.of);
-            file.systems.iter_mut().for_each(clean);
-            (printable(&digest, 100), file)
+            let digest = match Sha256Hex::parse(&digest) {
+                Ok(digest) => digest.to_string(),
+                Err(_) => printable(&digest, 100),
+            };
+            (digest, file)
         });
         self.files = files.collect();
-        for systems in self.older.values_mut().chain([&mut self.leaving]) {
-            systems.iter_mut().for_each(clean);
-        }
         for system in &mut self.systems {
             clean(&mut system.system);
             system.homebrew.iter_mut().for_each(clean);

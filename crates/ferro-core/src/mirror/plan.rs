@@ -14,9 +14,8 @@ use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use super::{
-    Asked, Counted, DOCUMENT, Document, FileThere, LARGEST, LeftOut, Made, MirrorPackage,
-    MirrorSystem, Named, OfficialThere, Piece, Work, document_in, expired, files_in, fill,
-    io_error, refused, whole,
+    Asked, Counted, DOCUMENT, Document, LARGEST, LeftOut, MirrorPackage, MirrorSystem, Named,
+    OfficialThere, Piece, Work, document_in, expired, files_in, fill, io_error, refused, whole,
 };
 use crate::brew::made_on;
 use crate::catalog::{self, ARCHIVE, Publisher};
@@ -68,6 +67,9 @@ pub struct MirrorPlan {
     /// What the mirror said then.
     #[serde(skip)]
     pub(super) before: Option<Document>,
+    /// The systems of each file, as far as they are known.
+    #[serde(skip)]
+    pub(super) known: BTreeMap<String, Vec<String>>,
     /// The files to remove, by their name in the mirror: what announces others first.
     #[serde(skip)]
     pub(super) going: Vec<String>,
@@ -226,8 +228,7 @@ impl Ferro {
 
         let mut asked = before.clone().map(|b| b.asked).unwrap_or_default();
         asked.installed |= ask.create && ask.packages.is_empty();
-        let made = before.as_ref().and_then(|before| before.made.as_ref());
-        let tags = self.mirror_systems(&mut asked, ask, made)?;
+        let tags = self.mirror_systems(&mut asked, ask, before.as_ref())?;
         for name in self.mirror_names(&ask.packages)? {
             if !asked.packages.contains(&name) {
                 asked.packages.push(name);
@@ -334,19 +335,29 @@ impl Ferro {
         told.notes.retain(|note| said.insert(note.clone()));
         told.uncertain.retain(|why| said.insert(why.clone()));
 
-        let needed = &pieces.known;
-        let (without, going) = made.map_or_else(Default::default, |made| {
-            left_behind(made, &asked.systems, &tags, needed)
+        let there: BTreeMap<String, u64> = files_in(&directory)
+            .into_iter()
+            .map(|(digest, _, bytes)| (digest.to_string(), bytes))
+            .collect();
+        let sure = told.uncertain.is_empty() && told.missed.is_empty();
+        let known = attributed(before.as_ref(), &systems, &pieces.all, &there, sure);
+        let (without, going) = before.as_ref().map_or_else(Default::default, |before| {
+            let gone = before.systems().filter(|it| !asked.systems.contains(it));
+            let gone: BTreeSet<&String> = gone.collect();
+            let going = match gone.is_empty() {
+                true => Vec::new(),
+                false => left_behind(
+                    &directory,
+                    &gone,
+                    &asked.systems,
+                    &tags,
+                    &known,
+                    &pieces.known,
+                ),
+            };
+            (gone.into_iter().cloned().collect::<Vec<_>>(), going)
         });
-        if !without.is_empty()
-            && made.is_some_and(|made| made.files.values().any(FileThere::is_unsaid))
-        {
-            told.notes.push(
-                "this mirror was made by a FERRO that did not say which system each file is for: \
-                 those that only one needed stay until `--prune`"
-                    .to_owned(),
-            );
-        }
+        told.notes.extend(not_ours(&directory, &without, &tags));
 
         let mut plan = MirrorPlan {
             room: ferro_platform::room(existing(&directory)),
@@ -363,6 +374,7 @@ impl Ferro {
             missed: told.missed,
             asked,
             before,
+            known,
             going,
             pieces: pieces.all,
             catalogs,
@@ -370,16 +382,17 @@ impl Ferro {
             binaries,
             _work: work,
         };
-        self.mirror_weigh(&mut plan, &downloader);
+        self.mirror_weigh(&mut plan, &there, &downloader);
         Ok(plan)
     }
 
     /// Counts what is there, what is to be downloaded and what is no longer needed.
-    fn mirror_weigh(&self, plan: &mut MirrorPlan, downloader: &Downloader) {
-        let there: BTreeMap<String, u64> = files_in(&plan.directory)
-            .into_iter()
-            .map(|(digest, _, bytes)| (digest.to_string(), bytes))
-            .collect();
+    fn mirror_weigh(
+        &self,
+        plan: &mut MirrorPlan,
+        there: &BTreeMap<String, u64>,
+        downloader: &Downloader,
+    ) {
         let mut missing = Vec::new();
         for piece in &plan.pieces {
             match there.get(piece.digest.as_str()) {
@@ -413,10 +426,19 @@ impl Ferro {
         let going: BTreeSet<&str> = (plan.going.iter())
             .filter_map(|name| name.rsplit('/').next())
             .collect();
-        for (digest, bytes) in &there {
+        let mut unknown = 0;
+        for (digest, bytes) in there {
             if !needed.contains(digest.as_str()) && !going.contains(digest.as_str()) {
                 plan.unneeded.add(Some(*bytes));
+                unknown += usize::from(!plan.known.contains_key(digest));
             }
+        }
+        if !plan.without.is_empty() && unknown > 0 {
+            plan.notes.push(format!(
+                "which systems {unknown} of its files are for is not known, as a FERRO of before \
+                 brought them: some may be for {} alone, and only `--prune` removes them",
+                plan.without.join(", ")
+            ));
         }
     }
 
@@ -425,7 +447,7 @@ impl Ferro {
         &self,
         asked: &mut Asked,
         ask: &MirrorAsk,
-        made: Option<&Made>,
+        before: Option<&Document>,
     ) -> Result<Vec<Tag>, Error> {
         for name in &ask.systems {
             if Tag::parse(name).is_none() {
@@ -444,7 +466,7 @@ impl Ferro {
                 return Err(refused(format!("`{name}` is both to add and to take away")));
             }
             // Taken away already, by one that did not finish: its files may be there.
-            let had = made.is_some_and(|made| made.systems().any(|system| system == name));
+            let had = before.is_some_and(|before| before.systems().any(|it| it == name));
             if !had && !asked.systems.contains(name) {
                 return Err(refused(format!(
                     "it is not for `{name}`: it is for {}",
@@ -1158,39 +1180,129 @@ fn compared(
     dropped.into_iter().collect()
 }
 
-/// The systems a mirror is no longer for, and the files that only they needed: neither those of
-/// now (`needed`), nor those of before that another one had too.
+/// The systems each file is for, or was: what was known, with what this plan says. A file that a
+/// FERRO of before brought is only known once every system the mirror had was looked at with it:
+/// each needs it now, or another file for the same version of the same thing.
+fn attributed(
+    before: Option<&Document>,
+    systems: &[MirrorSystem],
+    pieces: &[Piece],
+    there: &BTreeMap<String, u64>,
+    sure: bool,
+) -> BTreeMap<String, Vec<String>> {
+    let mut known = before
+        .map(|before| before.known.clone())
+        .unwrap_or_default();
+    let of: BTreeMap<&str, &str> = (pieces.iter())
+        .map(|piece| (piece.digest.as_str(), piece.of.as_str()))
+        .collect();
+    let of = |digest: &String| of.get(digest.as_str()).copied().unwrap_or_default();
+    let mut needed: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+    // What each system has, whatever its file is.
+    let mut things = BTreeSet::new();
+    for system in systems {
+        for digest in system.packages.iter().flat_map(|package| &package.files) {
+            things.insert((&system.system, of(digest)));
+            let by = needed.entry(digest).or_default();
+            if !by.contains(&system.system) {
+                by.push(system.system.clone());
+            }
+        }
+    }
+    let all: BTreeSet<&String> = before.iter().flat_map(|before| before.systems()).collect();
+    for (digest, by) in needed {
+        let looked_at = || sure && all.iter().all(|it| things.contains(&(*it, of(digest))));
+        if let Some(systems) = known.get_mut(digest) {
+            let new = by.into_iter().filter(|it| !systems.contains(it));
+            let new: Vec<String> = new.collect();
+            systems.extend(new);
+        } else if !there.contains_key(digest) || looked_at() {
+            known.insert(digest.clone(), by);
+        }
+    }
+    known
+}
+
+/// The files that only the systems that are `gone` needed: neither those of now (`needed`), nor
+/// those of before that another one had too.
 fn left_behind(
-    made: &Made,
+    directory: &Path,
+    gone: &BTreeSet<&String>,
     asked: &[String],
     tags: &[Tag],
+    known: &BTreeMap<String, Vec<String>>,
     needed: &BTreeSet<String>,
-) -> (Vec<String>, Vec<String>) {
-    let gone: BTreeSet<&String> = made.systems().filter(|it| !asked.contains(it)).collect();
-    let platforms: Vec<Platform> = tags.iter().map(Tag::platform).collect();
+) -> Vec<String> {
+    let platforms: BTreeSet<String> = tags.iter().map(archive_for).collect();
     let mut names = Vec::new();
-    for tag in gone.iter().filter_map(|system| Tag::parse(system)) {
-        if !platforms.contains(&tag.platform()) {
-            let archive = crate::selfupdate::archive_of(tag.platform());
+    for system in gone {
+        let archive = Tag::parse(system).map(|tag| archive_for(&tag));
+        if let Some(archive) = archive.filter(|archive| !platforms.contains(archive)) {
             let endings = [".json", "", ".sigstore.json", ".sha256"];
             names.extend(endings.map(|ending| format!("{}/{archive}{ending}", super::FERRO)));
         }
-        names.push(brew_catalog(&tag));
+        // Of a system this FERRO does not know too: its name leads nowhere else.
+        if system
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            names.push(catalog_of(system));
+        }
     }
     // Two systems have the same FERRO.
     let mut said = BTreeSet::new();
     names.retain(|name| said.insert(name.clone()));
-    for (digest, systems) in made.known() {
+    names.retain(|name| std::fs::symlink_metadata(directory.join(name)).is_ok());
+    for (digest, systems) in known {
         let theirs = !systems.is_empty() && !systems.iter().any(|it| asked.contains(it));
-        if theirs
-            && !needed.contains(digest)
-            && let Ok(digest) = Sha256Hex::parse(digest)
+        if let Ok(digest) = Sha256Hex::parse(digest)
+            && theirs
+            && !needed.contains(digest.as_str())
         {
             names.push(Mirror::attestation(digest.as_str()));
             names.push(Mirror::file(&digest));
         }
     }
-    (gone.into_iter().cloned().collect(), names)
+    names
+}
+
+fn archive_for(tag: &Tag) -> String {
+    crate::selfupdate::archive_of(tag.platform())
+}
+
+/// Said of a system this FERRO does not know, which is taken away: which FERRO is for it cannot
+/// be told.
+fn not_ours(directory: &Path, without: &[String], tags: &[Tag]) -> Option<String> {
+    let strange: Vec<&str> = (without.iter())
+        .filter(|system| Tag::parse(system).is_none())
+        .map(String::as_str)
+        .collect();
+    if strange.is_empty() {
+        return None;
+    }
+    let ours: BTreeSet<String> = Tag::all()
+        .chain(tags.iter().cloned())
+        .map(|it| archive_for(&it))
+        .collect();
+    let entries = std::fs::read_dir(directory.join(super::FERRO))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let mut left: Vec<String> = entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.starts_with("ferro-") && name.ends_with(".tar.gz") && !ours.contains(name)
+        })
+        .map(|name| ferro_security::printable(&name, 100))
+        .collect();
+    left.sort();
+    (!left.is_empty()).then(|| {
+        format!(
+            "this FERRO does not know {}: ferro/{} may be for it, and is for you to remove",
+            strange.join(", "),
+            left.join(", ferro/")
+        )
+    })
 }
 
 pub(super) fn is_attestation(name: &str) -> bool {
@@ -1201,6 +1313,11 @@ pub(super) fn is_attestation(name: &str) -> bool {
 pub(super) fn brew_catalog(tag: &Tag) -> String {
     let url = ferro_brew::api::catalog_url(super::HOMEBREW, tag);
     url.trim_start_matches('/').to_owned()
+}
+
+/// The same, for the name of a system.
+fn catalog_of(system: &str) -> String {
+    format!("{}/internal/packages.{system}.jws.json", super::HOMEBREW)
 }
 
 /// Whether a new mirror can be made there: it would be hard to tell its files from others.
