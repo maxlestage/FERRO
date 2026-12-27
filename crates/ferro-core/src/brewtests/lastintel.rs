@@ -693,6 +693,10 @@ fn the_option_is_refused_where_homebrew_goes_on() {
     let mut world = world();
     let ferro = world.ferro();
     let error = refusal(ferro.brew_plan_last(&["app".to_owned()], Mode::Install));
+    // On an Intel Mac, this catalog is of the time when Homebrew still compiled for it.
+    if ferro.brew_tag().unwrap().is_intel_mac() {
+        return assert!(error.contains("when it still did"), "{error}");
+    }
     assert!(error.contains("this machine is not one of them"), "{error}");
     world.catalog.formulas.clear();
     let error = refusal(world.ferro().brew_plan(&["app".to_owned()], Mode::Install));

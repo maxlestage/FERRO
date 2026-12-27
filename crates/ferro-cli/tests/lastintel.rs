@@ -321,10 +321,13 @@ fn nothing_else_brings_it() {
     Index::write(&store.index_file(), &other, &world.tag()).unwrap();
     let told = world.ferro("brew install --last-intel player");
     assert_eq!(told.code, Some(1), "{told:?}");
-    assert!(
-        told.err.contains("this machine is not one of them"),
-        "{told:?}"
-    );
+    // On one of them, that catalog is of the time when Homebrew still compiled for it.
+    let why = if world.tag().is_intel_mac() {
+        "when it still did"
+    } else {
+        "this machine is not one of them"
+    };
+    assert!(told.err.contains(why), "{told:?}");
     assert_eq!(world.ferro("install --last-intel player").code, Some(1));
 }
 
