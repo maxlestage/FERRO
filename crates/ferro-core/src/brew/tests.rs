@@ -358,3 +358,75 @@ fn a_bundle_goes_on_without_what_cannot_be() {
     let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
     assert_eq!(plan.steps.len(), 1);
 }
+
+#[test]
+fn what_homebrew_does_not_compile_is_said_to_be_in_ferros_own_registry() {
+    let Some(world) = World::new() else { return };
+    let mut ferro = world.ferro();
+    let source = |name: &str, version: &str| BrewFormula {
+        bottle: None,
+        ..world.formula(name, version, &[])
+    };
+    let refused = |ferro: &Ferro, names: &[&str]| {
+        let plan = ferro.brew_plan(&owned(names), Mode::Install);
+        plan.unwrap_err().to_string()
+    };
+    let formulas = |version: &str| {
+        vec![
+            source("ripgrep", version),
+            source("go-task", version),
+            source("task", version),
+            source("nobodys", version),
+            source("lib", version),
+            world.formula("fd", version, &["lib"]),
+        ]
+    };
+    publish(&ferro, formulas("2"), &[]);
+    let error = refused(&ferro, &["ripgrep"]);
+    assert!(error.contains("no compiled package of it"), "{error}");
+    assert!(error.contains(". FERRO has its own ripgrep "), "{error}");
+    assert!(
+        error.ends_with(": `ferro install official/ripgrep`"),
+        "{error}"
+    );
+    // Its name there, and not another program's.
+    let error = refused(&ferro, &["go-task"]);
+    assert!(error.ends_with("`ferro install official/task`"), "{error}");
+    for name in ["task", "nobodys"] {
+        let error = refused(&ferro, &[name]);
+        assert!(!error.contains("its own"), "{error}");
+    }
+    // What it needs is what is not compiled.
+    let error = refused(&ferro, &["fd"]);
+    assert!(error.contains("because of lib"), "{error}");
+    assert!(error.ends_with("`ferro install official/fd`"), "{error}");
+
+    // An upgrade says it once for all.
+    for name in ["ripgrep", "fd", "nobodys"] {
+        world.keg(name, "1", &[], serde_json::json!({}));
+    }
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    let ours: Vec<_> = plan.warnings.iter().filter(|w| w.contains("own")).collect();
+    let [ours] = ours.as_slice() else {
+        panic!("{:?}", plan.warnings)
+    };
+    assert!(
+        ours.ends_with(": `ferro install official/fd official/ripgrep`"),
+        "{ours}"
+    );
+    let plan = ferro.brew_plan(&owned(&["ripgrep"]), Mode::Upgrade);
+    let error = plan.unwrap_err().to_string();
+    assert!(
+        error.ends_with("`ferro install official/ripgrep`"),
+        "{error}"
+    );
+    // A pin is a choice: nothing to say of it.
+    ferro.brew_pin("fd", true).unwrap();
+    ferro.brew_pin("ripgrep", true).unwrap();
+    let plan = ferro.brew_plan(&[], Mode::Upgrade).unwrap();
+    assert!(
+        !plan.warnings.iter().any(|w| w.contains("its own")),
+        "{:?}",
+        plan.warnings
+    );
+}

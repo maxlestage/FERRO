@@ -103,6 +103,7 @@ packages() {
         # Homebrew no longer compiles for these Macs: said, and nothing half done.
         "$ferro" brew install ripgrep > "$work/refused" 2>&1
         check "ripgrep is refused, and why" grep "for Intel Macs" "$work/refused"
+        check "FERRO's own is named" grep "ferro install official/ripgrep" "$work/refused"
         check "nothing of it is here" not test -e "$prefix/opt/ripgrep"
     else
         check "ripgrep runs" "$prefix/bin/rg" --version

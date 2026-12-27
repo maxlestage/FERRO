@@ -693,7 +693,9 @@ impl Ferro {
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(index, &system);
         }
-        let mut plan = Planner::new(index, &system)?.plan(names, mode)?;
+        let planner = Planner::new(index, &system)?;
+        let plan = planner.plan(names, mode);
+        let mut plan = plan.map_err(|error| self.brew_or_ours(error, &planner, names))?;
         if mode == Mode::Install {
             let new = |step: &&plan::Step| step.on_request && step.replaces.is_none();
             let new: Vec<_> = plan.steps.iter().filter(new).collect();
@@ -768,6 +770,8 @@ impl Ferro {
     fn brew_plan_all(&self, index: &Index, system: &System<'_>) -> Result<Plan, Error> {
         let mut names = Vec::new();
         let mut left = Vec::new();
+        // Those Homebrew cannot bring to their new version may go on with FERRO's own.
+        let mut over = Vec::new();
         for package in self.brew_behind(index, true)? {
             let name = package.name;
             if package.pinned {
@@ -775,6 +779,10 @@ impl Ferro {
                 left.push(format!("{name} is pinned at {version}: left alone"));
             } else if let Some(why) = system.held.get(&name) {
                 left.push(format!("{name} stays as it is: {why}"));
+                let formula = index.get(&name)?;
+                if formula.is_some_and(|f| plan::refusal(&f, system).is_some()) {
+                    over.push(name);
+                }
             } else {
                 names.push(name);
             }
@@ -805,6 +813,12 @@ impl Ferro {
                 attempt(&names)?
             }
         };
+        let impossible = refused.iter().filter(|(_, error)| match error {
+            Error::Homebrew(error) => planner.is_impossible(error),
+            _ => false,
+        });
+        over.extend(impossible.map(|(name, _)| name.clone()));
+        over.sort();
         // Often one package keeps many back: it is said once.
         let mut why: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (name, error) in refused {
@@ -824,6 +838,7 @@ impl Ferro {
             [name] => format!("{name} stays as it is: {why}"),
             names => format!("{} stay as they are: {why}", names.join(", ")),
         }));
+        left.extend(self.ours_instead(&over));
         plan.warnings.splice(0..0, left);
         Ok(plan)
     }

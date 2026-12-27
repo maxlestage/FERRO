@@ -324,12 +324,14 @@ compared. An address there is that of a mirror of `https://raw.githubusercontent
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will
-  stop running there in or after September 2027. On 23 December 2026, 2,445 of its 8,802
-  packages could still be installed there with everything they need (2,444 on macOS 26),
+  stop running there in or after September 2027. On 27 December 2026, 2,419 of its 8,806
+  packages could still be installed there with everything they need (2,418 on macOS 26),
   at the version last compiled; those that hold nothing for a given processor are still
   updated. FERRO installs them, and says of the others that Homebrew no longer has them
   for these Macs. FERRO's own registry has current versions for Intel Macs, taken from
-  the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux and others.
+  the vendors themselves: Python, a JDK, .NET, Node.js, CMake, the Docker client, kubectl, tmux
+  and others. A refusal names the one to install instead (`ferro install official/ripgrep`), and
+  `ferro upgrade` those of what is installed.
 - **`audit`, `watch`, `quarantine`, `conflict`, `snapshot`, `use`** are about the packages of
   FERRO's own registries only; `ferro audit --vulnerabilities` is about those of Homebrew too.
 - **Undoing with `ferro rollback`**: the operations are in `ferro history`; going back is

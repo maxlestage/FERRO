@@ -342,6 +342,17 @@ impl<'a> Planner<'a> {
         self.system.held.get(&package.keg.name)
     }
 
+    /// Whether an error of a plan is that Homebrew has nothing of a package that can be
+    /// installed here, rather than a pin or a file in the way.
+    pub fn is_impossible(&self, error: &BrewError) -> bool {
+        let (BrewError::Unavailable { name, .. } | BrewError::Dependency { name, .. }) = error
+        else {
+            return false;
+        };
+        let formula = self.index.get(name).ok().flatten();
+        formula.is_some_and(|formula| refusal(&formula, self.system).is_some())
+    }
+
     /// Whether `name` cannot be brought to its current version, because of itself or of
     /// what it needs.
     pub fn is_stuck(&self, name: &str) -> Result<bool, BrewError> {
