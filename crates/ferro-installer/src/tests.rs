@@ -594,13 +594,55 @@ fn a_text_of_the_formula_is_added_to_the_package_and_replaces_nothing() {
 #[test]
 fn what_python_compiles_for_itself_is_told_from_the_rest() {
     let has = |path: &str| ["lib/os.py", "top.py"].contains(&path);
-    for compiled in [
+    let dir = TempDir::new("compiled");
+    let root = dir.path();
+    fs::create_dir_all(root.join("lib/my__pycache__")).unwrap();
+    for cache in ["lib/__pycache__/more", "other/__pycache__", "__pycache__"] {
+        fs::create_dir_all(root.join(cache)).unwrap();
+    }
+    for module in ["lib/os.py", "top.py", "lib/other.py", "other/os.py"] {
+        fs::write(root.join(module), "import sys\n").unwrap();
+    }
+    let compiled = ferro_testkit::compiled_python(&root.join("lib/os.py"));
+    let is_compiled = |path: &str, header: &[u8]| {
+        fs::write(root.join(path), header).unwrap();
+        // They are all of the same second, or are given its date.
+        let module = fs::File::open(root.join("lib/os.py")).unwrap();
+        let date = module.metadata().unwrap().modified().unwrap();
+        let top = fs::File::open(root.join("top.py")).unwrap();
+        top.set_modified(date).unwrap();
+        compiled_by_python(root, path, has)
+    };
+    for path in [
         "lib/__pycache__/os.cpython-315.pyc",
         "lib/__pycache__/os.cpython-315.opt-1.pyc",
         "__pycache__/top.cpython-315.pyc",
     ] {
-        assert!(is_compiled(compiled, has), "{compiled}");
+        assert!(is_compiled(path, &compiled), "{path}");
     }
+    let path = "lib/__pycache__/os.cpython-315.pyc";
+    // What Python runs without a look at the source, or after one at its content; what is of
+    // another source; what is cut.
+    let with = |at: usize, byte: u8| {
+        let mut other = compiled.clone();
+        other[at] = other[at].wrapping_add(byte);
+        other
+    };
+    for other in [
+        with(4, 1),
+        with(4, 3),
+        with(8, 1),
+        with(12, 1),
+        compiled[..15].to_vec(),
+    ] {
+        assert!(!is_compiled(path, &other), "{other:?}");
+    }
+    // Not through a link.
+    fs::write(root.join("elsewhere"), &compiled).unwrap();
+    fs::remove_file(root.join(path)).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), root.join(path)).unwrap();
+    assert!(!compiled_by_python(root, path, has));
+    fs::remove_file(root.join(path)).unwrap();
     for other in [
         // Of no module of the package: Python would run it all the same for some.
         "lib/__pycache__/other.cpython-315.pyc",
@@ -610,9 +652,8 @@ fn what_python_compiles_for_itself_is_told_from_the_rest() {
         "lib/__pycache__/os.sh",
         "lib/__pycache__/more/os.cpython-315.pyc",
         "lib/my__pycache__/os.cpython-315.pyc",
-        "lib/os.py",
     ] {
-        assert!(!is_compiled(other, has), "{other}");
+        assert!(!is_compiled(other, &compiled), "{other}");
     }
 
     // A package that Python ran is still the one that was installed.

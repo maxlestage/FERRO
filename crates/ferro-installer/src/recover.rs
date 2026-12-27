@@ -61,20 +61,48 @@ pub fn is_mark(path: &str, digest: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && digest == EMPTY
 }
 
-/// Whether `path` is what Python keeps of a module of the package once it ran it:
-/// `os.py`, compiled, in `__pycache__/os.cpython-315.pyc`. It writes it, and writes it again,
-/// when it likes. `has`: whether a file was installed with the package.
-pub fn is_compiled(path: &str, has: impl Fn(&str) -> bool) -> bool {
-    let Some((cache, file)) = path.rsplit_once('/') else {
-        return false;
-    };
+/// The module of the package whose compiled form Python keeps in `path`: `os.py` for
+/// `__pycache__/os.cpython-315.pyc`. `has`: whether a file was installed with the package.
+fn module_of(path: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+    let (cache, file) = path.rsplit_once('/')?;
     let directory = match cache.rsplit_once('/') {
         Some((directory, "__pycache__")) => format!("{directory}/"),
         None if cache == "__pycache__" => String::new(),
-        _ => return false,
+        _ => return None,
     };
-    let module = file.strip_suffix(".pyc").and_then(|f| f.split('.').next());
-    module.is_some_and(|module| has(&format!("{directory}{module}.py")))
+    let module = file.strip_suffix(".pyc")?.split('.').next()?;
+    Some(format!("{directory}{module}.py")).filter(|module| has(module))
+}
+
+/// Whether `path`, in the package `root`, is as Python writes by itself what it compiled of a
+/// module of the package, once it ran it: for the source beside it as it is now. It writes it,
+/// and writes it again, when it likes, and runs it in place of the source. Its header is all
+/// that this looks at: anybody can write the same, and what follows it is not verified. But the
+/// other kinds, which Python runs without a look at the source, are never its own doing.
+/// `has`: whether a file was installed with the package.
+pub fn compiled_by_python(root: &Path, path: &str, has: impl Fn(&str) -> bool) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let Some(module) = module_of(path, has) else {
+        return false;
+    };
+    let is_file = |path: &Path| {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|file| file.is_file())
+    };
+    let (compiled, source) = (root.join(path), is_file(&root.join(module)));
+    let (Some(_), Some(source)) = (is_file(&compiled), source) else {
+        return false;
+    };
+    // Its version, its kind (0: by the date), then the date and the size of the source, as
+    // four bytes each.
+    let mut header = [0; 16];
+    let read = fs::File::open(&compiled).and_then(|mut file| file.read_exact(&mut header));
+    let low = |number: u64| u32::try_from(number & 0xffff_ffff).unwrap_or_default();
+    let date = low(source.mtime().cast_unsigned()).to_le_bytes();
+    let size = low(source.size()).to_le_bytes();
+    read.is_ok() && header[4..] == [[0; 4], date, size].concat()
 }
 
 impl Room {
@@ -644,7 +672,9 @@ pub(crate) fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
         && at.is_dir()
         && crate::installed_files(at).is_ok_and(|found| {
             let known: HashSet<&str> = package.files.iter().map(|f| f.path.as_str()).collect();
-            let lasting = |file: &&InstalledFile| !is_compiled(&file.path, |p| known.contains(p));
+            // What Python may have written since, whatever it holds.
+            let lasting =
+                |file: &&InstalledFile| module_of(&file.path, |p| known.contains(p)).is_none();
             let recorded = package.files.iter().filter(lasting);
             found.iter().filter(lasting).eq(recorded)
         })

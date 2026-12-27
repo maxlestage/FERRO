@@ -38,7 +38,7 @@ use ferro_security::{SecurityError, Sha256Hex, verify_file};
 mod recover;
 mod source;
 
-pub use recover::{Recovered, is_compiled, is_displaced, is_mark, recover};
+pub use recover::{Recovered, compiled_by_python, is_displaced, is_mark, recover};
 use recover::{Room, Settled, commands_of, point, settle};
 pub use source::{Trial, Tried};
 

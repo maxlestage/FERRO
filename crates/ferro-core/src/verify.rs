@@ -125,7 +125,9 @@ impl Ferro {
                 issues.push(Issue {
                     kind: "modified",
                     path: path.clone(),
-                    expected: recorded.get(path).cloned(),
+                    // The artifact says it better than FERRO's database, which may be what
+                    // was changed.
+                    expected: (audit.expected.get(path).or(recorded.get(path))).cloned(),
                     actual: present.get(path).cloned(),
                 });
             }

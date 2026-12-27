@@ -142,6 +142,20 @@ pub fn publish_tool(
     file
 }
 
+/// What Python writes by itself of a module, but for the code: its version, then the date and
+/// the size of the source.
+pub fn compiled_python(source: &std::path::Path) -> Vec<u8> {
+    let file = std::fs::metadata(source).expect("a module");
+    let date = file.modified().expect("its date");
+    let date = date.duration_since(std::time::UNIX_EPOCH).expect("a date");
+    let low = |number: u64| (number as u32).to_le_bytes();
+    let version = [0x2b, 0x0e, b'\r', b'\n'];
+    let parts = [version, [0; 4], low(date.as_secs()), low(file.len())];
+    let mut compiled = parts.concat();
+    compiled.extend(b"the code");
+    compiled
+}
+
 /// Publishes a tool that is built from source: an archive whose Makefile writes
 /// `out/<name>` (a script printing `<name> <version> built`), and its formula, without
 /// any precompiled binary. Returns the path of the formula.

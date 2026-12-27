@@ -4630,21 +4630,61 @@ fn what_python_compiles_in_a_package_is_not_a_change_of_it() {
         .paths()
         .package_dir("snake", "1.0.0")
         .join("lib/__pycache__");
-    std::fs::write(cache.join("os.cpython-315.pyc"), "of Python").unwrap();
-    std::fs::write(cache.join("os.cpython-315.opt-1.pyc"), "of Python").unwrap();
+    let compiled = ferro_testkit::compiled_python(&cache.join("../os.py"));
+    std::fs::write(cache.join("os.cpython-315.pyc"), &compiled).unwrap();
+    std::fs::write(cache.join("os.cpython-315.opt-1.pyc"), &compiled).unwrap();
     assert!(ferro.watch_next(&mut watch).unwrap().is_empty());
     let used = audit(&ferro);
     assert!(!used.is_changed(), "{used:?}");
     assert_eq!((used.status, used.compiled), (Status::Ok, 2));
     // It is said, as nobody compared them.
-    assert!(used.notes.iter().any(|note| note.contains("not compared")));
+    let said = "2 files in `__pycache__`, not verified: Python writes them, and runs them in place of the modules; `ferro install --force snake` removes them";
+    assert!(used.notes.iter().any(|note| note == said), "{used:?}");
+    let checked = ferro.verify(&[], true, &mut Silent).unwrap();
+    assert!(checked.intact(), "{checked:?}");
 
-    // What is of no module of the package is not Python's work.
-    std::fs::write(cache.join("planted.cpython-315.pyc"), "x").unwrap();
-    assert_eq!(ferro.watch_next(&mut watch).unwrap().len(), 1);
-    let planted = audit(&ferro);
-    assert_eq!(planted.added, ["lib/__pycache__/planted.cpython-315.pyc"]);
-    assert_eq!(planted.status, Status::Failure);
+    // What is of no module of the package is not Python's work, nor what it would run without
+    // a look at the source.
+    std::fs::write(cache.join("planted.cpython-315.pyc"), &compiled).unwrap();
+    let mut unchecked = compiled;
+    unchecked[4] = 1;
+    std::fs::write(cache.join("os.cpython-315.pyc"), &unchecked).unwrap();
+    std::fs::write(cache.join("os.cpython-314.pyc"), &unchecked).unwrap();
+    let events = ferro.watch_next(&mut watch).unwrap();
+    let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        ["modified", "unexpected", "unexpected"],
+        "{events:?}"
+    );
+    let own = "lib/__pycache__/os.cpython-315.pyc";
+    let added = [
+        "lib/__pycache__/os.cpython-314.pyc",
+        "lib/__pycache__/planted.cpython-315.pyc",
+    ];
+    for deep in [false, true] {
+        let found = match deep {
+            true => ferro.audit_deep(&[], &mut Silent).unwrap().remove(0),
+            false => audit(&ferro),
+        };
+        assert_eq!(
+            (&found.changed[..], &found.added[..]),
+            (&[own.to_owned()][..], &added.map(str::to_owned)[..])
+        );
+        assert_eq!(found.status, Status::Failure);
+    }
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["snake"], force).unwrap();
+    assert_eq!(
+        (audit(&ferro).status, audit(&ferro).compiled),
+        (Status::Ok, 0)
+    );
+    // The one of the vendor is a file as the others.
+    std::fs::remove_file(cache.join("os.cpython-315.pyc")).unwrap();
+    assert_eq!(audit(&ferro).missing, [own]);
 }
 
 // ----- ferro env --------------------------------------------------------------------
