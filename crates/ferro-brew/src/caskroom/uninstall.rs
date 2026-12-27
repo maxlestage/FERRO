@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::artifact::{self, Artifact, Attempt, Script, executable, is_held, texts};
 use super::foresight::{Foreseen, is_closed, with};
 use super::run::{Call, word};
-use super::{Context, Work, protected, record};
+use super::{Context, Rooted, Work, protected, record, steps};
 use crate::fs::{failed, is_real_dir, present, remove_any, writable};
 use crate::{BrewError, Prefix, glob};
 
@@ -505,6 +505,14 @@ impl Work<'_> {
         let trash = values(value, "trash").into_iter().flat_map(texts);
         let mut trash = self.paths(&trash.collect::<Vec<_>>());
         trash.retain(|path| !own(path));
+        // What Homebrew wrote for the cask itself: it goes with the rest, and comes back with
+        // it.
+        let room = self.context.room(self.token);
+        for path in trash.extract_if(.., |path| path.starts_with(&room)) {
+            self.journal
+                .remove(&path)
+                .map_err(failed("remove", &path))?;
+        }
         self.trash.extend(trash);
         let directories = values(value, "rmdir").into_iter().flat_map(texts);
         self.empty.extend(directories.map(str::to_owned));
@@ -756,7 +764,8 @@ impl Work<'_> {
     }
 
     /// Removes the older version up to its end, as Homebrew does, before the new one
-    /// has a program put its files in the same places. There is no way back from it.
+    /// has a program put its files in the same places. There is no way back from it, but
+    /// for the links.
     pub(super) fn settle(&mut self) -> Result<(), BrewError> {
         if !self.context.administrator && !self.later.is_empty() {
             let commands = std::mem::take(&mut self.later);
@@ -769,16 +778,45 @@ impl Work<'_> {
             });
         }
         self.authorize()?;
-        self.settled |= !(self.later.is_empty() && self.trash.is_empty());
         for (call, quiet) in std::mem::take(&mut self.later) {
+            let link = call
+                .args
+                .last()
+                .map(PathBuf::from)
+                .filter(|_| call.program == Path::new(RM));
+            let link = link.and_then(|link| Some((fs::read_link(&link).ok()?, link)));
             let done = self.context.must(&call);
+            match (&done, link) {
+                (_, Some((source, link))) => {
+                    if !present(&link) {
+                        self.rooted.push(Rooted {
+                            mark: self.journal.mark(),
+                            back: steps::linking(&source, &link),
+                            moved: None,
+                        });
+                    }
+                }
+                (Ok(_), None) if removes(&call) => self.gone = true,
+                (Ok(_), None) => {
+                    let done = format!("`{}` was run already", call.shown());
+                    self.stays.push(done);
+                }
+                (Err(_), None) if removes(&call) && !quiet => self.stays.push(format!(
+                    "`{}` may have removed something before it failed",
+                    call.shown()
+                )),
+                (Err(_), None) => {}
+            }
             if !quiet {
                 done?;
             }
         }
         self.leaving.clear();
         self.unlinked.clear();
-        self.throw_away();
+        for path in self.throw_away() {
+            self.stays
+                .push(format!("{} was removed already", path.display()));
+        }
         Ok(())
     }
 
@@ -803,9 +841,16 @@ impl Work<'_> {
         left
     }
 
-    fn throw_away(&mut self) {
+    /// Returns what went away.
+    fn throw_away(&mut self) -> Vec<PathBuf> {
+        let mut gone = Vec::new();
         for path in std::mem::take(&mut self.trash) {
-            if present(&path) && !trash(self.context, &path) {
+            if !present(&path) {
+                continue;
+            }
+            if trash(self.context, &path) {
+                gone.push(path);
+            } else {
                 self.notes
                     .push(format!("{} could not be put in the trash", path.display()));
             }
@@ -813,11 +858,18 @@ impl Work<'_> {
         let patterns = std::mem::take(&mut self.empty);
         for path in self.paths(&patterns.iter().map(String::as_str).collect::<Vec<_>>()) {
             remove_empty(&path);
+            gone.extend((!present(&path)).then_some(path));
         }
+        gone
     }
 }
 
 const RM: &str = "/bin/rm";
+
+/// Whether a command removes files, or the empty directories of a package.
+fn removes(call: &Call) -> bool {
+    call.program == Path::new(RM) || call.program == Path::new("/usr/bin/xargs")
+}
 
 pub(super) fn remove(path: &Path) -> Call {
     Call::new(RM).args(["-r".as_ref(), "-f".as_ref(), "--".as_ref(), path])

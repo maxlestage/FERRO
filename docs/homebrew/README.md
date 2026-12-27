@@ -140,8 +140,10 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   refuses then, and says so.
 - **When it fails at the end.** A program that finishes the installation and fails makes all
   of it fail, as with Homebrew: the application is taken away again, or the older version put
-  back, and what the program said is shown. What the program did itself stays, and so does the
-  new owner of what the application did not bring.
+  back, and what the program said is shown. What was given to somebody goes back to its owner
+  of before. What the program did itself stays. So does what was removed of the older version
+  before the installer of the new one ran: its files for all the users, and what its `uninstall`
+  puts in the trash. FERRO then says what is not as it was.
 - **In `/Library`**, only what the application brings is put, and nothing that is there
   already is replaced. Its removal takes that away, and leaves the directory it was in.
 - **Unlike Homebrew**, which runs some of these programs in a sandbox of macOS, FERRO runs

@@ -783,20 +783,37 @@ impl Work<'_> {
 
     /// Changes the owner of things, which a failure of the rest gives back.
     fn give(&mut self, owner: &str, paths: &[PathBuf], alone: bool) -> Attempt {
-        self.context
-            .must(&give(owner, paths, alone))
-            .map_err(|e| e.to_string())?;
-        // Only what was just put there: it is to be moved back, then removed.
-        let own = |path: &&PathBuf| self.placed.iter().any(|(_, placed)| placed == *path);
-        let placed: Vec<&PathBuf> = paths.iter().filter(own).collect();
-        if !placed.is_empty() {
+        let before: Vec<_> = paths.iter().map(|path| owners(path, alone)).collect();
+        let given = self.context.must(&give(owner, paths, alone));
+        for (path, before) in paths.iter().zip(before) {
+            // Refused, or stopped half-way.
+            if given.is_err() && owners(path, alone) == before {
+                continue;
+            }
+            // What was just put there was the user's, and is to be removed.
+            let own = path.starts_with(&self.staged)
+                || (self.placed.iter().any(|(_, placed)| placed == path)
+                    && !self.adopted.contains(path));
+            let back = match before.split_first() {
+                _ if own => self.context.user.to_owned(),
+                Some(((user, group), rest)) if rest.iter().all(|one| *one == (*user, *group)) => {
+                    format!("{user}:{group}")
+                }
+                _ => {
+                    self.stays.push(format!(
+                        "{} belongs to {owner} now, and its files belonged to several",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
             self.rooted.push(Rooted {
                 mark: self.journal.mark(),
-                back: give(self.context.user, &placed, alone),
+                back: give(&back, std::slice::from_ref(path), alone),
                 moved: None,
             });
         }
-        Ok(())
+        given.map(drop).map_err(|e| e.to_string())
     }
 
     /// Ends a program, which starts again by itself or was started by an installer.
@@ -868,4 +885,23 @@ pub(super) fn owned(path: &Path, user: Option<u32>) -> bool {
     !is_real_dir(path)
         || fs::read_dir(path)
             .is_ok_and(|entries| entries.flatten().all(|entry| owned(&entry.path(), user)))
+}
+
+/// Who each thing there belongs to, the first one first. `alone`: without what it holds.
+fn owners(path: &Path, alone: bool) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    let mut left = vec![path.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        found.push((meta.uid(), meta.gid()));
+        if meta.is_dir() && !alone {
+            let entries = fs::read_dir(&path).into_iter().flatten().flatten();
+            let mut entries: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+            entries.sort();
+            left.extend(entries);
+        }
+    }
+    found
 }

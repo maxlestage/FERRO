@@ -2455,6 +2455,11 @@ fn after(steps: &[Value]) -> Value {
     json!({"postflight_steps": [{ "steps": steps }]})
 }
 
+/// What fails, once all that is before it is done.
+fn failing() -> Value {
+    json!({"type": "run", "command": {"base": "appdir", "path": "X.app/none"}})
+}
+
 fn application(version: &str) -> Vec<u8> {
     zip(&[Entry::bin("X.app/bye", version)])
 }
@@ -2595,6 +2600,70 @@ fn links_where_only_the_administrator_puts_them_are_told() {
     assert!(left.iter().all(|link| !present(link)));
 }
 
+/// The owner of what was there before is not the user.
+#[test]
+fn what_was_there_goes_back_to_its_owner() {
+    let world = closed_mac();
+    let target = world.library.join("Audio/Vendor/X.driver");
+    let given = json!({"type": "set_ownership", "user": "nobody", "group": "wheel",
+        "paths": [{"path": target}]});
+    let artifacts = with_a_driver(&world, &[after(&[given, failing()])]);
+    fs::create_dir_all(target.join("Contents")).unwrap();
+    fs::write(target.join("Contents/driver"), "1").unwrap();
+    close(target.parent().unwrap());
+    let before = world.state();
+    let order = Order {
+        adopt: true,
+        ..order("x", "1", &artifacts)
+    };
+    let put = || {
+        world.mac.calls.borrow_mut().clear();
+        let error = world.install(&order, &driver("1")).unwrap_err().to_string();
+        assert_eq!(world.state(), before);
+        error
+    };
+    let chown = |owner: &str| format!("sudo /usr/sbin/chown -R -- {owner} {}", target.display());
+    let meta = target.metadata().unwrap();
+    let owner = format!("{}:{}", meta.uid(), meta.gid());
+    let error = put();
+    assert_eq!(
+        world.mac.ran("chown"),
+        [chown("nobody:wheel"), chown(&owner)]
+    );
+    assert!(!error.contains("could not be undone"), "{error}");
+
+    // What cannot be put back is told.
+    let file = target.join("Contents/driver");
+    if std::os::unix::fs::chown(&file, Some(meta.uid() + 1), None).is_ok() {
+        let error = put();
+        assert_eq!(world.mac.ran("chown"), [chown("nobody:wheel")]);
+        let told = format!("{} belongs to nobody:wheel now", target.display());
+        assert!(error.contains(&told), "{error}");
+    }
+}
+
+#[test]
+fn what_cannot_be_given_back_is_told() {
+    let mut world = closed_mac();
+    world.mac = Mac::new(|call| {
+        let back = call.program.ends_with("chown") && call.args.iter().any(|arg| arg == "ada");
+        if back { fails("") } else { as_root(call) }
+    });
+    let given = json!({"type": "set_ownership", "user": "root",
+        "paths": [{"base": "staged_path", "path": "dir"}]});
+    let artifacts = [json!({"app": ["X.app"]}), after(&[given, failing()])];
+    let archive = zip(&[Entry::file("X.app/x", "x"), Entry::file("dir/a", "x")]);
+    let error = world.install(&order("x", "1", &artifacts), &archive);
+    let error = error.unwrap_err();
+    assert!(matches!(error, BrewError::NotUndone { .. }), "{error}");
+    let dir = world.path("brew/Caskroom/x/1/dir").display().to_string();
+    // What the version has is to be removed by the user.
+    let back = format!("sudo /usr/sbin/chown -R -- ada {dir}");
+    assert!(error.to_string().contains(&back), "{error}");
+    let given = format!("sudo /usr/sbin/chown -R -- root:staff {dir}");
+    assert_eq!(world.mac.ran("chown"), [given, back]);
+}
+
 #[test]
 fn nothing_of_the_others_is_given_away() {
     let world = closed_mac();
@@ -2615,6 +2684,98 @@ fn nothing_of_the_others_is_given_away() {
     // `killall -uada` ends all that ada runs.
     owned("c", json!({"type": "terminate_process", "name": "-uada"})).unwrap();
     assert_eq!(world.mac.ran("killall"), [""; 0]);
+}
+
+/// What `gcloud-cli` does: its installer comes after the older version is gone, and what
+/// fails is after that.
+#[test]
+fn a_failure_after_an_installer_puts_back_what_it_can_and_tells_the_rest() {
+    let mut world = closed_mac();
+    let latest = |path: &str| {
+        json!({"type": "symlink", "force": true,
+        "source": {"path": "{{staged_path}}"}, "target": {"path": path}})
+    };
+    let of = |more: Value, last: Option<Value>| {
+        let mut steps = vec![latest("{{caskroom_path}}/latest")];
+        steps.extend(last);
+        vec![
+            json!({"app": ["X.app"]}),
+            json!({ "uninstall": [more] }),
+            json!({"installer": [{"script": {"executable": "install.sh"}}]}),
+            after(&steps),
+        ]
+    };
+    let archive = zip(&[
+        Entry::file("X.app/x", "x"),
+        Entry::bin("install.sh", "#!/bin/sh\n"),
+    ]);
+    world.mac = Mac::new(|call| {
+        if call.program.ends_with("osascript") {
+            let path = Path::new(call.args.last().unwrap());
+            if path.is_absolute() {
+                crate::fs::remove_any(path).unwrap();
+            }
+            return says("");
+        }
+        // `launchctl print` says that it is there.
+        if call.program.ends_with("install.sh") || call.program.ends_with("launchctl") {
+            return says("PID Status Label\n");
+        }
+        as_root(call)
+    });
+    let room = "$HOMEBREW_PREFIX/Caskroom/x/latest";
+    let (cache, held) = (
+        world.home.join(".cache-x"),
+        world.library.join("Audio/held"),
+    );
+    let (link, target) = (world.library.join("Audio/link"), world.path("a"));
+    for (directive, gone) in [
+        (json!({ "trash": room }), None),
+        (
+            json!({"trash": [room, "~/.cache-x"]}),
+            Some(".cache-x was removed already"),
+        ),
+        (json!({ "delete": link }), None),
+        (
+            json!({ "delete": held }),
+            Some("gone already: install x again"),
+        ),
+        (
+            json!({"launchctl": "com.example.x"}),
+            Some("`sudo /bin/launchctl remove com.example.x` was run already"),
+        ),
+    ] {
+        fs::write(&cache, "").unwrap();
+        fs::create_dir_all(&held).unwrap();
+        let _ = symlink(&target, &link);
+        let services = directive.get("launchctl").is_some();
+        let good = of(directive.clone(), None);
+        let first = order("x", "1", &good);
+        world.install(&first, &archive).unwrap();
+        let before = world.state();
+        let bad = of(directive.clone(), Some(failing()));
+        let next = order("x", "2", &bad);
+        let error = world.upgrade(&next, &archive).unwrap_err().to_string();
+        let after = world.state();
+        let lost: Vec<_> = before
+            .iter()
+            .filter(|(k, v)| after.get(*k) != Some(v))
+            .collect();
+        match gone {
+            None => {
+                assert_eq!(after, before, "{directive}: {error}");
+                assert!(!error.contains("already"), "{error}");
+                assert!(!error.contains("could not be undone"), "{error}");
+            }
+            Some(gone) => {
+                assert!(error.contains(gone), "{directive}: {error}");
+                assert!(services || lost.len() == 1, "{lost:?}");
+                let all = gone.contains("install x again");
+                assert_eq!(error.contains("install x again"), all, "{error}");
+            }
+        }
+        world.uninstall("x").unwrap();
+    }
 }
 
 #[test]

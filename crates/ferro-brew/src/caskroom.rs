@@ -268,8 +268,10 @@ struct Work<'a> {
     /// What `later` removes: files, and links.
     leaving: Vec<PathBuf>,
     unlinked: Vec<PathBuf>,
-    /// The older version was removed up to its end: see [`Work::settle`].
-    settled: bool,
+    /// Files of the older version were removed for good: see [`Work::settle`].
+    gone: bool,
+    /// What a failure does not put back, for the user.
+    stays: Vec<String>,
     /// What the administrator did, undone by these, each at its place in the journal.
     rooted: Vec<Rooted>,
     /// The applications that were closed.
@@ -885,7 +887,8 @@ fn journaled<'a>(
         untold: Vec::new(),
         leaving: Vec::new(),
         unlinked: Vec::new(),
-        settled: false,
+        gone: false,
+        stays: Vec::new(),
         rooted: Vec::new(),
         reopen: Vec::new(),
         allowed: Vec::new(),
@@ -901,18 +904,20 @@ fn journaled<'a>(
         }
     };
     if let Err(mut error) = result {
-        if state.settled {
+        if state.gone {
             error = BrewError::OlderGone {
                 name: token.to_owned(),
                 error: error.to_string(),
             };
         }
-        let problems = state.undo();
+        let (mut problems, stays) = state.undo();
         reopened();
+        // What could not go back is still there.
+        staged.keep = !problems.is_empty();
+        problems.extend(stays);
         if problems.is_empty() {
             return Err(error);
         }
-        staged.keep = true;
         return Err(BrewError::NotUndone {
             error: error.to_string(),
             problems,
@@ -964,8 +969,9 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    /// Undoes all that was done, in reverse. Returns what could not be.
-    fn undo(mut self) -> Vec<String> {
+    /// Undoes all that was done, in reverse. Returns what could not be, then what is not
+    /// undone.
+    fn undo(mut self) -> (Vec<String>, Vec<String>) {
         for rooted in std::mem::take(&mut self.rooted).into_iter().rev() {
             // What stays is tried again, and told, by the journal.
             let _ = self.journal.undo_to(rooted.mark);
@@ -973,11 +979,13 @@ impl<'a> Work<'a> {
             if moved.is_some_and(|(now, before)| !present(now) || present(before)) {
                 continue;
             }
-            if let Err(error) = self.context.must(&rooted.back) {
-                tracing::warn!("{error}");
+            match self.context.must(&rooted.back) {
+                Err(error) if moved.is_none() => self.stays.push(error.to_string()),
+                Err(error) => tracing::warn!("{error}"),
+                Ok(_) => {}
             }
         }
-        self.journal.undo()
+        (self.journal.undo(), self.stays)
     }
 
     /// Takes the installed version away; the directories of bundles that `next` fills
