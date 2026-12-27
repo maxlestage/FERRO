@@ -102,7 +102,6 @@ impl Ferro {
             );
         };
 
-        // The attestations, downloaded and read.
         // Kept once fetched (and brought by portable bundles): verified again, offline,
         // each time it is used.
         let kept = self.attestation_file(sha256);
@@ -114,50 +113,67 @@ impl Ferro {
                 let _ = std::fs::write(&kept, text);
             }
         };
-        let fetched = match std::fs::read_to_string(&kept) {
-            Ok(text) => Ok(text),
-            Err(_) => {
-                let mirrored = Mirror::attestation(sha256);
-                let mirrored = downloader.from_mirror(&mirrored, LARGEST, &file)?;
-                let mirrored = mirrored.and_then(|_| std::fs::read_to_string(&file).ok());
-                if let Some(text) = mirrored.as_deref().filter(|text| holds(text, sha256)) {
-                    keep(text);
-                    Ok(text.to_owned())
-                } else {
-                    // A mirror that has none, or a false one, is not the project: it is
-                    // believed only when that one does not answer.
-                    match downloader.download(&place, &file, &mut |_, _| {}) {
-                        Ok(_) => {
-                            let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let judge = |repository: Option<&str>, text: &str| {
+            let bytes = || self.artifact_bytes(url, sha256, downloader);
+            judge(repository, sha256, text, bytes)
+        };
+        let declared = formula.package.repository.as_deref();
+        let project = project_of(formula, url);
+        let unanswered = |error: DownloadError| -> Result<Option<String>, Error> {
+            if mode == Attestations::Required {
+                return Err(error.into());
+            }
+            tracing::warn!(
+                package = name,
+                "its attestation could not be fetched: {error}"
+            );
+            Ok(None)
+        };
+        let judged = if let Ok(text) = std::fs::read_to_string(&kept) {
+            judge(declared, &text)?
+        } else {
+            // What a mirror has is taken, and kept, when it proves what was to be. Anything
+            // else is what whoever writes there made of it: the project is asked.
+            let mirrored = Mirror::attestation(sha256);
+            let mirrored = downloader.from_mirror(&mirrored, LARGEST, &file)?;
+            let mirrored = mirrored.and_then(|_| std::fs::read_to_string(&file).ok());
+            let mirrored = mirrored.map(|text| (judge(project.as_deref(), &text), text));
+            match mirrored {
+                Some((Ok(proof @ Judged::By(_)), text)) if project.is_some() => {
+                    keep(&text);
+                    proof
+                }
+                mirrored => {
+                    let answer = downloader.download(&place, &file, &mut |_, _| {});
+                    let text = std::fs::read_to_string(&file).unwrap_or_default();
+                    let _ = std::fs::remove_file(&file);
+                    match (answer, mirrored) {
+                        (Ok(_), _) => {
                             keep(&text);
-                            Ok(text)
+                            judge(declared, &text)?
                         }
-                        Err(error @ DownloadError::Status { status: 404, .. }) => Err(error),
-                        Err(error) => mirrored.ok_or(error),
+                        (Err(DownloadError::Status { status: 404, .. }), _) => {
+                            return missing(format!("{place} has none for it"));
+                        }
+                        (Err(error @ DownloadError::Stopped), _) => return Err(error.into()),
+                        // Nobody else says anything of it: a false one is refused, as if it came
+                        // from the project.
+                        (Err(_), Some((Ok(Judged::False(problem)), _))) => Judged::False(format!(
+                            "{problem} (the one of the mirror: {place} could not be asked)"
+                        )),
+                        (Err(_), Some((Ok(Judged::Nothing), _))) => {
+                            return missing(format!(
+                                "the mirror has none for it, and {place} could not be asked"
+                            ));
+                        }
+                        (Err(error), _) => return unanswered(error),
                     }
                 }
             }
         };
         let _ = std::fs::remove_file(&file);
-        let text = match fetched {
-            Ok(text) => text,
-            Err(DownloadError::Status { status: 404, .. }) => {
-                return missing(format!("{place} has none for it"));
-            }
-            Err(error) => {
-                if mode == Attestations::Required {
-                    return Err(error.into());
-                }
-                tracing::warn!(
-                    package = name,
-                    "its attestation could not be fetched: {error}"
-                );
-                return Ok(None);
-            }
-        };
 
-        let bytes = || self.artifact_bytes(url, sha256, downloader);
-        let attestation = match judge(formula, sha256, &text, bytes)? {
+        let attestation = match judged {
             Judged::By(attestation) => attestation,
             Judged::Nothing => return missing(format!("{place} had none for it")),
             Judged::Unread => {
@@ -228,9 +244,23 @@ enum Judged {
     False(String),
 }
 
+/// The repository an artifact is to come from: the one its formula declares, else the one that
+/// its address is of.
+pub(crate) fn project_of(formula: &Formula, url: &str) -> Option<String> {
+    let of_address = || {
+        let path = url.strip_prefix("https://github.com/")?;
+        let mut parts = path.splitn(3, '/');
+        let (owner, name) = (parts.next()?, parts.next()?);
+        parts.next()?;
+        Some(format!("https://github.com/{owner}/{name}"))
+    };
+    formula.package.repository.clone().or_else(of_address)
+}
+
+/// `repository`: the one the artifact is to come from, when it is known.
 /// `bytes`: the artifact itself, which some attestations need.
 fn judge(
-    formula: &Formula,
+    repository: Option<&str>,
     sha256: &str,
     text: &str,
     bytes: impl FnOnce() -> Result<Option<Vec<u8>>, Error>,
@@ -266,7 +296,7 @@ fn judge(
     if verified.is_empty() {
         return Ok(Judged::Unread);
     }
-    let attestation = match &formula.package.repository {
+    let attestation = match repository {
         Some(repository) => match verified.iter().find(|a| a.from_repository(repository)) {
             Some(attestation) => attestation.clone(),
             None => {
@@ -281,34 +311,36 @@ fn judge(
     Ok(Judged::By(Box::new(attestation)))
 }
 
-/// Whether nothing in `text`, the attestations of the file `artifact`, keeps that one from
-/// being installed.
-pub(crate) fn judged(
-    formula: &Formula,
+/// What the attestations of a file of a mirror come to.
+pub(crate) enum Proof {
+    Good,
+    /// There is none.
+    Nothing,
+    /// It is not something FERRO can check.
+    Unread,
+    False(String),
+}
+
+/// What `text`, the attestations of the file `artifact`, comes to. `repository`: the one it is
+/// to come from, when it is known.
+pub(crate) fn proof(
+    repository: Option<&str>,
     sha256: &str,
     text: &str,
     artifact: &std::path::Path,
-) -> Result<(), String> {
+) -> Proof {
     let bytes = || Ok(std::fs::read(artifact).ok());
-    match judge(formula, sha256, text, bytes) {
-        Ok(Judged::False(problem)) => Err(problem),
-        Err(error) => Err(error.to_string()),
-        Ok(_) => Ok(()),
+    match judge(repository, sha256, text, bytes) {
+        Ok(Judged::By(_)) => Proof::Good,
+        Ok(Judged::Nothing) => Proof::Nothing,
+        Ok(Judged::Unread | Judged::Garbled) => Proof::Unread,
+        Ok(Judged::False(problem)) => Proof::False(problem),
+        Err(error) => Proof::False(error.to_string()),
     }
 }
 
 /// The largest answer of a mirror that is read.
 const LARGEST: usize = 64 * 1024 * 1024;
-
-/// Whether `text` has attestations, none of them false as far as the digest tells.
-fn holds(text: &str, sha256: &str) -> bool {
-    let read = Digests::sha256_hex(sha256)
-        .and_then(|digests| ferro_attest::verify_all(text, &digests, &TrustRoot::sigstore()).ok());
-    read.is_some_and(|(verified, problems)| {
-        let false_one = |problem: &AttestError| matches!(problem, AttestError::Invalid(_));
-        (!verified.is_empty() || !problems.is_empty()) && !problems.iter().any(false_one)
-    })
-}
 
 fn built_in(attestation: &Attestation) -> String {
     attestation

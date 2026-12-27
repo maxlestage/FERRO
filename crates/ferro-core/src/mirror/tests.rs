@@ -36,6 +36,10 @@ struct World {
     own: BTreeMap<String, String>,
     /// How many times it was all published.
     times: u32,
+    /// The version of the FERRO that is published.
+    ferro: String,
+    /// For how many days the official catalog can be taken.
+    days: i64,
 }
 
 impl World {
@@ -48,6 +52,8 @@ impl World {
             casks: Map::new(),
             own: BTreeMap::new(),
             times: 0,
+            ferro: "999.0.0".to_owned(),
+            days: 45,
         }
     }
 
@@ -145,15 +151,24 @@ impl World {
                 "ferro",
                 &format!("#!/bin/sh\n# {}\n", self.times),
             )]);
-            let announced = json!({ "version": "999.0.0", "sha256": sha256(&binary) });
-            self.sign(&archive, binary, &announced);
+            let announced = json!({ "version": self.ferro, "sha256": sha256(&binary) });
+            for (name, content) in self.signed(&archive, binary, &announced) {
+                self.server.serve(&format!("/dl/{name}"), content);
+            }
         }
+        for (name, content) in self.official() {
+            self.server.serve(&format!("/dl/{name}"), content);
+        }
+    }
+
+    /// The official catalog as it is now: its files, as they are published.
+    fn official(&self) -> Vec<(String, Vec<u8>)> {
         let day = |days: i64| ferro_model::format_date(ferro_db::now() + days * 86_400);
         let version = 90_000 + u64::from(self.times);
         let header = format!(
             "kind = \"ferro-catalog\"\nschema = 1\nversion = {version}\ncreated = \"{}\"\nexpires = \"{}\"\n",
-            day(0),
-            day(45),
+            day(self.days - 45),
+            day(self.days),
         );
         let mut entries = vec![Entry::file("catalog.toml", &header)];
         entries.extend(
@@ -162,11 +177,11 @@ impl World {
         );
         let catalog = tar_gz(&entries);
         let announced = json!({ "version": version, "sha256": sha256(&catalog) });
-        self.sign(ARCHIVE, catalog, &announced);
+        self.signed(ARCHIVE, catalog, &announced)
     }
 
-    /// Publishes a file as the CI of FERRO does.
-    fn sign(&self, name: &str, content: Vec<u8>, announced: &Value) {
+    /// What the CI of FERRO publishes of a file.
+    fn signed(&self, name: &str, content: Vec<u8>, announced: &Value) -> Vec<(String, Vec<u8>)> {
         let ci = Workflow {
             repository: "https://github.com/maxlestage/FERRO".to_owned(),
             path: ".github/workflows/ci.yml".to_owned(),
@@ -174,13 +189,15 @@ impl World {
         };
         let signature = self.sigstore.attest(name, &content, &ci);
         let digest = sha256(&content);
-        let serve = |end: &str, content: Vec<u8>| {
-            self.server.serve(&format!("/dl/{name}{end}"), content);
-        };
-        serve("", content);
-        serve(".sigstore.json", signature.into_bytes());
-        serve(".sha256", format!("{digest}  {name}\n").into_bytes());
-        serve(".json", announced.to_string().into_bytes());
+        vec![
+            (name.to_owned(), content),
+            (format!("{name}.sigstore.json"), signature.into_bytes()),
+            (
+                format!("{name}.sha256"),
+                format!("{digest}  {name}\n").into_bytes(),
+            ),
+            (format!("{name}.json"), announced.to_string().into_bytes()),
+        ]
     }
 
     /// Who publishes FERRO: here, or where it really is, which nobody ever asks.
@@ -210,6 +227,8 @@ impl World {
             ferro.set_config(key, &value).unwrap();
         }
         ferro.brew_key = Some(ferro_brew::jws::Key::new(CATALOG_KEY_ID, &catalog_key()));
+        // Whatever the one of these tests lacks.
+        ferro.brew_runtime = Some(ferro_brew::runtime::Needs::default());
         ferro
     }
 
@@ -297,17 +316,8 @@ fn names(system: &MirrorSystem) -> Vec<&str> {
     system.packages.iter().map(|it| it.name.as_str()).collect()
 }
 
-/// This machine has the libraries packages expect of the system: otherwise theirs are
-/// installed too, which the catalog of these tests does not have.
-fn ready() -> bool {
-    !cfg!(target_os = "linux") || !ferro_brew::runtime::missing_runtime().any()
-}
-
 #[test]
 fn a_new_machine_lives_on_a_mirror_alone() {
-    if !ready() {
-        return;
-    }
     let mut world = World::full();
     world.package("other", "1.0", &[]);
     world.publish();
@@ -373,9 +383,6 @@ fn a_new_machine_lives_on_a_mirror_alone() {
 /// With the network allowed, one's own copy serves when a server no longer answers.
 #[test]
 fn a_mirror_takes_over_from_servers_that_are_gone() {
-    if !ready() {
-        return;
-    }
     let world = World::full();
     world.fill(&world.keeper(), &create(&["app"])).unwrap();
     world.server.leave();
@@ -401,9 +408,6 @@ fn a_mirror_takes_over_from_servers_that_are_gone() {
 
 #[test]
 fn a_mirror_that_lies_gives_nothing() {
-    if !ready() {
-        return;
-    }
     let world = World::full();
     let keeper = world.keeper();
     world.fill(&keeper, &create(ALL)).unwrap();
@@ -481,9 +485,6 @@ fn what_is_not_a_file_in_a_mirror_is_not_waited_for() {
 
 #[test]
 fn an_older_mirror_never_takes_the_place_of_what_is_here() {
-    if !ready() {
-        return;
-    }
     let mut world = World::full();
     world
         .fill(&world.keeper(), &create(&["app", "tool"]))
@@ -510,7 +511,7 @@ fn an_older_mirror_never_takes_the_place_of_what_is_here() {
     assert_eq!(refreshed, ferro_brew::store::Refreshed::NotNewer);
     ferro.set_config("download.mirror_only", "true").unwrap();
     let refreshed = ferro.brew_update().unwrap();
-    assert_eq!(refreshed, ferro_brew::store::Refreshed::Older);
+    assert_eq!(refreshed, ferro_brew::store::Refreshed::NotNewer);
     let updated = ferro.update_official_from(&world.publisher(false));
     assert!(updated.notes[0].contains("older"), "{updated:?}");
     assert_eq!(version(&ferro), ("2.0".to_owned(), Some(90_002)));
@@ -525,9 +526,6 @@ fn an_older_mirror_never_takes_the_place_of_what_is_here() {
 /// Stopped while files come, the first time and later: what the mirror gave, it still gives.
 #[test]
 fn what_was_begun_is_finished_by_the_next_one() {
-    if !ready() {
-        return;
-    }
     let mut world = World::full();
     let mut keeper = world.keeper();
     keeper.set_config("download.parallel", "1").unwrap();
@@ -715,11 +713,9 @@ fn a_mirror_says_nothing_of_who_made_it() {
     }
 
     // Installed since: the next one has it too.
-    if ready() {
-        brew(&mut keeper, "base").unwrap();
-        let done = world.fill(&keeper, &update()).unwrap();
-        assert_eq!(names(&done.systems[0]), ["official/tool", "homebrew/base"]);
-    }
+    brew(&mut keeper, "base").unwrap();
+    let done = world.fill(&keeper, &update()).unwrap();
+    assert_eq!(names(&done.systems[0]), ["official/tool", "homebrew/base"]);
 }
 
 #[test]
@@ -914,3 +910,5 @@ fn a_file_whose_attestation_is_refused_is_not_in_the_mirror() {
     }
     assert_eq!(world.server.hits("/attested.json"), 1);
 }
+
+mod faults;

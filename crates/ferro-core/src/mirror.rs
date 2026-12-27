@@ -119,6 +119,39 @@ struct FileThere {
     bytes: u64,
     /// `cmake 4.2.1`
     of: String,
+    /// `None`: nobody attests it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attested: Option<Attested>,
+}
+
+/// What a mirror has of the build attestations of a file, for whom some are looked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Attested {
+    Good,
+    /// Its project has none.
+    None,
+    /// They are not something FERRO can check.
+    Unread,
+    /// They could not be had.
+    #[serde(other)]
+    Missed,
+}
+
+impl FileThere {
+    /// What there is to know before a machine that requires attestations relies on it.
+    fn unattested(&self) -> Option<String> {
+        let why = match self.attested? {
+            Attested::Good | Attested::None => return None,
+            Attested::Unread => "FERRO cannot check those of its project",
+            Attested::Missed => "it could not be had that day",
+        };
+        Some(format!(
+            "the build attestation of {} is not in it: {why}. Without a network, \
+             `security.attestations required` refuses this package",
+            self.of
+        ))
+    }
 }
 
 /// What a mirror has for a system.
@@ -138,6 +171,9 @@ pub struct MirrorSystem {
     /// Those asked for that are not there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<LeftOut>,
+    /// No catalog of Homebrew was had for it.
+    #[serde(skip)]
+    without: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -157,6 +193,19 @@ pub struct MirrorPackage {
 pub struct LeftOut {
     pub name: String,
     pub why: String,
+    /// The mirror had it once: its files may still be there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub older: bool,
+}
+
+impl LeftOut {
+    fn new(name: impl Into<String>, why: impl Into<String>) -> LeftOut {
+        LeftOut {
+            name: name.into(),
+            why: why.into(),
+            older: false,
+        }
+    }
 }
 
 /// Files, and what they weigh.
@@ -172,7 +221,8 @@ impl Counted {
     fn add(&mut self, bytes: Option<u64>) {
         self.files += 1;
         match bytes {
-            Some(bytes) => self.bytes += bytes,
+            // Whoever wrote a mirror says how large its files are.
+            Some(bytes) => self.bytes = self.bytes.saturating_add(bytes),
             None => self.unknown += 1,
         }
     }
@@ -190,6 +240,9 @@ pub struct MirrorInfo {
     pub installed: bool,
     pub systems: Vec<MirrorSystem>,
     pub files: Counted,
+    /// What it cannot be relied on for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A file to have, known by its SHA-256.
@@ -239,6 +292,10 @@ fn read(text: &[u8], place: &str) -> Result<Document, Error> {
         )));
     }
     let mut document: Document = serde_json::from_slice(text).map_err(unread)?;
+    let asked = &mut document.asked;
+    for name in asked.packages.iter_mut().chain(&mut asked.systems) {
+        *name = printable(name, 300);
+    }
     document.made.iter_mut().for_each(Made::clean);
     Ok(document)
 }
@@ -252,7 +309,12 @@ impl Made {
         self.official
             .iter_mut()
             .for_each(|it| clean(&mut it.expires));
-        self.files.values_mut().for_each(|file| clean(&mut file.of));
+        let files = std::mem::take(&mut self.files).into_iter();
+        let files = files.map(|(digest, mut file)| {
+            clean(&mut file.of);
+            (printable(&digest, 100), file)
+        });
+        self.files = files.collect();
         for system in &mut self.systems {
             clean(&mut system.system);
             system.homebrew.iter_mut().for_each(clean);
@@ -277,6 +339,25 @@ fn document_in(directory: &Path) -> Result<Option<Document>, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io_error("read", &file)(e)),
     }
+}
+
+/// Whether there is a file under this name, and not a link to one: what a mirror has is in it.
+fn is_ordinary(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Said of a catalog of FERRO that no machine takes any more.
+fn expired(official: &OfficialThere) -> Option<String> {
+    let until = ferro_model::parse_date(&official.expires);
+    let over = until.is_none_or(|until| ferro_db::now() >= until);
+    over.then(|| {
+        format!(
+            "FERRO's catalog in it, the {}, expired on {}: a new machine uses the one its FERRO \
+             was built with, which may name versions that are not there. `ferro mirror update`, \
+             with a network, puts the one of today",
+            official.version, official.expires
+        )
+    })
 }
 
 /// The digests of the files of a mirror, with where they are and their size.
@@ -321,19 +402,17 @@ impl Ferro {
         let made = document.made.unwrap_or_default();
         let mut files = Counted::default();
         made.files.values().for_each(|f| files.add(Some(f.bytes)));
+        let mut notes: Vec<String> = made.official.iter().filter_map(expired).collect();
+        notes.extend(made.files.values().filter_map(FileThere::unattested));
         Ok(MirrorInfo {
             place,
             made_on: Some(made.on).filter(|on| !on.is_empty()),
             official: made.official,
-            asked: document
-                .asked
-                .packages
-                .iter()
-                .map(|name| printable(name, 300))
-                .collect(),
+            asked: document.asked.packages,
             installed: document.asked.installed,
             systems: made.systems,
             files,
+            notes,
         })
     }
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ferro_brew::BrewError;
 use ferro_brew::store::Store;
 
-use crate::brew::FRESH;
+use crate::brew::{FRESH, made_on};
 use crate::{Error, Ferro};
 
 /// How long a catalog that could not be had is not asked for again.
@@ -64,7 +64,7 @@ impl Ferro {
     /// old one, and nothing says yet that it cannot be had.
     pub fn brew_to_download(&self) -> Result<bool, Error> {
         let store = self.brew_store(&self.brew_tag()?);
-        let there = store.open()?.is_some() && is_fresh(&store);
+        let there = store.open()?.is_some() && self.brew_is_fresh(&store);
         Ok(!there && self.brew_access.problem().is_none())
     }
 
@@ -72,7 +72,7 @@ impl Ferro {
     /// refreshed just now. It still serves, and does not know the newest versions.
     pub fn brew_left_old(&self) -> Result<Option<String>, Error> {
         let store = self.brew_store(&self.brew_tag()?);
-        if is_fresh(&store) {
+        if self.brew_is_fresh(&store) {
             return Ok(None);
         }
         let old = store.age().map(|age| {
@@ -83,6 +83,21 @@ impl Ferro {
         let old = old.unwrap_or_default();
         let problem = self.brew_access.problem();
         Ok(problem.map(|why| format!("Homebrew's catalog {old}could not be refreshed: {why}")))
+    }
+
+    /// Whether it was compared not long ago with the published one, or with that of the only
+    /// mirror that may be asked.
+    pub(crate) fn brew_is_fresh(&self, store: &Store) -> bool {
+        store.age().is_some_and(|age| age < FRESH)
+            && (self.config.download.mirror_only || !store.is_mirrored())
+    }
+
+    /// The day of the catalog of Homebrew here, when only a mirror was asked for it: there may
+    /// be a newer one.
+    pub fn brew_mirrored(&self) -> Option<String> {
+        let store = self.brew_store(&self.brew_tag().ok()?);
+        let index = store.is_mirrored().then(|| store.open().ok()).flatten()?;
+        index.as_ref().map(made_on)
     }
 
     /// Waits for its turn to download the catalog.
@@ -97,11 +112,6 @@ impl Ferro {
             std::thread::sleep(LOOK);
         }
     }
-}
-
-/// Whether it was compared with the published one not long ago.
-pub(crate) fn is_fresh(store: &Store) -> bool {
-    store.age().is_some_and(|age| age < FRESH)
 }
 
 pub(crate) fn unusable(why: impl Into<String>) -> Error {

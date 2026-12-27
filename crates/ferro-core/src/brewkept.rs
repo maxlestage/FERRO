@@ -530,7 +530,7 @@ impl Ferro {
         let index = index.as_ref();
         let place = self.brew_place()?;
         let today = today();
-        let system = Self::brew_system(&place, index, &today)?;
+        let system = self.brew_system(&place, index, &today)?;
         let mut rest = Vec::new();
         let mut again: Vec<(plan::Step, String)> = Vec::new();
         for name in names {

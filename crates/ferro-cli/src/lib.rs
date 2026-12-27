@@ -1789,6 +1789,10 @@ fn ferro_self(
         .as_deref()
         .map(|c| format!(", commit {}", &c[..c.len().min(12)]))
         .unwrap_or_default();
+    let from = match published.mirrored {
+        true => format!("{}, from the mirror", published.source),
+        false => published.source.clone(),
+    };
     let newer = found.comparison == "newer";
     let database = |out: &Output| {
         if found.refuses_database {
@@ -1813,7 +1817,7 @@ fn ferro_self(
         } else {
             out.line(&format!(
                 "ferro {} here; {} published at {}{commit}",
-                found.current, published.version, published.source
+                found.current, published.version, from
             ));
             out.line(match found.comparison {
                 "newer" => "A newer FERRO is published: `ferro self update` installs it.",
@@ -1836,7 +1840,7 @@ fn ferro_self(
             "ferro {} → {} (from {}{commit}), in place of {}",
             found.current,
             published.version,
-            published.source,
+            from,
             target.display()
         ));
         database(out);

@@ -1309,7 +1309,10 @@ impl Ferro {
             Some(digest) => downloader.ask_known(url, digest, &ask, &path, &mut told),
             None => downloader.ask(url, &ask, &path, &mut told),
         };
-        let answer = answer.map_err(|error| error.of(&format!("homebrew/cask/{token}")))?;
+        let answer = answer.map_err(|error| match cask.languages.is_empty() {
+            true => error.of(&format!("homebrew/cask/{token}")),
+            false => error.of_languages(),
+        })?;
         let Answer::File {
             file,
             from,

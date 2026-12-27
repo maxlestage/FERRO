@@ -147,6 +147,50 @@ fn exit_codes_say_what_a_mirror_lacks() {
     assert_eq!((code, &check["good"]), (1, &json!(false)), "{check}");
 }
 
+#[test]
+fn nothing_is_removed_without_a_word() {
+    let world = World::new();
+    let place = world.mirror().display().to_string();
+    world.machine("keeper");
+    world.ok("keeper", &["mirror", "create", &place, "tool", "--yes"]);
+    let registries = world.dir.path().join("shared");
+    publish_tool(
+        &world.server,
+        &registries,
+        "test",
+        "tool",
+        "2.0.0",
+        &["library"],
+    );
+    let said = world.ok("keeper", &["mirror", "update", &place, "--yes"]);
+    assert!(said.contains("No longer needed: 1 file,"), "{said}");
+    let count = || {
+        let above = std::fs::read_dir(world.mirror().join("sha256")).unwrap();
+        above
+            .flat_map(|above| std::fs::read_dir(above.unwrap().path()).unwrap())
+            .count()
+    };
+    assert_eq!(count(), 3);
+
+    // The registry is not here for a while: what the mirror has of it may be the last.
+    world.ok("keeper", &["tap", "remove", "test"]);
+    let prune = ["mirror", "update", &place, "--prune"];
+    let said = world.ok("keeper", &[&prune[..], &["--yes"]].concat());
+    assert!(
+        said.contains("They stay") && said.contains("nothing was removed"),
+        "{said}"
+    );
+    assert_eq!(count(), 3);
+
+    // Nothing to download, and nobody to agree.
+    world.machine("keeper");
+    let (code, said) = world.said("keeper", &prune);
+    assert_eq!((code, count()), (1, 3), "{said}");
+    let said = world.ok("keeper", &[&prune[..], &["--yes"]].concat());
+    assert!(said.contains("To remove: 1 file,"), "{said}");
+    assert_eq!(count(), 2);
+}
+
 /// Addresses with a password, and settings an older FERRO would refuse for nothing.
 #[test]
 fn the_settings_of_a_mirror_are_written_only_when_they_are_used() {

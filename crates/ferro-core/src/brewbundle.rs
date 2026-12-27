@@ -77,7 +77,7 @@ impl Ferro {
         let index = self.brew_index()?;
         let place = self.brew_place()?;
         let today = today();
-        let system = Self::brew_system(&place, Some(&index), &today)?;
+        let system = self.brew_system(&place, Some(&index), &today)?;
         let planner = Planner::new(&index, &system)?;
         let outdated = if upgrade {
             self.brew_outdated()?

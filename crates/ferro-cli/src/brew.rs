@@ -177,10 +177,12 @@ pub fn run(
         BrewCommand::Update => {
             let refreshed = ferro.brew_update()?;
             let count = ferro.brew_index()?.len()?;
+            let of = ferro.brew_mirrored().map(|day| format!(" of {day}"));
+            let mirrored = format!("{}, from the mirror", of.unwrap_or_default());
             let (new, state) = match refreshed {
                 Refreshed::New => (true, ""),
                 Refreshed::Same => (false, ", nothing new since the last time"),
-                Refreshed::Mirrored => (true, ", from the mirror"),
+                Refreshed::Mirrored => (true, &*mirrored),
                 Refreshed::NotNewer => (false, ", the ones here: the mirror has nothing newer"),
                 Refreshed::Older => (
                     false,
@@ -325,6 +327,7 @@ pub fn run(
             } else {
                 show_outdated(&outdated, &casks, &elsewhere, out);
                 othertap::say(&elsewhere, out);
+                mirrored(ferro, out);
             }
             let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
             if !packages.is_empty() && !none {
@@ -1199,6 +1202,15 @@ fn each(
         packages => out.json(&packages),
     }
     result
+}
+
+/// That nothing newer is known may only be the age of the mirror.
+pub fn mirrored(ferro: &Ferro, out: &Output) {
+    if let Some(day) = ferro.brew_mirrored().filter(|_| !out.json) {
+        out.hint(&format!(
+            "Compared with Homebrew's catalog of {day}, from the mirror: only it was asked."
+        ));
+    }
 }
 
 /// `elsewhere`: what is of other taps than Homebrew's own.

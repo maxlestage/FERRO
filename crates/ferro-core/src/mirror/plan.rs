@@ -7,19 +7,19 @@ use ferro_brew::runtime::{self, Needs};
 use ferro_brew::{BrewError, CaskSystem, Index, Lookup, Prefix, Tag, cask, plan as brewplan};
 use ferro_config::Attestations;
 use ferro_db::Database;
-use ferro_downloader::Downloader;
-use ferro_model::{PackageSpec, Platform};
+use ferro_downloader::{DownloadError, Downloader, Mirror};
+use ferro_model::{PackageSpec, Platform, Version};
 use ferro_registry::{Catalog, OFFICIAL_REGISTRY, RegistrySet};
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use super::{
-    Asked, Counted, Document, LeftOut, MirrorPackage, MirrorSystem, Named, OfficialThere, Piece,
-    Work, document_in, files_in, io_error, refused, whole,
+    Asked, Counted, DOCUMENT, Document, LARGEST, LeftOut, MirrorPackage, MirrorSystem, Named,
+    OfficialThere, Piece, Work, document_in, expired, files_in, fill, io_error, refused, whole,
 };
 use crate::brew::made_on;
 use crate::catalog::{self, ARCHIVE, Publisher};
-use crate::{Error, Ferro, InstallOptions, Published, Target, today};
+use crate::{Asker, Error, Ferro, InstallOptions, Published, Target, today};
 
 /// What to put in a mirror.
 #[derive(Clone, Debug, Default)]
@@ -45,6 +45,16 @@ pub struct MirrorPlan {
     /// The bytes that can still be written there, when it is known.
     pub room: Option<u64>,
     pub notes: Vec<String>,
+    /// What was asked for the last time, and no longer is: it is not installed here now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+    /// Why nothing is removed this time, whatever is asked: files that seem to be of no use may
+    /// be the last there are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uncertain: Vec<String>,
+    /// What could not be had already, and the next time may.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<LeftOut>,
     #[serde(skip)]
     pub(super) asked: Asked,
     /// What the mirror said then.
@@ -120,30 +130,50 @@ impl Pieces {
     }
 }
 
+/// What there is to say of a plan.
+#[derive(Debug, Default)]
+struct Told {
+    notes: Vec<String>,
+    uncertain: Vec<String>,
+    missed: Vec<LeftOut>,
+}
+
 /// Where a system is described from.
 struct Ground<'a> {
     downloader: &'a Downloader,
+    /// Who has what FERRO publishes.
+    askers: &'a [Asker],
     directory: &'a Path,
     work: &'a Path,
 }
 
 impl Ferro {
-    /// Who downloads for the mirror in `directory`: never from itself.
-    pub(super) fn mirror_downloader(&self, directory: &Path) -> Result<Downloader, Error> {
+    /// The mirror to make the one in `directory` from, if there is another one: never itself.
+    pub(super) fn mirror_from(&self, directory: &Path) -> Result<Option<Mirror>, Error> {
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let own = &self.config.download.mirror;
-        let itself = !own.is_empty() && real(Path::new(own)) == real(directory);
-        let downloader = self.downloader()?;
+        let itself = match own.contains("://") {
+            false => !own.is_empty() && real(Path::new(own)) == real(directory),
+            // The same one behind an address says the same of itself.
+            true => {
+                let file = format!("mirror-{}.json", std::process::id());
+                let file = self.paths.tmp().join(file);
+                let said = self.downloader()?.from_mirror(DOCUMENT, LARGEST, &file)?;
+                let said = said.and_then(|_| super::content(&file).ok());
+                let _ = std::fs::remove_file(&file);
+                said.is_some() && said == super::content(&directory.join(DOCUMENT)).ok()
+            }
+        };
         if !itself {
-            return Ok(downloader);
+            return Ok(self.mirror());
         }
-        if downloader.is_mirror_only() {
+        if self.config.download.mirror_only {
             return Err(refused(
                 "nothing but this very mirror may be asked: `ferro config set \
                  download.mirror_only false` lets the network be used",
             ));
         }
-        Ok(downloader.with_mirror(None))
+        Ok(None)
     }
 
     /// What to do for the mirror in `directory` to have what `ask` says. Nothing is written
@@ -176,10 +206,12 @@ impl Ferro {
             (None, true) => is_free(&directory)?,
             (Some(_), false) => {}
         }
-        let downloader = self.mirror_downloader(&directory)?;
+        let from = self.mirror_from(&directory)?;
+        let downloader = self.downloader()?.with_mirror(from.clone());
+        let askers = self.askers(self.patience(), from)?;
         let work = format!("mirror-{}", std::process::id());
         let work = Work::new(self.paths.tmp().join(work))?;
-        let mut notes = Vec::new();
+        let mut told = Told::default();
 
         let mut asked = before.clone().map(|b| b.asked).unwrap_or_default();
         asked.installed |= ask.create && ask.packages.is_empty();
@@ -190,8 +222,9 @@ impl Ferro {
             }
         }
         let mut wanted = asked.packages.clone();
+        let mut aside = Vec::new();
         if asked.installed {
-            wanted.extend(self.mirror_installed(&mut notes)?);
+            wanted.extend(self.mirror_installed(&mut aside)?);
             wanted.sort();
             wanted.dedup();
         }
@@ -207,12 +240,13 @@ impl Ferro {
 
         let ground = Ground {
             downloader: &downloader,
+            askers: &askers,
             directory: &directory,
             work: &work.0,
         };
         let mut catalogs = Vec::new();
         let (catalog, official) =
-            self.mirror_official(&ground, publisher, &mut catalogs, &mut notes);
+            self.mirror_official(&ground, publisher, &mut catalogs, &mut told);
         let (mut pieces, mut systems) = (Pieces::default(), Vec::new());
         for tag in &tags {
             let mut system = MirrorSystem {
@@ -223,7 +257,7 @@ impl Ferro {
                 let registries = self.mirror_registries(catalog.as_ref())?;
                 let platform = tag.platform();
                 let fresh = self.mirror_fresh(registries, platform)?;
-                fresh.mirror_own(&names.ferro, &mut system, &mut pieces, &mut notes);
+                fresh.mirror_own(&names.ferro, &mut system, &mut pieces, &mut told.notes);
             }
             if names.homebrew() {
                 self.mirror_brew(
@@ -232,7 +266,7 @@ impl Ferro {
                     &names,
                     &mut system,
                     &mut pieces,
-                    &mut catalogs,
+                    (&mut catalogs, &mut told),
                 )?;
                 if ask.create
                     && tag.is_linux()
@@ -241,12 +275,21 @@ impl Ferro {
                     let note = "on a Linux whose C library is older than the one Homebrew \
                                 compiles with, its packages also need homebrew/glibc and \
                                 homebrew/gcc: name them if you have such a system";
-                    notes.push(note.to_owned());
+                    told.notes.push(note.to_owned());
                 }
             }
+            system.left_out.extend(aside.iter().cloned());
             systems.push(system);
         }
-        notes.dedup();
+        if ask.create
+            && systems.iter().all(|system| system.packages.is_empty())
+            && let Some(none) = systems.iter().find(|system| system.without)
+        {
+            return Err(refused(format!(
+                "there is nothing to put in it: {}",
+                none.left_out.first().map_or("", |left| &left.why)
+            )));
+        }
 
         let mut platforms: Vec<Platform> = Vec::new();
         for platform in tags.iter().map(Tag::platform) {
@@ -256,26 +299,28 @@ impl Ferro {
         }
         let mut binaries = Vec::new();
         for platform in platforms {
-            let read = self.mirror_binary(&ground, platform, publisher);
+            let read = self.mirror_binary(&ground, platform, publisher, &mut told);
             let of = tags.iter().zip(&mut systems);
             let of = of.filter(|(tag, _)| tag.platform() == platform);
             match read {
-                Ok(binary) => {
-                    let version = &binary.published.version;
+                Ok((version, binary)) => {
                     of.for_each(|(_, system)| system.ferro = Some(version.clone()));
-                    binaries.push(binary);
+                    binaries.extend(binary);
                 }
-                Err(why) => {
-                    let name = format!("FERRO itself for {platform}");
-                    of.for_each(|(_, system)| {
-                        system.left_out.push(LeftOut {
-                            name: name.clone(),
-                            why: why.clone(),
-                        });
-                    });
-                }
+                Err(left) => of.for_each(|(_, system)| system.left_out.push(left.clone())),
             }
         }
+        wanted.extend(aside.into_iter().map(|left| left.name));
+        let dropped = compared(before.as_ref(), &wanted, &mut systems);
+        for left in systems.iter().flat_map(|system| &system.left_out) {
+            if left.older {
+                told.uncertain
+                    .push(format!("{} is no longer to be had", left.name));
+            }
+        }
+        let mut said = BTreeSet::new();
+        told.notes.retain(|note| said.insert(note.clone()));
+        told.uncertain.retain(|why| said.insert(why.clone()));
 
         let mut plan = MirrorPlan {
             room: ferro_platform::room(existing(&directory)),
@@ -284,7 +329,10 @@ impl Ferro {
             there: Counted::default(),
             download: Counted::default(),
             unneeded: Counted::default(),
-            notes,
+            notes: told.notes,
+            dropped,
+            uncertain: told.uncertain,
+            missed: told.missed,
             asked,
             before,
             pieces: pieces.all,
@@ -412,8 +460,8 @@ impl Ferro {
         }
     }
 
-    /// The whole names of what the user installed here.
-    fn mirror_installed(&self, notes: &mut Vec<String>) -> Result<Vec<String>, Error> {
+    /// The whole names of what the user installed here. `aside`: those a mirror cannot have.
+    fn mirror_installed(&self, aside: &mut Vec<LeftOut>) -> Result<Vec<String>, Error> {
         let mut names = Vec::new();
         for package in self.db.all_installed()?.into_iter().filter(|p| p.explicit) {
             if self
@@ -424,10 +472,9 @@ impl Ferro {
             {
                 names.push(format!("{}/{}", package.registry, package.name));
             } else {
-                notes.push(format!(
-                    "{} is left out: it comes from no registry (`{}`)",
-                    package.name, package.registry
-                ));
+                let name = format!("{}/{}", package.registry, package.name);
+                let why = format!("it comes from no registry (`{}`)", package.registry);
+                aside.push(LeftOut::new(name, why));
             }
         }
         if !self.brew_enabled() {
@@ -440,20 +487,17 @@ impl Ferro {
             if brewplan::is_published(&here) {
                 names.push(format!("homebrew/{}", here.keg.name));
             } else {
-                notes.push(format!(
-                    "{} is left out: {}",
-                    here.keg.name,
-                    brewplan::why_other(&here)
-                ));
+                let name = format!("homebrew/{}", here.keg.name);
+                aside.push(LeftOut::new(name, brewplan::why_other(&here)));
             }
         }
         for here in self.cask_list()?.into_iter().filter(|here| here.on_request) {
             if here.is_published() {
                 names.push(format!("homebrew/cask/{}", here.token));
             } else {
-                notes.push(format!(
-                    "{} is left out: it does not come from Homebrew's own catalog",
-                    here.token
+                aside.push(LeftOut::new(
+                    format!("homebrew/cask/{}", here.token),
+                    "it does not come from Homebrew's own catalog",
                 ));
             }
         }
@@ -463,48 +507,50 @@ impl Ferro {
     // ----- FERRO's own packages ----------------------------------------------------------
 
     /// The official catalog published now, which goes in the mirror with what it says: the one
-    /// a new machine is to follow. When there is none to have, the one in use here says what
-    /// the packages are.
+    /// a new machine is to follow. When there is none to have, the one of the mirror stays, and
+    /// says what the packages are; else the one in use here does.
     fn mirror_official(
         &self,
         ground: &Ground<'_>,
         publisher: &Publisher,
         catalogs: &mut Vec<Named>,
-        notes: &mut Vec<String>,
+        told: &mut Told,
     ) -> (Option<Catalog>, Option<OfficialThere>) {
-        if !catalog::wanted(self.config.registry.official, publisher.embedded) {
-            return (None, None);
-        }
-        let latest = || -> Result<catalog::Received, String> {
-            let mut problems = Vec::new();
-            for announced in catalog::published(ground.downloader, publisher, ground.work)? {
-                match catalog::received(ground.downloader, &announced, publisher, ground.work) {
-                    Ok(received) => return Ok(received),
-                    Err(problem) => problems.push(problem),
-                }
-            }
-            Err(match problems.is_empty() {
-                true => "none is published".to_owned(),
-                false => problems.join("; "),
-            })
-        };
+        let there = fill::official_in(ground.directory, publisher);
+        let newest = there.as_ref().map_or(0, |there| there.header.version);
         let here = self.official().version.unwrap_or(publisher.embedded);
-        let received = match latest() {
-            Ok(received) if received.catalog.header.version >= here => received,
-            Ok(_) => {
-                notes.push("the official catalog published now is older than the one here: it is not taken".to_owned());
-                return (None, None);
+        let received = match self.mirror_latest(ground, publisher, told) {
+            None => None,
+            Some(received) if received.catalog.header.version >= here.max(newest) => Some(received),
+            Some(_) => {
+                told.uncertain
+                    .push("the official catalog published now is an older one".to_owned());
+                told.notes.push(
+                    "the official catalog published now is older than the one here: it is not taken"
+                        .to_owned(),
+                );
+                None
             }
-            Err(problem) => {
-                notes.push(format!("the official catalog is not taken: {problem}"));
-                return (None, None);
-            }
+        };
+        let Some(received) = received else {
+            return match there {
+                Ok(there) => {
+                    let official = OfficialThere::of(&there);
+                    told.notes.push(format!(
+                        "FERRO's catalog stays the one that is there, the {}, of {}",
+                        official.version, there.header.created
+                    ));
+                    let over = expired(&official);
+                    // No machine takes that one, so it does not say what they need.
+                    let used = over.is_none().then_some(there);
+                    told.notes.extend(over);
+                    (used, Some(official))
+                }
+                Err(_) => (None, None),
+            };
         };
         let header = &received.catalog.header;
-        let there = OfficialThere {
-            version: header.version,
-            expires: header.expires.clone(),
-        };
+        let there = OfficialThere::of(&received.catalog);
         let digest = ferro_security::hash_reader(&*received.archive).ok();
         let announced = serde_json::json!({
             "version": header.version,
@@ -524,6 +570,45 @@ impl Ferro {
             catalogs.push((format!("{}/{name}", super::FERRO), content));
         }
         (Some(received.catalog), Some(there))
+    }
+
+    /// The newest catalog of those that are published, if one can be had.
+    fn mirror_latest(
+        &self,
+        ground: &Ground<'_>,
+        publisher: &Publisher,
+        told: &mut Told,
+    ) -> Option<catalog::Received> {
+        if !catalog::wanted(self.config.registry.official, publisher.embedded) {
+            return None;
+        }
+        let mut problems = Vec::new();
+        for asker in ground.askers {
+            let published = catalog::published(&asker.downloader, publisher, ground.work);
+            let published = published.unwrap_or_else(|problem| {
+                problems.push(problem);
+                Vec::new()
+            });
+            for announced in published {
+                match catalog::received(asker, &announced, publisher, ground.work) {
+                    Ok(received) => return Some(received),
+                    Err(problem) => problems.push(problem),
+                }
+            }
+        }
+        let why = match problems.is_empty() {
+            true => "none is published".to_owned(),
+            false => problems.join("; "),
+        };
+        told.uncertain
+            .push("the official catalog of today could not be had".to_owned());
+        told.notes
+            .push(format!("the official catalog is not taken: {why}"));
+        if !problems.is_empty() {
+            let name = "the official catalog of today";
+            told.missed.push(LeftOut::new(name, why));
+        }
+        None
     }
 
     /// The registries here, with this official catalog.
@@ -560,10 +645,10 @@ impl Ferro {
         for spec in specs {
             match self.mirror_package(spec, pieces, notes) {
                 Ok(package) => system.packages.push(package),
-                Err(error) => system.left_out.push(LeftOut {
-                    name: spec.to_string(),
-                    why: error.to_string(),
-                }),
+                Err(error) => {
+                    let left = LeftOut::new(spec.to_string(), error.to_string());
+                    system.left_out.push(left);
+                }
             }
         }
     }
@@ -625,48 +710,114 @@ impl Ferro {
         })
     }
 
-    /// FERRO as it is published for `platform`, and whether the mirror has it.
+    /// The version of FERRO the mirror is to have for `platform`, and what is published of it
+    /// when that is the one. The error: there will be none.
     fn mirror_binary(
         &self,
         ground: &Ground<'_>,
         platform: Platform,
         publisher: &Publisher,
-    ) -> Result<Binary, String> {
+        told: &mut Told,
+    ) -> Result<(String, Option<Binary>), LeftOut> {
         let archive = crate::selfupdate::archive_of(platform);
-        let mut problems = Vec::new();
-        for base in &publisher.sources {
-            let url = format!("{base}/{archive}.json");
-            match catalog::receive(
-                ground.downloader,
-                &url,
-                &ground.work.join("binary"),
-                64 * 1024,
-            ) {
-                Err(error) => problems.push(error.to_string()),
-                Ok(text) => {
-                    let mut published: Published =
-                        serde_json::from_slice(&text).map_err(|e| format!("{url}: {e}"))?;
-                    let digest = Sha256Hex::parse(&published.sha256).map_err(|e| e.to_string())?;
-                    published.source.clone_from(base);
-                    let there = ground.directory.join(super::FERRO);
-                    let here = super::content(&there.join(&archive)).ok();
-                    let here = here.and_then(|it| ferro_security::hash_reader(&*it).ok());
-                    let announced = super::content(&there.join(format!("{archive}.json")));
-                    let said = |text: Vec<u8>| serde_json::from_slice::<Published>(&text).ok();
-                    let said = announced.ok().and_then(said);
-                    let there = here.is_some_and(|here| here == digest)
-                        && said
-                            .is_some_and(|said| said.sha256.eq_ignore_ascii_case(digest.as_str()));
-                    published.archive = archive;
-                    return Ok(Binary {
-                        published,
-                        text,
-                        there,
+        let there = fill::ferro_in(ground.directory, &archive, publisher);
+        let version = |published: &Published| Version::parse(&published.version).ok();
+        let (why, answered) = match self.mirror_published(ground, &archive, publisher) {
+            Ok((published, text)) => {
+                let older = there.as_ref().is_ok_and(|there| {
+                    there.sha256 != published.sha256 && version(there) > version(&published)
+                });
+                if !older {
+                    let same = there.is_ok_and(|there| {
+                        there.sha256 == published.sha256 && there.version == published.version
                     });
+                    self.mirror_before(&published, told);
+                    let binary = Binary {
+                        text,
+                        there: same,
+                        published,
+                    };
+                    return Ok((binary.published.version.clone(), Some(binary)));
                 }
+                ("an older one is published now".to_owned(), true)
+            }
+            Err(refusal) => refusal,
+        };
+        let name = format!("FERRO itself for {platform}");
+        let stays = there.map(|there| there.version);
+        if !answered {
+            told.uncertain
+                .push(format!("{name} could not be had of today"));
+            let why = match &stays {
+                Ok(version) => format!("{why}. The {version} that is there stays"),
+                Err(_) => why.clone(),
+            };
+            told.missed
+                .push(LeftOut::new(format!("{name}, the one of today,"), why));
+        } else if let Ok(version) = &stays {
+            told.notes
+                .push(format!("{name} stays the {version} that is there: {why}"));
+        }
+        stays
+            .map(|version| (version, None))
+            .map_err(|_| LeftOut::new(name, why))
+    }
+
+    /// What is published of FERRO, and as it is written. The error: why there is none, and
+    /// whether that is the answer of all those who were asked.
+    fn mirror_published(
+        &self,
+        ground: &Ground<'_>,
+        archive: &str,
+        publisher: &Publisher,
+    ) -> Result<(Published, Vec<u8>), (String, bool)> {
+        let mut problems = Vec::new();
+        let mut answered = true;
+        for asker in ground.askers {
+            for base in &publisher.sources {
+                let url = format!("{base}/{archive}.json");
+                let to = ground.work.join("binary");
+                let read = catalog::receive(&asker.downloader, &url, &to, 64 * 1024);
+                let text = match read {
+                    Ok(text) => text,
+                    Err(error) => {
+                        answered &= matches!(error, DownloadError::Status { status: 404, .. });
+                        problems.push(error.to_string());
+                        continue;
+                    }
+                };
+                match serde_json::from_slice::<Published>(&text) {
+                    Ok(published) if Sha256Hex::parse(&published.sha256).is_ok() => {
+                        let published = Published {
+                            sha256: published.sha256.to_ascii_lowercase(),
+                            source: base.clone(),
+                            archive: archive.to_owned(),
+                            mirrored: asker.mirrored,
+                            ..published
+                        };
+                        return Ok((published, text));
+                    }
+                    Ok(_) => problems.push(format!("{url}: its SHA-256 cannot be read")),
+                    Err(error) => problems.push(format!("{url}: {error}")),
+                }
+                answered = false;
             }
         }
-        Err(problems.join("; "))
+        Err((problems.join("; "), answered))
+    }
+
+    /// The first FERRO of a new machine may not know this mirror yet.
+    fn mirror_before(&self, published: &Published, told: &mut Told) {
+        let version = |text: &str| Version::parse(text).ok();
+        if version(&published.version) < version(crate::VERSION) {
+            told.notes.push(format!(
+                "FERRO {} is the one published now, and this one is {}: if it does not know \
+                 `download.mirror` yet, a machine that has nothing cannot begin with it. Update \
+                 this mirror once a newer one is published",
+                published.version,
+                crate::VERSION
+            ));
+        }
     }
 
     // ----- Homebrew ----------------------------------------------------------------------
@@ -679,19 +830,53 @@ impl Ferro {
         names: &Names,
         system: &mut MirrorSystem,
         pieces: &mut Pieces,
-        catalogs: &mut Vec<Named>,
+        (catalogs, told): (&mut Vec<Named>, &mut Told),
     ) -> Result<(), Error> {
         let store = self.brew_store(tag);
         let api = &self.config.homebrew.api;
-        let (mut document, mut catalog) = store.published(ground.downloader, api, ground.work)?;
         let place = brew_catalog(tag);
-        // The one of the mirror is newer for a while after a publication.
-        if let Ok(here) = super::content(&ground.directory.join(&place))
-            && let Ok(newer) = store.signed(&here)
-            && newer.generated_at > catalog.generated_at
-        {
-            (document, catalog) = (here, newer);
-        }
+        let there = super::content(&ground.directory.join(&place));
+        let there = there
+            .ok()
+            .and_then(|it| store.signed(&it).ok().map(|catalog| (it, catalog)));
+        let (document, catalog) =
+            match (store.published(ground.downloader, api, ground.work), there) {
+                // The one of the mirror is newer for a while after a publication.
+                (Ok(Some(published)), Some(there))
+                    if there.1.generated_at > published.1.generated_at =>
+                {
+                    there
+                }
+                (Ok(Some(published)), _) => published,
+                (none, there) => {
+                    let name = format!("Homebrew's catalog of today for {tag}");
+                    let (why, gone) = match none {
+                        Err(error) => (error.to_string(), false),
+                        Ok(_) => ("it is no longer published".to_owned(), true),
+                    };
+                    told.uncertain.push(format!("{name} could not be had"));
+                    if !gone {
+                        told.missed.push(LeftOut::new(&*name, &*why));
+                    }
+                    let Some((document, catalog)) = there else {
+                        let formulas = names.formulas.iter().map(|it| format!("homebrew/{it}"));
+                        let casks = names.casks.iter().map(|it| format!("homebrew/cask/{it}"));
+                        let why = format!("{name} could not be had: {why}");
+                        let left = formulas.chain(casks);
+                        system
+                            .left_out
+                            .extend(left.map(|name| LeftOut::new(name, &*why)));
+                        system.without = true;
+                        return Ok(());
+                    };
+                    // The very case a mirror is for: it goes on with what it has.
+                    told.notes.push(format!(
+                        "{name} could not be had ({why}): the one of the mirror serves, of {}",
+                        ferro_model::format_date(catalog.generated_at)
+                    ));
+                    (document, catalog)
+                }
+            };
         let file = ground.work.join(format!("{tag}.db"));
         Index::write(&file, &catalog, tag)?;
         drop(catalog);
@@ -708,7 +893,7 @@ impl Ferro {
             prefix: &prefix,
             tag,
             needs: match here.as_ref() == Some(tag) {
-                true => runtime::missing_runtime(),
+                true => self.brew_lacks(),
                 false => Needs::default(),
             },
             today: &today,
@@ -741,7 +926,7 @@ impl Ferro {
             today: &today,
         };
         for token in &names.casks {
-            let found = self.mirror_cask(&index, &on, &machine, token, pieces);
+            let found = self.mirror_cask(&index, &on, &machine, token, (pieces, &mut told.notes));
             system.put(format!("homebrew/cask/{token}"), found);
         }
         Ok(())
@@ -790,13 +975,20 @@ impl Ferro {
         on: &brewplan::System<'_>,
         machine: &CaskSystem<'_>,
         token: &str,
-        pieces: &mut Pieces,
+        (pieces, notes): (&mut Pieces, &mut Vec<String>),
     ) -> Result<(String, Vec<String>), BrewError> {
         let languages = crate::user_languages();
         let mut all = Vec::new();
         let mut needed = Vec::new();
         let mut version = String::new();
         for cask in cask::installable(index, token, machine)? {
+            if let Some(language) = cask.language(&languages) {
+                notes.push(format!(
+                    "{} is published by language: it is in the mirror in that of this machine, \
+                     `{language}`, and serves those who have the same",
+                    cask.token
+                ));
+            }
             let cask = cask.localised(&languages)?;
             if let Some(refusal) = cask::refusal(&cask, machine) {
                 return Err(refusal);
@@ -852,12 +1044,43 @@ impl MirrorSystem {
                 version,
                 files,
             }),
-            Err(error) => self.left_out.push(LeftOut {
-                name,
-                why: error.to_string(),
-            }),
+            Err(error) => self.left_out.push(LeftOut::new(name, error.to_string())),
         }
     }
+}
+
+impl OfficialThere {
+    fn of(catalog: &Catalog) -> OfficialThere {
+        OfficialThere {
+            version: catalog.header.version,
+            expires: catalog.header.expires.clone(),
+        }
+    }
+}
+
+/// Compares with what the mirror had: marks, among what is left out now, what it had once, and
+/// returns what it had that is no longer wanted.
+fn compared(
+    before: Option<&Document>,
+    wanted: &[String],
+    systems: &mut [MirrorSystem],
+) -> Vec<String> {
+    let mut dropped = BTreeSet::new();
+    let before = before.and_then(|before| before.made.as_ref());
+    for system in before.iter().flat_map(|made| &made.systems) {
+        let packages = system.packages.iter().map(|package| &package.name);
+        let left = system.left_out.iter().filter(|left| left.older);
+        for name in packages.chain(left.map(|left| &left.name)) {
+            if !wanted.contains(name) && !name.starts_with("FERRO itself") {
+                dropped.insert(name.clone());
+            }
+            let now = systems.iter_mut().filter(|now| now.system == system.system);
+            for left in now.flat_map(|now| &mut now.left_out) {
+                left.older |= left.name == *name;
+            }
+        }
+    }
+    dropped.into_iter().collect()
 }
 
 /// The name of the catalog of Homebrew in a mirror.

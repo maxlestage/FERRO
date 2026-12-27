@@ -118,15 +118,24 @@ fn fill(
     }
     let shown = plan.directory.display().to_string();
     let named = word(&shown);
-    if plan.download.files > 0 {
-        let question = format!("Download {} to {shown}?", weight(&plan.download));
-        if !out.agreed(yes, &question) {
-            return Ok(ExitCode::FAILURE);
-        }
+    let removes = prune && removes(&plan);
+    let question = match (plan.download.files > 0, removes) {
+        (true, false) => format!("Download {} to {shown}?", weight(&plan.download)),
+        (true, true) => format!(
+            "Download {} to {shown}, and remove {} from it?",
+            weight(&plan.download),
+            weight(&plan.unneeded)
+        ),
+        (false, true) => format!("Remove {} from {shown}?", weight(&plan.unneeded)),
+        (false, false) => String::new(),
+    };
+    if !question.is_empty() && !out.agreed(yes, &question) {
+        return Ok(ExitCode::FAILURE);
     }
     if plan.there.files > 0 {
         out.step("Reading what is there already...");
     }
+    let known = plan.notes.clone();
     let done = ferro.mirror_fill(plan, prune, out)?;
     let code = match done.missed.is_empty() {
         true => ExitCode::SUCCESS,
@@ -139,7 +148,7 @@ fn fill(
     for left in &done.missed {
         out.warning(&format!("{} is not in it: {}", left.name, left.why));
     }
-    for note in &done.notes {
+    for note in done.notes.iter().filter(|note| !known.contains(note)) {
         out.warning(note);
     }
     if done.removed.files > 0 {
@@ -164,6 +173,11 @@ fn fill(
     Ok(code)
 }
 
+/// Whether there is something to remove, and nothing says to leave it.
+fn removes(plan: &MirrorPlan) -> bool {
+    plan.unneeded.files > 0 && plan.uncertain.is_empty() && plan.missed.is_empty()
+}
+
 /// What is about to be done.
 fn told(plan: &MirrorPlan, prune: bool, out: &Output) {
     systems(&plan.systems, out);
@@ -180,11 +194,32 @@ fn told(plan: &MirrorPlan, prune: bool, out: &Output) {
             size(room)
         ));
     }
+    if !plan.dropped.is_empty() {
+        out.warning(&format!(
+            "not installed here, and no longer asked of this mirror: {}. {}",
+            plan.dropped.join(", "),
+            match prune && removes(plan) {
+                true => "Their files are among those to remove",
+                false => "Their files stay; to have them in it whatever is installed, name them",
+            }
+        ));
+    }
     if plan.unneeded.files > 0 {
         let unneeded = weight(&plan.unneeded);
-        out.note(&match prune {
-            true => format!("To remove: {unneeded}"),
-            false => format!("No longer needed: {unneeded} (`--prune` removes them)"),
+        out.note(&match (prune, removes(plan)) {
+            (true, true) => format!("To remove: {unneeded}"),
+            (_, false) => {
+                let mut why = plan.uncertain.clone();
+                if why.is_empty() {
+                    why.push("something could not be had".to_owned());
+                }
+                format!(
+                    "No longer needed, it seems: {unneeded}. They stay, as they may be the last \
+                     there are: {}",
+                    why.join("; ")
+                )
+            }
+            (false, true) => format!("No longer needed: {unneeded} (`--prune` removes them)"),
         });
     }
 }
@@ -209,11 +244,14 @@ fn show(ferro: &Ferro, place: &str, out: &Output) -> Result<ExitCode, Error> {
     ));
     if let Some(official) = &info.official {
         out.line(&format!(
-            "FERRO's catalog {}, which serves until {}",
+            "FERRO's catalog {}, which can be taken until {}",
             official.version, official.expires
         ));
     }
     systems(&info.systems, out);
+    for note in &info.notes {
+        out.warning(note);
+    }
     Ok(ExitCode::SUCCESS)
 }
 

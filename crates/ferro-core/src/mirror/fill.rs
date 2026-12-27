@@ -17,10 +17,13 @@ use serde::Serialize;
 
 use super::plan::{Binary, MirrorPlan, brew_catalog};
 use super::{
-    Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem, Named,
-    PARTIAL, Piece, document_in, files_in, io_error, refused, whole,
+    Attested, Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem,
+    Named, PARTIAL, Piece, document_in, expired, files_in, io_error, is_ordinary, refused, whole,
 };
-use crate::catalog::{ARCHIVE, Publisher};
+use ferro_registry::Catalog;
+
+use crate::attest::{Proof, project_of, proof};
+use crate::catalog::{ARCHIVE, Announced, Publisher};
 use crate::{Error, Ferro, Published};
 
 /// So many files in a row that no server gave: there is no network.
@@ -87,7 +90,7 @@ impl Room<'_> {
     fn bring(&self, piece: &Piece, told: &mut dyn FnMut(u64, Option<u64>)) -> Result<Came, Error> {
         let digest = &piece.digest;
         let to = self.directory.join(Mirror::file(digest));
-        if to.is_file() {
+        if is_ordinary(&to) {
             if hash_file(&to).is_ok_and(|there| there == *digest) {
                 return Ok(Came::Kept(size(&to)));
             }
@@ -116,8 +119,14 @@ impl Room<'_> {
                 "what its server gives is not, or is no longer, the file that is signed".to_owned(),
             ));
         }
-        settle(&aside, &to)?;
-        Ok(Came::Brought(size(&to)))
+        match settle(&aside, &to) {
+            // Something in the place of this one says nothing of the others.
+            Err(Error::Mirror(why)) => {
+                let _ = fs::remove_file(&aside);
+                Ok(Came::Missing(why))
+            }
+            settled => settled.map(|()| Came::Brought(size(&to))),
+        }
     }
 
     fn download(
@@ -146,6 +155,8 @@ impl Room<'_> {
             return Ok(());
         }
         let aside = self.aside(&name.replace('/', "-"));
+        // What another one left there may be another file too.
+        let _ = fs::remove_file(&aside);
         ferro_platform::write_flushed(&aside, content).map_err(io_error("write", &aside))?;
         settle(&aside, &to)
     }
@@ -169,7 +180,8 @@ fn size(path: &Path) -> u64 {
 /// A copy with nothing but what the file holds: disks for everyone have no permissions.
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut from = File::open(from)?;
-    let mut to = File::create(to)?;
+    let _ = fs::remove_file(to);
+    let mut to = File::create_new(to)?;
     let mut buffer = vec![0; 256 * 1024];
     loop {
         match std::io::Read::read(&mut from, &mut buffer) {
@@ -185,6 +197,13 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 fn settle(aside: &Path, to: &Path) -> Result<(), Error> {
     if let Some(above) = to.parent() {
         fs::create_dir_all(above).map_err(io_error("create", above))?;
+    }
+    let directory = fs::symlink_metadata(to).is_ok_and(|meta| meta.is_dir());
+    if directory && fs::remove_dir(to).is_err() {
+        return Err(refused(format!(
+            "there is a directory in the place of a file, {}: remove it",
+            to.display()
+        )));
     }
     let file = File::options().write(true).open(aside);
     file.and_then(|file| ferro_platform::flush_file(&file))
@@ -203,10 +222,48 @@ fn missing_or(error: std::io::Error, path: &Path) -> Result<Came, Error> {
     Err(io_error("write", path)(error))
 }
 
+/// The directories of a mirror are in it: a link would have files written, or removed, where
+/// they are not of it. Others may write on its disk.
+fn within(directory: &Path) -> Result<(), Error> {
+    let owned = [
+        "sha256",
+        "attestations",
+        "homebrew",
+        "homebrew/internal",
+        "ferro",
+        PARTIAL,
+    ];
+    let owned = owned.iter().map(|name| directory.join(name));
+    let buckets = fs::read_dir(directory.join("sha256")).into_iter().flatten();
+    let buckets = buckets.flatten().map(|entry| entry.path());
+    for path in owned.chain(buckets) {
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()) {
+            return Err(refused(format!(
+                "{} is a link: nothing is written in this mirror until it is removed",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Leaves, of what was begun, what can be gone on with: files, which nothing else leads to.
+fn tidy(partial: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    for entry in fs::read_dir(partial).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && meta.nlink() == 1 => {}
+            Ok(meta) if meta.is_dir() => drop(fs::remove_dir_all(&path)),
+            _ => drop(fs::remove_file(&path)),
+        }
+    }
+}
+
 /// Held by the only FERRO that writes a mirror; `None` where the disk has no locks.
 pub(super) fn alone(directory: &Path) -> Result<Option<File>, Error> {
     let path = directory.join(LOCK);
-    let file = File::create(&path).map_err(io_error("write", &path))?;
+    let file = ferro_platform::open_ordinary(&path).map_err(io_error("write", &path))?;
     let mut locked = file.try_lock();
     // A program that is being started holds for a moment the files of the one that starts it.
     for _ in 0..20 {
@@ -254,6 +311,7 @@ impl Ferro {
     ) -> Result<MirrorDone, Error> {
         let directory = plan.directory.as_path();
         fs::create_dir_all(directory).map_err(io_error("create", directory))?;
+        within(directory)?;
         let _alone = alone(directory)?;
         if document_in(directory)? != plan.before {
             return Err(refused(format!(
@@ -261,7 +319,9 @@ impl Ferro {
                 directory.display()
             )));
         }
-        let downloader = self.mirror_downloader(directory)?;
+        let from = self.mirror_from(directory)?;
+        let downloader = self.downloader()?.with_mirror(from.clone());
+        let askers = self.askers(self.patience(), from)?;
         let cache = self.config.cache.enabled;
         let room = Room {
             directory,
@@ -270,6 +330,7 @@ impl Ferro {
         };
         let partial = directory.join(PARTIAL);
         fs::create_dir_all(&partial).map_err(io_error("create", &partial))?;
+        tidy(&partial);
 
         // First what is asked for: what was begun can be finished without being told again.
         let mut document = Document {
@@ -285,8 +346,8 @@ impl Ferro {
             systems: plan.systems.clone(),
             brought: Counted::default(),
             removed: Counted::default(),
-            missed: Vec::new(),
-            notes: Vec::new(),
+            missed: plan.missed.clone(),
+            notes: plan.notes.clone(),
         };
         let mut missing: BTreeMap<String, String> = BTreeMap::new();
         let mut there: BTreeMap<String, u64> = BTreeMap::new();
@@ -304,11 +365,16 @@ impl Ferro {
                 }
             }
         }
+        let mut attested: BTreeMap<&str, Option<Attested>> = BTreeMap::new();
         for piece in &plan.pieces {
-            if there.contains_key(piece.digest.as_str())
-                && let Err(why) = self.mirror_attest(&room, piece, &mut done.notes)?
-            {
-                missing.insert(piece.digest.to_string(), format!("{}: {why}", piece.of));
+            if !there.contains_key(piece.digest.as_str()) {
+                continue;
+            }
+            match self.mirror_attest(&room, piece, &mut done)? {
+                Ok(found) => drop(attested.insert(piece.digest.as_str(), found)),
+                Err(why) => {
+                    missing.insert(piece.digest.to_string(), format!("{}: {why}", piece.of));
+                }
             }
         }
         for piece in &plan.pieces {
@@ -327,17 +393,19 @@ impl Ferro {
             if binary.there {
                 continue;
             }
-            match self.mirror_ferro(&room, binary, publisher) {
+            let by = askers.iter();
+            let mut by = by.filter(|asker| asker.mirrored == binary.published.mirrored);
+            let by = by.next().map_or(&downloader, |asker| &asker.downloader);
+            match self.mirror_ferro(&room, by, binary, publisher) {
                 Ok((files, bytes)) => {
                     catalogs.extend(files);
                     done.brought.add(Some(bytes));
                 }
                 Err(Error::SelfUpdate(why)) => {
-                    let left = LeftOut {
-                        name: format!("FERRO {}", binary.published.version),
-                        why,
-                    };
-                    forget_ferro(&mut done.systems, binary, &left, plan.before.as_ref());
+                    let left = LeftOut::new(format!("FERRO {}", binary.published.version), why);
+                    let there = ferro_in(directory, &binary.published.archive, publisher);
+                    let there = there.ok().map(|there| there.version);
+                    forget_ferro(&mut done.systems, binary, &left, there.as_deref());
                     done.missed.push(left);
                 }
                 Err(error) => return Err(error),
@@ -350,10 +418,7 @@ impl Ferro {
             for package in std::mem::take(&mut system.packages) {
                 match package.files.iter().find_map(|file| missing.get(file)) {
                     None => whole.push(package),
-                    Some(why) => left.push(LeftOut {
-                        name: package.name,
-                        why: why.clone(),
-                    }),
+                    Some(why) => left.push(LeftOut::new(package.name, why.clone())),
                 }
             }
             for left in &left {
@@ -394,7 +459,16 @@ impl Ferro {
         let files = there.iter().filter(|(digest, _)| used.contains(digest));
         let files = files.map(|(digest, bytes)| {
             let of = of(digest).map(|piece| piece.of.clone()).unwrap_or_default();
-            (digest.clone(), FileThere { bytes: *bytes, of })
+            let attested = attested.get(digest.as_str()).copied().flatten();
+            let bytes = *bytes;
+            (
+                digest.clone(),
+                FileThere {
+                    bytes,
+                    of,
+                    attested,
+                },
+            )
         });
         document.made = Some(Made {
             on: crate::today(),
@@ -411,7 +485,13 @@ impl Ferro {
                 "nothing was removed: what could not be had may only be there in an older version"
                     .to_owned(),
             );
+        } else if prune && !plan.uncertain.is_empty() {
+            done.notes.push(format!(
+                "nothing was removed, as what is there may be the last there is: {}",
+                plan.uncertain.join("; ")
+            ));
         } else if prune {
+            within(directory)?;
             let kept: BTreeSet<&str> = plan.pieces.iter().map(|p| p.digest.as_str()).collect();
             done.removed = forget(directory, &kept);
         }
@@ -507,72 +587,81 @@ impl Ferro {
     }
 
     /// The build attestations of a file of FERRO's packages, looked for, checked and put
-    /// beside it. The inner error: it must not be used.
+    /// beside it: what there is of them. The inner error: the file must not be used.
     fn mirror_attest(
         &self,
         room: &Room<'_>,
         piece: &Piece,
-        notes: &mut Vec<String>,
-    ) -> Result<Result<(), String>, Error> {
+        done: &mut MirrorDone,
+    ) -> Result<Result<Option<Attested>, String>, Error> {
         let Some((formula, declared)) = &piece.attested else {
-            return Ok(Ok(()));
+            return Ok(Ok(None));
         };
         let sha256 = piece.digest.as_str();
         let place = declared.clone();
         let place = place.or_else(|| ferro_attest::published_at(&piece.url, sha256));
         let Some(place) = place else {
-            return Ok(Ok(()));
+            return Ok(Ok(None));
         };
         let name = Mirror::attestation(sha256);
         let there = room.directory.join(&name);
         // Asked once: the servers of the projects count the questions.
         if super::content(&there).is_ok_and(|text| text == NONE.as_bytes()) {
-            return Ok(Ok(()));
+            return Ok(Ok(Some(Attested::None)));
         }
-        let kept = self.attestation_file(sha256);
-        let text = super::content(&there).or_else(|_| super::content(&kept));
-        let text = match text {
-            Ok(text) => text,
-            Err(_) => {
-                let to = room.aside("attestation");
-                let received = room.downloader.download(&place, &to, &mut |_, _| {});
-                let text = fs::read(&to).unwrap_or_default();
-                let _ = fs::remove_file(&to);
-                match received {
-                    Ok(_) => text,
-                    Err(DownloadError::Status { status: 404, .. }) => {
-                        room.put(&name, NONE.as_bytes())?;
-                        return Ok(Ok(()));
-                    }
-                    Err(DownloadError::Stopped) => return Err(DownloadError::Stopped.into()),
-                    Err(error) => {
-                        notes.push(format!(
-                            "the build attestation of {} is not in the mirror: {error}",
-                            piece.of
-                        ));
-                        return Ok(Ok(()));
-                    }
+        let artifact = room.directory.join(Mirror::file(&piece.digest));
+        let project = project_of(formula, &piece.url);
+        let judged = |text: &[u8]| {
+            let text = String::from_utf8_lossy(text);
+            proof(project.as_deref(), sha256, &text, &artifact)
+        };
+        // Those that prove nothing are not those of the project: it is asked.
+        for file in [&there, &self.attestation_file(sha256)] {
+            if let Ok(text) = super::content(file)
+                && matches!(judged(&text), Proof::Good)
+            {
+                room.put(&name, &text)?;
+                return Ok(Ok(Some(Attested::Good)));
+            }
+        }
+        let to = room.aside("attestation");
+        let received = room.downloader.download(&place, &to, &mut |_, _| {});
+        let text = fs::read(&to).unwrap_or_default();
+        let _ = fs::remove_file(&to);
+        let found = match received {
+            Ok(_) => match judged(&text) {
+                Proof::Good => {
+                    room.put(&name, &text)?;
+                    return Ok(Ok(Some(Attested::Good)));
                 }
+                Proof::Nothing => Attested::None,
+                Proof::Unread => Attested::Unread,
+                Proof::False(why) => {
+                    let _ = fs::remove_file(&there);
+                    return Ok(Err(format!("its build attestation is refused: {why}")));
+                }
+            },
+            Err(DownloadError::Status { status: 404, .. }) => Attested::None,
+            Err(DownloadError::Stopped) => return Err(DownloadError::Stopped.into()),
+            Err(error) => {
+                let name = format!("the build attestation of {}", piece.of);
+                done.missed.push(LeftOut::new(name, error.to_string()));
+                Attested::Missed
             }
         };
-        let read = String::from_utf8_lossy(&text);
-        let artifact = room.directory.join(Mirror::file(&piece.digest));
-        match crate::attest::judged(formula, sha256, &read, &artifact) {
-            Ok(()) => {
-                room.put(&name, &text)?;
-                Ok(Ok(()))
-            }
-            Err(why) => {
-                let _ = fs::remove_file(&there);
-                Ok(Err(format!("its build attestation is refused: {why}")))
-            }
+        match found {
+            Attested::None => room.put(&name, NONE.as_bytes())?,
+            // What may be there is false.
+            _ => drop(fs::remove_file(&there)),
         }
+        Ok(Ok(Some(found)))
     }
 
     /// FERRO for a system, with its signature: what is to be put in the mirror, and its size.
     fn mirror_ferro(
         &self,
         room: &Room<'_>,
+        downloader: &Downloader,
         binary: &Binary,
         publisher: &Publisher,
     ) -> Result<(Vec<Named>, u64), Error> {
@@ -583,7 +672,7 @@ impl Ferro {
         let fetch = |name: &str| -> Result<Vec<u8>, Error> {
             let url = format!("{}/{name}", published.source);
             let to = room.aside(name);
-            let received = room.downloader.download(&url, &to, &mut |_, _| {});
+            let received = downloader.download(&url, &to, &mut |_, _| {});
             received.map_err(|error| match error {
                 DownloadError::Stopped => error.into(),
                 error => failed(error.to_string()),
@@ -603,7 +692,7 @@ impl Ferro {
             vec![
                 (at(""), content),
                 (at(".sigstore.json"), signature),
-                (at(".sha256"), format!("{digest}  {archive}\n").into_bytes()),
+                (at(".sha256"), listed(&digest, archive).into_bytes()),
                 (at(".json"), text.clone()),
             ],
             bytes,
@@ -648,11 +737,16 @@ impl Ferro {
                 .map(|digest| directory.join(Mirror::file(digest)));
             let there = path
                 .ok()
-                .filter(|path| path.is_file())
+                .filter(|path| is_ordinary(path))
                 .map(|path| hash_file(&path));
             let problem = match (there, parsed) {
                 (Some(Ok(there)), Ok(digest)) if there == digest => {
                     check.files.add(Some(file.bytes));
+                    if let Err(why) = attested_in(&directory, &digest, file.attested) {
+                        let why = format!("the build attestation of {}: {why}", file.of);
+                        check.problems.push(why);
+                    }
+                    check.notes.extend(file.unattested());
                     continue;
                 }
                 (Some(Ok(_)), _) => "damaged".to_owned(),
@@ -668,8 +762,7 @@ impl Ferro {
                 check.unneeded.add(Some(bytes));
             }
         }
-        let read =
-            |name: &str| super::content(&directory.join(name)).map_err(|e| format!("{name}: {e}"));
+        let read = |name: &str| read_in(&directory, name);
         for system in &made.systems {
             let Some(tag) = Tag::parse(&system.system) else {
                 check
@@ -677,49 +770,44 @@ impl Ferro {
                     .push(format!("`{}` is not a system", system.system));
                 continue;
             };
-            if system.homebrew.is_some() {
+            if let Some(day) = &system.homebrew {
                 let name = brew_catalog(&tag);
                 let signed = read(&name).and_then(|document| {
                     let signed = self.brew_store(&tag).signed(&document);
-                    signed.map_err(|e| format!("{name}: {e}"))
+                    let signed = signed.map_err(|e| format!("{name}: {e}"))?;
+                    let made = ferro_model::format_date(signed.generated_at);
+                    match made == *day {
+                        true => Ok(()),
+                        false => Err(format!("{name} is the one of {made}, not of {day}")),
+                    }
                 });
                 check.problems.extend(signed.err());
             }
-            if system.ferro.is_some() {
+            if let Some(version) = &system.ferro {
                 let archive = crate::selfupdate::archive_of(tag.platform());
-                let at = |extension: &str| format!("{}/{archive}{extension}", super::FERRO);
-                let whole = || -> Result<(), String> {
-                    let mut published: Published = serde_json::from_slice(&read(&at(".json"))?)
-                        .map_err(|e| format!("{}: {e}", at(".json")))?;
-                    published.archive.clone_from(&archive);
-                    let (content, signature) = (read(&at(""))?, read(&at(".sigstore.json"))?);
-                    judged(&published, &content, &signature, publisher)
-                        .map_err(|why| format!("{}: {why}", at("")))
+                let problem = match ferro_in(&directory, &archive, publisher) {
+                    Ok(there) if there.version != *version => Some(format!(
+                        "ferro/{archive} is the {}, not the {version}",
+                        printable(&there.version, 40)
+                    )),
+                    Ok(_) => None,
+                    Err(why) => Some(why),
                 };
-                let problem = whole().err();
                 check
                     .problems
                     .extend(problem.filter(|it| !check.problems.contains(it)));
             }
         }
         if let Some(official) = &made.official {
-            let name = format!("{}/{ARCHIVE}", super::FERRO);
-            let signed = || {
-                let attestation = read(&format!("{name}.sigstore.json"))?;
-                let attestation = String::from_utf8_lossy(&attestation).into_owned();
-                crate::catalog::signed(&read(&name)?, &attestation, publisher)
-                    .map_err(|why| format!("{name}: {why}"))
-            };
-            match signed() {
+            match official_in(&directory, publisher) {
                 Err(problem) => check.problems.push(problem),
-                Ok(catalog) if catalog.header.expired(ferro_db::now()) => {
-                    check.notes.push(format!(
-                        "the official catalog there expired on {}: a new machine uses the one of \
-                         its FERRO, until this mirror is updated",
-                        printable(&official.expires, 40)
+                Ok(there) if there.header.version != official.version => {
+                    check.problems.push(format!(
+                        "ferro/{ARCHIVE} is the {}, not the {}",
+                        there.header.version, official.version
                     ));
                 }
-                Ok(_) => {}
+                Ok(_) => check.notes.extend(expired(official)),
             }
         }
         check.good = check.problems.is_empty();
@@ -730,6 +818,82 @@ impl Ferro {
 /// Written when a project said that it has no attestation of a file: that it was not asked is
 /// another thing.
 pub(super) const NONE: &str = "{\"attestations\":[]}";
+
+fn read_in(directory: &Path, name: &str) -> Result<Vec<u8>, String> {
+    super::content(&directory.join(name)).map_err(|e| format!("{name}: {e}"))
+}
+
+/// What `sha256sum` writes of a file.
+fn listed(digest: &Sha256Hex, archive: &str) -> String {
+    format!("{digest}  {archive}\n")
+}
+
+/// The FERRO that a mirror has under this name, once everything that goes with it is what it
+/// must be.
+pub(super) fn ferro_in(
+    directory: &Path,
+    archive: &str,
+    publisher: &Publisher,
+) -> Result<Published, String> {
+    let name = format!("{}/{archive}", super::FERRO);
+    let read = |extension: &str| read_in(directory, &format!("{name}{extension}"));
+    let mut published: Published =
+        serde_json::from_slice(&read(".json")?).map_err(|e| format!("{name}.json: {e}"))?;
+    archive.clone_into(&mut published.archive);
+    published.sha256.make_ascii_lowercase();
+    judged(&published, &read("")?, &read(".sigstore.json")?, publisher)
+        .map_err(|why| format!("{name}: {why}"))?;
+    let digest = Sha256Hex::parse(&published.sha256).map_err(|e| format!("{name}: {e}"))?;
+    match read(".sha256")? == listed(&digest, archive).as_bytes() {
+        true => Ok(published),
+        false => Err(format!("{name}.sha256: it is not the one of this file")),
+    }
+}
+
+/// The official catalog that a mirror has, on the same conditions. It may have expired.
+pub(super) fn official_in(directory: &Path, publisher: &Publisher) -> Result<Catalog, String> {
+    let name = format!("{}/{ARCHIVE}", super::FERRO);
+    let read = |extension: &str| read_in(directory, &format!("{name}{extension}"));
+    let announced: Announced =
+        serde_json::from_slice(&read(".json")?).map_err(|e| format!("{name}.json: {e}"))?;
+    let (archive, attestation) = (read("")?, read(".sigstore.json")?);
+    let attestation = String::from_utf8_lossy(&attestation);
+    let catalog = crate::catalog::signed(&archive, &attestation, publisher)
+        .map_err(|why| format!("{name}: {why}"))?;
+    match announced.is(&archive) && announced.version == catalog.header.version {
+        true => Ok(catalog),
+        false => Err(format!("{name}.json: it announces another catalog")),
+    }
+}
+
+/// Whether what a mirror has of the attestations of a file is what it says of them. Which
+/// project they are to be of is for whoever has the formula to say.
+fn attested_in(directory: &Path, digest: &Sha256Hex, said: Option<Attested>) -> Result<(), String> {
+    let text = super::content(&directory.join(Mirror::attestation(digest.as_str())));
+    let text = match text {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return match said {
+                Some(Attested::Good) => Err("missing".to_owned()),
+                _ => Ok(()),
+            };
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let artifact = directory.join(Mirror::file(digest));
+    match proof(
+        None,
+        digest.as_str(),
+        &String::from_utf8_lossy(&text),
+        &artifact,
+    ) {
+        Proof::Good => Ok(()),
+        Proof::Nothing if said != Some(Attested::Good) => Ok(()),
+        Proof::Nothing => Err("missing".to_owned()),
+        Proof::Unread => Err("it proves nothing".to_owned()),
+        Proof::False(why) => Err(why),
+    }
+}
 
 /// Whether an archive is FERRO, as its CI made it.
 fn judged(
@@ -768,21 +932,18 @@ fn said(systems: &[MirrorSystem]) -> Vec<MirrorSystem> {
     systems
 }
 
-/// FERRO could not be had for a system: the one that is there stays.
+/// FERRO could not be had for a system: the one that is `there` stays, if it is good.
 fn forget_ferro(
     systems: &mut [MirrorSystem],
     binary: &Binary,
     left: &LeftOut,
-    before: Option<&Document>,
+    there: Option<&str>,
 ) {
     let of =
         |system: &str| Tag::parse(system).map(|tag| crate::selfupdate::archive_of(tag.platform()));
-    let before = before.and_then(|before| before.made.as_ref());
     for system in systems {
         if of(&system.system).as_ref() == Some(&binary.published.archive) {
-            let before = before.into_iter().flat_map(|made| &made.systems);
-            let mut before = before.filter(|it| it.system == system.system);
-            system.ferro = before.next().and_then(|it| it.ferro.clone());
+            system.ferro = there.map(str::to_owned);
             system.left_out.push(left.clone());
         }
     }

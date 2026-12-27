@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::selfupdate::Signer;
 use crate::taps::TapUpdate;
-use crate::{Check, Error, Ferro, Status};
+use crate::{Asker, Check, Error, Ferro, Status};
 
 /// The archive, where it is published and in its attestation.
 pub const ARCHIVE: &str = "ferro-catalog.tar.gz";
@@ -71,6 +71,13 @@ pub(crate) struct Announced {
     sha256: String,
     #[serde(skip)]
     source: String,
+}
+
+impl Announced {
+    /// Whether this archive is the one announced.
+    pub(crate) fn is(&self, archive: &[u8]) -> bool {
+        sha256(archive).is_ok_and(|digest| self.sha256.eq_ignore_ascii_case(&digest))
+    }
 }
 
 /// The catalog downloaded last (`state.json`).
@@ -331,11 +338,37 @@ impl Ferro {
 
     fn look_in(&self, publisher: &Publisher, work: &Path) -> Result<Looked, String> {
         // The other address is the second attempt.
-        let downloader = self
-            .downloader_with(impatient(&self.config))
-            .map_err(|e| e.to_string())?;
+        let askers = self.askers(impatient(&self.config), self.mirror());
+        let mut problems = Vec::new();
+        for asker in askers.map_err(|e| e.to_string())? {
+            let looked = published(&asker.downloader, publisher, work)
+                .and_then(|published| self.look_among(&published, &asker, publisher, work));
+            match looked {
+                Ok(Looked::NotPublished) => {}
+                Ok(looked) => {
+                    if asker.mirrored && !problems.is_empty() {
+                        // It may be older: it never serves without a word.
+                        tracing::warn!("{}: the mirror is asked instead", problems.join("; "));
+                    }
+                    return Ok(looked);
+                }
+                Err(problem) => problems.push(problem),
+            }
+        }
+        match problems.is_empty() {
+            true => Ok(Looked::NotPublished),
+            false => Err(problems.join("; ")),
+        }
+    }
 
-        let published = published(&downloader, publisher, work)?;
+    /// Takes the newest of those that are published, the newest first.
+    fn look_among(
+        &self,
+        published: &[Announced],
+        asker: &Asker,
+        publisher: &Publisher,
+        work: &Path,
+    ) -> Result<Looked, String> {
         let Some(latest) = published.first().map(|announced| announced.version) else {
             return Ok(Looked::NotPublished);
         };
@@ -354,13 +387,15 @@ impl Ferro {
             })
         };
         let mut problems = Vec::new();
-        for announced in &published {
+        for announced in published {
             if announced.version <= floor && !again(announced) {
                 continue;
             }
-            match self.take(&downloader, announced, publisher, work) {
+            match self.take(asker, announced, publisher, work) {
                 Ok(()) => return Ok(Looked::Replaced),
-                Err(problem) => problems.push(format!("{}: {problem}", announced.source)),
+                Err(problem) => {
+                    problems.push(format!("{}: {problem}", source_of(asker, announced)));
+                }
             }
         }
         if !problems.is_empty() {
@@ -380,7 +415,7 @@ impl Ferro {
     /// Downloads a catalog, checks it, and puts it in place.
     fn take(
         &self,
-        downloader: &Downloader,
+        asker: &Asker,
         announced: &Announced,
         publisher: &Publisher,
         work: &Path,
@@ -389,14 +424,14 @@ impl Ferro {
             archive,
             bundle,
             catalog,
-        } = received(downloader, announced, publisher, work)?;
+        } = received(asker, announced, publisher, work)?;
         let (digest, version) = (announced.sha256.clone(), catalog.header.version);
         self.place(&digest, &archive, &bundle)?;
         let now = ferro_db::now();
         self.record(&State {
             version,
             sha256: digest,
-            source: announced.source.clone(),
+            source: source_of(asker, announced),
             downloaded_at: now,
             checked_at: now,
         })?;
@@ -446,6 +481,14 @@ impl Ferro {
     }
 }
 
+/// Where a catalog came from, as it is told.
+fn source_of(asker: &Asker, announced: &Announced) -> String {
+    match asker.mirrored {
+        true => format!("{} (from the mirror)", announced.source),
+        false => announced.source.clone(),
+    }
+}
+
 /// Who downloads what FERRO can do without. The other address is the second attempt.
 pub(crate) fn impatient(config: &Config) -> DownloadOptions {
     DownloadOptions {
@@ -488,14 +531,14 @@ pub(crate) struct Received {
 
 /// Downloads a catalog, and checks it.
 pub(crate) fn received(
-    downloader: &Downloader,
+    asker: &Asker,
     announced: &Announced,
     publisher: &Publisher,
     work: &Path,
 ) -> Result<Received, String> {
     let fetch = |name: &str, most: usize| {
         let url = format!("{}/{name}", announced.source);
-        receive(downloader, &url, &work.join(name), most).map_err(|e| e.to_string())
+        receive(&asker.downloader, &url, &work.join(name), most).map_err(|e| e.to_string())
     };
     let archive = fetch(ARCHIVE, MOST[1])?;
     if sha256(&archive)? != announced.sha256 {
@@ -512,7 +555,14 @@ pub(crate) fn received(
         ));
     }
     if catalog.header.expired(ferro_db::now()) {
-        return Err(format!("it expired on {}", catalog.header.expires));
+        let on = &catalog.header.expires;
+        return Err(match asker.mirrored {
+            false => format!("it expired on {on}"),
+            true => format!(
+                "it expired on {on}. `ferro mirror update`, with a network, puts the one of today \
+                 in the mirror"
+            ),
+        });
     }
     if catalog.contents().0.is_empty() {
         return Err("this ferro can read none of its formulas".to_owned());
