@@ -1148,7 +1148,7 @@ pub enum BrewCommand {
         /// Leave the packages already there at their version
         #[arg(long, global = true)]
         no_upgrade: bool,
-        /// Run the commands the file asks for without asking
+        /// Run the commands the file asks for, and what its applications run, without asking
         #[arg(short, long, global = true)]
         yes: bool,
     },
@@ -1374,7 +1374,7 @@ pub struct CaskArgs {
     /// Where applications go, instead of `/Applications`
     #[arg(long, value_name = "DIRECTORY")]
     pub appdir: Option<String>,
-    /// Let the programs of vendors install applications without asking
+    /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,
 }

@@ -1307,9 +1307,13 @@ fn applications() {
     let url = world.server.serve("/font.zip", archive);
     let font = world.catalog.casks.last_mut().unwrap();
     (font.urls, font.sha256) = (vec![url], Some(digest));
-    world.cask("packaged", "1.0", json!({ "pkg": ["Tool.pkg"] }));
+    let step = |step: serde_json::Value| json!({ "postflight_steps": [{ "steps": [step] }] });
+    let by_root = || step(json!({ "type": "terminate_process", "name": "x", "sudo": true }));
+    world.cask("rooted", "1.0", by_root());
     let script = json!({ "installer": [{ "script": { "executable": "setup" } }] });
     world.cask("made", "1.0", script);
+    let run = json!({ "type": "run", "command": { "base": "staged_path", "path": "setup" } });
+    world.cask("finished", "1.0", step(run));
     let mut talk = world.talk();
     let (plan, card) = talk.plan(Want::Install(application("font-test")));
     assert_eq!(told(&card.changes), ["font-test 1.0"]);
@@ -1317,7 +1321,11 @@ fn applications() {
     talk.session.ask(Ask::Go { plan });
     let end = talk.end();
     assert_eq!(told(&end.done), ["font-test 1.0"], "{end:?}");
-    for (name, reason) in [("packaged", Reason::Administrator), ("made", Reason::Maker)] {
+    for (name, reason) in [
+        ("rooted", Reason::Administrator),
+        ("made", Reason::Maker),
+        ("finished", Reason::Maker),
+    ] {
         talk.session
             .ask(Ask::Plan(Want::Install(application(name))));
         let trouble = talk.trouble();
@@ -1327,8 +1335,8 @@ fn applications() {
             [format!("ferro install homebrew/cask/{name}")]
         );
     }
-    // Its next version is an installer: said on its row, and left out.
-    world.cask("font-test", "2.0", json!({ "pkg": ["Tool.pkg"] }));
+    // Its next version asks for the administrator: said on its row, and left out.
+    world.cask("font-test", "2.0", by_root());
     let lists = talk.lists();
     let font = row(&lists.installed, "font-test");
     assert_eq!(font.newer.as_deref(), Some("2.0"));

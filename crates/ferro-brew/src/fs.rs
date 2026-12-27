@@ -10,6 +10,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::BrewError;
+use crate::caskroom::quoted;
 
 pub(crate) fn failed(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> BrewError {
     let path = path.display().to_string();
@@ -227,6 +228,28 @@ fn take_over(from: &Path, partial: &Path, to: &Path) -> io::Result<()> {
         tracing::warn!("{} could not be removed: {error}", gone.display());
     }
     Ok(())
+}
+
+/// Whether something can be put in a directory, or in the one it will be made in.
+pub(crate) fn writable(directory: &Path) -> bool {
+    let mut at = directory;
+    while !at.is_dir() {
+        match at.parent() {
+            Some(parent) if !present(at) => at = parent,
+            _ => return false,
+        }
+    }
+    // What the mode says is not enough: access lists, a disk that is read-only.
+    // One name, so that what an interruption leaves is removed by the next one.
+    let probe = at.join(".ferro-write-test");
+    let made = match fs::File::create_new(&probe) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return false,
+        made => made.is_ok(),
+    };
+    fs::remove_file(&probe).map_or_else(
+        |error| made || error.kind() == io::ErrorKind::NotFound,
+        |()| true,
+    )
 }
 
 /// Starts a program, again if it is "busy": another one, started at the same moment,
@@ -975,6 +998,31 @@ impl Journal {
         self.change(undo(mark(&partial)), || take_over(from, &partial, to))
     }
 
+    /// The same, done by `by`, which can do what this program cannot (the administrator).
+    /// Undone, it has to be by it too: what is at `to` goes back first, and nothing is left
+    /// of this change; else it is a change that could not be undone.
+    pub fn rename_by(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        by: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let was = mark(from);
+        let undo = |is: Mark| Undo::Move {
+            before: from.to_path_buf(),
+            now: to.to_path_buf(),
+            was: was.clone(),
+            is,
+        };
+        self.change(undo(was.clone()), by)?;
+        // A copy, on another disk.
+        let is = mark(to);
+        if is != was {
+            self.change(undo(is), || Ok(()))?;
+        }
+        Ok(())
+    }
+
     /// Puts `new`, from the same disk, in place of what is at `path`, which goes to
     /// `aside`. In one step where the disk can: at any moment, one of them is there.
     pub fn replace(&mut self, path: &Path, new: &Path, aside: &Path) -> io::Result<()> {
@@ -1174,7 +1222,14 @@ impl Journal {
                 Ok(()) if left.is_empty() => drop(self.note(&[UNDONE])),
                 Ok(()) => {}
                 Err((path, error)) => {
-                    problems.push(format!("{}: {error}", path.display()));
+                    let problem = format!("{}: {error}", path.display());
+                    let by_hand = self
+                        .by_hand(&step)
+                        .filter(|_| error.kind() == io::ErrorKind::PermissionDenied);
+                    problems.push(match by_hand {
+                        Some(command) => format!("{problem}. To type yourself: {command}"),
+                        None => problem,
+                    });
                     left.push(step);
                 }
             }
@@ -1187,6 +1242,22 @@ impl Journal {
             }
         }
         problems
+    }
+
+    /// What an administrator types to undo what one had done, see [`Journal::rename_by`]:
+    /// after an interruption, nothing asks for a password.
+    fn by_hand(&self, step: &Undo) -> Option<String> {
+        let Undo::Move { before, now, .. } = step else {
+            return None;
+        };
+        let word = |path: &Path| quoted(&path.to_string_lossy());
+        let ours = |path: &Path| path.starts_with(self.directory());
+        Some(match (ours(before), ours(now)) {
+            // What was there before.
+            (false, true) => format!("sudo /bin/mv -- {} {}", word(now), word(before)),
+            _ if writable(now.parent()?) => return None,
+            _ => format!("sudo /bin/rm -r -f -- {}", word(now)),
+        })
     }
 
     /// Where someone else put something since the interruption.
@@ -1605,6 +1676,38 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
+
+    /// What an interruption leaves where only the administrator can undo it.
+    #[test]
+    fn the_administrator_is_told_what_to_type() {
+        let dir = TempDir::new("brew-fs-by-hand");
+        let (operation, library) = (dir.path().join("op"), dir.path().join("My Library"));
+        // One that nobody can write in, for whoever runs this.
+        fs::create_dir_all(library.join(".ferro-write-test/x")).unwrap();
+        let journal = Journal::open(&operation, "x").unwrap();
+        let told = |before: &Path, now: &Path| {
+            let step = Undo::Move {
+                before: before.to_path_buf(),
+                now: now.to_path_buf(),
+                was: Mark::new(),
+                is: Mark::new(),
+            };
+            journal.by_hand(&step)
+        };
+        let (at, aside) = (library.join("x"), operation.join("root-0"));
+        let (place, kept) = (quoted(&at.to_string_lossy()), aside.display());
+        assert_eq!(
+            told(&at, &aside),
+            Some(format!("sudo /bin/mv -- {kept} {place}"))
+        );
+        assert_eq!(
+            told(&dir.path().join("new"), &at),
+            Some(format!("sudo /bin/rm -r -f -- {place}"))
+        );
+        assert_eq!(told(&dir.path().join("new"), &dir.path().join("x")), None);
+        let done = Undo::RemoveDir(at);
+        assert_eq!(journal.by_hand(&done), None);
+    }
 
     #[test]
     fn a_move_to_another_disk_leaves_one_place() {

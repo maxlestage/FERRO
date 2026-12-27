@@ -589,12 +589,15 @@ pub struct Asked {
 pub struct Agreed {
     /// Those that were last compiled for Intel Macs, shown with all that comes with them.
     lasts: Vec<String>,
-    /// The applications installed by a program of their vendor.
+    /// The applications whose commands were accepted: programs of their vendors, and what only
+    /// an administrator can do.
     pub vendors: Vec<String>,
     /// The applications stay as they are: it was not accepted.
     pub declined: bool,
     /// The same for these alone: the applications of a Brewfile are asked about one by one.
     pub refused: Vec<String>,
+    /// Those whose commands were refused together, each time.
+    pub kept_out: Vec<Vec<String>>,
 }
 
 /// Has accepted, before anything is done, all that has to be: of `packages`, and of the

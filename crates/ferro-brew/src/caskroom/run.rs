@@ -95,7 +95,7 @@ impl Call {
 }
 
 /// A word a shell reads as `text`, as Ruby's `shellescape` writes it.
-pub(super) fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     if text.is_empty() {
         return "''".to_owned();
     }

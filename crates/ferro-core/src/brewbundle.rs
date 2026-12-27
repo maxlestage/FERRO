@@ -272,11 +272,11 @@ impl Ferro {
     /// What installing the applications of a bundle that go to the same places comes to.
     pub fn brew_bundle_casks(
         &self,
-        needs: &BundleNeeds,
+        casks: &[(String, Vec<(String, String)>)],
         options: &CaskOptions,
     ) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
         let mut plans = Vec::new();
-        for (token, places) in &needs.casks {
+        for (token, places) in casks {
             let mut options = options.clone();
             options.places.clone_from(places);
             let mode = match self.cask_installed(token)? {

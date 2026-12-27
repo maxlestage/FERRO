@@ -12,7 +12,7 @@ use ferro_brew::cask::{self, CaskEntry, CaskSystem};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
-use ferro_brew::{BrewError, CaskLookup, Hit, Index, Prefix, leaving, pour};
+use ferro_brew::{BrewError, CaskLookup, Consent, Hit, Index, Prefix, leaving, pour};
 use ferro_cache::ArtifactCache;
 use ferro_downloader::{Answer, Ask};
 use ferro_installer::{Progress, Step};
@@ -52,6 +52,8 @@ pub struct CaskStep {
     /// The version of Homebrew that made the catalog it is from, when that is not the one
     /// there is now, but an older one: it was kept for the version that is installed.
     pub kept: Option<String>,
+    /// What it runs that the user has to accept first, if anything.
+    pub consent: Option<Consent>,
 }
 
 /// What installing or upgrading casks comes to.
@@ -154,6 +156,15 @@ struct Ground {
 }
 
 impl Ground {
+    /// Where the applications of a cask go: with an older version of it, when it is `here`.
+    fn appdir(&self, here: Option<&Cask>) -> PathBuf {
+        let asked = self.options.places.iter().any(|(key, _)| key == "appdir");
+        let kept = here.and_then(|cask| cask.chosen.get("appdir"));
+        let kept = kept.filter(|_| !asked).map(PathBuf::from);
+        kept.or_else(|| self.places.get("appdir"))
+            .unwrap_or_else(|| PathBuf::from("/Applications"))
+    }
+
     fn context(&self) -> Context<'_> {
         Context {
             prefix: &self.prefix,
@@ -161,6 +172,7 @@ impl Ground {
             home: &self.home,
             user: &self.user,
             linux: self.linux,
+            library: Path::new("/Library"),
             runner: &*self.runner,
             administrator: self.options.administrator,
             vendor_programs: self.options.vendor_programs,
@@ -396,11 +408,13 @@ impl Ferro {
         self.runner = runner;
     }
 
-    /// Does `work` with what decides whether a cask can be installed here.
+    /// Does `work` with what decides whether a cask can be installed here, with its
+    /// applications in `appdir`.
     fn cask_system<T>(
         &self,
         place: &Place,
         administrator: bool,
+        appdir: &Path,
         work: impl FnOnce(&CaskSystem<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let today = today();
@@ -416,6 +430,7 @@ impl Ferro {
             arm: self.platform.arch == Arch::Aarch64,
             can_sudo: administrator,
             prefix: &place.prefix,
+            appdir,
             today: &today,
         })
     }
@@ -522,7 +537,10 @@ impl Ferro {
             Err(error) => return self.cask_kept_info(name)?.ok_or(error),
         };
         let cask = cask.localised(&languages(place.tag.is_linux()))?;
-        let refusal = self.cask_system(&place, true, |system| Ok(cask::refusal(&cask, system)))?;
+        let appdir = Path::new("/Applications");
+        let refusal = self.cask_system(&place, true, appdir, |system| {
+            Ok(cask::refusal(&cask, system))
+        })?;
         let retired = leaving::cask(&index, &cask, &today());
         let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
@@ -805,6 +823,7 @@ impl Ferro {
             _ => None,
         };
         let administrator = ground.options.administrator;
+        let appdir;
         let (casks, present, upgrade, kept) = if let Some(again) = again {
             plan.warnings.push(again.said);
             for need in &again.entry.depends_on.casks {
@@ -814,11 +833,12 @@ impl Ferro {
                 }
             }
             let cask = again.entry.localised(languages)?;
-            self.cask_system(place, administrator, |system| {
-                match cask::refusal(&cask, system) {
-                    Some(error) => Err(error.into()),
-                    None => Ok(()),
-                }
+            appdir = ground.appdir(Some(&again.here));
+            self.cask_system(place, administrator, &appdir, |system| match cask::refusal(
+                &cask, system,
+            ) {
+                Some(error) => Err(error.into()),
+                None => Ok(()),
             })?;
             (vec![cask], Some(again.here), true, again.kept)
         } else {
@@ -854,7 +874,8 @@ impl Ferro {
                 (Some(_), Mode::Reinstall) => true,
                 (None, _) => false,
             };
-            let casks = self.cask_system(place, administrator, |system| {
+            appdir = ground.appdir(present.as_ref());
+            let casks = self.cask_system(place, administrator, &appdir, |system| {
                 let casks = cask::installable(index, &token, system)?;
                 let localised = casks.iter().map(|cask| cask.localised(languages));
                 let casks = localised.collect::<Result<Vec<_>, _>>()?;
@@ -923,6 +944,9 @@ impl Ferro {
                 },
                 on_request: asked,
                 kept: kept.clone().filter(|_| asked),
+                consent: self.cask_system(place, administrator, &appdir, |system| {
+                    Ok(cask::consent(&cask, system))
+                })?,
                 cask,
             };
             let order = self.cask_order(&step, ground);
@@ -1014,9 +1038,12 @@ impl Ferro {
     ) -> Result<CaskStep, Error> {
         let ground = self.cask_ground(options)?;
         let cask = step.cask.localised(&languages(ground.linux))?;
-        self.cask_system(place, false, |system| match cask::refusal(&cask, system) {
-            Some(error) => Err(error.into()),
-            None => Ok(()),
+        let appdir = ground.appdir(None);
+        self.cask_system(place, false, &appdir, |system| {
+            match cask::refusal(&cask, system) {
+                Some(error) => Err(error.into()),
+                None => Ok(()),
+            }
         })?;
         self.cask_allowed(&cask, !step.on_request)?;
         let step = CaskStep { cask, ..step };
@@ -1045,7 +1072,8 @@ impl Ferro {
     fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
         let place = self.brew_place()?;
         let cask = cask.localised(&languages(ground.linux))?;
-        self.cask_system(&place, ground.options.administrator, |system| {
+        let (administrator, appdir) = (ground.options.administrator, ground.appdir(None));
+        self.cask_system(&place, administrator, &appdir, |system| {
             Ok(cask::refusal(&cask, system).is_none())
         })
     }
@@ -1344,8 +1372,8 @@ impl Ferro {
             name: token.clone(),
             reason,
         };
-        let url = cask.urls.first();
-        let url = url.ok_or_else(|| refused("it has no address".to_owned()))?;
+        let url = cask.address();
+        let url = &url.ok_or_else(|| refused("it has no address".to_owned()))?;
         let downloads = self.paths.downloads();
         if cask.url_specs.branch.is_some() {
             return self.cask_fetch_files(cask, url, progress);

@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::artifact::{Artifact, Attempt, Script, executable, is_held, texts, writable};
+use super::artifact::{Artifact, Attempt, Script, executable, is_held, texts};
 use super::run::Call;
 use super::{Context, Work, protected, record};
-use crate::fs::{failed, is_real_dir, present, remove_any};
+use crate::fs::{failed, is_real_dir, present, remove_any, writable};
 use crate::{BrewError, Prefix, glob};
 
 /// Homebrew's order, but for the last two: they are done when all the rest is.
@@ -681,7 +681,7 @@ impl Work<'_> {
     }
 }
 
-fn remove(path: &Path) -> Call {
+pub(super) fn remove(path: &Path) -> Call {
     Call::new("/bin/rm").args(["-r".as_ref(), "-f".as_ref(), "--".as_ref(), path])
 }
 
@@ -728,6 +728,14 @@ pub(super) fn zapped(context: &Context<'_>, value: &Value) -> Vec<PathBuf> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether `path` is one of the directories of the system, however it is written: a Mac
+/// makes no difference between `/library` and `/Library`.
+pub(crate) fn is_of_the_system(path: &str) -> bool {
+    protected::SYSTEM
+        .iter()
+        .any(|dir| dir.eq_ignore_ascii_case(path))
 }
 
 pub(super) fn system_directory(path: &Path) -> bool {

@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::artifact::{Attempt, Phase, Site, texts, writable};
+use super::artifact::{Attempt, Phase, Site, texts};
 use super::run::{Call, find, system_path};
-use super::{Context, Work};
-use crate::fs::{copy_all, failed, is_real_dir, present};
+use super::{Context, Rooted, Work};
+use crate::fs::{copy_all, failed, is_real_dir, present, writable};
 use crate::steps::{self, Runner};
 use crate::{BrewError, Keg, glob};
 
@@ -42,7 +42,7 @@ fn formula<'a>(context: &Context<'a>, keg: &'a Keg) -> steps::Context<'a> {
 }
 
 /// The first numbers of a version, separated by anything.
-fn numbers(version: &str) -> (String, String) {
+pub(crate) fn numbers(version: &str) -> (String, String) {
     let mut parts = version.split(['.', ',', ':']);
     let major = parts.next().unwrap_or_default().to_owned();
     match parts.next().filter(|minor| !minor.is_empty()) {
@@ -134,6 +134,13 @@ fn flag(step: &Value, key: &str) -> bool {
         .is_some_and(|value| *value != Value::Bool(false))
 }
 
+/// Whether a step copies what a directory has, and not itself.
+fn is_whole(step: &Value) -> bool {
+    let source = step.get("source").and_then(|source| source.get("path"));
+    let source = source.and_then(Value::as_str);
+    source.is_some_and(|path| path.ends_with("/."))
+}
+
 /// The kinds that change files, and where they say which ones.
 fn written(step: &Value) -> Option<&Value> {
     match kind(step) {
@@ -181,11 +188,15 @@ pub(super) fn check(
                     "only an administrator can do it, which was not allowed".to_owned(),
                 ));
             }
-            "run"
-            | "set_ownership"
-            | "terminate_process"
-            | "move_contents"
-            | "delete_keychain_certificate" => {}
+            "set_ownership" => {
+                let paths = step.get("paths").and_then(Value::as_array);
+                for location in paths.into_iter().flatten() {
+                    for path in runner.paths(location).map_err(problem)? {
+                        may_give(context, &path, flag(&step, "non_recursive")).map_err(problem)?;
+                    }
+                }
+            }
+            "run" | "terminate_process" | "move_contents" | "delete_keychain_certificate" => {}
             _ => {
                 let mut plain = step.clone();
                 if let Some(map) = plain.as_object_mut() {
@@ -206,6 +217,19 @@ pub(super) fn check(
                     path.display()
                 )));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the owner of something can change: not of what is not only the cask's. Those of
+/// `/usr/local` can alone, without what they hold.
+fn may_give(context: &Context<'_>, path: &Path, alone: bool) -> Attempt {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    for path in [path, &real] {
+        let below = |path: &Path| path.parent().is_some_and(|up| up.starts_with("/usr/local"));
+        if context.protected(path) && !(alone && below(path)) {
+            return Err(format!("{} is not only for it", path.display()));
         }
     }
     Ok(())
@@ -310,24 +334,14 @@ impl Work<'_> {
                     .map_err(because("move", &source))
             }
             "run" => {
-                let command = one("command")?;
-                let known = command.components().count() > 1 || step["command"]["base"].is_string();
-                let command = match known {
-                    true => command,
-                    false => find(&command.to_string_lossy(), system_path()).unwrap_or(command),
-                };
-                let mut call = Call::new(command)
-                    .args(step.get("args").map(texts).unwrap_or_default())
-                    .root(flag(step, "sudo"));
-                let env = step.get("env").and_then(Value::as_object);
-                call.env = env
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-                    .collect();
+                let call = self.program(runner, step)?;
                 match self.context.must(&call) {
                     Err(error) if !flag(step, "allow_failure") => Err(error.to_string()),
-                    _ => Ok(()),
+                    Err(error) => {
+                        self.notes.push(error.to_string());
+                        Ok(())
+                    }
+                    Ok(_) => Ok(()),
                 }
             }
             "terminate_process" => {
@@ -350,11 +364,7 @@ impl Work<'_> {
                 Ok(())
             }
             // The content of a directory, not itself.
-            "copy"
-                if step["source"]["path"]
-                    .as_str()
-                    .is_some_and(|p| p.ends_with("/.")) =>
-            {
+            "copy" if is_whole(step) => {
                 let (source, target) = (one("source")?, one("target")?);
                 fs::create_dir_all(&target).map_err(because("create", &target))?;
                 copy_all(&source.join("."), &target).map_err(because("write", &target))
@@ -367,22 +377,42 @@ impl Work<'_> {
                 let paths = all("paths")?;
                 let user = step.get("user").and_then(Value::as_str);
                 let me = fs::metadata(self.context.home).map(|m| m.uid()).ok();
-                let mine = user.is_none() && paths.iter().all(|path| owned(path, me));
+                let mine = user.is_none()
+                    && step.get("group").is_none()
+                    && paths.iter().all(|path| owned(path, me));
                 // What is about to go is given to the user only if it has to be.
                 if removal || mine {
                     return Ok(());
                 }
                 let group = step.get("group").and_then(Value::as_str).unwrap_or("staff");
-                let owner = format!("{}:{group}", user.unwrap_or(self.context.user));
-                let mut call = Call::new("/usr/sbin/chown").root(true);
-                if !flag(step, "non_recursive") {
-                    call = call.args(["-R"]);
+                let alone = flag(step, "non_recursive");
+                for path in &paths {
+                    may_give(self.context, path, alone)?;
                 }
-                let call = call.args(["--", &owner]).args(&paths);
+                let give = |owner: &str, paths: &[PathBuf]| {
+                    let recursive = (!alone).then_some("-R");
+                    let call = Call::new("/usr/sbin/chown").args(recursive);
+                    call.args(["--", owner]).args(paths).root(true)
+                };
+                let owner = format!("{}:{group}", user.unwrap_or(self.context.user));
                 self.context
-                    .must(&call)
-                    .map(drop)
-                    .map_err(|e| e.to_string())
+                    .must(&give(&owner, &paths))
+                    .map_err(|e| e.to_string())?;
+                // Only what was just put there: it is to be moved back, then removed.
+                let placed = paths.into_iter().filter_map(|path| {
+                    let own = self.placed.iter().any(|(_, placed)| *placed == path);
+                    own.then_some(path)
+                });
+                let placed: Vec<PathBuf> = placed.collect();
+                if !placed.is_empty() {
+                    let back = give(self.context.user, &placed);
+                    self.rooted.push(Rooted {
+                        mark: self.journal.mark(),
+                        back,
+                        moved: None,
+                    });
+                }
+                Ok(())
             }
             "delete_keychain_certificate" => {
                 let name = step.get("name").and_then(Value::as_str);
@@ -429,6 +459,38 @@ impl Work<'_> {
         }
     }
 
+    /// What a `run` step runs, with nothing between it and what it is given.
+    fn program(&self, runner: &Runner<'_>, step: &Value) -> Attempt<Call> {
+        let location = step.get("command").ok_or("it does not say its command")?;
+        let name = location.get("path").and_then(Value::as_str);
+        // A program of the system, by its name.
+        let bare = name.filter(|name| location.get("base").is_none() && !name.contains('/'));
+        let command = match bare {
+            Some(name) => {
+                find(name, system_path()).ok_or_else(|| format!("this system has no `{name}`"))?
+            }
+            None => runner.path(location)?,
+        };
+        let args = step.get("args").map(texts).unwrap_or_default();
+        let args = args.into_iter().map(|word| runner.text(word));
+        let args = args.collect::<Attempt<Vec<_>>>()?;
+        let sudo = flag(step, "sudo");
+        let env = step.get("env").and_then(Value::as_object);
+        let mut set = Vec::new();
+        for (name, value) in env.into_iter().flatten() {
+            let value = value.as_str().ok_or("a variable it sets is not a text")?;
+            set.push((name.clone(), runner.text(value)?));
+        }
+        // As for the installers of vendors; `sudo` has its own.
+        if !sudo && !set.iter().any(|(name, _)| name == "PATH") {
+            set.push(("PATH".to_owned(), self.context.path()));
+        }
+        Ok(Call {
+            env: set,
+            ..Call::new(command).args(args).root(sudo)
+        })
+    }
+
     /// Prepares what a step writes at `path` to be as it was if the rest fails.
     fn keep(&mut self, step: &Value, path: &Path) -> Attempt {
         if !present(path) {
@@ -443,6 +505,15 @@ impl Work<'_> {
             "symlink" if flag(step, "force") && !is_real_dir(path) => {
                 self.journal.remove(path).map_err(because("remove", path))?;
                 self.journal.created(path);
+            }
+            // Added to what is there: the whole of it is changed at once.
+            "copy" if is_whole(step) && is_real_dir(path) && !self.context.protected(path) => {
+                let copy = self.aside.join("copy");
+                copy_all(path, &copy).map_err(because("copy", path))?;
+                self.journal.remove(path).map_err(because("move", path))?;
+                self.journal
+                    .rename(&copy, path)
+                    .map_err(because("move", &copy))?;
             }
             "inreplace" | "write"
                 if path.is_file() && (kind(step) == "inreplace" || flag(step, "overwrite")) =>
@@ -596,7 +667,7 @@ fn meant(step: &Value, path: &Path) -> bool {
 }
 
 /// Whether everything there belongs to a user.
-fn owned(path: &Path, user: Option<u32>) -> bool {
+pub(super) fn owned(path: &Path, user: Option<u32>) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return true;
     };

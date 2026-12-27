@@ -520,6 +520,16 @@ impl<'a> Runner<'a> {
         self.resolve(&location)
     }
 
+    /// A word that a program is given, with what the templates of the catalog stand for.
+    pub(crate) fn text(&self, text: &str) -> Attempt<String> {
+        match self.fill_with(text, str::to_owned)? {
+            (text, false) => Ok(text),
+            (_, true) => Err(format!(
+                "this version of FERRO does not know a word in `{text}`"
+            )),
+        }
+    }
+
     /// Whether the conditions of a step are met.
     pub(crate) fn allowed(&mut self, guards: &[Value]) -> Attempt<bool> {
         for value in guards {

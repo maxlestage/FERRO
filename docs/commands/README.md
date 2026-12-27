@@ -2429,6 +2429,11 @@ ferro brew info --json=v2 wget     # the document Homebrew's command prints
 | `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts written for it (`--installed` for all) |
 | `outdated --json=v1`, `outdated --json=v2` | The document of `brew outdated` |
 
+Some applications run a program of their vendor, or need the administrator, when they are
+installed: [FERRO shows the commands and asks first](../homebrew/README.md#applications-and-fonts).
+`runs`, in each step of the plan of applications with `--json`, has these commands, as they
+would be typed; it is empty for the others.
+
 Where Homebrew's catalog no longer describes the version that is installed, [what it said of
 it is used](../homebrew/README.md#when-the-catalog-has-moved-on): `described_on`, in `info
 --json` and in each step of a plan, is the day of that catalog. It is left out of `info`, and
