@@ -308,7 +308,7 @@ fn hold(file: &Path) -> Result<File, Error> {
     if let Some(directory) = path.parent() {
         ferro_config::create_private(directory).map_err(io)?;
     }
-    let lock = File::create(&path).map_err(io)?;
+    let lock = ferro_platform::open_ordinary(&path).map_err(io)?;
     for _ in 0..100 {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
@@ -346,6 +346,15 @@ fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
     })
 }
 
+/// Makes room where FERRO writes: a directory there is not its own. An empty one goes, and what
+/// is in another is left to whoever put it there.
+fn no_directory(file: &Path) -> Result<(), Error> {
+    if !super::is_directory(file) {
+        return Ok(());
+    }
+    fs::remove_dir(file).map_err(|_| super::a_directory(file))
+}
+
 fn unusable(origin: String, problem: impl Into<String>) -> Error {
     Error::PolicyFile {
         origin,
@@ -369,6 +378,8 @@ impl Ferro {
         };
         let file = self.paths.followed_policy()?;
         let name = of.map(|followed| &*followed.name);
+        let blocked =
+            super::is_directory(&file) && fs::read_dir(&file).is_ok_and(|mut d| d.next().is_some());
         let way_out = match self.can_be_followed_here(name) {
             _ if belongs_to_another(&file).is_err() => {
                 "Only the owner of this home can put it right: `ferro policy follow`, or `ferro policy unfollow`".to_owned()
@@ -379,6 +390,10 @@ impl Ferro {
             ),
             // Nor can a registry be added while nobody knows what is allowed.
             false => "The registry it is of is not in this profile: `ferro policy unfollow` removes it, then `ferro tap add` and `ferro policy follow` put it back".to_owned(),
+        };
+        let way_out = match blocked {
+            true => format!("Move away what is there first. {way_out}"),
+            false => way_out,
         };
         Some(unusable(
             file.display().to_string(),
@@ -515,6 +530,7 @@ impl Ferro {
         {
             followed.looked_at = followed.looked_at.max(here.looked_at);
         }
+        no_directory(&file)?;
         write(&file, &followed)?;
         let detail = format!("{name}, version {}", followed.version);
         self.policy_changed("policy-follow", Some(&detail));
@@ -537,6 +553,7 @@ impl Ferro {
         };
         match fs::remove_file(&file) {
             Ok(()) => {}
+            _ if super::is_directory(&file) => no_directory(&file)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(io(error)),
         }

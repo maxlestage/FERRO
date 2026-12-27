@@ -216,6 +216,14 @@ fn is_directory(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
+fn a_directory(file: &Path) -> Error {
+    Error::PolicyFile {
+        origin: file.display().to_string(),
+        problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
+            .to_owned(),
+    }
+}
+
 fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
@@ -605,11 +613,7 @@ impl Ferro {
 
     /// Neither replaced nor removed: FERRO does not make one there, nor knows what it holds.
     fn policy_directory(&self) -> Error {
-        Error::PolicyFile {
-            origin: self.policy_file().display().to_string(),
-            problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
-                .to_owned(),
-        }
+        a_directory(&self.policy_file())
     }
 
     fn policy_unusable(&self) -> Option<String> {

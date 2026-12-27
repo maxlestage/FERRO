@@ -2,7 +2,7 @@
 //! changed: the disk is read, the catalog is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
@@ -907,13 +907,7 @@ fn lock(path: &Path, name: &str) -> Result<File, BrewError> {
         if is_link(path) {
             return Err(failed("lock", path)(io::Error::other("it is a link")));
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(failed("lock", path))?;
+        let file = ferro_platform::open_ordinary(path).map_err(failed("lock", path))?;
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(BrewError::Busy(name.to_owned())),
@@ -932,8 +926,10 @@ pub(crate) fn busy(prefix: &Prefix) -> Vec<String> {
     entries(&locks(prefix))
         .iter()
         .filter(|path| {
-            // Taken and released at once; opened to read: nothing is made.
-            File::open(path).is_ok_and(|file| match file.try_lock() {
+            // Taken and released at once; opened to read: nothing is made. A pipe would be
+            // waited for.
+            let file = path.is_file().then(|| File::open(path).ok());
+            file.flatten().is_some_and(|file| match file.try_lock() {
                 Ok(()) => file.unlock().is_err(),
                 Err(error) => matches!(error, TryLockError::WouldBlock),
             })
@@ -1458,6 +1454,18 @@ mod tests {
         symlink("elsewhere", locks.join("link.formula.lock")).unwrap();
         assert!(locked(&prefix, &names(&["link"])).is_err());
         assert!(!locks.join("elsewhere").exists());
+        // A pipe would be waited for: neither what holds it nor whether it is held is asked.
+        for pipe in [
+            locks.join("pipe.formula.lock"),
+            prefix.staging().join("lock"),
+        ] {
+            fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(pipe).status();
+            assert!(made.unwrap().success());
+        }
+        assert!(busy(&prefix).is_empty());
+        assert!(locked(&prefix, &names(&["pipe"])).is_err());
+        assert!(crate::pour::lock(&prefix).is_err());
     }
 
     #[test]

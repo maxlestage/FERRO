@@ -700,7 +700,7 @@ registry it is of: an entry `policy/followed.json` has a `policy` with its `erro
 | The registry [changed its keys](#rotations), several times even | The announcements are followed, one after the other |
 | Its key was stolen, and nothing can be announced | Get the new key from its owner, then `ferro tap remove company` (`--force` when packages came from it), `ferro tap add company … --key …` and `ferro policy follow company`. It shows the old keys and the new ones, and starts from the version of the new registry, however high the one the thief signed |
 | The registry is removed here (`ferro tap remove`) | The policy stays, and is still refreshed |
-| `followed.json` cannot be read | What installs or starts something is refused, and `ferro update` fails. `ferro policy follow` puts it right in a profile that has the registry. In another one, where no registry can be added meanwhile: `ferro policy unfollow`, then `ferro tap add` and `ferro policy follow` |
+| `followed.json` cannot be read | What installs or starts something is refused, and `ferro update` fails. `ferro policy follow` puts it right in a profile that has the registry. In another one, where no registry can be added meanwhile: `ferro policy unfollow`, then `ferro tap add` and `ferro policy follow`. A directory in its place goes with either command when it is empty; what somebody put in it is to be moved away first |
 | This profile has another key for this registry, or an old one | The registry is not refreshed here, and its policy is, with the keys that were accepted for it |
 | `~/.ferro/policy` was deleted | No policy of a registry holds any more, and FERRO cannot know that one did |
 

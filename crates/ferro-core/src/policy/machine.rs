@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferro_config::Paths;
 
-use super::Policy;
 use super::follow::{self, Carried};
+use super::{MOST, Policy};
 use crate::{Error, Ferro};
 
 /// What the file of a policy comes to.
@@ -71,7 +71,8 @@ impl InForce {
                 InForce::Read(policy)
             }
             InForce::Unusable(problem) => {
-                let last = fs::read_to_string(copy).ok();
+                let last = ferro_platform::read_ordinary(copy, MOST).ok();
+                let last = last.and_then(|text| String::from_utf8(text).ok());
                 // It is asked about under the name of the one it is a copy of.
                 let origin = file.display().to_string();
                 match last.and_then(|text| Policy::parse(&text, &origin).ok()) {
@@ -121,7 +122,7 @@ pub(super) fn is_absent(file: &Path) -> bool {
 /// nor replace what it would write.
 fn keep(copy: &Path, text: &str) -> io::Result<()> {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    if fs::read(copy).is_ok_and(|there| there == text.as_bytes()) {
+    if ferro_platform::read_ordinary(copy, MOST).is_ok_and(|there| there == text.as_bytes()) {
         return Ok(());
     }
     belongs_to_another(copy)?;

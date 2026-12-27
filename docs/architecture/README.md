@@ -260,7 +260,8 @@ Interrupted between two packages, the same command goes on: those that are as th
 longer to be changed.
 
 Only one FERRO changes an installation at a time (`state/lock`); reading is always
-possible.
+possible. What is not a file in the place of a lock (a pipe, a device) is refused, and named: it is not
+waited for.
 
 ## Storage
 
