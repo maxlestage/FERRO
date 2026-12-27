@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ferro_archive::{Options as ExtractOptions, extract};
-use ferro_model::{ArchiveFormat, PackageName, Tap, TapKind};
+use ferro_model::{ArchiveFormat, Formula, PackageName, Tap, TapKind};
 use ferro_registry::{
     KeySet, OFFICIAL_REGISTRY, RESERVED, Verified, Withdrawal, is_registry, manifest, read_registry,
 };
@@ -43,6 +43,9 @@ pub struct TapInfo {
     /// What it withdrew.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withdrawn: Vec<Withdrawal>,
+    /// The files its formulas write themselves in their packages.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adds: Vec<TapAdds>,
     /// What it says of the projects of its packages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<TapProjects>,
@@ -54,6 +57,25 @@ pub struct TapInfo {
     /// For the official registry: which catalog is in use.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub official: Option<crate::Official>,
+}
+
+/// A formula that writes files in its package, which are not of the vendor.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct TapAdds {
+    pub package: String,
+    pub version: String,
+    pub texts: Vec<ferro_model::AddedText>,
+}
+
+impl TapAdds {
+    fn of(formula: &Formula) -> Option<TapAdds> {
+        let texts = formula.added_texts();
+        (!texts.is_empty()).then(|| TapAdds {
+            package: formula.package.name.clone(),
+            version: formula.package.version.clone(),
+            texts,
+        })
+    }
 }
 
 /// When the projects of the packages of a registry were looked at.
@@ -149,6 +171,10 @@ impl Ferro {
             formulas: official_count,
             warnings: Vec::new(),
             withdrawn: self.withdrawn_from(OFFICIAL_REGISTRY),
+            adds: (self.registries.formulas())
+                .filter(|(registry, _)| *registry == OFFICIAL_REGISTRY)
+                .filter_map(|(_, formula)| TapAdds::of(formula))
+                .collect(),
             projects: self.projects_of(OFFICIAL_REGISTRY),
             installed: self.db.installed_from(OFFICIAL_REGISTRY)?,
             signature: None,
@@ -176,6 +202,10 @@ impl Ferro {
         Ok(TapInfo {
             installed: self.db.installed_from(&tap.name)?,
             formulas: if usable { read.formulas.len() } else { 0 },
+            adds: match usable {
+                true => read.formulas.iter().filter_map(TapAdds::of).collect(),
+                false => Vec::new(),
+            },
             warnings: read.warnings,
             withdrawn: self.withdrawn_from(&tap.name),
             projects: self.projects_of(&tap.name),
@@ -354,6 +384,13 @@ impl Ferro {
         if build && !tap.allow_builds {
             return Ok(Some(format!(
                 "the policy of registry `{registry}` does not allow builds from source (`ferro tap policy {registry} --builds allow`)"
+            )));
+        }
+        let texts = formula.added_texts();
+        if tap.declared_origin && !texts.is_empty() {
+            return Ok(Some(format!(
+                "its formula itself writes {} in the package, and the policy of registry `{registry}` requires what is installed to come from the repository declared (`ferro tap policy {registry} --provenance any`)",
+                ferro_model::listed(&texts)
             )));
         }
         let url = if build {

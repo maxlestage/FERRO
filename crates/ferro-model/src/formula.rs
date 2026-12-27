@@ -226,6 +226,38 @@ pub struct Install {
     /// The executables to put on the PATH: paths inside the package; the command is
     /// the file name.
     pub bin: Vec<String>,
+    /// Small texts put beside what the artifact holds, and never in its place.
+    #[serde(default, rename = "file", skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TextFile>,
+}
+
+/// A text that a formula adds to its package, such as the one that tells pip to leave a Python
+/// as it is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextFile {
+    /// Where, inside the package.
+    pub path: String,
+    pub text: String,
+}
+
+/// What is shown of a [`TextFile`]: it is not its vendor's, and no attestation is about it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct AddedText {
+    pub path: String,
+    pub bytes: usize,
+}
+
+impl std::fmt::Display for AddedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "`{}` ({} bytes)", self.path, self.bytes)
+    }
+}
+
+/// `lib/NOTE` (12 bytes) and the others, on one line.
+pub fn listed(texts: &[AddedText]) -> String {
+    let texts: Vec<String> = texts.iter().map(ToString::to_string).collect();
+    texts.join(", ")
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -238,6 +270,17 @@ impl Formula {
     /// The artifact for `platform`, when the formula has one.
     pub fn binary_for(&self, platform: Platform) -> Option<&Binary> {
         self.binaries.iter().find(|b| b.platform() == platform)
+    }
+
+    /// The files it writes itself in its package.
+    pub fn added_texts(&self) -> Vec<AddedText> {
+        let files = self.install.files.iter();
+        files
+            .map(|file| AddedText {
+                path: file.path.clone(),
+                bytes: file.text.len(),
+            })
+            .collect()
     }
 }
 

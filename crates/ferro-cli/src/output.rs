@@ -473,6 +473,9 @@ impl Output {
                 line.push_str(", built from source");
             }
             self.note(&line);
+            for text in step.formula.added_texts() {
+                self.note(&format!("    adds {text}, written by the formula"));
+            }
         }
         if !plan.missing_dependencies.is_empty() && !self.json {
             // Never silent: the packages will be installed without what they need.
@@ -784,6 +787,15 @@ impl Output {
                 warning.replace('\n', " ")
             );
         }
+        for adds in &info.adds {
+            complain!("{} {}", self.paint(YELLOW, "note:"), added(adds));
+        }
+        if !info.adds.is_empty() {
+            self.hint(&format!(
+                "These files are not their vendors': `ferro tap policy {} --provenance declared` refuses these packages.",
+                info.tap.name
+            ));
+        }
         if carries(info) {
             self.hint(&format!(
                 "It carries a policy, which does nothing here unless it is followed: `ferro policy follow {}`.",
@@ -820,6 +832,9 @@ impl Output {
                 };
                 row("Needs newer:", format!("{} ({used})", formula.package));
             }
+        }
+        for adds in &info.adds {
+            row("Adds:", added(adds));
         }
         if carries(info) {
             row(
@@ -1260,6 +1275,9 @@ impl Output {
                 "Artifact:",
                 format!("no precompiled binary for {}", info.platform),
             ),
+        }
+        for text in info.formula.added_texts() {
+            row("Adds:", format!("{text}, written by the formula"));
         }
         row(
             "Status:",
@@ -2069,6 +2087,13 @@ pub fn unfollowed_json(unfollowed: &[Unfollowed], pins: &[(String, String, i64)]
     rows.collect()
 }
 
+/// What a formula of a registry writes itself in its package.
+fn added(adds: &ferro_core::TapAdds) -> String {
+    let (package, version) = (&adds.package, &adds.version);
+    let texts = ferro_model::listed(&adds.texts);
+    format!("{package} {version} adds {texts}, written by its formula")
+}
+
 /// Where a package comes from, on one line.
 fn provenance(provenance: &ferro_core::Provenance) -> String {
     let signed = match &provenance.signed_by {
@@ -2086,8 +2111,15 @@ fn provenance(provenance: &ferro_core::Provenance) -> String {
         Some(attestation) => format!(", attested: built by {attestation}"),
         None => String::new(),
     };
+    let added = match provenance.added.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; written by its formula: {}",
+            ferro_model::listed(&provenance.added)
+        ),
+    };
     format!(
-        "{}{signed}, {how}, from {}{attested}",
+        "{}{signed}, {how}, from {}{attested}{added}",
         provenance.registry, provenance.origin
     )
 }

@@ -2382,6 +2382,110 @@ fn a_policy_can_require_artifacts_from_the_declared_repository() {
     assert!(!audit.provenance.origin.is_declared());
 }
 
+/// The formula of `tool` 1.0.0, from the repository it declares as far as addresses say, with
+/// this text of its own.
+fn with_a_text(world: &World, text: &str) -> String {
+    let archive = ferro_testkit::tool_archive("tool", "1.0.0");
+    let url = world.server.serve("/tool.tar.gz", archive.clone());
+    let digest = ferro_testkit::sha256(&archive);
+    let formula = ferro_testkit::tool_formula("tool", "1.0.0", &url, &digest, &[]);
+    format!("{formula}\n[[install.file]]\npath = \"bin/NOTE\"\ntext = \"{text}\"\n")
+}
+
+#[test]
+fn what_a_formula_writes_itself_is_shown_and_is_not_of_the_declared_repository() {
+    let world = World::new();
+    let place = world.dir.path().join("mine/formulas/tool");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("tool.toml"), with_a_text(&world, "for you")).unwrap();
+    let mut ferro = world.ferro();
+    let mine = world.dir.path().join("mine");
+    let added = ferro.tap_add("mine", mine.to_str().unwrap(), None).unwrap();
+    assert_eq!(added.adds.len(), 1);
+    assert_eq!(added.adds[0].package, "tool");
+    let shown = "`bin/NOTE` (7 bytes)";
+    assert_eq!(ferro_model::listed(&added.adds[0].texts), shown);
+
+    let options = InstallOptions::default();
+    let plan = ferro.plan_install(&targets(&["tool"]), options).unwrap();
+    let explained = ferro.explain_plan(&plan);
+    let actions = &explained.steps[0].actions;
+    let said = |action: &String| action.contains("not by its vendor") && action.contains(shown);
+    assert!(actions.iter().any(said), "{actions:?}");
+
+    // Whatever its archive comes from, that file does not come from there.
+    ferro.tap_policy("mine", None, None, Some(true)).unwrap();
+    let refused = ferro.plan_install(&targets(&["tool"]), options);
+    let refused = refused.unwrap_err().to_string();
+    assert!(
+        refused.contains("its formula itself writes") && refused.contains(shown),
+        "{refused}"
+    );
+    ferro.tap_policy("mine", None, None, Some(false)).unwrap();
+    install(&mut ferro, &["tool"], options).unwrap();
+    let audit = ferro.audit(&[]).unwrap().remove(0);
+    assert_eq!(audit.status, Status::Ok);
+    assert_eq!(ferro_model::listed(&audit.provenance.added), shown);
+}
+
+#[test]
+fn a_text_that_changes_in_the_registry_is_no_change_of_the_package() {
+    let world = World::new();
+    let place = world.paths().registries().join("test/formulas/tool");
+    std::fs::create_dir_all(&place).unwrap();
+    let file = place.join("tool.toml");
+    std::fs::write(&file, with_a_text(&world, "for you")).unwrap();
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    drop(ferro);
+    std::fs::write(&file, with_a_text(&world, "for all of you")).unwrap();
+    let mut ferro = world.ferro();
+    for deep in [false, true] {
+        let report = ferro.verify(&[], deep, &mut Silent).unwrap();
+        let check = &report.packages[0];
+        assert_eq!(
+            (check.verdict, check.issues.len()),
+            ("attention", 0),
+            "{check:?}"
+        );
+        let others = "`test` has other texts than those installed (bin/NOTE), for the same version: `ferro install --force tool` puts them in place";
+        assert!(
+            check.notes.iter().any(|note| note.contains(others)),
+            "{check:?}"
+        );
+        assert!(!check.notes.iter().any(|note| note.contains("database")));
+    }
+
+    // Changed here, and in what FERRO recorded too: only the artifact tells.
+    let changed = world.paths().package_dir("tool", "1.0.0").join("bin/tool");
+    let was = ferro_security::hash_file(&changed).unwrap().to_string();
+    std::fs::write(&changed, "#!/bin/sh\n").unwrap();
+    let now = ferro_security::hash_file(&changed).unwrap().to_string();
+    let mut package = ferro.installed("tool").unwrap().unwrap();
+    package.files = ferro.db.files("tool").unwrap();
+    for file in package
+        .files
+        .iter_mut()
+        .filter(|file| file.path == "bin/tool")
+    {
+        file.digest.clone_from(&now);
+    }
+    ferro.db.record_installed(&package).unwrap();
+    let report = ferro.verify(&[], true, &mut Silent).unwrap();
+    let issue = &report.packages[0].issues[0];
+    assert_eq!(
+        (issue.expected.as_ref(), issue.actual.as_ref()),
+        (Some(&was), Some(&now))
+    );
+
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["tool"], force).unwrap();
+    assert_eq!(ferro.audit(&[]).unwrap()[0].status, Status::Ok);
+}
+
 #[test]
 fn delegated_packages_are_trusted_through_the_root_keys() {
     let world = World::new();
@@ -4412,6 +4516,123 @@ fn a_formula_follows_the_place_where_its_vendor_publishes() {
 }
 
 #[test]
+fn a_language_goes_from_one_line_to_the_next_with_all_that_names_it() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let mirror = world.server.url("");
+    let releases = "github.com/astral-sh/python-build-standalone/releases";
+    let triple = |platform: Platform| match (platform.os, platform.arch) {
+        (Os::Macos, arch) => format!("{arch}-apple-darwin"),
+        (_, arch) => format!("{arch}-unknown-linux-gnu"),
+    };
+    // One made for each platform, which holds the directory of its line.
+    let mut sums = String::new();
+    for platform in Platform::ALL {
+        let name = format!(
+            "cpython-3.16.0+20270112-{}-install_only_stripped.tar.gz",
+            triple(platform)
+        );
+        let archive = ferro_testkit::tar_gz(&[
+            ferro_testkit::Entry::bin("python/bin/python3", "#!/bin/sh\n"),
+            ferro_testkit::Entry::file("python/lib/python3.16/os.py", ""),
+        ]);
+        sums.push_str(&format!("{}  {name}\n", ferro_testkit::sha256(&archive)));
+        world
+            .server
+            .serve(&format!("/{releases}/download/20270112/{name}"), archive);
+    }
+    let published = |sums: String| {
+        for place in ["latest/download", "download/20270112"] {
+            let path = format!("/{releases}/{place}/SHA256SUMS");
+            world.server.serve(&path, sums.clone());
+        }
+    };
+    published(sums.clone());
+
+    let formula = |name: &str| {
+        let mut text = format!(
+            "schema = 1\n\n[package]\nname = \"{name}\"\nversion = \"3.15.3+20261215\"\ndescription = \"Python\"\nhomepage = \"https://www.python.org\"\nrepository = \"https://github.com/astral-sh/python-build-standalone\"\nlicense = \"Python-2.0\"\n\n[platform]\nos = [\"macos\", \"linux\"]\narch = [\"x86_64\", \"aarch64\"]\n"
+        );
+        for platform in Platform::ALL {
+            text.push_str(&format!(
+                "\n[[binary]]\nos = \"{}\"\narch = \"{}\"\nurl = \"https://{releases}/download/20261215/cpython-3.15.3+20261215-{}-install_only_stripped.tar.gz\"\nsha256 = \"{}\"\nstrip_components = 1\n",
+                platform.os,
+                platform.arch,
+                triple(platform),
+                "0".repeat(64)
+            ));
+        }
+        // What the text holds is not of the formula, whatever it looks like.
+        text + "\n[install]\nbin = [\"bin/python3\"]\n\n[[install.file]]\ntext = \"\"\"\n[x]\nurl = \"https://example.org/3.15.3+20261215\"\n\"\"\"\npath = \"lib/python3.15/NOTE\"\n"
+    };
+    let bump = |name: &str| {
+        let file = world.dir.path().join(format!("{name}.toml"));
+        std::fs::write(&file, formula(name)).unwrap();
+        let bump = ferro
+            .formula_bump(&file, None, false, Some(&mirror))
+            .unwrap();
+        (bump, std::fs::read_to_string(&file).unwrap())
+    };
+    let (bumped, text) = bump("python");
+    assert_eq!(
+        (bumped.status, bumped.to.as_deref(), bumped.artifacts),
+        ("updated", Some("3.16.0+20270112"), 4),
+        "{bumped:?}"
+    );
+    assert!(text.contains("path = \"lib/python3.16/NOTE\""), "{text}");
+    let own = "url = \"https://example.org/3.15.3+20261215\"\n";
+    assert!(text.contains(own), "{text}");
+    let rest = text.replace(own, "");
+    assert!(
+        !rest.contains("3.15") && !rest.contains("20261215"),
+        "{text}"
+    );
+    // The package of a line never leaves it.
+    let (stays, text) = bump("python3.15");
+    assert_eq!(stays.status, "skipped", "{stays:?}");
+    assert_eq!(text, formula("python3.15"));
+    // A file that is not the one its vendor speaks of, or that it does not speak of.
+    let (first, others) = sums.split_once('\n').unwrap();
+    let wrong = format!("{}{}", "0".repeat(64), &first[64..]);
+    for (sums, why) in [
+        (format!("{wrong}\n{others}"), "its vendor says 0000"),
+        (
+            sums.replace("aarch64-apple", "other-apple"),
+            "does not have its digest",
+        ),
+    ] {
+        // Its latest version is still known.
+        let path = format!("/{releases}/download/20270112/SHA256SUMS");
+        world.server.serve(&path, sums);
+        let (left, text) = bump("python");
+        let reason = left.reason.unwrap();
+        assert_eq!(left.status, "skipped");
+        assert!(reason.contains(why), "{reason}");
+        assert_eq!(text, formula("python"));
+    }
+}
+
+#[test]
+fn the_repository_of_a_project_stays_when_its_version_is_in_it() {
+    let world = World::new();
+    let ferro = world.ferro();
+    let url = "https://github.com/acme/tl3-tools/releases/download/v3/tool.tar.gz";
+    let text = ferro_testkit::tool_formula("tool", "3", url, &"0".repeat(64), &[]);
+    let repository = "repository = \"https://github.com/acme/tl3-tools\"";
+    let text = text.replace("license = ", &format!("{repository}\nlicense = "));
+    let file = world.dir.path().join("tool.toml");
+    std::fs::write(&file, text).unwrap();
+    // The number is followed wherever it is in the addresses of the files.
+    let archive = ferro_testkit::tool_archive("tool", "4");
+    let place = "/github.com/acme/tl4-tools/releases/download/v4/tool.tar.gz";
+    world.server.serve(place, archive);
+    let mirror = world.server.url("");
+    let bump = ferro.formula_bump(&file, Some("4"), false, Some(&mirror));
+    assert_eq!(bump.unwrap().status, "updated");
+    assert!(std::fs::read_to_string(&file).unwrap().contains(repository));
+}
+
+#[test]
 fn a_file_for_another_processor_is_not_brought_into_a_formula() {
     let world = World::new();
     let ferro = world.ferro();
@@ -4532,6 +4753,89 @@ fn watch_reports_changes_as_they_happen() {
         .map(|e| (e.package.as_str(), e.kind))
         .collect();
     assert_eq!(kinds, [("tool", "removed"), ("other", "installed")]);
+}
+
+#[test]
+fn what_python_compiles_in_a_package_is_not_a_change_of_it() {
+    let world = World::new();
+    let archive = ferro_testkit::tar_gz(&[
+        ferro_testkit::Entry::bin("bin/snake", "#!/bin/sh\n"),
+        ferro_testkit::Entry::file("lib/os.py", "import sys\n"),
+        ferro_testkit::Entry::file("lib/__pycache__/os.cpython-315.pyc", "of the vendor"),
+    ]);
+    let digest = ferro_testkit::sha256(&archive);
+    let url = world.server.serve("/snake.tar.gz", archive);
+    let formula = ferro_testkit::tool_formula("snake", "1.0.0", &url, &digest, &[])
+        .replace("strip_components = 1\n", "");
+    let place = world.paths().registries().join("test/formulas/snake");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("snake.toml"), formula).unwrap();
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["snake"], InstallOptions::default()).unwrap();
+    let (mut watch, _) = ferro.watch_start(&[]).unwrap();
+    let audit = |ferro: &Ferro| ferro.audit(&[]).unwrap().remove(0);
+    assert_eq!(audit(&ferro).compiled, 0);
+
+    // It writes what the vendor had there again, and more.
+    let cache = world
+        .paths()
+        .package_dir("snake", "1.0.0")
+        .join("lib/__pycache__");
+    let compiled = ferro_testkit::compiled_python(&cache.join("../os.py"));
+    std::fs::write(cache.join("os.cpython-315.pyc"), &compiled).unwrap();
+    std::fs::write(cache.join("os.cpython-315.opt-1.pyc"), &compiled).unwrap();
+    assert!(ferro.watch_next(&mut watch).unwrap().is_empty());
+    let used = audit(&ferro);
+    assert!(!used.is_changed(), "{used:?}");
+    assert_eq!((used.status, used.compiled), (Status::Ok, 2));
+    // It is said, as nobody compared them.
+    let said = "2 files in `__pycache__`, not verified: Python writes them, and runs them in place of the modules; `ferro install --force snake` removes them";
+    assert!(used.notes.iter().any(|note| note == said), "{used:?}");
+    let checked = ferro.verify(&[], true, &mut Silent).unwrap();
+    assert!(checked.intact(), "{checked:?}");
+
+    // What is of no module of the package is not Python's work, nor what it would run without
+    // a look at the source.
+    std::fs::write(cache.join("planted.cpython-315.pyc"), &compiled).unwrap();
+    let mut unchecked = compiled;
+    unchecked[4] = 1;
+    std::fs::write(cache.join("os.cpython-315.pyc"), &unchecked).unwrap();
+    std::fs::write(cache.join("os.cpython-314.pyc"), &unchecked).unwrap();
+    let events = ferro.watch_next(&mut watch).unwrap();
+    let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        ["modified", "unexpected", "unexpected"],
+        "{events:?}"
+    );
+    let own = "lib/__pycache__/os.cpython-315.pyc";
+    let added = [
+        "lib/__pycache__/os.cpython-314.pyc",
+        "lib/__pycache__/planted.cpython-315.pyc",
+    ];
+    for deep in [false, true] {
+        let found = match deep {
+            true => ferro.audit_deep(&[], &mut Silent).unwrap().remove(0),
+            false => audit(&ferro),
+        };
+        assert_eq!(
+            (&found.changed[..], &found.added[..]),
+            (&[own.to_owned()][..], &added.map(str::to_owned)[..])
+        );
+        assert_eq!(found.status, Status::Failure);
+    }
+    let force = InstallOptions {
+        force: true,
+        ..InstallOptions::default()
+    };
+    install(&mut ferro, &["snake"], force).unwrap();
+    assert_eq!(
+        (audit(&ferro).status, audit(&ferro).compiled),
+        (Status::Ok, 0)
+    );
+    // The one of the vendor is a file as the others.
+    std::fs::remove_file(cache.join("os.cpython-315.pyc")).unwrap();
+    assert_eq!(audit(&ferro).missing, [own]);
 }
 
 // ----- ferro env --------------------------------------------------------------------
@@ -4701,6 +5005,7 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
     assert!(!report.unwrap().packages[0].quarantined);
 }
 
+mod builds;
 mod cache;
 mod carried;
 mod claimed;

@@ -420,6 +420,7 @@ impl Ferro {
                 )));
             }
             let own = PackageSpec::parse(text).map_err(Error::from);
+            let own = own.map(|spec| self.registries.line_of(&spec).unwrap_or(spec));
             let own = own.and_then(|spec| Ok((self.registries.find(&spec)?, spec)));
             let name = match own {
                 Ok((found, spec)) if !text.starts_with("homebrew/") => PackageSpec {
@@ -429,10 +430,20 @@ impl Ferro {
                 .to_string(),
                 own => {
                     let elsewhere = text.contains('/') && !text.starts_with("homebrew/");
-                    if let (Err(error), true) = (own, elsewhere || !self.brew_enabled()) {
-                        return Err(error);
+                    let theirs = match elsewhere || !self.brew_enabled() {
+                        true => None,
+                        false => Some(self.mirror_name_at_homebrew(text)),
+                    };
+                    match (theirs, own) {
+                        (Some(Ok(name)), _) => name,
+                        // FERRO's has the package, in other versions: they are named.
+                        (Some(Err(_)), Err(error)) if is_another_version(&error) => {
+                            return Err(error);
+                        }
+                        (Some(Err(error)), _) | (None, Err(error)) => return Err(error),
+                        // `homebrew/…`, which no registry of FERRO is called.
+                        (None, Ok(_)) => return Err(Error::HomebrewDisabled),
                     }
-                    self.mirror_name_at_homebrew(text)?
                 }
             };
             names.push(name);
@@ -1114,4 +1125,11 @@ fn is_free(directory: &Path) -> Result<(), Error> {
 /// The nearest directory that exists.
 fn existing(path: &Path) -> &Path {
     path.ancestors().find(|p| p.is_dir()).unwrap_or(path)
+}
+
+fn is_another_version(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Registry(ferro_registry::RegistryError::NoSuchVersion { .. })
+    )
 }

@@ -354,6 +354,9 @@ fn own(ferro: &Ferro, plan: Plan, name: &str, command: &str) -> Result<Part, Ref
         let (name, version) = (package.name.as_str(), package.version.as_str());
         let id = id(name, Source::Ferro, Kind::Package);
         changes.push(change(id, version, step.replaces.as_ref(), step.explicit));
+        for text in step.formula.added_texts() {
+            warnings.push(format!("{name} adds {text}, written by its formula"));
+        }
         let Some(from) = &step.replaces else {
             continue;
         };

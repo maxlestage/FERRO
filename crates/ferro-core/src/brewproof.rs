@@ -358,6 +358,7 @@ impl Ferro {
                 built: false,
                 repository: None,
                 attestation: None,
+                added: Vec::new(),
             },
         })
     }

@@ -76,7 +76,8 @@ impl From<PackageName> for String {
 }
 
 /// A version, read leniently: `14.1.1`, but also `1.8` (1.8.0), `22` (22.0.0),
-/// `2026.07.04` (2026.7.4) and `3.8a` (3.8.0+a: after 3.8, before 3.8b and 3.8.1). It is
+/// `2026.07.04` (2026.7.4), `3.8a` (3.8.0+a: after 3.8, before 3.8b and 3.8.1) and
+/// `25.0.5.1+2` (25.0.5+r.1.2: after 25.0.5+8, before 25.0.5.2 and 25.0.6). It is
 /// for comparing: what is shown or downloaded keeps the text as written.
 pub fn parse_version(text: &str) -> Result<Version, NameError> {
     let error = || NameError::Version(text.to_owned());
@@ -91,15 +92,85 @@ pub fn parse_version(text: &str) -> Result<Version, NameError> {
         Some((numbers, letter)) if rest.is_empty() => (numbers, format!("+{letter}")),
         _ => (numbers, String::new()),
     };
-    let parts: Vec<&str> = numbers.split('.').map(without_leading_zeros).collect();
-    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.is_empty()) {
+    let mut parts: Vec<&str> = numbers.split('.').map(without_leading_zeros).collect();
+    if parts.is_empty() || parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
         return Err(error());
+    }
+    if parts.len() == 4 {
+        let fourth = parts.pop().unwrap_or_default();
+        // A pre-release of 1.2.3.4 would come before 1.2.3; a letter has no place left.
+        if fourth.parse::<u64>().is_err() || rest.starts_with('-') || !letter.is_empty() {
+            return Err(error());
+        }
+        if fourth != "0" {
+            let build = rest.strip_prefix('+').map(|b| format!(".{b}"));
+            let build = build.unwrap_or_default();
+            let text = format!("{}+{FOURTH}{fourth}{build}", parts.join("."));
+            return Version::parse(&text).map_err(|_| error());
+        }
     }
     let mut padded = parts.join(".");
     for _ in parts.len()..3 {
         padded.push_str(".0");
     }
     Version::parse(&format!("{padded}{rest}{letter}")).map_err(|_| error())
+}
+
+/// What a fourth number is written after, where `semver` puts what it compares last: after
+/// all that has only a build (`25.0.5+8`), as words come after numbers there.
+const FOURTH: &str = "r.";
+
+/// What a version has after its three numbers: a letter, or a fourth number and a build.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+struct Rest {
+    letter: Option<char>,
+    fourth: Option<u64>,
+    build: Option<u64>,
+}
+
+impl Rest {
+    fn of(version: &Version) -> Rest {
+        let build = version.build.as_str();
+        let mut chars = build.chars();
+        if let (Some(letter @ 'a'..='z'), None) = (chars.next(), chars.next()) {
+            let letter = Some(letter);
+            return Rest {
+                letter,
+                ..Rest::default()
+            };
+        }
+        let (fourth, build) = match build.strip_prefix(FOURTH) {
+            Some(rest) => rest.split_once('.').unwrap_or((rest, "")),
+            None => ("", build),
+        };
+        Rest {
+            letter: None,
+            fourth: number(fourth),
+            build: number(build),
+        }
+    }
+}
+
+/// A number written with digits alone: `parse` takes a sign too.
+fn number(text: &str) -> Option<u64> {
+    let digits = text.bytes().all(|b| b.is_ascii_digit());
+    text.parse().ok().filter(|_| digits)
+}
+
+/// `version` as its project writes it, and not as [`parse_version`] does to compare it:
+/// `25.0.5.1+2`, `3.8.0a`.
+pub fn written_version(version: &Version) -> String {
+    let build = version.build.as_str();
+    let rest = match build.strip_prefix(FOURTH) {
+        Some(rest) => match rest.split_once('.') {
+            Some((fourth, build)) => format!(".{fourth}+{build}"),
+            None => format!(".{rest}"),
+        },
+        None if Rest::of(version).letter.is_some() => build.to_owned(),
+        None => return version.to_string(),
+    };
+    let (major, minor, patch) = (version.major, version.minor, version.patch);
+    format!("{major}.{minor}.{patch}{rest}")
 }
 
 /// `3.8a` as `3.8` and `a`.
@@ -118,8 +189,8 @@ fn without_leading_zeros(part: &str) -> &str {
     }
 }
 
-/// The version asked for after `@`: `22` is any 22.x.y, `3.13` any 3.13.x, `1.2.3` or
-/// `3.8a` exactly that one.
+/// The version asked for after `@`: `22` is any 22.x.y, `3.13` any 3.13.x, `1.2.3` that one,
+/// however many times it was built, `3.8a`, `25.0.5.1` or `3.15.3+20261215` exactly that one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct VersionSpec {
     pub major: u64,
@@ -127,22 +198,30 @@ pub struct VersionSpec {
     pub patch: Option<u64>,
     /// The final letter of `3.8a`: exactly that version.
     pub letter: Option<char>,
+    /// The fourth number of `25.0.5.1`.
+    pub fourth: Option<u64>,
+    /// Which build, when it is a number: `3.15.3+20261215`.
+    pub build: Option<u64>,
 }
 
 impl VersionSpec {
     pub fn parse(text: &str) -> Result<Self, NameError> {
         let error = || NameError::Version(text.to_owned());
-        let (numbers, letter) = match final_letter(text) {
-            Some((numbers, letter)) => (numbers, Some(letter)),
+        let (numbers, build) = match text.split_once('+') {
+            Some((numbers, build)) => (numbers, Some(number(build).ok_or_else(error)?)),
             None => (text, None),
         };
-        let mut parts = numbers
-            .split('.')
-            .map(|p| p.parse::<u64>().map_err(|_| error()));
+        let (numbers, letter) = match final_letter(numbers) {
+            Some((numbers, letter)) => (numbers, Some(letter)),
+            None => (numbers, None),
+        };
+        let mut parts = numbers.split('.').map(|p| number(p).ok_or_else(error));
         let major = parts.next().ok_or_else(error)??;
         let minor = parts.next().transpose()?;
         let patch = parts.next().transpose()?;
-        if parts.next().is_some() {
+        let fourth = parts.next().transpose()?;
+        let too_much = letter.is_some() && (fourth.is_some() || build.is_some());
+        if parts.next().is_some() || too_much {
             return Err(error());
         }
         Ok(VersionSpec {
@@ -150,26 +229,35 @@ impl VersionSpec {
             minor,
             patch,
             letter,
+            fourth: fourth.filter(|fourth| *fourth != 0),
+            build,
         })
     }
 
     /// Exactly `version`.
     pub fn exactly(version: &Version) -> Self {
-        let mut build = version.build.chars();
-        let letter = build.next().filter(char::is_ascii_lowercase);
+        let rest = Rest::of(version);
         VersionSpec {
             major: version.major,
             minor: Some(version.minor),
             patch: Some(version.patch),
-            letter: letter.filter(|_| build.next().is_none()),
+            letter: rest.letter,
+            fourth: rest.fourth,
+            build: rest.build,
         }
     }
 
+    /// Whether it says more than three numbers.
+    pub fn has_rest(&self) -> bool {
+        self.letter.is_some() || self.fourth.is_some() || self.build.is_some()
+    }
+
     /// The same versions as a requirement: `22` is `~22`, `3.13` is `~3.13`, `1.2.3`
-    /// is `=1.2.3`, and `3.8a` is `=3.8.0`: a requirement does not see the letter.
+    /// is `=1.2.3`, and `3.8a` is `=3.8.0`: a requirement does not see what comes after
+    /// the three numbers.
     pub fn to_req(&self) -> VersionReq {
         let text = match (self.minor, self.patch) {
-            _ if self.letter.is_some() => format!(
+            _ if self.has_rest() => format!(
                 "={}.{}.{}",
                 self.major,
                 self.minor.unwrap_or(0),
@@ -183,11 +271,14 @@ impl VersionSpec {
     }
 
     pub fn matches(&self, version: &Version) -> bool {
-        if self.letter.is_some() {
-            return VersionSpec::exactly(version)
+        if self.has_rest() {
+            let exact = VersionSpec::exactly(version);
+            return exact
                 == VersionSpec {
                     minor: self.minor.or(Some(0)),
                     patch: self.patch.or(Some(0)),
+                    // `25.0.5.1` is any build of it.
+                    build: self.build.or(exact.build),
                     ..*self
                 };
         }
@@ -208,6 +299,12 @@ impl fmt::Display for VersionSpec {
         }
         if let Some(letter) = self.letter {
             write!(f, "{letter}")?;
+        }
+        if let Some(fourth) = self.fourth {
+            write!(f, ".{fourth}")?;
+        }
+        if let Some(build) = self.build {
+            write!(f, "+{build}")?;
         }
         Ok(())
     }
@@ -334,7 +431,12 @@ mod tests {
         for bad in [
             "",
             "v1",
-            "1.2.3.4",
+            "1.2.3.4.5",
+            "1.2.3.",
+            "1.2.3.x",
+            "1.2.3.4a",
+            "1.2.3.4-rc1",
+            "1.2.3.4+",
             "1..2",
             "latest",
             "1.2.",
@@ -392,6 +494,82 @@ mod tests {
         let dated = VersionSpec::parse("2026.07.04").unwrap();
         assert!(dated.matches(&parse_version("2026.7.4").unwrap()));
         assert!(VersionSpec::parse("a").is_err() && VersionSpec::parse("new").is_err());
+    }
+
+    /// Temurin has four numbers and a build; Python is built again under another date.
+    #[test]
+    fn a_fourth_number_and_a_build_count_too() {
+        for order in [
+            &[
+                "25.0.4.1+1",
+                "25.0.5",
+                "25.0.5+8",
+                "25.0.5+10",
+                "25.0.5+100000000",
+                "25.0.5.1",
+                "25.0.5.1+2",
+                "25.0.5.1+10",
+                "25.0.5.2+1",
+                "25.0.5.10",
+                "25.0.6+1",
+                "25.1",
+            ][..],
+            &["3.15.2+20270101", "3.15.3+20261215", "3.15.3+20270105"],
+            &["1.2.3-rc1", "1.2.3", "1.2.3.1", "1.2.4-rc1"],
+        ] {
+            for pair in order.windows(2) {
+                let (low, high) = (parse_version(pair[0]), parse_version(pair[1]));
+                assert!(low.unwrap() < high.unwrap(), "{pair:?}");
+            }
+        }
+        let same = |a: &str, b: &str| {
+            assert_eq!(parse_version(a).unwrap(), parse_version(b).unwrap());
+        };
+        same("1.2.3.0", "1.2.3");
+        same("1.2.3.0+7", "1.2.3+7");
+        same("1.2.03.04", "1.2.3.4");
+
+        // As it is written, it is that one; its first numbers are any that has them.
+        for (asked, version, answers) in [
+            ("25.0.5.1+2", "25.0.5.1+2", true),
+            ("25.0.5.1+2", "25.0.5.1+3", false),
+            ("25.0.5.1", "25.0.5.1+3", true),
+            ("25.0.5.1", "25.0.5+8", false),
+            ("25.0.5.1", "25.0.5.10", false),
+            ("25.0.5+8", "25.0.5.1+8", false),
+            ("25.0.5", "25.0.5.1+2", true),
+            ("25", "25.0.5.1+2", true),
+            ("25", "26+35", false),
+            ("3.15.3+20261215", "3.15.3+20270105", false),
+            ("3.15", "3.15.3+20270105", true),
+            ("1.2.3.0", "1.2.3", true),
+        ] {
+            let spec = VersionSpec::parse(asked).unwrap();
+            let version = parse_version(version).unwrap();
+            assert_eq!(spec.matches(&version), answers, "{asked} {version}");
+            assert!(!answers || spec.to_req().matches(&version), "{asked}");
+            assert!(VersionSpec::exactly(&version).matches(&version));
+        }
+        for text in [
+            "25.0.5.1+2",
+            "25.0.5.1",
+            "3.15.3+20261215",
+            "1.2.3",
+            "3.8.0a",
+        ] {
+            assert_eq!(written_version(&parse_version(text).unwrap()), text);
+            assert_eq!(VersionSpec::parse(text).unwrap().to_string(), text);
+        }
+        for bad in [
+            "1.2.3.4.5",
+            "1.2.3+",
+            "1.2.3+x",
+            "1.2.3.4a",
+            "1.2a+3",
+            "1.+2",
+        ] {
+            assert!(VersionSpec::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

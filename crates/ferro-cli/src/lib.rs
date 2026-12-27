@@ -1932,7 +1932,8 @@ fn formula(
                 .map_err(io)?;
             std::io::Write::write_all(
                 &mut file,
-                ferro_formula::template(name.as_str(), &version.to_string()).as_bytes(),
+                ferro_formula::template(name.as_str(), &ferro_model::written_version(&version))
+                    .as_bytes(),
             )
             .map_err(io)?;
             if out.json {

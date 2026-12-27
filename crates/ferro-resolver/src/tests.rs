@@ -74,7 +74,7 @@ impl Provider for Catalog {
 fn request(name: &str, req: Option<&str>, mode: Mode) -> Request {
     Request {
         name: name.to_owned(),
-        req: req.map(|r| VersionReq::parse(r).unwrap()),
+        req: req.map(|r| Wanted::Req(VersionReq::parse(r).unwrap())),
         mode,
     }
 }

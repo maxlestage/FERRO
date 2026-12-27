@@ -1,0 +1,57 @@
+schema = 1
+
+[package]
+name = "rustup"
+version = "1.29.4"
+description = "The installer of the Rust toolchains, with rustc and cargo"
+homepage = "https://rustup.rs"
+repository = "https://github.com/rust-lang/rustup"
+license = "MIT OR Apache-2.0"
+categories = ["rust", "cli"]
+
+[platform]
+os = ["macos", "linux"]
+arch = ["x86_64", "aarch64"]
+
+# rustup itself, which acts by the name it is called by: `cargo` and `rustc` run those of the
+# toolchain in use. It installs none by itself, and keeps them in ~/.rustup:
+# rustup default stable
+# FERRO upgrades it. Once, so that it does not look for a newer one of its own:
+# rustup set auto-self-update disable
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init"
+sha256 = "217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8"
+format = "binary"
+
+[[binary]]
+os = "macos"
+arch = "x86_64"
+url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-apple-darwin/rustup-init"
+sha256 = "f97e49b1b02ec47930267463c8f1167971e1cef8b664ef98eabb891cdd420d40"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"
+sha256 = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
+format = "binary"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-unknown-linux-gnu/rustup-init"
+sha256 = "62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125"
+format = "binary"
+
+[install]
+bin = [
+    "bin/rustup", "bin/cargo", "bin/cargo-clippy", "bin/cargo-fmt", "bin/cargo-miri",
+    "bin/clippy-driver", "bin/rls", "bin/rust-analyzer", "bin/rust-gdb", "bin/rust-gdbgui",
+    "bin/rust-lldb", "bin/rustc", "bin/rustdoc", "bin/rustfmt",
+]
+
+[test]
+commands = ["rustup --version"]

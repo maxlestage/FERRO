@@ -152,6 +152,21 @@ pub fn hash_file(path: &Path) -> Result<Sha256Hex, SecurityError> {
     hash_reader(File::open(path).map_err(io)?).map_err(io)
 }
 
+/// Its SHA-512, in hexadecimal: for the vendors who publish no other.
+pub fn sha512_of(path: &Path) -> io::Result<String> {
+    let mut hasher = sha2::Sha512::new();
+    let mut file = File::open(path)?;
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => break,
+            read => hasher.update(&buffer[..read]),
+        }
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// Checks that a file has the expected digest.
 pub fn verify_file(path: &Path, expected: &Sha256Hex) -> Result<(), SecurityError> {
     let actual = hash_file(path)?;

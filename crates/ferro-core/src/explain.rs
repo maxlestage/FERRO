@@ -176,6 +176,13 @@ impl Ferro {
                     &binary.sha256[..binary.sha256.len().min(12)]
                 ));
             }
+            let texts = formula.added_texts();
+            if !texts.is_empty() {
+                actions.push(format!(
+                    "added to it: {}, written by its formula and not by its vendor",
+                    ferro_model::listed(&texts)
+                ));
+            }
             actions.push(self.explain_attestation(formula, step.build));
             if !formula.install.bin.is_empty() {
                 actions.push(format!(

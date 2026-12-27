@@ -56,6 +56,7 @@ commands = ["rg --version"]
 | `[[binary]]` | see below | A precompiled artifact for one platform |
 | `[source]`, `[build]` | see below | Where the sources are and how to build them |
 | `install.bin` | yes | The executables to put on the `PATH` |
+| `[[install.file]]` | no | A small text to add to the package (see below) |
 | `test.commands` | no | Commands that check the installation |
 | `[service]` | no | How the package runs in the background (see below) |
 
@@ -68,11 +69,15 @@ and `ferro formula bump --run` do, isolated.
 
 ### Versions
 
-A version is one to three numbers: `1.2` and `1` count as `1.2.0` and `1.0.0`. Zeros
+A version is one to four numbers: `1.2` and `1` count as `1.2.0` and `1.0.0`. Zeros
 may come first, as in a date (`2026.07.04` is after `2026.7.3` and before `2026.12.12`),
 and one lowercase letter may come last: `3.8a` is after `3.8` and before `3.8b`, `3.8.1`
-and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. The text of the formula
-is kept as it is written, in the addresses and in what FERRO shows.
+and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. What follows a `+` tells two
+builds of one version apart: `3.15.3+20261215` is after `3.15.3+20261124` and before `3.15.4`,
+and `25.0.5.1+2` after `25.0.5+8`. Asked for as `tool@3.15.3`, it is the newest build of that
+version; as `tool@3.15.3+20261124`, that one or none. The text of the formula
+is kept as it is written, in the addresses and in what FERRO shows. (FERRO 0.56 and earlier read
+no version of four numbers: they leave out the formulas that have one, and those alone.)
 
 ### Dependencies
 
@@ -108,7 +113,9 @@ choice works, nothing is installed and FERRO says who needs what.
 | `format` | no | `tar.gz`, `tar.xz`, `zip` or `binary`; told from the address when it ends with it |
 
 `format = "binary"` is a bare executable, as `jq` publishes: the file is installed
-under the single name of `install.bin`.
+under the name of `install.bin`. When there are several, in the same directory, the first is the
+file and the others are links to it, for a program that acts by the name it is called by
+(`rustup`, `cargo`). FERRO 0.56 and earlier leave out a formula with several.
 
 An archive may hold hard links (pnpm's does): each becomes a copy of the file it names,
 which must come before it in the same archive. A link that leads anywhere else, or
@@ -119,6 +126,28 @@ through a symbolic link, is refused.
 Paths inside the package, after `strip_components`. The command is the file name:
 `bin/rg` provides `rg`. A command belongs to one package: two packages cannot both
 provide `rg`.
+
+### `[[install.file]]`
+
+```toml
+[[install.file]]
+path = "lib/python3.15/EXTERNALLY-MANAGED"
+text = """
+[externally-managed]
+Error=This Python is a package of FERRO, which replaces its files at each upgrade.
+"""
+```
+
+A text added beside what the artifact holds, for a program that must know it is in a package:
+this one makes pip refuse to write there. `path` is inside the package, in a directory that the
+artifact has, and never the place of one of its files: nothing is installed otherwise. It is
+written plainly (no `.`, no `..`, no `//`), and is not a command of the package, nor what one
+leads to: a text is never run by its name. The text has at most 16 KiB. As the vendor did not
+write it, it is shown with its path by `info`, `install`, `--explain`, `audit`, `formula check`
+and `tap add`, and the policy [`--provenance declared`](../commands/README.md#trust-policies)
+refuses the formula. A text that changes is for a new version: those who have this one keep the
+old text, and `ferro audit` tells them. It is recorded, and verified, as the other files are. Not for a package
+that is built from source. FERRO 0.56 and earlier leave out a formula that has one.
 
 ### Builds from source
 
@@ -434,6 +463,7 @@ checked = "2026-12-28"     # the day the projects were asked
 |---|---|
 | `repository` | The `package.repository` of the formula when it was asked. Once the formula has another one, the line says nothing any more |
 | `latest`, `released` | The latest release, and its day. `by = "file"`: the day of its file, where the vendor gives no other |
+| `newest` | In place of `latest` for a version of four numbers (`25.0.5.1+2`): FERRO 0.56 and earlier, which cannot read it, would leave aside the whole file |
 | `archived`, `missing` | The days it was seen archived, or was not found: the first ones, at most three |
 | `checked` | When this project did not answer the last time, the day it did |
 | `instead` | Written by hand, and kept: another package to use, of this registry or of Homebrew (`homebrew/other`) |
@@ -569,8 +599,9 @@ package. A registry whose policy is `--provenance declared` refuses those packag
 (see [trust policies](../commands/README.md#trust-policies)). Every official formula
 declares its repository, and the CI checks that its artifacts come from it or from
 crates.io. The exceptions are the vendors that publish on a host of their own: Docker
-(`download.docker.com`), Go (`go.dev`), Helm (`get.helm.sh`), kubectl (`dl.k8s.io`) and
-Node.js (`nodejs.org`); a test holds each of them to that host.
+(`download.docker.com`), .NET (`builds.dotnet.microsoft.com`), Go (`go.dev`), Helm
+(`get.helm.sh`), kubectl (`dl.k8s.io`), Node.js (`nodejs.org`) and rustup
+(`static.rust-lang.org`); a test holds each of them to that host.
 
 ## Build attestations
 

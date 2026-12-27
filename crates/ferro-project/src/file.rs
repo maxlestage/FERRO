@@ -280,7 +280,11 @@ mod tests {
     fn a_version_asked_is_latest_or_a_prefix() {
         assert_eq!(want("latest"), Want::Latest);
         assert_eq!(want("1.26").to_string(), "1.26");
-        assert!(Want::parse("newest").is_err() && Want::parse("1.2.3.4").is_err());
+        assert!(Want::parse("newest").is_err() && Want::parse("1.2.3.4.5").is_err());
+        assert_eq!(
+            want("25.0.5.1+2").best(["25.0.5+8", "25.0.5.1+2"]),
+            Some("25.0.5.1+2")
+        );
         assert!(want("1.26").accepts("1.26.3") && !want("1.26").accepts("1.27.0"));
         assert!(want("1").accepts("1.27.0") && want("latest").accepts("0.1.0"));
         // The newest that answers, not the first.
