@@ -226,6 +226,19 @@ pub struct Install {
     /// The executables to put on the PATH: paths inside the package; the command is
     /// the file name.
     pub bin: Vec<String>,
+    /// Small texts put beside what the artifact holds, and never in its place.
+    #[serde(default, rename = "file", skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TextFile>,
+}
+
+/// A text that a formula adds to its package, such as the one that tells pip to leave a Python
+/// as it is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextFile {
+    /// Where, inside the package.
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

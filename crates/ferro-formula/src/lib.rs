@@ -244,9 +244,15 @@ pub fn problems(formula: &Formula) -> Vec<String> {
                 "{label}: the format cannot be told from the address: add `format` (tar.gz, tar.xz, zip or binary)"
             )),
             Some(ArchiveFormat::Binary) => {
-                if formula.install.bin.len() != 1 {
+                // The other names of a program that acts by its name are links beside it.
+                let directory = |bin: &String| Path::new(bin).parent().map(Path::to_path_buf);
+                let bins = &formula.install.bin;
+                if bins
+                    .windows(2)
+                    .any(|pair| directory(&pair[0]) != directory(&pair[1]))
+                {
                     problem(format!(
-                        "{label}: a bare executable needs exactly one name in install.bin"
+                        "{label}: the names of a bare executable in install.bin must be in the same directory"
                     ));
                 }
                 if binary.strip_components != 0 {
@@ -305,6 +311,7 @@ pub fn problems(formula: &Formula) -> Vec<String> {
             Some(_) => {}
         }
     }
+    file_problems(formula, &mut problem);
     if let Some(service) = &formula.service {
         match service.command.first() {
             None => problem("service.command is empty: what does the service run?".to_owned()),
@@ -339,6 +346,46 @@ pub fn problems(formula: &Formula) -> Vec<String> {
         }
     }
     problems
+}
+
+/// The largest text a formula adds to its package.
+const LARGEST_TEXT: usize = 16 * 1024;
+
+/// What is wrong with the `[[install.file]]` of a formula.
+fn file_problems(formula: &Formula, problem: &mut impl FnMut(String)) {
+    let mut seen = HashSet::new();
+    for file in &formula.install.files {
+        let path = &file.path;
+        if !is_inside(path) || path.chars().any(char::is_control) {
+            problem(format!(
+                "install.file: `{}` must be a path inside the package (no `..`, not absolute)",
+                path.escape_debug()
+            ));
+        } else if formula.install.bin.contains(path) || !seen.insert(path) {
+            problem(format!("install.file: `{path}` is there twice"));
+        }
+        if file.text.is_empty() || file.text.len() > LARGEST_TEXT {
+            problem(format!(
+                "install.file: the text of `{}` must have between 1 and {LARGEST_TEXT} bytes",
+                path.escape_debug()
+            ));
+        }
+    }
+    if formula.build.is_some() && !formula.install.files.is_empty() {
+        problem(
+            "install.file: only for what is published ready to use: a [build] makes its own files"
+                .to_owned(),
+        );
+    }
+}
+
+/// Whether `path` is relative and stays inside the package.
+fn is_inside(path: &str) -> bool {
+    let normal = |c| matches!(c, Component::Normal(_));
+    !path.is_empty()
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && Path::new(path).components().all(normal)
 }
 
 /// The build systems a formula can name.
@@ -397,15 +444,10 @@ fn build_problems(formula: &Formula, build: &ferro_model::Build, problem: &mut i
 /// The command a path of `install.bin` provides (its file name), when the path is a
 /// safe one: relative, inside the package, with a name usable as a command.
 pub fn command_name(bin: &str) -> Option<&str> {
-    let path = Path::new(bin);
-    if bin.is_empty()
-        || bin.ends_with('/')
-        || bin.contains('\\')
-        || !path.components().all(|c| matches!(c, Component::Normal(_)))
-    {
+    if !is_inside(bin) {
         return None;
     }
-    let name = path.file_name()?.to_str()?;
+    let name = Path::new(bin).file_name()?.to_str()?;
     let safe = name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '.'))
@@ -637,7 +679,7 @@ commands = ["rg --version"]
     }
 
     #[test]
-    fn bare_executables_need_one_command_name() {
+    fn a_bare_executable_has_its_names_in_one_directory() {
         let bare = |t: &mut String| {
             *t = t
                 .replace("linux.tar.gz\"", "linux\"\nformat = \"binary\"")
@@ -647,9 +689,40 @@ commands = ["rg --version"]
         assert_eq!(formula.binaries[0].format(), Some(ArchiveFormat::Binary));
         let error = problems_of(|t| {
             bare(t);
-            *t = t.replace("bin = [\"rg\"]", "bin = [\"rg\", \"rgx\"]");
+            *t = t.replace("bin = [\"rg\"]", "bin = [\"bin/rg\", \"rgx\"]");
         });
-        assert!(error.contains("exactly one name"), "{error}");
+        assert!(error.contains("in the same directory"), "{error}");
+        let several = self::formula(|t| {
+            bare(t);
+            *t = t.replace("bin = [\"rg\"]", "bin = [\"bin/rg\", \"bin/rgx\"]");
+        });
+        assert_eq!(several.unwrap().install.bin.len(), 2);
+    }
+
+    #[test]
+    fn a_formula_can_add_small_texts() {
+        let file = |path: &str, text: &str| {
+            let added = format!("[[install.file]]\npath = {path:?}\ntext = {text:?}\n\n[test]");
+            formula(|t| *t = t.replace("[test]", &added))
+        };
+        let read = file("lib/python3.15/EXTERNALLY-MANAGED", "[x]\nError=y\n").unwrap();
+        assert_eq!(read.install.files[0].text, "[x]\nError=y\n");
+        // It is written again as it was read.
+        let again = parse(&to_toml(&read), "again").unwrap();
+        assert_eq!(again.install, read.install);
+        let large = "x".repeat(LARGEST_TEXT + 1);
+        for (path, text, expected) in [
+            ("../out", "x", "inside the package"),
+            ("/etc/x", "x", "inside the package"),
+            ("", "x", "inside the package"),
+            ("lib/x/", "x", "inside the package"),
+            ("rg", "x", "there twice"),
+            ("x", "", "between 1 and"),
+            ("x", large.as_str(), "between 1 and"),
+        ] {
+            let error = file(path, text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{path}: {error}");
+        }
     }
 
     #[test]

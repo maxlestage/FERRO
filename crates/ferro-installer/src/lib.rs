@@ -38,7 +38,7 @@ use ferro_security::{SecurityError, Sha256Hex, verify_file};
 mod recover;
 mod source;
 
-pub use recover::{Recovered, is_displaced, is_mark, recover};
+pub use recover::{Recovered, is_compiled, is_displaced, is_mark, recover};
 use recover::{Room, Settled, commands_of, point, settle};
 pub use source::{Trial, Tried};
 
@@ -1325,6 +1325,12 @@ pub fn place_artifact(
             fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
         }
         fs::copy(artifact, &target).map_err(|e| io_error("copy", &target, e))?;
+        // A program that acts by the name it is called by (`rustup`, `cargo`).
+        for other in &formula.install.bin[1..] {
+            let link = directory.join(other);
+            let name = target.file_name().unwrap_or_default();
+            std::os::unix::fs::symlink(name, &link).map_err(|e| io_error("link", &link, e))?;
+        }
     } else {
         let options = ExtractOptions {
             strip_components: binary.strip_components,
@@ -1335,6 +1341,41 @@ pub fn place_artifact(
         ferro_platform::flushing(directory, || {
             extract_beside(artifact, format, directory, &options, twins)
         })?;
+    }
+    add_files(formula, directory)
+}
+
+/// Writes the texts that the formula adds, never in place of what the artifact holds nor
+/// through a link that leads out of the package.
+fn add_files(formula: &Formula, directory: &Path) -> Result<(), InstallError> {
+    if formula.install.files.is_empty() {
+        return Ok(());
+    }
+    let root = directory
+        .canonicalize()
+        .map_err(|e| io_error("open", directory, e))?;
+    for file in &formula.install.files {
+        let path = directory.join(&file.path);
+        let failed = |action| {
+            let path = path.clone();
+            move |error| io_error(action, &path, error)
+        };
+        let parent = path.parent().unwrap_or(directory);
+        // Its directory is the vendor's, and is not made: one that moved in a new version is
+        // then known.
+        let real = parent.canonicalize().map_err(failed("write"))?;
+        if !real.starts_with(&root) {
+            return Err(InstallError::Formula {
+                name: formula.package.name.clone(),
+                problem: format!("install.file: `{}` is outside the package", file.path),
+            });
+        }
+        let mut new = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(failed("write"))?;
+        std::io::Write::write_all(&mut new, file.text.as_bytes()).map_err(failed("write"))?;
     }
     Ok(())
 }

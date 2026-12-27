@@ -515,6 +515,124 @@ fn bare_executables_are_installed_under_their_command_name() {
 }
 
 #[test]
+fn a_bare_executable_can_act_by_several_names() {
+    let mut world = World::new();
+    let formula = |world: &World, version: &str, bins: &[&str]| {
+        let body = format!("#!/bin/sh\necho \"${{0##*/}} {version}\"\n");
+        let url = world
+            .server
+            .serve(&format!("/tool-{version}"), body.clone());
+        let digest = sha256(body.as_bytes());
+        world.formula("tool", version, &url, &digest, bins, "format = \"binary\"")
+    };
+    let old = formula(&world, "1.0.0", &["bin/tool", "bin/toolc", "bin/gone"]);
+    let installed = world.install(&old, false).unwrap();
+    assert_eq!(world.run("tool"), "tool 1.0.0");
+    assert_eq!(world.run("toolc"), "toolc 1.0.0");
+    // One file, and links that lead to it wherever the package is.
+    let package = world.paths.package_dir("tool", "1.0.0");
+    assert_eq!(
+        fs::read_link(package.join("bin/toolc")).unwrap(),
+        Path::new("tool")
+    );
+    assert_eq!(installed.files.len(), 3);
+    assert_eq!(installed_files(&package).unwrap(), installed.files);
+
+    let new = formula(&world, "2.0.0", &["bin/tool", "bin/toolc"]);
+    world.install(&new, true).unwrap();
+    assert_eq!(world.run("toolc"), "toolc 2.0.0");
+    assert!(fs::symlink_metadata(world.paths.bin().join("gone")).is_err());
+    world.uninstall("tool", false).unwrap();
+    assert_eq!(fs::read_dir(world.paths.bin()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_text_of_the_formula_is_added_to_the_package_and_replaces_nothing() {
+    let mut world = World::new();
+    let with = |world: &World, version: &str, path: &str, entries: &[Entry]| {
+        let mut formula = world.publish("tool", version, entries, &["tool"]);
+        formula.install.files = vec![ferro_model::TextFile {
+            path: path.to_owned(),
+            text: "Leave it as it is.\n".to_owned(),
+        }];
+        formula
+    };
+    let program = || Entry::bin("tool", "#!/bin/sh\n");
+    let entries = [program(), Entry::file("lib/README", "read me")];
+    let formula = with(&world, "1.0.0", "lib/NOTE", &entries);
+    let installed = world.install(&formula, false).unwrap();
+    let package = world.paths.package_dir("tool", "1.0.0");
+    let text = fs::read_to_string(package.join("lib/NOTE")).unwrap();
+    assert_eq!(text, "Leave it as it is.\n");
+    // Recorded like the others: `ferro verify` looks at it too.
+    assert!(installed.files.iter().any(|file| file.path == "lib/NOTE"));
+
+    // Not in the place of a file of the vendor, nor where it has no directory, nor outside.
+    let outside = world.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    for (version, path) in [("2.0.0", "lib/README"), ("3.0.0", "moved/NOTE")] {
+        let formula = with(&world, version, path, &entries);
+        let error = world.install(&formula, true).unwrap_err();
+        assert!(matches!(error, InstallError::Io { .. }), "{path}: {error}");
+    }
+    let mut formula = with(&world, "4.0.0", "lib/NOTE", &entries);
+    let staging = world.dir.path().join("staging");
+    fs::create_dir(&staging).unwrap();
+    std::os::unix::fs::symlink(&outside, staging.join("lib")).unwrap();
+    let error = add_files(&formula, &staging).unwrap_err().to_string();
+    assert!(error.contains("outside the package"), "{error}");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    formula.install.files.clear();
+    add_files(&formula, &staging).unwrap();
+    // The one that was there still is.
+    assert_eq!(
+        world.db.installed("tool").unwrap().unwrap().version,
+        "1.0.0"
+    );
+}
+
+#[test]
+fn what_python_compiles_for_itself_is_told_from_the_rest() {
+    let has = |path: &str| ["lib/os.py", "top.py"].contains(&path);
+    for compiled in [
+        "lib/__pycache__/os.cpython-315.pyc",
+        "lib/__pycache__/os.cpython-315.opt-1.pyc",
+        "__pycache__/top.cpython-315.pyc",
+    ] {
+        assert!(is_compiled(compiled, has), "{compiled}");
+    }
+    for other in [
+        // Of no module of the package: Python would run it all the same for some.
+        "lib/__pycache__/other.cpython-315.pyc",
+        "other/__pycache__/os.cpython-315.pyc",
+        "lib/os.pyc",
+        "lib/__pycache__/os.py",
+        "lib/__pycache__/os.sh",
+        "lib/__pycache__/more/os.cpython-315.pyc",
+        "lib/my__pycache__/os.cpython-315.pyc",
+        "lib/os.py",
+    ] {
+        assert!(!is_compiled(other, has), "{other}");
+    }
+
+    // A package that Python ran is still the one that was installed.
+    let mut world = World::new();
+    let entries = [
+        Entry::bin("tool", "#!/bin/sh\n"),
+        Entry::file("lib/os.py", "import sys\n"),
+    ];
+    let formula = world.publish("tool", "1.0.0", &entries, &["tool"]);
+    let installed = world.install(&formula, false).unwrap();
+    let package = world.paths.package_dir("tool", "1.0.0");
+    let cache = package.join("lib/__pycache__");
+    fs::create_dir(&cache).unwrap();
+    fs::write(cache.join("os.cpython-315.pyc"), "of Python").unwrap();
+    assert!(recover::is_whole(&package, &installed));
+    fs::write(cache.join("planted.pyc"), "x").unwrap();
+    assert!(!recover::is_whole(&package, &installed));
+}
+
+#[test]
 fn a_platform_without_a_binary_is_reported() {
     let mut world = World::new();
     let formula = world.tool("tool", "1.0.0");

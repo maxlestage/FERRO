@@ -5,13 +5,14 @@
 //! which versions are installed, and changes in one step; the files and the links of
 //! the package are made to be what it says, the old state or the new one.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferro_config::Paths;
 use ferro_db::Database;
 use ferro_formula::command_name;
-use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus};
+use ferro_model::{InstalledFile, InstalledPackage, TransactionRecord, TransactionStatus};
 
 use crate::{InstallError, io_error};
 
@@ -58,6 +59,22 @@ pub fn is_mark(path: &str, digest: &str) -> bool {
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     let id = path.strip_prefix(MARK).unwrap_or_default();
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && digest == EMPTY
+}
+
+/// Whether `path` is what Python keeps of a module of the package once it ran it:
+/// `os.py`, compiled, in `__pycache__/os.cpython-315.pyc`. It writes it, and writes it again,
+/// when it likes. `has`: whether a file was installed with the package.
+pub fn is_compiled(path: &str, has: impl Fn(&str) -> bool) -> bool {
+    let Some((cache, file)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let directory = match cache.rsplit_once('/') {
+        Some((directory, "__pycache__")) => format!("{directory}/"),
+        None if cache == "__pycache__" => String::new(),
+        _ => return false,
+    };
+    let module = file.strip_suffix(".pyc").and_then(|f| f.split('.').next());
+    module.is_some_and(|module| has(&format!("{directory}{module}.py")))
 }
 
 impl Room {
@@ -622,10 +639,15 @@ pub(crate) fn settle(
 }
 
 /// Whether a directory holds exactly what was recorded, which an old FERRO did not do.
-fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
+pub(crate) fn is_whole(at: &Path, package: &InstalledPackage) -> bool {
     !package.files.is_empty()
         && at.is_dir()
-        && crate::installed_files(at).is_ok_and(|found| found == package.files)
+        && crate::installed_files(at).is_ok_and(|found| {
+            let known: HashSet<&str> = package.files.iter().map(|f| f.path.as_str()).collect();
+            let lasting = |file: &&InstalledFile| !is_compiled(&file.path, |p| known.contains(p));
+            let recorded = package.files.iter().filter(lasting);
+            found.iter().filter(lasting).eq(recorded)
+        })
 }
 
 /// The links of a package: those of the recorded versions there, no other of FERRO's.

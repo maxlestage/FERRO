@@ -56,6 +56,7 @@ commands = ["rg --version"]
 | `[[binary]]` | see below | A precompiled artifact for one platform |
 | `[source]`, `[build]` | see below | Where the sources are and how to build them |
 | `install.bin` | yes | The executables to put on the `PATH` |
+| `[[install.file]]` | no | A small text to add to the package (see below) |
 | `test.commands` | no | Commands that check the installation |
 | `[service]` | no | How the package runs in the background (see below) |
 
@@ -111,7 +112,9 @@ choice works, nothing is installed and FERRO says who needs what.
 | `format` | no | `tar.gz`, `tar.xz`, `zip` or `binary`; told from the address when it ends with it |
 
 `format = "binary"` is a bare executable, as `jq` publishes: the file is installed
-under the single name of `install.bin`.
+under the name of `install.bin`. When there are several, in the same directory, the first is the
+file and the others are links to it, for a program that acts by the name it is called by
+(`rustup`, `cargo`). FERRO 0.56 and earlier leave out a formula with several.
 
 An archive may hold hard links (pnpm's does): each becomes a copy of the file it names,
 which must come before it in the same archive. A link that leads anywhere else, or
@@ -122,6 +125,23 @@ through a symbolic link, is refused.
 Paths inside the package, after `strip_components`. The command is the file name:
 `bin/rg` provides `rg`. A command belongs to one package: two packages cannot both
 provide `rg`.
+
+### `[[install.file]]`
+
+```toml
+[[install.file]]
+path = "lib/python3.15/EXTERNALLY-MANAGED"
+text = """
+[externally-managed]
+Error=This Python is a package of FERRO, which replaces its files at each upgrade.
+"""
+```
+
+A text added beside what the artifact holds, for a program that must know it is in a package:
+this one makes pip refuse to write there. `path` is inside the package, in a directory that the
+artifact has, and never the place of one of its files: nothing is installed otherwise. The text
+has at most 16 KiB. It is recorded, and verified, as the other files are. Not for a package
+that is built from source. FERRO 0.56 and earlier leave out a formula that has one.
 
 ### Builds from source
 
