@@ -4,14 +4,98 @@
 //! asked for and which were built from source, the services that were running, the
 //! machine and the FERRO that took it. A snapshot is a bundle with those extras:
 //! `ferro bundle import` reads it too.
+//!
+//! And the packages and applications of Homebrew that FERRO takes care of. In the file that
+//! is saved they are in comments: a FERRO that does not know them, which refuses what it does
+//! not know, goes on listing its snapshots and restoring its own packages from them. One that
+//! is exported says them plainly: an older FERRO refuses it, and forgets nothing silently.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
+use ferro_brew::service::State;
+use ferro_brew::{BrewFormula, CaskEntry, valid_name, valid_version};
 use ferro_model::{PackageName, format_date};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{Bundle, Error, Ferro, Progress, Synced};
+use crate::brewback::{BrewBack, BrewState, Todo, Wanted};
+use crate::brewcask::has_digest;
+use crate::{Bundle, Error, Ferro, Progress, ServiceAction, Synced};
+
+/// What the lines of a saved snapshot about the packages of Homebrew begin with.
+const COMMENT: &str = "#|";
+
+/// The packages of Homebrew in a snapshot.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrewPart {
+    /// Where they were.
+    pub prefix: String,
+    /// Those that ran in the background.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
+    #[serde(default, rename = "package", skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<BrewState>,
+    #[serde(default, rename = "application", skip_serializing_if = "Vec::is_empty")]
+    pub applications: Vec<BrewState>,
+}
+
+impl BrewPart {
+    /// As comments, for the end of a saved snapshot.
+    fn to_comments(&self) -> String {
+        #[derive(Serialize)]
+        struct Alone<'a> {
+            homebrew: &'a BrewPart,
+        }
+        let text = toml::to_string_pretty(&Alone { homebrew: self }).unwrap_or_default();
+        let lines = text.lines().map(|line| format!("{COMMENT} {line}\n"));
+        format!(
+            "\n# The packages of Homebrew. FERRO 0.58 and before do not read them.\n{}",
+            lines.collect::<String>()
+        )
+    }
+
+    /// The same, read: only at the end, where nothing else of the file can be.
+    pub(crate) fn among_comments(text: &str) -> Option<Result<BrewPart, String>> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Alone {
+            homebrew: BrewPart,
+        }
+        let lines = text.trim_end().lines().rev();
+        let lines = lines.map_while(|line| line.strip_prefix(COMMENT));
+        let mut lines: Vec<&str> = lines.collect();
+        if lines.is_empty() {
+            return None;
+        }
+        lines.reverse();
+        let read = toml::from_str::<Alone>(&lines.join("\n"));
+        let read = read.map(|alone| alone.homebrew);
+        Some(read.map_err(|error| error.message().to_owned()))
+    }
+
+    /// What is wrong in it: names become names of files.
+    pub(crate) fn problem(&self) -> Option<String> {
+        for states in [&self.packages, &self.applications] {
+            let mut seen = HashSet::new();
+            for state in states {
+                let name = ferro_security::printable(&state.name, 64);
+                if !valid_name(&state.name) || !valid_version(&state.version) {
+                    let version = ferro_security::printable(&state.version, 64);
+                    return Some(format!("`{name} {version}` is not a package"));
+                }
+                if !seen.insert(&state.name) {
+                    return Some(format!("{name} is in it twice"));
+                }
+            }
+        }
+        let mut services = self.services.iter();
+        let odd = services.find(|name| !valid_name(name))?;
+        let name = ferro_security::printable(odd, 64);
+        Some(format!("`{name}` is not a package"))
+    }
+}
 
 /// A saved snapshot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -22,6 +106,9 @@ pub struct SnapshotInfo {
     pub platform: Option<String>,
     pub packages: usize,
     pub services: usize,
+    /// How many packages, and applications, of Homebrew; `None`: it says nothing of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub homebrew: Option<usize>,
 }
 
 /// What a restoration did.
@@ -56,7 +143,173 @@ impl Ferro {
             .filter(|service| service.state == "running")
             .map(|service| service.package)
             .collect();
+        bundle.homebrew = self.brew_part()?;
         Ok(bundle)
+    }
+
+    /// The packages of Homebrew as they are now, if FERRO takes care of them, or if there is
+    /// none.
+    fn brew_part(&self) -> Result<Option<BrewPart>, Error> {
+        if self.brew_tag().is_err() {
+            return Ok(None);
+        }
+        let place = self.brew_place()?;
+        let (packages, casks) = (place.prefix.all(), self.cask_list()?);
+        let none = packages.is_empty() && casks.is_empty();
+        if !none && !self.brew_adopted()? {
+            return Ok(None);
+        }
+        let services = match none {
+            true => Vec::new(),
+            false => self.brew_services()?,
+        };
+        let running = |state: &State| matches!(state, State::Running { .. });
+        let services = services.into_iter().filter(|s| running(&s.state));
+        Ok(Some(BrewPart {
+            prefix: place.prefix.root().display().to_string(),
+            services: services.map(|service| service.name).collect(),
+            packages: packages.iter().map(BrewState::of).collect(),
+            applications: casks.iter().filter_map(BrewState::of_application).collect(),
+        }))
+    }
+
+    /// What of the packages of Homebrew in a snapshot could not come back once it is gone:
+    /// why, and which ones.
+    pub fn snapshot_doubts(&self, snapshot: &Bundle) -> Vec<(String, Vec<String>)> {
+        let mut doubts: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let Some(part) = &snapshot.homebrew else {
+            return Vec::new();
+        };
+        let mut doubt = |why, state: &BrewState| {
+            doubts.entry(why).or_default().push(state.name.clone());
+        };
+        const ELSEWHERE: &str = "Homebrew does not publish them as they are";
+        const UNKNOWN: &str = "nothing is known of these versions";
+        for state in &part.packages {
+            if state.from.is_some() {
+                doubt(ELSEWHERE, state);
+            } else if (self.brew_kept::<BrewFormula>(&state.name, &state.version)).is_none() {
+                doubt(UNKNOWN, state);
+            }
+        }
+        for state in &part.applications {
+            let kept = self.brew_kept::<CaskEntry>(&state.name, &state.version);
+            match kept.map(|kept| kept.entry) {
+                _ if state.from.is_some() => doubt(ELSEWHERE, state),
+                None => doubt(UNKNOWN, state),
+                Some(cask) if cask.auto_updates => doubt("they update themselves", state),
+                Some(cask) if !has_digest(&cask) => {
+                    doubt("their vendor gives no digest to check them by", state);
+                }
+                Some(_) => {}
+            }
+        }
+        let doubts = doubts.into_iter();
+        doubts.map(|(why, names)| (why.to_owned(), names)).collect()
+    }
+
+    /// What every saved snapshot says of the packages of Homebrew. One that cannot be read
+    /// is told by the commands about snapshots.
+    pub(crate) fn snapshots_of_homebrew(&self) -> Vec<BrewPart> {
+        let files = fs::read_dir(self.snapshots_dir())
+            .into_iter()
+            .flatten()
+            .flatten();
+        let files = files.map(|entry| entry.path());
+        let files = files.filter(|path| path.extension().is_some_and(|e| e == "toml"));
+        files
+            .filter_map(|path| Bundle::load(&path).ok()?.homebrew)
+            .collect()
+    }
+
+    /// Whether the packages of Homebrew stay as they are when `snapshot` is restored, and
+    /// why.
+    pub fn snapshot_leaves_homebrew(&self, snapshot: &Bundle) -> Result<Option<String>, Error> {
+        let here = match self.brew_tag() {
+            Ok(_) => !self.brew_list()?.is_empty() || !self.cask_list()?.is_empty(),
+            Err(_) => false,
+        };
+        let Some(part) = &snapshot.homebrew else {
+            return Ok(match here && self.brew_adopted()? {
+                true => Some("this snapshot says nothing of them".to_owned()),
+                false => None,
+            });
+        };
+        if part.packages.is_empty() && part.applications.is_empty() && !here {
+            return Ok(None);
+        }
+        if let Err(error) = self.brew_tag() {
+            return Ok(Some(error.to_string()));
+        }
+        // Those of someone who did not ask FERRO to take care of them are not to be removed.
+        if here && !self.brew_adopted()? {
+            let root = self.brew_place()?.prefix.root().display().to_string();
+            return Ok(Some(format!(
+                "FERRO does not take care of those of {root} (`ferro config set homebrew.prefix {root}`)"
+            )));
+        }
+        Ok(None)
+    }
+
+    /// What making the packages of Homebrew what a snapshot says comes to. Those it does not
+    /// have are removed, as for FERRO's own.
+    pub fn brew_plan_restore(&self, part: &BrewPart) -> Result<BrewBack, Error> {
+        self.policy_usable()?;
+        let place = self.brew_place()?;
+        let mut wanted = Wanted::default();
+        for package in place.prefix.names() {
+            wanted.packages.insert(package, None);
+        }
+        for cask in self.cask_list()? {
+            wanted.applications.insert(cask.token, None);
+        }
+        for state in &part.packages {
+            // It may have another name since.
+            let name = place.prefix.current_name(state.name.clone());
+            let state = BrewState {
+                name: name.clone(),
+                ..state.clone()
+            };
+            wanted.packages.insert(name, Some(state));
+        }
+        for state in &part.applications {
+            let state = state.clone();
+            wanted.applications.insert(state.name.clone(), Some(state));
+        }
+        let mut back = self.brew_plan_back(Todo::for_all(wanted))?;
+        let root = place.prefix.root().display().to_string();
+        if part.prefix != root {
+            back.warnings.push(format!(
+                "they were in {}, and are in {root} now",
+                part.prefix
+            ));
+        }
+        Ok(back)
+    }
+
+    /// Starts again the services of Homebrew's packages that ran when a snapshot was taken:
+    /// those that were started, and why others were not.
+    pub fn brew_restore_services(&mut self, part: &BrewPart) -> (Vec<String>, Vec<String>) {
+        let (mut started, mut problems) = (Vec::new(), Vec::new());
+        if part.services.is_empty() {
+            return (started, problems);
+        }
+        let running: Vec<String> = match self.brew_services() {
+            Ok(services) => (services.into_iter())
+                .filter(|service| matches!(service.state, State::Running { .. }))
+                .map(|service| service.name)
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        for name in part.services.iter().filter(|name| !running.contains(name)) {
+            match self.brew_service(name, ServiceAction::Start) {
+                Ok(_) => started.push(name.clone()),
+                Err(error) => {
+                    problems.push(format!("the service of {name} did not start: {error}"));
+                }
+            }
+        }
+        (started, problems)
     }
 
     /// Takes a snapshot and saves it under `name` (by default `snapshot-<date>-<time>`),
@@ -81,6 +334,12 @@ impl Ferro {
         if file.exists() {
             return Err(Error::SnapshotExists(name));
         }
+        // What brings the packages of Homebrew back: the catalog of tomorrow has others.
+        if self.brew_enabled()
+            && let Ok(Some(index)) = self.brew_known()
+        {
+            self.brew_keep_all(&index);
+        }
         let bundle = self.snapshot_take()?;
         let directory = self.snapshots_dir();
         fs::create_dir_all(&directory).map_err(|source| Error::Io {
@@ -88,16 +347,20 @@ impl Ferro {
             path: directory.display().to_string(),
             source,
         })?;
-        let text = bundle.to_toml().replacen(
+        let own = Bundle {
+            homebrew: None,
+            ..bundle.clone()
+        };
+        let mut text = own.to_toml().replacen(
             "# A FERRO bundle:",
             "# A FERRO snapshot (`ferro snapshot restore` brings it back). As a bundle:",
             1,
         );
-        fs::write(&file, text).map_err(|source| Error::Io {
-            action: "write",
-            path: file.display().to_string(),
-            source,
-        })?;
+        if let Some(part) = &bundle.homebrew {
+            text.push_str(&part.to_comments());
+        }
+        // Whole, or not there: with a part of it only, the rest would be removed.
+        ferro_brew::fs::write_atomically(&file, text.as_bytes())?;
         Ok((name, file, bundle))
     }
 
@@ -133,6 +396,8 @@ impl Ferro {
                     platform: bundle.platform.clone(),
                     packages: bundle.packages.len(),
                     services: bundle.services.len(),
+                    homebrew: (bundle.homebrew.as_ref())
+                        .map(|part| part.packages.len() + part.applications.len()),
                     path,
                 },
             ));

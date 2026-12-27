@@ -275,8 +275,11 @@ fn the_archive_of_an_installed_package_stays_in_the_cache() {
     assert_eq!(cached(&ferro).len(), 2);
     assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 0);
     ferro.brew_uninstall(&["other".to_owned()], false).unwrap();
-    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 1);
-    assert_eq!(cached(&ferro), [Some("app 1.0".to_owned())]);
+    // `ferro rollback` puts it back from there.
+    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 0);
+    let mut named: Vec<String> = cached(&ferro).into_iter().flatten().collect();
+    named.sort();
+    assert_eq!(named, ["app 1.0", "other 1.0 (rollback)"]);
 
     // A portable bundle does not hold it, and says so.
     let packed = ferro.bundle_pack(&world.dir.path().join("env.tar.gz"), false);
@@ -287,7 +290,7 @@ fn the_archive_of_an_installed_package_stays_in_the_cache() {
     );
 
     // Only `--all` removes it.
-    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 1);
+    assert_eq!(ferro.cleanup(true, false).unwrap().cache_files, 2);
 }
 
 #[test]
@@ -888,4 +891,5 @@ fn a_brewfile_is_followed() {
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
 }
 
+mod back;
 mod stopping;

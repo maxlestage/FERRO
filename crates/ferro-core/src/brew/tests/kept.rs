@@ -28,6 +28,13 @@ fn publish_on(ferro: &Ferro, day: i64, formulas: Vec<BrewFormula>, casks: Vec<Ca
     fs::write(file.with_extension("etag"), "").unwrap();
 }
 
+/// Later, once `ferro rollback` cannot undo what was done.
+fn long_after(ferro: &Ferro) {
+    let database = rusqlite::Connection::open(ferro.paths().db_file()).unwrap();
+    database.execute("DELETE FROM transactions", []).unwrap();
+    ferro.brew_sweep(&ferro.brew_place().unwrap());
+}
+
 /// The three ways a catalog has of not describing what is installed.
 #[derive(Clone, Copy, Debug)]
 enum Catalogs {
@@ -203,6 +210,8 @@ fn what_a_version_did_is_undone_when_it_goes() {
         catalogs.come(&ferro, newer(&world), Vec::new());
         ferro.brew_uninstall(&owned(&["a"]), false).unwrap();
         assert!(!link.is_symlink(), "{catalogs:?}");
+        assert_eq!(kept(&ferro, "formula", "a"), ["1"]);
+        long_after(&ferro);
         assert_eq!(kept(&ferro, "formula", "a"), [""; 0]);
         assert_eq!(kept(&ferro, "formula", "b"), ["1"]);
     }
@@ -360,7 +369,9 @@ fn an_entry_goes_with_its_version() {
         publish_on(&ferro, day, formulas, Vec::new());
         install(&mut ferro, &["a", "b"], Mode::Upgrade).unwrap();
     }
-    // One version back is kept, and what is known of it too.
+    // Those to roll back to are known. Then one version back, which is still here.
+    assert_eq!(kept(&ferro, "formula", "a"), ["1", "2", "3"]);
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "a"), ["2", "3"]);
     ferro.brew_switch("a", "2").unwrap();
     let messages = ferro.brew_postinstall("a").unwrap();
@@ -372,10 +383,12 @@ fn an_entry_goes_with_its_version() {
     // Homebrew removes one meanwhile.
     fs::remove_dir_all(world.prefix().join("Cellar/b/2")).unwrap();
     ferro.brew_cleanup(false).unwrap();
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "a"), ["3"]);
     assert_eq!(kept(&ferro, "formula", "b"), ["3"]);
     ferro.brew_uninstall(&owned(&["a"]), false).unwrap();
     ferro.brew_autoremove().unwrap();
+    long_after(&ferro);
     let entries = ferro.paths().root.join("homebrew/entries/formula");
     assert_eq!(fs::read_dir(entries).unwrap().count(), 0);
 }
@@ -520,6 +533,8 @@ fn a_package_with_another_name_now_keeps_its_own_when_it_is_put_back() {
         ["former 1"]
     );
     install(&mut ferro, &["former"], Mode::Upgrade).unwrap();
+    ferro.brew_cleanup(false).unwrap();
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "former"), [""; 0]);
     assert_eq!(kept(&ferro, "formula", "now"), ["2"]);
 }
@@ -589,6 +604,7 @@ fn an_application_is_put_back_at_its_version() {
         ferro
             .cask_uninstall(&names, false, false, &options)
             .unwrap();
+        long_after(&ferro);
         assert_eq!(kept(&ferro, "cask", "font-test"), [""; 0]);
     }
 }
@@ -727,13 +743,16 @@ fn another_prefix_keeps_its_entries() {
     // With the last one that has it, an entry goes: `b` is taken away from the other one
     // without FERRO.
     ferro.brew_uninstall(&owned(&["a"]), false).unwrap();
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "a"), [""; 0]);
     assert_eq!(kept(&ferro, "formula", "b"), ["1", "2"]);
     ferro.brew_autoremove().unwrap();
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "b"), ["2"]);
     install(&mut ferro, &["b"], Mode::Install).unwrap();
     fs::remove_dir_all(world.dir.path().join("other/Cellar/b")).unwrap();
     ferro.brew_uninstall(&owned(&["b"]), false).unwrap();
+    long_after(&ferro);
     assert_eq!(kept(&ferro, "formula", "b"), [""; 0]);
 }
 

@@ -64,6 +64,7 @@ fn claims(registry: &str, formula: &Formula) -> Bundle {
         platform: None,
         ferro: None,
         services: Vec::new(),
+        homebrew: None,
     }
 }
 

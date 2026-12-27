@@ -31,6 +31,7 @@ use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::brewaccess::unusable;
+use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::graph::{Kind, Names};
 use crate::health;
@@ -121,6 +122,9 @@ pub struct BrewInfo {
     /// one no longer has it, or cannot be had.
     pub kept: Option<String>,
 }
+
+/// Packages of a plan that could not be prepared: their place in it, and why.
+pub(crate) type Failed = Vec<(usize, Error)>;
 
 /// What a thread that prepares packages says.
 enum Said {
@@ -902,11 +906,13 @@ impl Ferro {
         let staged = self.brew_stage(&place, plan, progress)?;
         pour::flush(&staged)?;
         self.brew_keep_steps(index.as_ref(), plan);
+        let undoes = Undoes::default();
         for (former, now) in &plan.renames {
             self.brew_rename(&place, former, now)?;
         }
         let mut done = Vec::new();
-        let placed = self.brew_put_all(&place, plan, staged, overwrite, &mut done, progress);
+        let staged = (staged, overwrite);
+        let placed = self.brew_put_all(&place, plan, staged, &undoes, &mut done, progress);
         if placed.is_ok() {
             for name in &plan.to_keep {
                 if let Some(mut installed) = prefix.installed(name) {
@@ -954,12 +960,12 @@ impl Ferro {
 
     /// Puts the packages of a plan in place one after the other. One that cannot be
     /// stops there, and those before it, in `done`, are finished all the same.
-    fn brew_put_all(
+    pub(crate) fn brew_put_all(
         &mut self,
         place: &Place,
         plan: &Plan,
-        staged: Vec<Staged>,
-        overwrite: bool,
+        (staged, overwrite): (Vec<Staged>, bool),
+        undoes: &Undoes,
         done: &mut Vec<BrewDone>,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
@@ -994,17 +1000,25 @@ impl Ferro {
             }
             let formula = &step.formula;
             progress.step(&formula.name, Step::Install);
-            let action = if step.replaces.is_some() {
-                "brew-upgrade"
-            } else {
-                "brew-install"
+            let action = match &step.replaces {
+                // Not a newer version: one that comes back.
+                Some(_) if undoes.goes_back => "brew-switch",
+                Some(_) => "brew-upgrade",
+                None => "brew-install",
             };
-            let id = self.db.begin(action, &formula.name, &formula.version)?;
+            let undoing = undoes.packages.contains_key(&formula.name)
+                || undoes.parts.contains_key(&formula.name);
+            let before = Before::of(&place.prefix, &formula.name)
+                .asking(step.on_request)
+                .undoing(undoing);
+            let id = self.brew_begin(action, (&formula.name, &formula.version), &before)?;
             match self.brew_put(place, step, staged, overwrite) {
                 Ok(package) => {
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
-                    let detail = detail.as_deref();
-                    self.db.finish(id, TransactionStatus::Committed, detail)?;
+                    self.brew_done(id, detail.as_deref(), undoes.packages.get(&formula.name))?;
+                    if let Some(undone) = undoes.parts.get(&formula.name) {
+                        self.db.mark_part(*undone, id)?;
+                    }
                     placed.push(package);
                 }
                 Err(error) => {
@@ -1116,6 +1130,38 @@ impl Ferro {
         if let Err(error) = ferro_platform::flush_since(&paths, since) {
             tracing::warn!("what was done may not survive a power cut: {error}");
         }
+    }
+
+    /// Opens a line of the history, with what was there before.
+    pub(crate) fn brew_begin(
+        &mut self,
+        action: &str,
+        (name, version): (&str, &str),
+        before: &Before,
+    ) -> Result<i64, Error> {
+        let before = before.to_json();
+        Ok(self.db.begin_from(action, name, version, &before)?)
+    }
+
+    /// Closes the line of an operation that was done, and those that it undid.
+    pub(crate) fn brew_done(
+        &mut self,
+        id: i64,
+        detail: Option<&str>,
+        undone: Option<&Vec<i64>>,
+    ) -> Result<(), Error> {
+        let undone = undone.map_or(&[][..], Vec::as_slice);
+        if undone.is_empty() {
+            return Ok(self.db.finish(id, TransactionStatus::Committed, detail)?);
+        }
+        // All or nothing: it would be undone twice, or never.
+        self.db.together(|db| {
+            db.finish(id, TransactionStatus::Committed, detail)?;
+            for one in undone {
+                db.mark_reverted(*one, id)?;
+            }
+            Ok(())
+        })
     }
 
     /// Gives a package its new name in Homebrew's catalog.
@@ -1345,12 +1391,40 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Vec<Staged>, Error> {
         let count = plan.steps.len();
+        let (staged, missing) = self.brew_stage_all(place, plan, false, progress)?;
+        match missing.into_iter().next() {
+            Some((_, error)) => Err(self.or_stopped(error, 0, count)),
+            // Some may not have been begun.
+            None => self.go_on(0, count).map(|()| staged),
+        }
+    }
+
+    /// The same, with those that cannot be: their place in the plan, and why. `every`: the
+    /// others are prepared all the same.
+    pub(crate) fn brew_stage_all(
+        &self,
+        place: &Place,
+        plan: &Plan,
+        every: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<(Vec<Staged>, Failed), Error> {
+        let count = plan.steps.len();
         let parallel = (self.config.download.parallel as usize).clamp(1, count.max(1));
         let downloader = self.downloader()?;
         let cache = ArtifactCache::new(self.paths.cache());
         let cache = self.config.cache.enabled.then_some(cache);
-        if count > 1 {
-            progress.prefetching(count, parallel);
+        let absent = |step: &plan::Step| {
+            let bottle = step.formula.bottle.as_ref();
+            let digest = bottle.and_then(|bottle| Sha256Hex::parse(&bottle.sha256).ok());
+            !cache
+                .as_ref()
+                .zip(digest)
+                .is_some_and(|(cache, digest)| cache.has(&digest))
+        };
+        let absent: Vec<bool> = plan.steps.iter().map(absent).collect();
+        let downloads = absent.iter().filter(|absent| **absent).count();
+        if count > 1 && downloads > 0 {
+            progress.prefetching(downloads, parallel.min(downloads));
         }
         let index = self.brew_catalog(plan)?;
         let jobs = self.brew_jobs(&place.prefix, plan, index.as_ref())?;
@@ -1370,7 +1444,7 @@ impl Ferro {
         let stop = AtomicBool::new(false);
         let mut ready: Vec<Option<Staged>> = Vec::new();
         ready.resize_with(count, || None);
-        let mut failure = None;
+        let mut missing = Vec::new();
         std::thread::scope(|scope| {
             let (sender, receiver) = std::sync::mpsc::channel();
             for _ in 0..parallel {
@@ -1406,31 +1480,27 @@ impl Ferro {
                     }
                     Said::Step(..) => {}
                     Said::Ready(i, result) => {
-                        if count > 1 {
-                            progress.prefetched(name(i), result.is_ok());
+                        match absent[i] || result.is_err() {
+                            _ if count == 1 => {}
+                            true => progress.prefetched(name(i), result.is_ok()),
+                            false => progress.step(name(i), Step::Cached),
                         }
                         match result {
                             Ok(staged) => ready[i] = Some(staged),
                             Err(error) => {
-                                stop.store(true, Ordering::Relaxed);
-                                failure.get_or_insert(error);
+                                stop.store(!every, Ordering::Relaxed);
+                                missing.push((i, error));
                             }
                         }
                     }
                 }
             }
         });
-        match failure {
-            Some(error) => Err(self.or_stopped(error, 0, count)),
-            // Some may not have been begun.
-            None => self
-                .go_on(0, count)
-                .map(|()| ready.into_iter().flatten().collect()),
-        }
+        Ok((ready.into_iter().flatten().collect(), missing))
     }
 
     /// The catalog there is, which a plan needs unless it only puts packages back.
-    fn brew_catalog(&self, plan: &Plan) -> Result<Option<Index>, Error> {
+    pub(crate) fn brew_catalog(&self, plan: &Plan) -> Result<Option<Index>, Error> {
         let index = match self.brew_known() {
             Ok(index) => index,
             Err(_) if plan.steps.iter().all(|step| step.kept.is_some()) => None,
@@ -1443,15 +1513,24 @@ impl Ferro {
     }
 
     /// Keeps what is known of the packages about to be put in place.
-    fn brew_keep_steps(&self, index: Option<&Index>, plan: &Plan) {
+    pub(crate) fn brew_keep_steps(&self, index: Option<&Index>, plan: &Plan) {
         let current = plan.steps.iter().filter(|step| step.kept.is_none());
         let current = current.map(|step| step.formula.clone()).collect();
         if let Some(index) = index {
             self.brew_keep(index, current);
         }
         for step in plan.steps.iter().filter(|step| step.kept.is_some()) {
+            let (name, version) = (&step.formula.name, &step.formula.version);
+            // One that comes back at the version of today may not be kept yet.
+            let same = |formula: &BrewFormula| formula.version == *version;
+            if self.brew_kept::<BrewFormula>(name, version).is_none()
+                && let Some(index) = index
+                && let Some(formula) = index.get(name).ok().flatten().filter(same)
+            {
+                self.brew_keep(index, vec![formula]);
+            }
             // This environment may not have it yet.
-            self.brew_keep_other::<BrewFormula>(&step.formula.name, &step.formula.version);
+            self.brew_keep_other::<BrewFormula>(name, version);
         }
     }
 
@@ -1606,22 +1685,8 @@ impl Ferro {
         if step.replaces.is_some()
             && let Some(service) = Service::read(formula, prefix, &home, linux)
         {
-            let manager = Manager::for_system(prefix, &home);
-            if matches!(manager.state(&formula.name), State::Running { .. }) {
-                after.caches.make(&context);
-                match manager.restart(&service, &placed.keg) {
-                    Ok(messages) => {
-                        notes.push("its service was restarted".to_owned());
-                        notes.extend(messages);
-                        // The old version would run meanwhile, and the new one at the next login.
-                        notes.extend(
-                            self.brew_service_refusal()
-                                .map(|reason| crate::services::breaks(&formula.name, &reason)),
-                        );
-                    }
-                    Err(error) => notes.push(format!("its service was not restarted: {error}")),
-                }
-            }
+            let ready = || after.caches.make(&context);
+            notes.extend(self.brew_goes_on(prefix, &service, &placed.keg, ready));
         }
         // One version back is kept; those before it go.
         let previous = placed.previous.as_deref();
@@ -1636,6 +1701,35 @@ impl Ferro {
         }
         if !after.caches.wants(&formula.name) {
             after.unfinished.done(&formula.name);
+        }
+    }
+
+    /// Restarts the service of a package whose version changed, if it is running; what there
+    /// is to say of it. `ready`: what is to be done just before.
+    pub(crate) fn brew_goes_on(
+        &self,
+        prefix: &Prefix,
+        service: &Service,
+        keg: &Keg,
+        ready: impl FnOnce(),
+    ) -> Vec<String> {
+        let manager = Manager::for_system(prefix, &home());
+        if !matches!(manager.state(&keg.name), State::Running { .. }) {
+            return Vec::new();
+        }
+        ready();
+        match manager.restart(service, keg) {
+            Ok(messages) => {
+                let mut notes = vec!["its service was restarted".to_owned()];
+                notes.extend(messages);
+                // The old version would run meanwhile, and the new one at the next login.
+                notes.extend(
+                    self.brew_service_refusal()
+                        .map(|reason| crate::services::breaks(&keg.name, &reason)),
+                );
+                notes
+            }
+            Err(error) => vec![format!("its service was not restarted: {error}")],
         }
     }
 
@@ -1703,7 +1797,8 @@ impl Ferro {
         let packages = self.brew_removal(names, force)?;
         let index = self.brew_known()?;
         for (i, package) in packages.iter().enumerate() {
-            if let Err(error) = self.brew_remove(&place, &package.keg, index.as_ref()) {
+            let removed = self.brew_remove(&place, package, index.as_ref(), None);
+            if let Err(error) = removed {
                 let done = packages[..i].iter();
                 let done = done.map(|p| format!("{} {}", p.keg.name, p.keg.version));
                 return Err(partly(done.collect(), "removed", error));
@@ -1757,12 +1852,19 @@ impl Ferro {
         Ok(packages)
     }
 
-    fn brew_remove(
+    /// `undoes`: the operations that removing it undoes.
+    pub(crate) fn brew_remove(
         &mut self,
         place: &Place,
-        keg: &Keg,
+        package: &Installed,
         index: Option<&Index>,
+        undoes: Option<&Vec<i64>>,
     ) -> Result<(), Error> {
+        let keg = &package.keg;
+        // For it to come back.
+        if let Some(index) = index.filter(|_| plan::is_published(package)) {
+            self.brew_keep_here(index, package);
+        }
         // A service does not outlive its package.
         Manager::for_system(&place.prefix, &home()).stop(&keg.name)?;
         // What the catalog undoes is what another package did.
@@ -1776,14 +1878,14 @@ impl Ferro {
                 tracing::warn!("{}: {error}", keg.name);
             }
         }
-        let id = self.db.begin("brew-uninstall", &keg.name, &keg.version)?;
-        let removed = pour::remove(&place.prefix, &keg.name);
-        let (status, detail) = match &removed {
-            Ok(_) => (TransactionStatus::Committed, None),
-            Err(error) => (TransactionStatus::Failed, Some(error.to_string())),
-        };
-        self.db.finish(id, status, detail.as_deref())?;
-        removed?;
+        let before = Before::of(&place.prefix, &keg.name).undoing(undoes.is_some());
+        let id = self.brew_begin("brew-uninstall", (&keg.name, &keg.version), &before)?;
+        if let Err(error) = pour::remove(&place.prefix, &keg.name) {
+            let failed = TransactionStatus::Failed;
+            self.db.finish(id, failed, Some(&error.to_string()))?;
+            return Err(error.into());
+        }
+        self.brew_done(id, None, undoes)?;
         self.brew_forget(&keg.name);
         self.brew_unkeep::<BrewFormula>(&keg.name);
         Ok(())
@@ -1889,7 +1991,7 @@ impl Ferro {
             let by = left.iter().find(|stays: &&Left| needs(&stays.name, name));
             let reason = match by {
                 Some(by) => format!("{} needs it, and stays", by.name),
-                None => match self.brew_remove(&place, &package.keg, index.as_ref()) {
+                None => match self.brew_remove(&place, &package, index.as_ref(), None) {
                     Ok(()) => {
                         removed.push(package);
                         continue;
@@ -1964,7 +2066,8 @@ impl Ferro {
             });
         }
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&name))?;
-        let id = self.db.begin("brew-switch", &name, version)?;
+        let before = Before::of(&place.prefix, &name);
+        let id = self.brew_begin("brew-switch", (&name, version), &before)?;
         let switched = pour::switch(&place.prefix, &name, version);
         let (status, detail) = match &switched {
             Ok(_) => (
@@ -2037,7 +2140,7 @@ pub(crate) fn is_other(prefix: &Prefix, name: &str) -> bool {
 }
 
 /// `error`, with what was done before it.
-fn partly(done: Vec<String>, what: &'static str, error: Error) -> Error {
+pub(crate) fn partly(done: Vec<String>, what: &'static str, error: Error) -> Error {
     if done.is_empty() {
         return error;
     }

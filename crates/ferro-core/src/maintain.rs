@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::{Error, Ferro};
 
 /// How many of the last operations the cache keeps what a rollback needs for.
-const ROLLBACK_DEPTH: u32 = 20;
+pub(crate) const ROLLBACK_DEPTH: u32 = 20;
 
 /// A package of a registry, and its installed version if it is installed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -384,6 +384,7 @@ impl Ferro {
     pub(crate) fn kept_digests(&self) -> Result<Kept, Error> {
         let mut digests = self.needed_digests(&self.db)?;
         digests.extend(self.brew_archives(&self.paths.root));
+        digests.extend(self.brew_rollback_files(&self.paths.root, &self.db)?);
         let mut unread = false;
         for other in self.paths.environments() {
             let file = other.db_file();
@@ -391,7 +392,12 @@ impl Ferro {
                 continue;
             }
             let needed = Database::open(&file).map_err(Error::from);
-            match needed.and_then(|db| self.needed_digests(&db)) {
+            let needed = needed.and_then(|db| {
+                let mut needed = self.needed_digests(&db)?;
+                needed.extend(self.brew_rollback_files(&other.root, &db)?);
+                Ok(needed)
+            });
+            match needed {
                 Ok(needed) => {
                     let name = other.profile.as_deref().unwrap_or("default");
                     let of = |(digest, label)| (digest, format!("{label}, in {name}"));

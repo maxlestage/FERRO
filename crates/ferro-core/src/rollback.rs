@@ -77,18 +77,7 @@ impl Ferro {
                 }
                 record
             }
-            None => self
-                .db
-                .history(u32::MAX)?
-                .into_iter()
-                .find(|r| {
-                    r.status == TransactionStatus::Committed
-                        && r.reverted_by.is_none()
-                        && r.reverts.is_none()
-                        // Versions kept side by side are undone by their own commands.
-                        && matches!(r.action.as_str(), "install" | "uninstall")
-                })
-                .ok_or(Error::NothingToRollBack)?,
+            None => self.last_undoable(None)?.ok_or(Error::NothingToRollBack)?,
         };
         let id = target.id;
         if !matches!(target.action.as_str(), "install" | "uninstall") {
@@ -194,18 +183,22 @@ impl Ferro {
     /// The last operation of `name` that can be undone, and how.
     pub fn plan_rollback_package(&self, name: &str) -> Result<Rollback, Error> {
         let target = self
-            .db
-            .history(u32::MAX)?
-            .into_iter()
-            .find(|r| {
-                r.package == name
-                    && r.status == TransactionStatus::Committed
-                    && r.reverted_by.is_none()
-                    && r.reverts.is_none()
-                    && matches!(r.action.as_str(), "install" | "uninstall")
-            })
+            .last_undoable(Some(name))?
             .ok_or_else(|| Error::NothingToRollBackFor(name.to_owned()))?;
         self.plan_rollback(Some(target.id))
+    }
+
+    /// The last operation on FERRO's own packages, or on this one, that can be undone.
+    /// Versions kept side by side are undone by their own commands.
+    pub fn last_undoable(&self, name: Option<&str>) -> Result<Option<TransactionRecord>, Error> {
+        let mut history = self.db.history(u32::MAX)?.into_iter();
+        Ok(history.find(|r| {
+            name.is_none_or(|name| r.package == name)
+                && r.status == TransactionStatus::Committed
+                && r.reverted_by.is_none()
+                && r.reverts.is_none()
+                && matches!(r.action.as_str(), "install" | "uninstall")
+        }))
     }
 
     /// Every operation of the last command that can still be undone (an
