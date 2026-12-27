@@ -17,7 +17,9 @@ ferro brew restore              # … and put it back
 ## Which package a name is
 
 FERRO's own registries come first, then Homebrew's catalog. `homebrew/<name>` always
-means Homebrew's. Once FERRO takes care of a Homebrew, what it installed stays its own:
+means Homebrew's. `python@3.14` is FERRO's `python3.14`, for each line that has its package. Two names
+that are Homebrew's own stay so, though FERRO has the program under another: `python3` (FERRO's is
+`python`) and `java` (`openjdk`). Once FERRO takes care of a Homebrew, what it installed stays its own:
 `ferro install jq` then says it is there, and `ferro upgrade jq` upgrades that one. Until
 then that Homebrew is left alone: `ferro install jq` installs FERRO's. What a package of Homebrew needs is always taken from
 Homebrew.

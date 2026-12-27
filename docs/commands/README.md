@@ -85,10 +85,12 @@ those of its `ferro.toml` and of the ones above it (see
 [versions per directory](#versions-per-directory)).
 
 A package is a name (`ripgrep`), a name and a version (`node@22` is any 22.x.y,
-`python@3.13` any 3.13.x), a name in a registry (`community/git`), or the path of a
+`jq@1.7` any 1.7.x; `tool@1.2.3+4`, with its build, is that one and no other), a name in a registry (`community/git`), or the path of a
 formula file (`./tool.toml`). A name FERRO's own registries do not have is looked for in
 the catalog of Homebrew; `homebrew/<name>` always means that one (see
-[the packages of Homebrew](../homebrew/README.md)).
+[the packages of Homebrew](../homebrew/README.md)). `python@3.14` is the package of that line,
+`python3.14`, when FERRO has it. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
+its name: its commands are not those of `python`.
 
 | Option | Effect |
 |---|---|
@@ -1080,7 +1082,7 @@ Each registry added with `ferro tap add` has a policy, shown by `ferro tap polic
 |---|---|---|
 | `--builds allow\|deny` | `allow` | `deny`: its formulas are never built from source, only precompiled binaries are installed from it |
 | `--hosts a.org,b.org` | any HTTPS host | Its artifacts (binaries, and source archives when built) must come from these hosts or their subdomains: `github.com` allows `objects.github.com`, not `evilgithub.com`. `--hosts any` lifts it |
-| `--provenance any\|declared` | `any` | `declared`: its artifacts must come from the repository their formula declares (`package.repository`), or from the package registry the project publishes to (crates.io, PyPI, npm); a formula without a repository is refused. See [provenance](../formulas/README.md#provenance) |
+| `--provenance any\|declared` | `any` | `declared`: its artifacts must come from the repository their formula declares (`package.repository`), or from the package registry the project publishes to (crates.io, PyPI, npm); a formula without a repository is refused, and so is one that [adds a text](../formulas/README.md#installfile) of its own. See [provenance](../formulas/README.md#provenance) |
 
 A package the policy refuses is refused when the plan is made, before anything is
 downloaded, with the reason; this holds for `install`, `upgrade` and `rollback`.
@@ -1465,7 +1467,10 @@ ripgrep = "latest"   # the newest installed
 ```
 
 A version is `latest`, or a version written as far as it matters: `1` is any 1.x.y,
-`1.26` any 1.26.x, `1.26.3` that one. The newest installed version that answers is
+`1.26` any 1.26.x, `1.26.3` that one, in its newest build when it has several
+(`3.15.3+20261215` is one of them). FERRO 0.56 and earlier read neither a build nor a fourth
+number (`25.0.5.1`): they refuse the whole `ferro.toml` that has one, with the other tools it
+names. Write `3.15` or `25` in a file they read too. The newest installed version that answers is
 used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO then says it.
 `ferro use go` (without a version) writes `latest`. A registry that is named
 (`ferro use company/go@1.26`) is the one it comes from: the same version installed from another
@@ -1641,7 +1646,8 @@ compares); one whose registry no longer has its version is compared with the for
 | Installed from an unsigned registry while `security.require_signatures` is on | warning |
 | Installed from a formula file | warning: nobody vouches for it but you |
 | Built from source | noted |
-| What Python compiled of a module of the package, in `__pycache__` | noted, with how many: Python writes these files again when it likes, so they are not compared |
+| What Python compiled of a module of the package, in `__pycache__` | noted, with how many are not verified, and how to be rid of them. Only a file as Python writes it by itself, that names the size and the time of the module beside it; any other is not installed by FERRO |
+| A text that the formula [adds](../formulas/README.md#installfile) is another one in the registry now | warning: `ferro install --force <package>` puts it in place |
 
 Each line shows the provenance of the package: `community (signed by ed25519:…),
 precompiled, from its repository` (or `from crates.io`, or `from go.dev, not its
@@ -1843,7 +1849,7 @@ The proof of what is installed and of its state, for every package or those name
 | Checked | Without `--deep` | With `--deep` |
 |---|---|---|
 | Every file | against the SHA-256 recorded at installation | also against the artifact of its registry, verified again (from the cache, or downloaded), so a change hidden in FERRO's database is found |
-| Files missing, files not installed by FERRO (but what Python compiles for itself in `__pycache__`, which is noted) | ✓ | ✓ |
+| Files missing, files not installed by FERRO (but what Python compiles for itself in `__pycache__`, which is noted as not verified) | ✓ | ✓ |
 | Its commands on the `PATH` lead into it | ✓ | ✓ |
 | Its dependencies are installed | ✓ | ✓ |
 | Its registry still trusted with the keys it was signed with, its policy | ✓ | ✓ |
@@ -2620,7 +2626,8 @@ Of Python, a JDK or .NET, a package whose name ends with a number stays on that 
 The new version replaces the old one in the formula and in the addresses of its
 artifacts, every artifact is downloaded and its SHA-256 recomputed, and the new
 formula is checked before it is written. When an artifact is not where the new
-version should put it (the project renamed its files), does not hold the commands of
+version should put it (the project renamed its files), is not the one whose digest its vendor
+publishes (for the four of the table above), does not hold the commands of
 the formula, or holds them for another system or processor than the formula says, the
 formula is left as it was and the reason is shown. A formula published anywhere else is left as
 it is.
@@ -2740,7 +2747,9 @@ packages built from source were built with, for those installed again meanwhile 
 reproduce` then has no record to compare with). Before going back to a FERRO older than
 0.44, put `security.advisories` and `registry.official` back to their defaults if you
 changed them, and `homebrew.taps` before going back to 0.50 or older: it refuses settings
-it does not know.
+it does not know. Before going back to 0.56 or older, uninstall the packages whose version has
+four numbers (`openjdk`): with one of them, `ferro upgrade` stops for all packages, and `ferro
+bundle export` and `ferro snapshot create` fail.
 
 ## `ferro completions <shell>`
 

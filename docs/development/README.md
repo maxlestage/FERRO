@@ -449,7 +449,7 @@ trufflehog is left out: when it runs, it replaces its own file with a newer one,
 no digest covers any more.
 
 The languages come from those who build them for the four platforms, each file compared with
-the digest its vendor gives:
+the digest its vendor gives, by `ferro formula bump` too:
 
 - **Python**, from [python-build-standalone](https://github.com/astral-sh/python-build-standalone),
   the builds that uv installs: python.org has none that can be unpacked anywhere. `python` is the
@@ -458,18 +458,25 @@ the digest its vendor gives:
   among them: the day of the build is in the version (`3.15.3+20261215`), so that `ferro upgrade`
   brings it. The virtual environment of a project is better made with the package of a line: one
   made with `python3` has to be made again when `python` goes to the next. No package has the
-  command `python`. `python@3.13`, with an `@`, is the package of Homebrew.
+  command `python`. `python@3.13`, with an `@`, is `python3.13` too; a line that has no package
+  here is Homebrew's.
 - **openjdk**, from [Eclipse Temurin](https://adoptium.net): the newest JDK with long-term
   support. JDK 27 is not there: Temurin has no build of it for Intel Macs, and two JDKs would
   have the same commands. Homebrew's `openjdk` is the newest JDK of all: `homebrew/openjdk`, and
-  `openjdk@21` for an older one, still come from it.
+  `openjdk@21` for an older one, still come from it. So do the names `java` and `python3`, which
+  are Homebrew's own.
 - **rustup**, which installs the toolchains, as Homebrew's does. `cargo` and `rustc` are there
   once `rustup default stable` has been run. FERRO upgrades rustup, which would look for a newer
   one of its own after each update and end with an error, as it is not in `~/.cargo`: run
   `rustup set auto-self-update disable` once. A version kept beside another
-  (`rustup@1.29.3`) does not run: rustup only knows its own names.
+  (`rustup@1.29.3`) does not run: rustup only knows its own names. `rustup self uninstall` is not
+  the way to remove it: it deletes `~/.cargo` and `~/.rustup`, with the toolchains and the
+  programs that `cargo install` put there. `ferro uninstall rustup` leaves them.
 - **dotnet**, from Microsoft: the newest SDK with long-term support. It needs ICU on Linux, and
   sends how it is used to Microsoft unless `DOTNET_CLI_TELEMETRY_OPTOUT=1` is set.
+  `dotnet workload install` writes inside the package: `ferro verify` then reports it as
+  modified, and an upgrade, which replaces the package, loses the workloads. Install them again
+  after it.
 
 What looks for these finds them from their command, whatever their version:
 
@@ -482,7 +489,7 @@ pip does not write in the packages of Python, which an upgrade replaces: they ha
 [mark](https://peps.python.org/pep-0668/) that makes it refuse, and say how to make a virtual
 environment. Python itself writes there what it compiles, in `__pycache__`: `ferro verify`,
 `audit` and `watch` do not take that for a change, and the first two say how many of these
-files were not compared.
+files were [not verified](../security/README.md#what-is-not-there-yet).
 
 When Python ends a line, `ferro formula bump --health` says it, and the CI makes a warning of
 it: its formula is then withdrawn or removed. On Linux they need the GNU C library: 2.17, or

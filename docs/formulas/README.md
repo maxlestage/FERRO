@@ -74,7 +74,8 @@ may come first, as in a date (`2026.07.04` is after `2026.7.3` and before `2026.
 and one lowercase letter may come last: `3.8a` is after `3.8` and before `3.8b`, `3.8.1`
 and `3.9`. A pre-release (`1.0.0-rc1`) comes before its release. What follows a `+` tells two
 builds of one version apart: `3.15.3+20261215` is after `3.15.3+20261124` and before `3.15.4`,
-and `25.0.5.1+2` after `25.0.5+8`. The text of the formula
+and `25.0.5.1+2` after `25.0.5+8`. Asked for as `tool@3.15.3`, it is the newest build of that
+version; as `tool@3.15.3+20261124`, that one or none. The text of the formula
 is kept as it is written, in the addresses and in what FERRO shows. (FERRO 0.56 and earlier read
 no version of four numbers: they leave out the formulas that have one, and those alone.)
 
@@ -139,8 +140,13 @@ Error=This Python is a package of FERRO, which replaces its files at each upgrad
 
 A text added beside what the artifact holds, for a program that must know it is in a package:
 this one makes pip refuse to write there. `path` is inside the package, in a directory that the
-artifact has, and never the place of one of its files: nothing is installed otherwise. The text
-has at most 16 KiB. It is recorded, and verified, as the other files are. Not for a package
+artifact has, and never the place of one of its files: nothing is installed otherwise. It is
+written plainly (no `.`, no `..`, no `//`), and is not a command of the package, nor what one
+leads to: a text is never run by its name. The text has at most 16 KiB. As the vendor did not
+write it, it is shown with its path by `info`, `install`, `--explain`, `audit`, `formula check`
+and `tap add`, and the policy [`--provenance declared`](../commands/README.md#trust-policies)
+refuses the formula. A text that changes is for a new version: those who have this one keep the
+old text, and `ferro audit` tells them. It is recorded, and verified, as the other files are. Not for a package
 that is built from source. FERRO 0.56 and earlier leave out a formula that has one.
 
 ### Builds from source
