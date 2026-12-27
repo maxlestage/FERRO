@@ -932,9 +932,7 @@ impl Ferro {
             linux: tag.is_linux(),
             macos: tag.macos().map(|major| (major, 0)),
             arm: tag.platform().arch == ferro_model::Arch::Aarch64,
-            can_sudo: true,
             prefix: &nowhere,
-            appdir: Path::new("/Applications"),
             today: &today,
         };
         for token in &names.casks {

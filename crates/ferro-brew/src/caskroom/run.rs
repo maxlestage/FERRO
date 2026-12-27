@@ -62,16 +62,19 @@ impl Call {
     /// The command and all it is given, as the user can type it.
     pub fn typed(&self) -> String {
         let mut command = self.shown();
-        if self.root && !self.env.is_empty() {
+        if !self.env.is_empty() {
             let set = self.env.iter();
-            let set: Vec<String> = set.map(|(n, v)| quoted(&format!("{n}={v}"))).collect();
-            let rest = command.split_off("sudo".len());
-            command.push_str(&format!(" /usr/bin/env {}{rest}", set.join(" ")));
+            let set: Vec<String> = set.map(|(n, v)| format!("{n}={}", word(v))).collect();
+            let set = set.join(" ");
+            command = match command.strip_prefix("sudo ").filter(|_| self.root) {
+                Some(rest) => format!("sudo /usr/bin/env {set} {rest}"),
+                None => format!("{set} {command}"),
+            };
         }
         if self.input.is_empty() {
             return command;
         }
-        let text = |bytes: &[u8]| quoted(&String::from_utf8_lossy(bytes));
+        let text = |bytes: &[u8]| word(&String::from_utf8_lossy(bytes));
         // The paths it reads, or an answer.
         match self.input.strip_suffix(b"\0") {
             Some(paths) => {
@@ -88,14 +91,64 @@ impl Call {
         if self.root {
             words.push("sudo".to_owned());
         }
-        words.push(quoted(&self.program.to_string_lossy()));
-        words.extend(self.args.iter().map(|a| quoted(&a.to_string_lossy())));
+        words.push(word(&self.program.to_string_lossy()));
+        words.extend(self.args.iter().map(|a| word(&a.to_string_lossy())));
         words.join(" ")
     }
 }
 
-/// A word a shell reads as `text`, as Ruby's `shellescape` writes it.
-pub(crate) fn quoted(text: &str) -> String {
+/// Whether a terminal obeys a character, shows what follows in another order, or shows
+/// nothing, or a space, for it: what is read would not be what is there.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || (c.is_whitespace() && c != ' ')
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// A text of a catalog or of a file, for a terminal: what [`is_hidden`] in it can be read.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match is_hidden(c) {
+            true => out.extend(c.escape_unicode()),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
+/// A word as it is shown to the user, who can type it: a shell reads it as `text`, and
+/// everything in it can be read. All that is shown of a command goes through here.
+pub(crate) fn word(text: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./=:+@%,".contains(&b);
+    if !text.is_empty() && text.bytes().all(plain) {
+        return text.to_owned();
+    }
+    if !text.contains(is_hidden) {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    let mut out = "$'".to_owned();
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\'' | '\\' => out.extend(['\\', c]),
+            c if !is_hidden(c) => out.push(c),
+            c if c.is_ascii() => out.push_str(&format!("\\x{:02x}", u32::from(c))),
+            c if u32::from(c) < 0x1_0000 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push_str(&format!("\\U{:08x}", u32::from(c))),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// A word that a shell reads as `text`, as Ruby's `shellescape` writes it: in the files that
+/// Homebrew writes too.
+pub(super) fn quoted(text: &str) -> String {
     if text.is_empty() {
         return "''".to_owned();
     }
@@ -163,12 +216,14 @@ impl Runner for System {
     }
 }
 
-fn run_once(call: &Call) -> io::Result<(ExitStatus, Answer)> {
+/// What starts a program, but for what it reads and writes.
+pub(super) fn command(call: &Call) -> Command {
     let mut command = if call.root {
         let mut command = Command::new("/usr/bin/sudo");
         command.arg("--");
         if !call.env.is_empty() {
-            // `sudo` does not let the environment through.
+            // `sudo` does not let the environment through, and has variables of its own,
+            // which are not for a catalog to give.
             command.arg("/usr/bin/env");
             command.args(
                 call.env
@@ -185,7 +240,14 @@ fn run_once(call: &Call) -> io::Result<(ExitStatus, Answer)> {
         command.env_clear();
     }
     command.args(&call.args);
-    command.envs(call.env.iter().map(|(name, value)| (name, value)));
+    if !call.root {
+        command.envs(call.env.iter().map(|(name, value)| (name, value)));
+    }
+    command
+}
+
+fn run_once(call: &Call) -> io::Result<(ExitStatus, Answer)> {
+    let mut command = command(call);
     // Files, not pipes: a program left running in the background would hold a pipe
     // open, and be waited for.
     let (mut out, mut err) = (scratch()?, scratch()?);

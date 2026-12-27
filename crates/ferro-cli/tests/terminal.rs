@@ -86,7 +86,7 @@ fn a_warning_takes_the_place_of_the_line_of_the_downloads() {
 }
 
 /// A package of FERRO, `mine`, one of Homebrew, `tool`, and three applications: `app`, that a
-/// program of its vendor installs, then finishes, `link`, which deletes its directory when it
+/// program of its vendor installs, finishes, and removes, `link`, which deletes its directory when it
 /// goes, and `suite`, which needs `app`.
 struct Shop {
     server: TestServer,
@@ -160,6 +160,7 @@ impl Shop {
                     artifacts: vec![
                         json!({"installer": [{"script": {"executable": "setup.sh"}}]}),
                         json!({"postflight_steps": [{"steps": [after]}]}),
+                        json!({"uninstall": [{"script": {"executable": "setup.sh", "args": ["bye"]}}]}),
                     ],
                     ..CaskEntry::default()
                 },
@@ -276,7 +277,10 @@ fn all_is_accepted_before_anything_is_installed() {
     let (good, [said, _]) = alone(&["--json", "brew", "install", "--yes", "--dry-run", "app"]);
     let plan: serde_json::Value = serde_json::from_str(&said).unwrap();
     let text = plan.to_string();
-    assert!(good && text.contains(r#""runs":["setup.sh","#), "{text}");
+    assert!(
+        good && text.contains(r#"Caskroom/app/1/setup.sh app '$(id) b'"]"#),
+        "{text}"
+    );
     assert_eq!(shop.ran(), "");
     for args in [
         &["install", "mine", "tool", "app"][..],
@@ -300,6 +304,10 @@ fn all_is_accepted_before_anything_is_installed() {
     version.set(2);
     let (shown, good) = ask("n\n", &["upgrade"]);
     let (before, after) = shown.split_once("Go on? [y/N]").unwrap();
+    // What takes the older one away is accepted with the rest.
+    let first = "To take the version of app that is there away first, FERRO runs:";
+    assert!(before.contains(first), "{shown}");
+    assert!(before.contains("Caskroom/app/1/setup.sh bye"), "{shown}");
     assert!(good && !before.contains("→"), "{shown}");
     assert!(after.contains("1.0.0 → 1.1.0"), "{shown}");
     assert!(
@@ -308,6 +316,94 @@ fn all_is_accepted_before_anything_is_installed() {
     );
     assert!(shop.prefix.join("Caskroom/app/1").exists(), "{shown}");
     assert!(!shop.prefix.join("Caskroom/app/2").exists(), "{shown}");
+}
+
+/// The catalog can change once it was accepted, and while other things are installed.
+#[test]
+fn what_is_run_is_what_was_accepted() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let shop = Shop::open();
+    let mut asked = 0;
+    let args = ["install", "mine", "app"];
+    let shown = on_a_terminal(shop.ferro(&args), |shown, keys| {
+        let now = shown.matches("Go on? [y/N]").count();
+        if now > asked {
+            asked = now;
+            shop.publish(0, "2");
+            let answer = if now == 1 { "y\n" } else { "n\n" };
+            keys.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    assert_eq!(asked, 2, "{shown}");
+    let last = shown.rsplit("To install app, FERRO runs:").next().unwrap();
+    assert!(last.contains("Caskroom/app/2/setup.sh app"), "{shown}");
+    assert!(last.contains("Nothing was changed."), "{shown}");
+    assert_eq!(shop.ran(), "");
+    assert!(!shop.prefix.join("Caskroom/app").exists());
+}
+
+/// A program of the vendor removes the application: it is accepted before, with what else
+/// goes, and before anything does.
+#[test]
+fn what_a_removal_runs_is_accepted_too() {
+    let shop = Shop::open();
+    let alone = |args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said)
+    };
+    let install = || {
+        let (good, said) = alone(&["brew", "install", "--yes", "--cask", "app"]);
+        assert!(good, "{said:?}");
+        std::fs::remove_file(shop.dir.path().join("setup.ran")).unwrap();
+    };
+    let there = || shop.prefix.join("Caskroom/app").exists();
+    let asking = |args: &[&str], answer: &str| {
+        let mut answer = Some(answer);
+        on_a_terminal(shop.ferro(args), |shown, keys| {
+            if shown.contains("Go on? [y/N]")
+                && let Some(answer) = answer.take()
+            {
+                keys.write_all(answer.as_bytes()).unwrap();
+            }
+        })
+    };
+    install();
+    let (good, said) = alone(&["install", "mine"]);
+    assert!(good, "{said:?}");
+    let mine = || shop.home.join("bin/mine").exists();
+    for args in [
+        &["uninstall", "mine", "app"][..],
+        &["brew", "uninstall", "app"],
+    ] {
+        let shown = asking(args, "n\n");
+        let before = shown.split("Go on?").next().unwrap();
+        assert!(before.contains("To take app away, FERRO runs:"), "{shown}");
+        assert!(before.contains("app/1/setup.sh bye"), "{shown}");
+        assert!(shown.contains("Nothing was changed."), "{shown}");
+        assert!(there() && mine() && shop.ran().is_empty(), "{shown}");
+    }
+    let shown = asking(&["uninstall", "mine", "app"], "y\n");
+    assert_eq!(shown.matches("Go on?").count(), 1, "{shown}");
+    assert!(!there() && !mine(), "{shown}");
+    assert_eq!(shop.ran(), "bye\n");
+
+    // Nobody can be asked: as before, unless `--yes` accepts.
+    install();
+    let (good, [_, said]) = alone(&["uninstall", "app"]);
+    assert!(!good && said.contains("was not allowed to run"), "{said}");
+    assert!(there() && shop.ran().is_empty());
+    let (good, [said, _]) = alone(&["uninstall", "--yes", "app"]);
+    assert!(good && said.contains("app/1/setup.sh bye"), "{said}");
+    install();
+    let (good, [said, _]) = alone(&["--json", "uninstall", "--yes", "app"]);
+    let done: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let runs = done["uninstalled"][0]["runs"].to_string();
+    assert!(good && runs.ends_with(r#"app/1/setup.sh bye"]"#), "{said}");
+    assert!(!there());
 }
 
 /// Of a Brewfile too: each application is asked about, and each command, before the packages.
@@ -398,7 +494,7 @@ fn a_brewfile_asks_all_before_it_installs() {
             }
         });
         assert_eq!(shown.matches("[y/N]").count(), questions, "{shown}");
-        for run in [RUN, "    true suite"] {
+        for run in [RUN, "bin/true suite"] {
             assert_eq!(shown.matches(run).count(), 1, "{shown}");
         }
         let (_, after) = shown.rsplit_once("[y/N]").unwrap();

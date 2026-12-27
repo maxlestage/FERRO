@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::artifact::{Artifact, Attempt, Script, executable, is_held, texts};
-use super::run::Call;
+use super::artifact::{self, Artifact, Attempt, Script, executable, is_held, texts};
+use super::foresight::{Foreseen, is_closed, with};
+use super::run::{Call, word};
 use super::{Context, Work, protected, record};
 use crate::fs::{failed, is_real_dir, present, remove_any, writable};
 use crate::{BrewError, Prefix, glob};
@@ -116,13 +117,13 @@ pub(super) fn check(
             return Err(BrewError::Refused(format!(
                 "{token} is removed by a program of its own, as the administrator, which was \
                  not allowed: {}",
-                script.call(context, &path).shown()
+                context.line(&script.call(context, &path))
             )));
         }
         if !context.vendor_programs {
             return Err(BrewError::Refused(format!(
                 "{token} is removed by a program of its own, which was not allowed to run: {}",
-                script.call(context, &path).shown()
+                context.line(&script.call(context, &path))
             )));
         }
     }
@@ -205,6 +206,223 @@ fn wildcard(pattern: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!("(?i)^{pattern}$")).ok()
 }
 
+/// The running services: their number, and their name.
+fn services(context: &Context<'_>) -> Result<Vec<(String, String)>, BrewError> {
+    let listed = context.must(&Call::new("/bin/launchctl").args(["list"]))?;
+    let line = |line: &str| {
+        let mut fields = line.split_whitespace();
+        let (process, name) = (fields.next()?, fields.nth(1)?);
+        let running = process.parse::<u32>().is_ok_and(|p| p != 0);
+        running.then(|| (process.to_owned(), name.to_owned()))
+    };
+    Ok(listed.stdout.lines().skip(1).filter_map(line).collect())
+}
+
+const SERVICES: [&str; 2] = ["Library/LaunchAgents", "Library/LaunchDaemons"];
+
+/// What the administrator does of a service that is for all the users; whether it matters
+/// not that it fails.
+fn stopping(context: &Context<'_>, service: &str) -> Vec<(Call, bool)> {
+    let file = format!("{service}.plist");
+    let files = SERVICES.map(|place| Path::new("/").join(place).join(&file));
+    let files: Vec<&PathBuf> = files.iter().filter(|path| present(path)).collect();
+    let launchctl = |args: &[&str]| Call::new("/bin/launchctl").args(args);
+    let print = launchctl(&["print", &format!("system/{service}")]);
+    let runs = || context.runner.run(&print).is_ok_and(|a| a.success);
+    let mut calls = Vec::new();
+    if !files.is_empty() || runs() {
+        calls.push((launchctl(&["remove", service]), true));
+    }
+    calls.extend(files.into_iter().map(|path| (remove(path), false)));
+    calls
+}
+
+/// What the administrator does to remove an extension of the system.
+fn extension(context: &Context<'_>, name: &str) -> Result<Vec<Call>, BrewError> {
+    let mut calls = Vec::new();
+    let list = Call::new("/usr/sbin/kextstat").args(["-l", "-b", name]);
+    if !context.must(&list)?.stdout.trim().is_empty() {
+        calls.push(Call::new("/sbin/kextunload").args(["-b", name]));
+    }
+    let find = Call::new("/usr/sbin/kextfind").args(["-b", name]);
+    for path in context.must(&find)?.stdout.lines() {
+        let path = Path::new(path);
+        if path.starts_with("/Library/Extensions") && !context.protected(path) {
+            calls.push(remove(path));
+        }
+    }
+    Ok(calls)
+}
+
+/// What the directives of a stanza run, in `seen`: see [`Work::directives`].
+pub(super) fn foresee(
+    context: &Context<'_>,
+    staged: &Path,
+    value: &Value,
+    artifacts: &[Artifact<'_>],
+    seen: &mut Foreseen,
+) {
+    // More than one reads, of a package that has thousands.
+    const MANY: usize = 12;
+    let later = |seen: &mut Foreseen, call: Call| seen.later.push(call.root(true).typed());
+    let delete = |seen: &mut Foreseen, path: &Path| {
+        if is_out_of_reach(path) {
+            later(seen, remove(path));
+        }
+    };
+    let all = |patterns: &[&str]| {
+        let found = patterns.iter().filter_map(|p| paths(context, p).ok());
+        found.flat_map(|(paths, _)| paths).collect::<Vec<_>>()
+    };
+    for directive in BEFORE {
+        let found = values(value, directive);
+        let words: Vec<&str> = found.iter().flat_map(|value| texts(value)).collect();
+        match directive {
+            "early_script" | "script" => {
+                for script in scripts(context, value, directive) {
+                    if let Some(path) = script.path(context, staged) {
+                        (seen.programs, seen.needed) = (true, true);
+                        seen.now.push(context.line(&script.call(context, &path)));
+                    }
+                }
+            }
+            "launchctl" if !context.linux => {
+                let mut names = Vec::new();
+                for service in words {
+                    if service.contains('*') {
+                        let Some(pattern) = wildcard(service) else {
+                            continue;
+                        };
+                        let running = services(context).unwrap_or_default().into_iter();
+                        names.extend(running.map(|(_, n)| n).filter(|n| pattern.is_match(n)));
+                    } else if service.contains('/') {
+                        for path in all(&[service]) {
+                            delete(seen, &path);
+                        }
+                    } else {
+                        names.push(service.to_owned());
+                    }
+                }
+                for name in names {
+                    for place in SERVICES {
+                        let path = context.home.join(place).join(format!("{name}.plist"));
+                        if present(&path) {
+                            artifact::foresee_taking(context, &path, seen);
+                        }
+                    }
+                    for (call, _) in stopping(context, &name) {
+                        later(seen, call);
+                    }
+                }
+            }
+            "kext" if !context.linux => {
+                for name in words {
+                    for call in extension(context, name).unwrap_or_default() {
+                        later(seen, call);
+                    }
+                }
+            }
+            "pkgutil" if !context.linux => {
+                let ids = words.into_iter().filter_map(|p| packages(context, p).ok());
+                for id in ids.flatten() {
+                    seen.needed = true;
+                    for (mut call, _) in package(context, &id).unwrap_or_default() {
+                        let count = call.input.iter().filter(|byte| **byte == 0).count();
+                        if count <= MANY {
+                            later(seen, call);
+                            continue;
+                        }
+                        call.input.clear();
+                        let of = format!(
+                            "given {count} of the paths in `pkgutil --files {}`",
+                            word(&id)
+                        );
+                        seen.later.push(with(&call.root(true).typed(), &of));
+                    }
+                }
+            }
+            "delete" => {
+                for path in all(&words) {
+                    if !is_own(&path, artifacts) {
+                        delete(seen, &path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether only the administrator removes something: its directory is closed, or it is one
+/// that is; or it is somebody else's, where each one only removes their own.
+fn is_out_of_reach(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if is_closed(path) {
+        return true;
+    }
+    let shared = |meta: fs::Metadata| meta.mode() & 0o1000 != 0 && !ferro_platform::is_mine(&meta);
+    let own = path
+        .symlink_metadata()
+        .is_ok_and(|meta| ferro_platform::is_mine(&meta));
+    !own && path
+        .parent()
+        .and_then(|dir| dir.metadata().ok())
+        .is_some_and(shared)
+}
+
+/// Removes what a package of macOS installed, from the list the system kept; whether it
+/// matters not that it fails.
+fn package(context: &Context<'_>, id: &str) -> Result<Vec<(Call, bool)>, BrewError> {
+    let pkgutil = |args: [&str; 2]| Call::new("/usr/sbin/pkgutil").args(args);
+    let info = context.must(&pkgutil(["--pkg-info-plist", id]))?.stdout;
+    let list = context.must(&pkgutil(["--files", id]))?.stdout;
+    let place = plist_string(&info, "volume").zip(plist_string(&info, "install-location"));
+    let Some((volume, location)) = place else {
+        return Err(BrewError::Refused(format!(
+            "macOS does not say where the package {id} is installed"
+        )));
+    };
+    let root = Path::new(&volume).join(location.trim_start_matches('/'));
+    let (mut files, mut directories) = (Vec::new(), Vec::new());
+    for line in list.lines().filter(|line| !line.is_empty()) {
+        let path = root.join(line);
+        if line.split('/').any(|part| part == "..") || context.protected(&path) {
+            continue;
+        }
+        if is_real_dir(&path) {
+            files.extend(Some(path.join(".DS_Store")).filter(|noise| present(noise)));
+            directories.push(path);
+        } else if present(&path) {
+            files.push(path);
+        }
+    }
+    if !context.protected(&root) && is_real_dir(&root) {
+        directories.push(root);
+    }
+    directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    let each = |paths: &[PathBuf], args: &[&str]| {
+        use std::os::unix::ffi::OsStrExt;
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(path.as_os_str().as_bytes());
+            input.push(0);
+        }
+        Call::new("/usr/bin/xargs").args(args).input(input)
+    };
+    let mut calls = Vec::new();
+    if !files.is_empty() {
+        let call = each(&files, &["-0", "--", "/bin/rm", "-f", "--"]);
+        calls.push((call, false));
+    }
+    if !directories.is_empty() {
+        // Those that other packages use are not empty: they stay.
+        let call = each(&directories, &["-0", "-n", "1", "--", "/bin/rmdir", "--"]);
+        calls.push((call, true));
+    }
+    calls.push((pkgutil(["--forget", id]), false));
+    Ok(calls)
+}
+
 impl Work<'_> {
     /// Does what a stanza says, up to what cannot be undone.
     pub(super) fn directives(
@@ -259,14 +477,18 @@ impl Work<'_> {
                     }
                 }
                 "kext" if mac => {
-                    for extension in words() {
-                        self.extension(extension)?;
+                    for name in words() {
+                        for call in extension(self.context, name)? {
+                            self.later(call, false);
+                        }
                     }
                 }
                 "pkgutil" if mac => {
                     for pattern in words() {
-                        for package in packages(self.context, pattern)? {
-                            self.package(&package)?;
+                        for id in packages(self.context, pattern)? {
+                            for (call, quiet) in package(self.context, &id)? {
+                                self.later(call, quiet);
+                            }
                         }
                     }
                 }
@@ -311,26 +533,12 @@ impl Work<'_> {
         }
     }
 
-    /// The running services: their number, and their name.
-    fn services(&self) -> Result<Vec<(String, String)>, BrewError> {
-        let listed = self
-            .context
-            .must(&Call::new("/bin/launchctl").args(["list"]))?;
-        let line = |line: &str| {
-            let mut fields = line.split_whitespace();
-            let (process, name) = (fields.next()?, fields.nth(1)?);
-            let running = process.parse::<u32>().is_ok_and(|p| p != 0);
-            running.then(|| (process.to_owned(), name.to_owned()))
-        };
-        Ok(listed.stdout.lines().skip(1).filter_map(line).collect())
-    }
-
     fn stop_service(&mut self, service: &str) -> Result<(), BrewError> {
         if service.contains('*') {
             let Some(pattern) = wildcard(service) else {
                 return Ok(());
             };
-            for (_, name) in self.services()? {
+            for (_, name) in services(self.context)? {
                 if pattern.is_match(&name) {
                     self.stop_service(&name)?;
                 }
@@ -352,25 +560,18 @@ impl Work<'_> {
         if succeeds(&launchctl(&["list", service])) && succeeds(&launchctl(&["remove", service])) {
             self.context.runner.wait(Duration::from_secs(1));
         }
-        let file = format!("{service}.plist");
-        let places = ["Library/LaunchAgents", "Library/LaunchDaemons"];
-        for place in places {
-            let path = self.context.home.join(place).join(&file);
+        for place in SERVICES {
+            let path = self
+                .context
+                .home
+                .join(place)
+                .join(format!("{service}.plist"));
             if present(&path) {
                 self.take_away(&path)?;
             }
         }
-        // The same, for all the users.
-        let files: Vec<PathBuf> = places
-            .iter()
-            .map(|place| Path::new("/").join(place).join(&file))
-            .filter(|path| present(path))
-            .collect();
-        if !files.is_empty() || succeeds(&launchctl(&["print", &format!("system/{service}")])) {
-            self.later(launchctl(&["remove", service]), true);
-        }
-        for path in files {
-            self.later(remove(&path), false);
+        for (call, quiet) in stopping(self.context, service) {
+            self.later(call, quiet);
         }
         Ok(())
     }
@@ -461,8 +662,7 @@ impl Work<'_> {
         {
             return Ok(());
         }
-        let processes: Vec<String> = self
-            .services()?
+        let processes: Vec<String> = services(self.context)?
             .into_iter()
             .filter(|(_, name)| pattern.is_match(name))
             .map(|(process, _)| process)
@@ -497,75 +697,6 @@ impl Work<'_> {
         }
     }
 
-    fn extension(&mut self, name: &str) -> Result<(), BrewError> {
-        let list = Call::new("/usr/sbin/kextstat").args(["-l", "-b", name]);
-        if !self.context.must(&list)?.stdout.trim().is_empty() {
-            self.later(Call::new("/sbin/kextunload").args(["-b", name]), false);
-        }
-        let find = Call::new("/usr/sbin/kextfind").args(["-b", name]);
-        for path in self.context.must(&find)?.stdout.lines() {
-            let path = Path::new(path);
-            if path.starts_with("/Library/Extensions") && !self.context.protected(path) {
-                self.later(remove(path), false);
-            }
-        }
-        Ok(())
-    }
-
-    /// Removes what a package of macOS installed, from the list the system kept.
-    fn package(&mut self, id: &str) -> Result<(), BrewError> {
-        let pkgutil = |args: [&str; 2]| Call::new("/usr/sbin/pkgutil").args(args);
-        let info = self
-            .context
-            .must(&pkgutil(["--pkg-info-plist", id]))?
-            .stdout;
-        let list = self.context.must(&pkgutil(["--files", id]))?.stdout;
-        let place = plist_string(&info, "volume").zip(plist_string(&info, "install-location"));
-        let Some((volume, location)) = place else {
-            return Err(BrewError::Refused(format!(
-                "macOS does not say where the package {id} is installed"
-            )));
-        };
-        let root = Path::new(&volume).join(location.trim_start_matches('/'));
-        let (mut files, mut directories) = (Vec::new(), Vec::new());
-        for line in list.lines().filter(|line| !line.is_empty()) {
-            let path = root.join(line);
-            if line.split('/').any(|part| part == "..") || self.context.protected(&path) {
-                continue;
-            }
-            if is_real_dir(&path) {
-                files.extend(Some(path.join(".DS_Store")).filter(|noise| present(noise)));
-                directories.push(path);
-            } else if present(&path) {
-                files.push(path);
-            }
-        }
-        if !self.context.protected(&root) && is_real_dir(&root) {
-            directories.push(root);
-        }
-        directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-        let each = |paths: &[PathBuf], args: &[&str]| {
-            use std::os::unix::ffi::OsStrExt;
-            let mut input = Vec::new();
-            for path in paths {
-                input.extend_from_slice(path.as_os_str().as_bytes());
-                input.push(0);
-            }
-            Call::new("/usr/bin/xargs").args(args).input(input)
-        };
-        if !files.is_empty() {
-            let call = each(&files, &["-0", "--", "/bin/rm", "-f", "--"]);
-            self.later(call, false);
-        }
-        if !directories.is_empty() {
-            // Those that other packages use are not empty: they stay.
-            let call = each(&directories, &["-0", "-n", "1", "--", "/bin/rmdir", "--"]);
-            self.later(call, true);
-        }
-        self.later(pkgutil(["--forget", id]), false);
-        Ok(())
-    }
-
     /// Something to do as the administrator, when all the rest is done. `quiet`: that
     /// it fails says nothing.
     pub(super) fn later(&mut self, call: Call, quiet: bool) {
@@ -573,10 +704,15 @@ impl Work<'_> {
     }
 
     fn delete(&mut self, path: &Path) -> Result<(), BrewError> {
+        if is_out_of_reach(path) {
+            self.later(remove(path), false);
+            self.leaving.push(path.to_path_buf());
+            return Ok(());
+        }
         match self.journal.remove(path) {
+            // Nobody accepted that it takes the administrator: it was not known.
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                self.later(remove(path), false);
-                self.leaving.push(path.to_path_buf());
+                self.untold.push(remove(path).root(true).typed());
                 Ok(())
             }
             result => result.map_err(failed("remove", path)),
@@ -650,7 +786,7 @@ impl Work<'_> {
     /// files of the user go to the trash and empty directories go away. Returns the
     /// commands left for the user to type.
     pub(super) fn finish(&mut self) -> Vec<String> {
-        let mut left = Vec::new();
+        let mut left = std::mem::take(&mut self.untold);
         for (call, quiet) in std::mem::take(&mut self.later) {
             if !self.context.administrator {
                 left.push(call.typed());
@@ -681,8 +817,10 @@ impl Work<'_> {
     }
 }
 
+const RM: &str = "/bin/rm";
+
 pub(super) fn remove(path: &Path) -> Call {
-    Call::new("/bin/rm").args(["-r".as_ref(), "-f".as_ref(), "--".as_ref(), path])
+    Call::new(RM).args(["-r".as_ref(), "-f".as_ref(), "--".as_ref(), path])
 }
 
 /// What a path of a cask, `~` and `*` included, is on this machine; apart, what is

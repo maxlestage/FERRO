@@ -12,6 +12,7 @@
 mod approval;
 mod artifact;
 mod container;
+mod foresight;
 mod protected;
 mod record;
 mod run;
@@ -29,10 +30,10 @@ use crate::{BrewError, Prefix, Receipt, valid_name};
 use artifact::{Artifact, Phase, Site};
 
 pub use container::{may_need, needs};
+pub use foresight::{Foreseen, foresee, foresee_removal};
 pub use record::Places;
-pub(crate) use run::quoted;
-pub use run::{Answer, Call, Runner, System};
-pub(crate) use steps::numbers;
+pub(crate) use run::word;
+pub use run::{Answer, Call, Runner, System, plain};
 pub(crate) use uninstall::is_of_the_system;
 
 /// A cask to install, as the catalog has it for this machine.
@@ -262,6 +263,8 @@ struct Work<'a> {
     trash: Vec<PathBuf>,
     empty: Vec<String>,
     later: Vec<(Call, bool)>,
+    /// What takes the administrator too, but was not told before: it is left for the user.
+    untold: Vec<String>,
     /// What `later` removes: files, and links.
     leaving: Vec<PathBuf>,
     unlinked: Vec<PathBuf>,
@@ -449,7 +452,27 @@ fn targets(artifacts: &[Artifact<'_>]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The directories of bundles that come again.
+fn kept(artifacts: &[Artifact<'_>], next: &[Artifact<'_>]) -> Vec<PathBuf> {
+    let bundle = |artifact: &Artifact<'_>| match artifact {
+        Artifact::Moved { kind, target, .. } => Some((*kind, target.clone())),
+        _ => None,
+    };
+    let next: Vec<_> = next.iter().filter_map(bundle).collect();
+    let mut kept: Vec<_> = artifacts.iter().filter_map(bundle).collect();
+    kept.retain(|bundle| next.contains(bundle) && is_real_dir(&bundle.1));
+    kept.into_iter().map(|(_, target)| target).collect()
+}
+
+/// Moves something as the administrator.
+fn moving(from: &Path, to: &Path) -> Call {
+    Call::new("/bin/mv")
+        .args(["--".as_ref(), from, to])
+        .root(true)
+}
+
 /// The version that is there, and what it has.
+#[derive(Debug)]
 struct Old<'a> {
     cask: &'a Cask,
     version: &'a str,
@@ -859,6 +882,7 @@ fn journaled<'a>(
         trash: Vec::new(),
         empty: Vec::new(),
         later: Vec::new(),
+        untold: Vec::new(),
         leaving: Vec::new(),
         unlinked: Vec::new(),
         settled: false,
@@ -921,14 +945,9 @@ impl<'a> Work<'a> {
     /// too, for an interruption to be told: nothing asks for a password then.
     fn move_as_root(&mut self, from: &Path, to: &Path) -> Result<(), BrewError> {
         let context = self.context;
-        let call = |from: &Path, to: &Path| {
-            Call::new("/bin/mv")
-                .args(["--".as_ref(), from, to])
-                .root(true)
-        };
         let mut refused = None;
         let moved = self.journal.rename_by(from, to, || {
-            let done = context.must(&call(from, to));
+            let done = context.must(&moving(from, to));
             done.map(drop).map_err(|error| {
                 refused = Some(error);
                 std::io::Error::other("not moved")
@@ -939,7 +958,7 @@ impl<'a> Work<'a> {
         }
         self.rooted.push(Rooted {
             mark: self.journal.mark(),
-            back: call(to, from),
+            back: moving(to, from),
             moved: Some((to.to_path_buf(), from.to_path_buf())),
         });
         Ok(())
@@ -976,18 +995,7 @@ impl<'a> Work<'a> {
         self.notes.extend(notes);
         self.staged = context.staged(self.token, old.version);
         removable(context, site, &artifacts)?;
-        // The directory of a bundle that comes again.
-        let mut kept = Vec::new();
-        for artifact in &artifacts {
-            if let Artifact::Moved { kind, target, .. } = artifact
-                && next.iter().any(|new| {
-                    matches!(new, Artifact::Moved { kind: k, target: t, .. } if (k, t) == (kind, target))
-                })
-                && is_real_dir(target)
-            {
-                kept.push(target.clone());
-            }
-        }
+        let mut kept = kept(&artifacts, next);
         for artifact in &artifacts {
             if let Artifact::Steps { phase, steps } = artifact {
                 match phase {

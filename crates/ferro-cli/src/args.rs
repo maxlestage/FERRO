@@ -158,7 +158,8 @@ pub enum Command {
         /// Remove even when other packages need it
         #[arg(long)]
         force: bool,
-        /// Let an application's own uninstallation run as the administrator, without asking
+        /// Accept what removing an application runs (a program of its own, commands of the
+        /// administrator), which is shown, without asking
         #[arg(long)]
         yes: bool,
     },
@@ -1197,7 +1198,8 @@ pub enum BrewCommand {
         /// Also put in the trash what an application wrote for you
         #[arg(long)]
         zap: bool,
-        /// Let an application's own uninstallation run as the administrator, without asking
+        /// Accept what removing an application runs (a program of its own, commands of the
+        /// administrator), which is shown, without asking
         #[arg(long)]
         yes: bool,
     },

@@ -577,10 +577,105 @@ fn what_applications_run_goes_through_the_caller() {
     };
     // Whole: with what `sudo` is given for it to have.
     assert!(
-        command.starts_with("sudo /usr/bin/env PATH\\=")
-            && command.ends_with(" /usr/bin/true An\\ app"),
+        command.starts_with("sudo /usr/bin/env PATH=")
+            && command.ends_with(" /usr/bin/true 'An app'"),
         "{command}"
     );
+}
+
+/// What is accepted is looked at again once nothing else can change.
+#[test]
+fn what_was_not_accepted_is_not_run() {
+    use ferro_brew::caskroom::{Answer, Call, Runner};
+    #[derive(Debug)]
+    struct Nothing;
+    impl Runner for Nothing {
+        fn run(&self, _: &Call) -> std::io::Result<Answer> {
+            Ok(Answer {
+                success: true,
+                ..Answer::default()
+            })
+        }
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let artifacts = &mut world.catalog.casks[0].artifacts;
+    let run = |name: &str| serde_json::json!({"type": "run", "command": {"path": name}});
+    artifacts.push(serde_json::json!({"postflight_steps": [{"steps": [run("/bin/come")]}]}));
+    artifacts.push(serde_json::json!({"uninstall_preflight_steps": [{"steps": [run("/bin/go")]}]}));
+    let place = world.dir.path().join("fonts");
+    let accepting = |commands: &[&str]| CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        administrator: true,
+        vendor_programs: true,
+        accepted: Some(vec![(
+            "font-test".to_owned(),
+            commands.iter().map(|&command| command.to_owned()).collect(),
+        )]),
+        ..CaskOptions::default()
+    };
+    let mut ferro = world.ferro();
+    ferro.set_runner(std::sync::Arc::new(Nothing));
+    let names = ["font-test".to_owned()];
+    let plan = ferro
+        .cask_plan(&names, Mode::Install, &accepting(&["/bin/come"]))
+        .unwrap();
+    let refused = |error: Error, command: &str| {
+        let said = error.to_string();
+        assert!(said.contains(&format!("accepted ({command})")), "{said}");
+    };
+    let other = accepting(&["/bin/other"]);
+    let error = ferro.cask_install(&plan, &other, &mut Silent);
+    refused(error.unwrap_err(), "/bin/come");
+    assert!(ferro.cask_installed("font-test").unwrap().is_none());
+    let done = ferro.cask_install(&plan, &accepting(&["/bin/come"]), &mut Silent);
+    assert_eq!(done.unwrap()[0].runs, ["/bin/come"]);
+
+    // The same for the version that is taken away.
+    let come = accepting(&["/bin/come"]);
+    let error = ferro.cask_uninstall(&names, false, false, &come);
+    refused(error.unwrap_err(), "/bin/go");
+    let error = ferro.cask_plan(&names, Mode::Reinstall, &come);
+    refused(error.unwrap_err(), "/bin/go");
+    assert!(ferro.cask_installed("font-test").unwrap().is_some());
+    let both = CaskOptions {
+        accepted: None,
+        ..come
+    };
+    let plan = ferro.cask_plan(&names, Mode::Reinstall, &both).unwrap();
+    let consent = plan.steps[0].consent.clone().unwrap();
+    assert_eq!(consent.runs(), ["/bin/go", "/bin/come"]);
+    // With nobody to accept, it is refused with all that it runs.
+    let error = ferro.cask_plan(&names, Mode::Reinstall, &CaskOptions::default());
+    let Error::Homebrew(error) = error.unwrap_err() else {
+        panic!()
+    };
+    let ferro_brew::BrewError::NeedsConsent { commands, .. } = *error else {
+        panic!("{error}")
+    };
+    assert_eq!(commands, consent.runs());
+    let done = ferro.cask_uninstall(&names, false, false, &accepting(&["/bin/go"]));
+    assert_eq!(done.unwrap()[0].runs, ["/bin/go"]);
+    drop(ferro);
+
+    // Neither what comes for another one.
+    let mut needs = world.catalog.casks[0].clone();
+    needs.token = "needs".to_owned();
+    needs.artifacts.truncate(1);
+    needs.depends_on.casks = names.to_vec();
+    world.catalog.casks.push(needs);
+    let plan = |options: &CaskOptions| {
+        let names = ["needs".to_owned()];
+        world.ferro().cask_plan(&names, Mode::Install, options)
+    };
+    let error = plan(&CaskOptions::default()).unwrap_err().to_string();
+    assert!(
+        error.contains("because of font-test") && error.contains("a program of its vendor"),
+        "{error}"
+    );
+    let plan = plan(&both).unwrap();
+    let runs = plan.steps.iter().map(|step| step.consent.is_some());
+    assert_eq!(runs.collect::<Vec<_>>(), [true, false]);
 }
 
 #[test]

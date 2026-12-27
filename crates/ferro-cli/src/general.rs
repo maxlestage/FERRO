@@ -12,7 +12,7 @@ use crate::args::{
     BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand, SnapshotCommand,
 };
 use crate::back;
-use crate::brew::{self, Agreed, Asked};
+use crate::brew::{self, Agreed, Asked, Removal};
 use crate::cask;
 use crate::graph;
 use crate::othertap;
@@ -195,21 +195,23 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 force: *force,
                 yes,
             });
+            let kind = BrewKind::default();
             if own.is_some() {
-                let kind = BrewKind::default();
                 let (packages, casks) = cask::split_installed(ferro, &theirs, &kind)?;
                 ferro.brew_removal(&packages, *force)?;
                 ferro.cask_removal(&casks, *force)?;
             }
+            let removal = Removal {
+                ignore_dependencies: *force,
+                yes,
+                ..Removal::default()
+            };
+            let accepted = brew::agree_removal(ferro, &theirs, &kind, removal, out)?;
+            let Some(accepted) = accepted else {
+                return Ok(Some(ExitCode::SUCCESS));
+            };
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
-                let command = BrewCommand::Uninstall {
-                    packages: theirs,
-                    ignore_dependencies: *force,
-                    force: false,
-                    zap: false,
-                    yes,
-                };
-                brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
+                brew::remove(ferro, &theirs, &kind, removal, accepted, out)
             })
         }
         // One list of all of them, by day.

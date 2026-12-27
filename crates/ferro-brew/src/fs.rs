@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::BrewError;
-use crate::caskroom::quoted;
+use crate::caskroom::word;
 
 pub(crate) fn failed(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> BrewError {
     let path = path.display().to_string();
@@ -1250,7 +1250,7 @@ impl Journal {
         let Undo::Move { before, now, .. } = step else {
             return None;
         };
-        let word = |path: &Path| quoted(&path.to_string_lossy());
+        let word = |path: &Path| word(&path.to_string_lossy());
         let ours = |path: &Path| path.starts_with(self.directory());
         Some(match (ours(before), ours(now)) {
             // What was there before.
@@ -1695,7 +1695,7 @@ mod tests {
             journal.by_hand(&step)
         };
         let (at, aside) = (library.join("x"), operation.join("root-0"));
-        let (place, kept) = (quoted(&at.to_string_lossy()), aside.display());
+        let (place, kept) = (word(&at.to_string_lossy()), aside.display());
         assert_eq!(
             told(&at, &aside),
             Some(format!("sudo /bin/mv -- {kept} {place}"))

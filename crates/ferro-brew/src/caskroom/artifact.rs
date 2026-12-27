@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::foresight::{Foreseen, Leaving, is_closed, with, written};
 use super::run::{Answer, Call, find, quoted, system_path};
 use super::{Context, Work, approval, container, record, steps, uninstall};
 use crate::fs::{
@@ -567,7 +568,7 @@ pub(super) fn check(
         }
         Artifact::Pkg { path, .. } if !context.administrator => Err(BrewError::NeedsRoot {
             reason: format!("{token} has a package of macOS, which only an administrator installs"),
-            commands: vec![pkg(path, false).shown()],
+            commands: vec![pkg(context, path, false, None).typed()],
         }),
         Artifact::Installer(script) if !context.vendor_programs => Err(unavailable(format!(
             "it is installed by a program of its own (`{}`), which was not allowed to run",
@@ -596,20 +597,164 @@ pub(super) fn is_held(path: &Path) -> bool {
     is_real_dir(path) && !ferro_platform::may_write(path)
 }
 
-/// Removes a link as the administrator.
-fn unlink(path: &Path) -> Call {
-    Call::new("/bin/rm").args(["-f".as_ref(), "--".as_ref(), path])
+/// What installs a package of macOS, with what is chosen of it in the file `choices`.
+fn pkg(context: &Context<'_>, path: &Path, untrusted: bool, choices: Option<&Path>) -> Call {
+    let names = ["LOGNAME", "USER", "USERNAME"];
+    let call = Call::new("/usr/sbin/installer");
+    let mut call = call.args(["-pkg".as_ref(), path, "-target".as_ref(), "/".as_ref()]);
+    if untrusted {
+        call = call.args(["-allowUntrusted"]);
+    }
+    if let Some(file) = choices {
+        call = call.args(["-applyChoiceChangesXML".as_ref(), file]);
+    }
+    Call {
+        env: names
+            .map(|name| (name.to_owned(), context.user.to_owned()))
+            .to_vec(),
+        ..call.root(true)
+    }
 }
 
-fn pkg(path: &Path, untrusted: bool) -> Call {
-    let call = Call::new("/usr/sbin/installer")
-        .args(["-pkg".as_ref(), path, "-target".as_ref(), "/".as_ref()])
-        .root(true);
-    if untrusted {
-        call.args(["-allowUntrusted"])
-    } else {
-        call
+/// What is chosen of a package, when it says something.
+fn chosen(choices: Option<&Value>) -> Option<&Value> {
+    choices.filter(|choices| choices.as_array().is_none_or(|all| !all.is_empty()))
+}
+
+/// Makes a directory where only the administrator can.
+fn making(directory: &Path) -> Call {
+    Call::new("/bin/mkdir")
+        .args(["-p".as_ref(), "--".as_ref(), directory])
+        .root(true)
+}
+
+/// Whether a link is where only the administrator puts one: `/usr/local/bin`, not the prefix.
+fn is_out_of_reach(context: &Context<'_>, link: &Path) -> bool {
+    !link.starts_with(context.prefix.root()) && !writable(link.parent().unwrap_or(link))
+}
+
+/// Whether the link at `target` is the one of the cask, or of another version of it.
+fn is_our_link(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> bool {
+    is_link(target)
+        && (resolved(target) == *source
+            || matches!(context.owner(target), Some((name, true)) if name == token))
+}
+
+/// What putting one thing in place runs, in `seen`. `before`: what the version that leaves
+/// runs, of which a link that stays the same takes its part away.
+pub(super) fn foresee(
+    context: &Context<'_>,
+    (token, staged): (&str, &Path),
+    artifact: &Artifact<'_>,
+    adopt: bool,
+    (leaving, before): (&Leaving, &mut Foreseen),
+    seen: &mut Foreseen,
+) {
+    match artifact {
+        Artifact::Pkg {
+            path,
+            untrusted,
+            choices,
+        } => {
+            (seen.package, seen.needed) = (true, true);
+            let choices = chosen(*choices);
+            let file = choices.map(|_| Path::new("choices.xml"));
+            let line = context.line(&pkg(context, path, *untrusted, file));
+            seen.now.push(match choices {
+                Some(choices) => with(&line, &format!("choices.xml: {}", written(choices))),
+                None => line,
+            });
+        }
+        Artifact::Installer(script) => {
+            (seen.installer, seen.needed) = (true, true);
+            let path = script.path(context, staged);
+            let path = path
+                .unwrap_or_else(|| staged.join(record::expand(&script.executable, context.home)));
+            seen.now.push(context.line(&script.call(context, &path)));
+        }
+        Artifact::Manual(path) => {
+            (seen.installer, seen.needed) = (true, true);
+            seen.now.push(Call::new("open").args([path]).shown());
+        }
+        Artifact::Moved { source, target, .. } => {
+            // There already: it is taken over as it is, or it is in the way.
+            let stays = present(target) && !leaving.places.contains(target);
+            if leaving.kept.contains(target) || !context.is_for_everyone(target) || (stays && adopt)
+            {
+                return;
+            }
+            (seen.everyone, seen.needed) = (true, true);
+            let parent = target.parent().unwrap_or(target);
+            seen.now
+                .extend((!parent.is_dir()).then(|| making(parent).typed()));
+            seen.now.push(super::moving(source, target).typed());
+        }
+        Artifact::Linked { source, target, .. } if is_out_of_reach(context, target) => {
+            let removal = steps::unlinking(target).typed();
+            let leaves = before.later.contains(&removal);
+            match found(context, token, source, target) {
+                Found::Same => return before.later.retain(|command| *command != removal),
+                _ if leaves => {}
+                Found::Ours => seen.later.push(removal),
+                Found::Nothing => {}
+                Found::Formula(_) | Found::Other(_) => return,
+            }
+            seen.links = true;
+            let parent = target.parent().unwrap_or(target);
+            seen.later
+                .extend((!parent.is_dir()).then(|| making(parent).typed()));
+            seen.later.push(steps::linking(source, target).typed());
+        }
+        _ => {}
     }
+}
+
+/// What taking one thing away runs. `keep`: directories that are filled again.
+pub(super) fn foresee_removal(
+    context: &Context<'_>,
+    token: &str,
+    artifact: &Artifact<'_>,
+    keep: &[PathBuf],
+    seen: &mut Foreseen,
+) {
+    match artifact {
+        Artifact::Moved { source, target, .. } => {
+            if present(target)
+                && is_theirs(source, target)
+                && !context.protected(target)
+                && !keep.contains(target)
+            {
+                foresee_taking(context, target, seen);
+            }
+        }
+        Artifact::Linked { source, target, .. }
+            if is_out_of_reach(context, target) && is_our_link(context, token, source, target) =>
+        {
+            seen.later.push(steps::unlinking(target).typed());
+        }
+        _ => {}
+    }
+}
+
+/// What [`Work::take_away`] runs.
+pub(super) fn foresee_taking(context: &Context<'_>, path: &Path, seen: &mut Foreseen) {
+    if context.is_for_everyone(path) {
+        let aside = super::moving(path, &context.prefix.staging()).typed();
+        seen.now
+            .push(with(&aside, "aside, and removed once all is done"));
+        seen.needed = true;
+    } else if is_closed(path) {
+        seen.needed = true;
+        seen.now.push(giving(context, path).typed());
+    }
+}
+
+/// Gives something to the user, for it to be moved.
+fn giving(context: &Context<'_>, path: &Path) -> Call {
+    let user = Path::new(context.user);
+    Call::new("/usr/sbin/chown")
+        .args(["-R".as_ref(), "--".as_ref(), user, path])
+        .root(true)
 }
 
 impl Work<'_> {
@@ -721,23 +866,18 @@ impl Work<'_> {
                 untrusted,
                 choices,
             } => {
-                let mut call = pkg(path, *untrusted);
                 if !path.exists() {
                     return Err(self.refused(format!(
                         "the package `{}` is not in what was downloaded",
                         path.strip_prefix(&self.staged).unwrap_or(path).display()
                     )));
                 }
-                if let Some(choices) =
-                    choices.filter(|c| c.as_array().is_none_or(|c| !c.is_empty()))
-                {
-                    let file = self.aside.join("choices.xml");
-                    fs::write(&file, plist(choices)).map_err(failed("write", &file))?;
-                    call = call.args(["-applyChoiceChangesXML".as_ref(), file.as_path()]);
+                let mut file = None;
+                if let Some(choices) = chosen(*choices) {
+                    let path = file.insert(self.aside.join("choices.xml"));
+                    fs::write(&*path, plist(choices)).map_err(failed("write", path))?;
                 }
-                let user = self.context.user.to_owned();
-                let names = ["LOGNAME", "USER", "USERNAME"];
-                call.env = names.map(|name| (name.to_owned(), user.clone())).to_vec();
+                let call = pkg(self.context, path, *untrusted, file.as_deref());
                 self.context.must(&call).map(drop)
             }
             Artifact::Installer(script) => {
@@ -748,6 +888,13 @@ impl Work<'_> {
                     ))
                 })?;
                 if path.starts_with(&self.staged) {
+                    // The one of the system was told, before this was downloaded.
+                    let name = script.executable.as_str();
+                    if !name.contains('/') && find(name, system_path()).is_some() {
+                        return Err(self.refused(format!(
+                            "its installer `{name}` is the name of a program of this system too"
+                        )));
+                    }
                     executable(&path)?;
                 }
                 self.context
@@ -790,9 +937,8 @@ impl Work<'_> {
         if missing.is_empty() {
             return Ok(());
         }
-        let make = Call::new("/bin/mkdir").args(["-p".as_ref(), "--".as_ref(), parent]);
         let back = Call::new("/bin/rmdir").args(["--"]).args(missing);
-        self.rooted(make, back)
+        self.rooted(making(parent), back)
     }
 
     fn write(&mut self, path: &Path, content: &str, mode: u32) -> Result<(), BrewError> {
@@ -858,18 +1004,17 @@ impl Work<'_> {
         // The link of the older version, which the administrator is to remove.
         let leaving = self.unlinked.iter().any(|path| path == target);
         let parent = target.parent().unwrap_or(target);
-        // `/usr/local/bin`, which belongs to the administrator.
-        let closed = !target.starts_with(self.context.prefix.root()) && !writable(parent);
+        let closed = is_out_of_reach(self.context, target);
         match found(self.context, self.token, source, target) {
             Found::Same if leaving => {
-                let removal = unlink(target).root(true);
+                let removal = steps::unlinking(target);
                 self.later.retain(|(call, _)| *call != removal);
                 self.unlinked.retain(|path| path != target);
                 return Ok(());
             }
             Found::Same => return Ok(()),
             _ if leaving => {}
-            Found::Ours if closed => self.later(unlink(target), false),
+            Found::Ours if closed => self.later(steps::unlinking(target), false),
             Found::Formula(name) => {
                 self.notes.push(format!(
                     "the {} {} stays the one of {name}",
@@ -887,11 +1032,9 @@ impl Work<'_> {
         }
         if closed {
             if !parent.is_dir() {
-                let make = Call::new("/bin/mkdir").args(["-p".as_ref(), parent]);
-                self.later(make, false);
+                self.later(making(parent), false);
             }
-            let link = Call::new("/bin/ln").args(["-n", "-s", "--"]);
-            self.later(link.args([source, target]), false);
+            self.later(steps::linking(source, target), false);
             return Ok(());
         }
         self.make_parent(target)?;
@@ -1002,10 +1145,7 @@ impl Work<'_> {
                 Ok(())
             }
             Artifact::Linked { source, target, .. } => {
-                let ours = is_link(target)
-                    && (resolved(target) == *source
-                        || matches!(self.context.owner(target), Some((name, true)) if name == self.token));
-                if !ours {
+                if !is_our_link(self.context, self.token, source, target) {
                     if present(target) && !matches!(self.context.owner(target), Some((_, false))) {
                         self.notes.push(format!(
                             "{} stays: it is not what {} put there",
@@ -1015,10 +1155,8 @@ impl Work<'_> {
                     }
                     return Ok(());
                 }
-                if !target.starts_with(self.context.prefix.root())
-                    && !writable(target.parent().unwrap_or(target))
-                {
-                    self.later(unlink(target), false);
+                if is_out_of_reach(self.context, target) {
+                    self.later(steps::unlinking(target), false);
                     self.unlinked.push(target.clone());
                     return Ok(());
                 }
@@ -1072,14 +1210,7 @@ impl Work<'_> {
         if error.kind() != ErrorKind::PermissionDenied || error.raw_os_error() == Some(1) {
             return Err(self.context.denied(path, "remove", error));
         }
-        let own = Call::new("/usr/sbin/chown")
-            .args([
-                "-R".as_ref(),
-                "--".as_ref(),
-                Path::new(self.context.user),
-                path,
-            ])
-            .root(true);
+        let own = giving(self.context, path);
         if !self.context.administrator {
             return Err(BrewError::NeedsRoot {
                 reason: format!("{} belongs to the administrator", path.display()),

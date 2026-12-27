@@ -152,17 +152,83 @@ impl World {
         let archive = self.download(bytes);
         let context = self.context();
         check(&context, order)?;
-        install(&context, order, stage(&context, order, &archive)?)
+        self.told(self.runs(order), || {
+            install(&context, order, stage(&context, order, &archive)?)
+        })
     }
 
     fn upgrade(&self, order: &Order<'_>, bytes: &[u8]) -> Result<Done, BrewError> {
         let archive = self.download(bytes);
         let context = self.context();
-        upgrade(&context, order, stage(&context, order, &archive)?)
+        self.told(self.runs(order), || {
+            upgrade(&context, order, stage(&context, order, &archive)?)
+        })
     }
 
     fn uninstall(&self, token: &str) -> Result<Done, BrewError> {
-        uninstall(&self.context(), &installed(&self.prefix, token).unwrap())
+        let cask = installed(&self.prefix, token).unwrap();
+        self.told(self.removal(&cask), || uninstall(&self.context(), &cask))
+    }
+
+    /// What the user is told that installing `order` runs.
+    fn runs(&self, order: &Order<'_>) -> Vec<String> {
+        self.unseen(|| {
+            let (before, new) = foresee(&self.context(), order);
+            [before.commands(), new.commands()].concat()
+        })
+    }
+
+    fn removal(&self, cask: &Cask) -> Vec<String> {
+        self.unseen(|| foresee_removal(&self.context(), cask).commands())
+    }
+
+    /// Without what it asks the system.
+    fn unseen<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.mac.calls.borrow().len();
+        let done = work();
+        self.mac.calls.borrow_mut().truncate(before);
+        done
+    }
+
+    /// Does `work`, that must not run a program of a vendor, nor anything as the
+    /// administrator, that `told` does not have.
+    fn told(
+        &self,
+        told: Vec<String>,
+        work: impl FnOnce() -> Result<Done, BrewError>,
+    ) -> Result<Done, BrewError> {
+        let before = self.mac.calls.borrow().len();
+        let done = work();
+        // A failure is undone, which is not told before.
+        let Ok(done) = done else { return done };
+        let told: Vec<&str> = told
+            .iter()
+            .filter_map(|line| line.split("   #").next())
+            .collect();
+        let aside = self.prefix.staging();
+        for call in &self.mac.calls.borrow()[before..] {
+            let of_a_vendor = call.program.starts_with(self.dir.path());
+            // One that writes its completions is given nothing of the user's.
+            let of_a_vendor = of_a_vendor && !call.clean;
+            if !(call.root || of_a_vendor) || call.program == Path::new("/usr/bin/true") {
+                continue;
+            }
+            let mut call = call.clone();
+            for arg in &mut call.args {
+                let path = Path::new(arg);
+                if path.ends_with("choices.xml") {
+                    *arg = "choices.xml".into();
+                } else if path.starts_with(&aside) {
+                    *arg = aside.clone().into();
+                }
+            }
+            let line = self.context().line(&call);
+            assert!(told.contains(&&*line), "{line}\nis not among {told:#?}");
+        }
+        for left in &done.remaining {
+            assert!(told.contains(&&**left), "{left}\nis not among {told:#?}");
+        }
+        Ok(done)
     }
 
     /// Everything but what was downloaded: paths, links, and contents.
@@ -617,7 +683,7 @@ fn what_the_user_allowed_stays_with_the_same_author() {
         let done = upgrade(&world.context(), &next, staged).unwrap();
         let case = format!("{approved:?} {old} {new}");
         let marks = world.mac.ran("xargs");
-        let given = marks.iter().filter(|mark| mark.contains(" 01c1\\;"));
+        let given = marks.iter().filter(|mark| mark.contains(" '01c1;"));
         assert_eq!(given.count(), usize::from(inherits), "{case}: {marks:?}");
         let warned = done
             .notes
@@ -750,7 +816,7 @@ fn an_application_that_changes_its_name_stays_allowed() {
     assert!(world.path("Applications/X 6.app").exists());
     let marks = world.mac.ran("xargs");
     assert!(
-        marks.iter().any(|mark| mark.contains(" 01c1\\;")),
+        marks.iter().any(|mark| mark.contains(" '01c1;")),
         "{marks:?}"
     );
 }
@@ -806,7 +872,7 @@ fn an_application_is_moved_and_keeps_its_directory() {
     assert_eq!(marks.len(), 1);
     assert!(
         marks[0].starts_with(
-            "/usr/bin/xargs -0 -- /usr/bin/xattr -w com.apple.quarantine 0181\\;694a6d25\\;FERRO\\;"
+            "/usr/bin/xargs -0 -- /usr/bin/xattr -w com.apple.quarantine '0181;694a6d25;FERRO;"
         ),
         "{marks:?}"
     );
@@ -1102,7 +1168,7 @@ fn what_is_not_understood_or_allowed_is_refused_before() {
             json!({"artifact": ["x", {"target": "~/Library"}]}),
             "it would replace",
         ),
-        (json!({"pkg": ["x.pkg"]}), "sudo /usr/sbin/installer -pkg"),
+        (json!({"pkg": ["x.pkg"]}), "/usr/sbin/installer -pkg"),
         (
             json!({"installer": [{"script": {"executable": "i"}}]}),
             "a program of its own",
@@ -1261,8 +1327,8 @@ fn directives_stop_and_remove_what_the_application_left() {
     assert_eq!(world.mac.ran("kill"), ["/bin/kill -TERM 42"]);
     let calls = world.mac.ran("osascript");
     assert!(
-        calls.iter().any(|c| c.contains("path\\ is\\ "))
-            && calls.iter().any(|c| c.contains("name\\ is\\ "))
+        calls.iter().any(|c| c.contains("path is "))
+            && calls.iter().any(|c| c.contains("name is "))
     );
     assert_eq!(
         done.remaining,
@@ -1500,23 +1566,20 @@ fn programs_are_run_with_what_they_are_given() {
     clean.clean = true;
     clean.env.push(("A".to_owned(), "b".to_owned()));
     assert_eq!(System.run(&clean).unwrap().stdout, "b\n");
-    assert_eq!(
-        clean.root(true).shown(),
-        "sudo /bin/sh -c echo\\ \\$HOME\\$A"
-    );
+    assert_eq!(clean.root(true).shown(), "sudo /bin/sh -c 'echo $HOME$A'");
     // What is told to the user before it runs says all that it is given.
     let mut call = Call::new("/usr/bin/xargs").args(["-0", "/bin/rm"]);
     assert_eq!(call.typed(), "/usr/bin/xargs -0 /bin/rm");
     call = call.input("/a b\0/c\0").root(true);
     assert_eq!(
         call.typed(),
-        "printf '%s\\0' /a\\ b /c | sudo /usr/bin/xargs -0 /bin/rm"
+        "printf '%s\\0' '/a b' /c | sudo /usr/bin/xargs -0 /bin/rm"
     );
     call.input = b"yes\n".to_vec();
     call.env.push(("A".to_owned(), "b c".to_owned()));
     assert_eq!(
         call.typed(),
-        "printf %s yes'\n' | sudo /usr/bin/env A\\=b\\ c /usr/bin/xargs -0 /bin/rm"
+        "printf %s $'yes\\n' | sudo /usr/bin/env A='b c' /usr/bin/xargs -0 /bin/rm"
     );
 }
 
@@ -2018,7 +2081,7 @@ fn an_application_that_is_closed_to_the_user_is_replaced_whole() {
 /// Does for real what the administrator is asked to do to files.
 fn as_root(call: &Call) -> Option<Answer> {
     let name = call.program.file_name()?.to_str()?;
-    if !call.root || !["mv", "mkdir", "rmdir", "rm"].contains(&name) {
+    if !call.root || !["mv", "mkdir", "rmdir", "rm", "ln"].contains(&name) {
         return (call.program.ends_with("true") || call.program.ends_with("chown"))
             .then(|| says(""))?;
     }
@@ -2254,10 +2317,7 @@ fn a_program_of_the_vendor_finishes_an_installation() {
     put(&world, step).unwrap();
     let call = world.mac.calls.borrow().last().unwrap().typed();
     let program = world.path("Applications/X.app/finish");
-    assert_eq!(
-        call,
-        format!("sudo /usr/bin/env A\\=b {}", program.display())
-    );
+    assert_eq!(call, format!("sudo /usr/bin/env A=b {}", program.display()));
     world.uninstall("x").unwrap();
 
     // One of the system, by its name.
@@ -2389,4 +2449,233 @@ fn what_is_added_to_a_directory_goes_with_a_failure() {
         .unwrap();
     let read = |path: &str| fs::read_to_string(sdk.join(path)).unwrap();
     assert_eq!((read("bin/x"), read("mine")), ("2".into(), "work".into()));
+}
+
+fn after(steps: &[Value]) -> Value {
+    json!({"postflight_steps": [{ "steps": steps }]})
+}
+
+fn application(version: &str) -> Vec<u8> {
+    zip(&[Entry::bin("X.app/bye", version)])
+}
+
+#[test]
+fn what_takes_the_older_version_away_is_told_too() {
+    let mut world = closed_mac();
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"uninstall": [{
+            "script": {"executable": "$APPDIR/X.app/bye", "args": ["a b"]},
+            "early_script": {"executable": "bye", "sudo": true},
+            "delete": world.library.join("Audio/left"),
+        }]}),
+        json!({"uninstall_preflight_steps": [{"steps": [{
+            "type": "run", "sudo": true, "command": {"path": "/bin/export"}, "args": ["-af"],
+            "guards": [{"path": "/dev/{{token}}", "condition": "unless_exists"}],
+        }]}]}),
+        after(&[json!({"type": "run", "command": {"path": "/bin/hello"}})]),
+    ];
+    world.mac = Mac::new(|call| {
+        let own = ["export", "hello", "bye"];
+        let own = own.iter().any(|name| call.program.ends_with(name));
+        if own { says("") } else { as_root(call) }
+    });
+    let first = order("x", "1", &artifacts);
+    assert_eq!(world.runs(&first), ["/bin/hello"]);
+    world.install(&first, &application("1")).unwrap();
+    let left = world.library.join("Audio/left");
+    fs::create_dir(&left).unwrap();
+    close(&left);
+
+    let app = world.path("Applications/X.app/bye").display().to_string();
+    let removal = [
+        "sudo /bin/export -af   # if /dev/x is not there".to_owned(),
+        format!("{app} 'a b'"),
+        format!("sudo /bin/rm -r -f -- {}", left.display()),
+    ];
+    let next = order("x", "2", &artifacts);
+    let cask = installed(&world.prefix, "x").unwrap();
+    assert_eq!(world.removal(&cask), removal);
+    // Whatever is allowed: it is what is asked.
+    (world.administrator, world.vendor_programs) = (false, false);
+    let told = foresee(&world.context(), &next);
+    assert!(told.0.programs && told.0.needed && told.1.needed);
+    assert_eq!(told.0.commands(), removal);
+    assert_eq!(told.1.commands(), ["/bin/hello"]);
+    (world.administrator, world.vendor_programs) = (true, true);
+    world.mac.calls.borrow_mut().clear();
+    world.upgrade(&next, &application("2")).unwrap();
+    let ran = |name: &str| world.mac.ran(name).len();
+    assert_eq!((ran("export"), ran("bye"), ran("hello")), (1, 1, 1));
+    assert!(!left.exists());
+    world.uninstall("x").unwrap();
+    assert_eq!((ran("export"), ran("bye")), (2, 2));
+}
+
+#[test]
+fn a_chosen_directory_for_all_the_users_is_told() {
+    let mut world = closed_mac();
+    let fonts = world.library.join("Fonts");
+    close(&fonts);
+    let artifacts = [
+        json!({"font": ["a.ttf"]}),
+        json!({"keyboard_layout": ["b.keylayout"]}),
+    ];
+    let elsewhere = world.path("layouts");
+    let options = format!(
+        "--fontdir={} --keyboard_layoutdir={}",
+        fonts.display(),
+        elsewhere.display()
+    );
+    world.places = world.places.clone().options(&options);
+    let order = order("font-a", "1", &artifacts);
+    let from = world.path("brew/Caskroom/font-a/1/a.ttf");
+    let told = [format!(
+        "sudo /bin/mv -- {} {}/a.ttf",
+        from.display(),
+        fonts.display()
+    )];
+    assert_eq!(world.runs(&order), told);
+    let archive = zip(&[Entry::file("a.ttf", "x"), Entry::file("b.keylayout", "x")]);
+    world.install(&order, &archive).unwrap();
+    assert!(fonts.join("a.ttf").exists() && elsewhere.join("b.keylayout").exists());
+
+    let cask = installed(&world.prefix, "font-a").unwrap();
+    let told = world.removal(&cask);
+    let aside = world.prefix.staging();
+    assert_eq!(
+        told,
+        [format!(
+            "sudo /bin/mv -- {}/a.ttf {}   # aside, and removed once all is done",
+            fonts.display(),
+            aside.display()
+        )]
+    );
+    world.uninstall("font-a").unwrap();
+    assert!(!fonts.join("a.ttf").exists());
+}
+
+#[test]
+fn links_where_only_the_administrator_puts_them_are_told() {
+    let mut world = closed_mac();
+    let bin = world.library.join("Audio");
+    let artifacts = [
+        json!({"app": ["X.app"]}),
+        json!({"binary": ["$APPDIR/X.app/bye", {"target": bin.join("bye")}]}),
+        after(&[
+            json!({"type": "symlink", "sudo": "if_needed", "uninstall": true,
+            "source": {"path": "{{appdir}}/X.app"}, "target": {"path": bin.join("app")}}),
+        ]),
+    ];
+    let first = order("x", "1", &artifacts);
+    let app = world.path("Applications/X.app").display().to_string();
+    let bin = bin.display();
+    let told = [
+        format!("sudo /bin/ln -n -s -- {app}/bye {bin}/bye"),
+        format!("sudo /bin/ln -n -s -- {app} {bin}/app"),
+    ];
+    let (_, seen) = foresee(&world.context(), &first);
+    // The rest does without.
+    assert!(seen.links && !seen.needed);
+    assert_eq!(seen.commands(), told);
+    world.administrator = false;
+    let done = world.install(&first, &application("1")).unwrap();
+    assert_eq!(done.remaining, told);
+    world.uninstall("x").unwrap();
+
+    // One that is as it is to be stays.
+    world.administrator = true;
+    symlink(format!("{app}/bye"), world.library.join("Audio/bye")).unwrap();
+    assert_eq!(world.runs(&first), told[1..]);
+    world.install(&first, &application("1")).unwrap();
+    let ln = world.mac.ran("ln");
+    assert_eq!(ln, told[1..]);
+    world.uninstall("x").unwrap();
+    let left = ["bye", "app"].map(|name| world.library.join("Audio").join(name));
+    assert!(left.iter().all(|link| !present(link)));
+}
+
+#[test]
+fn nothing_of_the_others_is_given_away() {
+    let world = closed_mac();
+    let owned = |token: &str, step: Value| {
+        let artifacts = [json!({"app": [format!("{token}.app")]}), after(&[step])];
+        let archive = zip(&[Entry::file(&format!("{token}.app/x"), "x")]);
+        world.install(&order(token, "1", &artifacts), &archive)
+    };
+    let to =
+        |path: &str| json!({"type": "set_ownership", "user": "root", "paths": [{"path": path}]});
+    // Nothing is there: neither is a command without a file.
+    owned("a", to("{{staged_path}}/none-*/x")).unwrap();
+    for path in ["{{appdir}}/a.app", "{{appdir}}/*.app"] {
+        let error = owned("b", to(path)).unwrap_err().to_string();
+        assert!(error.contains("a.app is of a"), "{error}");
+    }
+    assert_eq!(world.mac.ran("chown"), [""; 0]);
+    // `killall -uada` ends all that ada runs.
+    owned("c", json!({"type": "terminate_process", "name": "-uada"})).unwrap();
+    assert_eq!(world.mac.ran("killall"), [""; 0]);
+}
+
+#[test]
+fn sudo_is_not_given_what_the_catalog_sets() {
+    let mut call = Call::new("/bin/x").args(["a"]);
+    call.env = vec![("SUDO_ASKPASS".to_owned(), "/x".to_owned())];
+    let of = |call: &Call| {
+        let command = run::command(call);
+        let set: Vec<_> = command
+            .get_envs()
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_owned()).collect();
+        (set, args)
+    };
+    assert_eq!(of(&call).0, ["SUDO_ASKPASS"]);
+    let (set, args) = of(&call.root(true));
+    assert_eq!(set, [""; 0]);
+    let args: Vec<_> = args.iter().filter_map(|arg| arg.to_str()).collect();
+    assert!(
+        args.ends_with(&["/usr/bin/env", "SUDO_ASKPASS=/x", "/bin/x", "a"]),
+        "{args:?}"
+    );
+}
+
+/// The one of the system is what was told, before anything was downloaded.
+#[test]
+fn an_installer_is_not_named_as_a_program_of_the_system() {
+    let world = closed_mac();
+    let artifacts = [json!({"installer": [{"script": {"executable": "ls"}}]})];
+    let order = order("x", "1", &artifacts);
+    let archive = zip(&[Entry::bin("ls", "#!/bin/sh\n"), Entry::file("b", "")]);
+    let error = world.install(&order, &archive).unwrap_err().to_string();
+    assert!(
+        error.contains("the name of a program of this system"),
+        "{error}"
+    );
+    assert_eq!(world.mac.ran("ls"), [""; 0]);
+}
+
+#[test]
+fn a_word_is_read_as_it_is() {
+    for (word, shown) in [
+        ("/a-b_c.d=e", "/a-b_c.d=e"),
+        ("", "''"),
+        ("a b", "'a b'"),
+        ("it's $A", r"'it'\''s $A'"),
+        ("été", "'été'"),
+        ("a\r\u{1b}[2Kb", r"$'a\x0d\x1b[2Kb'"),
+        ("a\nb'c\\", r"$'a\nb\'c\\'"),
+        ("a\u{202e}\u{e0041}", r"$'a\u202e\U000e0041'"),
+    ] {
+        assert_eq!(run::word(word), shown);
+        // The one of macOS is too old for `\u`, which zsh knows.
+        if cfg!(target_os = "linux") {
+            let bash = std::process::Command::new("bash")
+                .env("LC_ALL", "C.UTF-8")
+                .args(["-c", &format!("printf %s {shown}")])
+                .output();
+            assert_eq!(String::from_utf8(bash.unwrap().stdout).unwrap(), word);
+        }
+    }
+    assert_eq!(plain("a\n\u{1b}é\u{200b}"), "a\\u{a}\\u{1b}é\\u{200b}");
 }

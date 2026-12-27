@@ -87,7 +87,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
-| `install --yes`, `uninstall --yes` | Let the programs of the vendors, what only an administrator can do, and their removal, run without asking |
+| `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
   vendors publish no fixed file, and the catalog then has no digest: FERRO says so before
@@ -102,8 +102,9 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   program), a program that finishes the installation (Google Cloud CLI, OrbStack,
   Parallels), and what only an administrator can do: to give files to their user (macFUSE,
   VirtualBox), or to put something in `/Library`, for all the users of the Mac (audio drivers,
-  keyboard layouts, JDKs, KiCad). FERRO shows the commands, with the real paths, before
-  anything is installed, and asks:
+  keyboard layouts, JDKs, KiCad), there because of its catalog or of a directory you chose, or
+  a link where only an administrator writes (Docker, in `/usr/local/bin`). FERRO shows the
+  commands as they are run, with the real paths, before anything is installed, and asks:
 
   ```text
   To install orbstack, FERRO runs:
@@ -112,11 +113,25 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   Go on? [y/N]
   ```
 
-  Nothing goes through a shell: what the catalog gives is passed as it is. `--dry-run`
-  shows the same, and `--json` has it in `runs`. Without a terminal, FERRO refuses unless
-  `--yes` is given. The same goes for an application whose removal needs a program of its
-  own: refused before anything is touched, if not allowed.
-  With several names, FERRO's own packages among them or not, it asks before it installs any:
+  Nothing goes through a shell: what the catalog gives is passed as it is. What would not be
+  seen in a terminal, or would change what is read there, is written as a shell does
+  (`$'a\x1bb'`). What follows a `#` is not part of the command: when it is run, or what it
+  says with too many words. `--dry-run` shows the same, and `--json` has it in `runs`. Without
+  a terminal, FERRO refuses unless `--yes` is given; the links alone do not make it refuse:
+  they are left for you to type.
+- **What takes it away too.** An upgrade or a reinstallation first removes the version that is
+  there: what that runs (the programs of its vendor, what only an administrator removes) is
+  shown and accepted with the rest, in the same question. `uninstall` shows the same, for all
+  that you named, before anything goes, and asks once; `--yes` accepts it, and `--json` has it
+  in `runs`, once it is done. With nobody to ask and without `--yes`, nothing changed: an
+  application that a program of its own removes, or that only an administrator can remove, is
+  refused before anything is touched, and what else takes the administrator is left for you to
+  type.
+- **What is run is what was accepted.** FERRO looks again just before each application is put
+  in place or removed. If something else than what you accepted is to be run, because the
+  catalog or this Mac changed in the meantime, it asks again, or stops there and changes
+  nothing of this application.
+- **With several applications.** With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.
 - **What is there belongs to the administrator**: the application itself, what it put in

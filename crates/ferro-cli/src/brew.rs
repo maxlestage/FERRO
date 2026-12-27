@@ -160,27 +160,14 @@ pub fn run(
             zap,
             yes,
         } => {
-            put_right(ferro, false, out)?;
-            let (mut packages, casks) = cask::split_installed(ferro, packages, kind)?;
-            if *force {
-                let there = ferro.brew_place()?.prefix;
-                packages.retain(|name| {
-                    let name = ferro.brew_name(name);
-                    name.is_ok_and(|name| there.installed(&name).is_some())
-                });
-            }
-            let mut removed = Vec::new();
-            if !casks.is_empty() {
-                let casks = cask::uninstall(ferro, &casks, *zap, *ignore_dependencies, *yes, out)?;
-                removed.extend(casks.iter().map(|c| json!(c)));
-            }
-            if !packages.is_empty() {
-                removed.extend(uninstall(ferro, &packages, *ignore_dependencies, out)?);
-            }
-            if out.json {
-                out.json(&json!({ "uninstalled": removed }));
-            } else {
-                out.summary(removed.len(), "removed");
+            let removal = Removal {
+                ignore_dependencies: *ignore_dependencies,
+                force: *force,
+                zap: *zap,
+                yes: *yes,
+            };
+            if let Some(accepted) = agree_removal(ferro, packages, kind, removal, out)? {
+                remove(ferro, packages, kind, removal, accepted, out)?;
             }
         }
         BrewCommand::Update => {
@@ -568,6 +555,63 @@ pub fn run(
     Ok(ExitCode::SUCCESS)
 }
 
+/// What was asked with a removal.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Removal {
+    pub ignore_dependencies: bool,
+    pub force: bool,
+    pub zap: bool,
+    pub yes: bool,
+}
+
+/// Has accepted, before anything is removed, what removing the applications among `names`
+/// runs; `None`: it was not.
+pub fn agree_removal(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+    out: &Output,
+) -> Result<Option<Accepted>, Error> {
+    put_right(ferro, false, out)?;
+    let (_, casks) = cask::split_installed(ferro, names, kind)?;
+    cask::agree_removal(ferro, &casks, removal, out)
+}
+
+/// Removes packages and applications, of which `accepted` was.
+pub fn remove(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+    accepted: Accepted,
+    out: &Output,
+) -> Result<(), Error> {
+    let (mut packages, casks) = cask::split_installed(ferro, names, kind)?;
+    if removal.force {
+        let there = ferro.brew_place()?.prefix;
+        packages.retain(|name| {
+            let name = ferro.brew_name(name);
+            name.is_ok_and(|name| there.installed(&name).is_some())
+        });
+    }
+    let mut removed = Vec::new();
+    if !casks.is_empty() {
+        let casks = cask::uninstall(ferro, &casks, removal, accepted, out)?;
+        removed.extend(casks.iter().map(|c| json!(c)));
+    }
+    if !packages.is_empty() {
+        let force = removal.ignore_dependencies;
+        removed.extend(uninstall(ferro, &packages, force, out)?);
+    }
+    if out.json {
+        out.json(&json!({ "uninstalled": removed }));
+    } else {
+        out.summary(removed.len(), "removed");
+    }
+    Ok(())
+}
+
 /// What was asked with an installation.
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
@@ -583,15 +627,18 @@ pub struct Asked {
     pub agreed: Option<Agreed>,
 }
 
+/// The commands that were accepted, by application.
+pub type Accepted = Vec<(String, Vec<String>)>;
+
 /// What was accepted of all that a command is to do. Each part is planned again when its turn
 /// comes, and does not ask again.
 #[derive(Clone, Debug, Default)]
 pub struct Agreed {
     /// Those that were last compiled for Intel Macs, shown with all that comes with them.
     lasts: Vec<String>,
-    /// The applications whose commands were accepted: programs of their vendors, and what only
-    /// an administrator can do.
-    pub vendors: Vec<String>,
+    /// The applications whose commands were accepted, and these commands: programs of their
+    /// vendors, and what only an administrator can do.
+    pub vendors: Accepted,
     /// The applications stay as they are: it was not accepted.
     pub declined: bool,
     /// The same for these alone: the applications of a Brewfile are asked about one by one.
