@@ -17,6 +17,9 @@ use ruby
 ## The systems of the catalog, the oldest first: a file made for one serves those after it.
 systems = [{name: "sonoma" release: 14} {name: "sequoia" release: 15} {name: "tahoe" release: 26}]
 
+## Those of before, the newest first, whose files still serve on these.
+before = ["ventura" "monterey" "big_sur" "catalina" "mojave" "high_sierra" "sierra" "el_capitan"]
+
 releases = {
   golden_gate: 27
   tahoe: 26
@@ -28,6 +31,7 @@ releases = {
   catalina: 10
   mojave: 10
   high_sierra: 10
+  sierra: 10
   el_capitan: 10
 }
 
@@ -245,7 +249,8 @@ fn named(w rest about)
   match [w ..take(rest 3)]
     ["File::NULL" .._] -> Ok(["/dev/null" rest])
     ["File" "::" "NULL" .._] -> Ok(["/dev/null" drop(rest 2)])
-    ["Dir" ".home" .._] -> Ok(["$HOME" drop(rest 1)])
+    # As the catalogs write it: a path stays one until the folder is known.
+    ["Dir" ".home" .._] -> Ok(["/$HOME" drop(rest 1)])
     ["dep" "(" name ")"] -> do
       short = value([name] about)?
       match find(about.needs fn(one) = one == short or starts_with(one (short + "@")))
@@ -696,7 +701,7 @@ fn bottle(items system about)
       _ -> return unread("a file that is not known" item.words)
     end
   end
-  order = [..reverse(filter(systems fn(one) = one.release <= system.release)).map(fn(one) = one.name) "ventura" "monterey" "big_sur" "all"]
+  order = [..reverse(filter(systems fn(one) = one.release <= system.release)).map(fn(one) = one.name) ..before "all"]
   for tag in order do
     match find(files fn(one) = one.tag == tag)
       Some({digest cellar}) -> do
@@ -1394,6 +1399,8 @@ test "a system without a file of its own has that of the one before, never that 
   assert_eq(get(fields_of(every 0) "bottle_tag") Some(":all"))
   arm = usual + "bottle do\n  sha256 cellar: :any, arm64_tahoe: \"aa\", x86_64_linux: \"bb\"\nend"
   assert_eq(get(fields_of(arm 2) "bottle_checksum") None)
+  old = fields_of(usual + "bottle do\n  sha256 cellar: :any, catalina: \"aa\", mojave: \"bb\"\nend" 0)
+  assert_eq([old["bottle_checksum"] old["bottle_tag"]] ["aa" ":catalina"])
 end
 
 test "what is not for these Macs says so"
@@ -1449,12 +1456,15 @@ test "the service is told as the catalogs tell it"
       run [opt_bin/\"tool\", \"--config\", etc/\"tool.conf\"]
       keep_alive true
       log_path var/\"log/tool.log\"
+      working_dir Dir.home
+      error_log_path \"\#{Dir.home}/tool.log\"
     end
     " 0)
   prefix = "$HOMEBREW_PREFIX"
   assert_eq(read["service_run_args"][0][0] "{prefix}/opt/tool/bin/tool")
   assert_eq(read["service_args"] from_json("
-    [[\":keep_alive\", \{\":always\": true}], [\":log_path\", \"$HOMEBREW_PREFIX/var/log/tool.log\"], [\":run_type\", \":immediate\"]]
+    [[\":keep_alive\", \{\":always\": true}], [\":log_path\", \"$HOMEBREW_PREFIX/var/log/tool.log\"], [\":working_dir\", \"/$HOME\"],
+     [\":error_log_path\", \"/$HOME/tool.log\"], [\":run_type\", \":immediate\"]]
     "))
 end
 
