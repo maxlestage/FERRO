@@ -579,9 +579,60 @@ pub struct Asked {
     pub greedy: bool,
     pub adopt: bool,
     pub appdir: Option<String>,
+    /// What was accepted before anything was done, when there are several things to do.
+    pub agreed: Option<Agreed>,
+}
+
+/// What was accepted of all that a command is to do. Each part is planned again when its turn
+/// comes, and does not ask again.
+#[derive(Clone, Debug, Default)]
+pub struct Agreed {
+    /// Those that were last compiled for Intel Macs, shown with all that comes with them.
+    lasts: Vec<String>,
+    /// The applications installed by a program of their vendor.
+    pub vendors: Vec<String>,
+    /// The applications stay as they are: it was not accepted.
+    pub declined: bool,
+}
+
+/// Has accepted, before anything is done, all that has to be: of `packages`, and of the
+/// applications `casks`; `None`: there is nothing to do of these.
+pub fn agree(
+    ferro: &Ferro,
+    packages: Option<&[String]>,
+    casks: Option<&[String]>,
+    mode: Mode,
+    asked: &Asked,
+    out: &Output,
+) -> Result<Agreed, Error> {
+    let mut agreed = Agreed::default();
+    if let Some(packages) = packages {
+        let plan = planned(ferro, packages, mode, asked)?;
+        let lasts = ferro_core::lasts(&plan).into_iter();
+        agreed.lasts = lasts.map(|formula| formula.name.clone()).collect();
+        if !asked.dry_run && !agreed.lasts.is_empty() {
+            show_plan(ferro, &plan, false, out)?;
+            accept_lasts(&plan, asked, out)?;
+        }
+    }
+    if let Some(casks) = casks {
+        let plan = ferro.cask_plan(casks, mode, &cask::options(asked, out))?;
+        if !asked.dry_run && !asked.yes {
+            cask::agree(ferro, &plan, mode, &mut agreed, out)?;
+        }
+    }
+    Ok(agreed)
 }
 
 impl Asked {
+    /// Whether what `plan` brings of the last ones was shown and accepted already.
+    fn has_agreed(&self, plan: &Plan) -> bool {
+        let agreed = self.agreed.as_ref().filter(|a| !a.lasts.is_empty());
+        let mut lasts = ferro_core::lasts(plan).into_iter();
+        !self.dry_run
+            && agreed.is_some_and(|agreed| lasts.all(|last| agreed.lasts.contains(&last.name)))
+    }
+
     fn of(casks: &CaskArgs) -> Asked {
         Asked {
             yes: casks.yes,
@@ -720,10 +771,30 @@ pub fn install(
             false => casks.clone(),
         });
     }
+    // Once the packages are there, it is too late to have nothing changed.
+    let agreed = match any && more && asked.agreed.is_none() {
+        // What cannot be known of the applications does not keep the packages back.
+        true if all => agree(ferro, None, Some(&casks), mode, asked, out).ok(),
+        true => Some(agree(
+            ferro,
+            Some(&packages),
+            Some(&casks),
+            mode,
+            asked,
+            out,
+        )?),
+        false => asked.agreed.clone(),
+    };
+    let asked = &Asked {
+        agreed,
+        ..asked.clone()
+    };
     if any {
         let plan = planned(ferro, &packages, mode, asked)?;
-        show_plan(ferro, &plan, asked.dry_run, out)?;
-        accept_lasts(&plan, asked, out)?;
+        if !asked.has_agreed(&plan) {
+            show_plan(ferro, &plan, asked.dry_run, out)?;
+            accept_lasts(&plan, asked, out)?;
+        }
         let done = if asked.dry_run {
             Vec::new()
         } else {

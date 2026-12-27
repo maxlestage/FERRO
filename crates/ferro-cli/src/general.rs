@@ -12,7 +12,7 @@ use crate::args::{
     BrewCommand, BrewKind, BrewServicesCommand, Cli, Command, ServicesCommand, SnapshotCommand,
 };
 use crate::back;
-use crate::brew::{self, Asked};
+use crate::brew::{self, Agreed, Asked};
 use crate::cask;
 use crate::graph;
 use crate::othertap;
@@ -97,7 +97,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 last_intel: *last_intel,
                 ..Asked::default()
             };
-            check(ferro, own.is_some(), &theirs, mode, &asked, out)?;
+            let asked = Asked {
+                agreed: check(ferro, own.is_some(), &theirs, mode, &asked, out)?,
+                ..asked
+            };
             out.then(theirs.clone());
             both(ferro, cli, own.as_ref(), out, |ferro, out| {
                 brew::install(ferro, &theirs, mode, &BrewKind::default(), &asked, out)
@@ -135,7 +138,16 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 yes: *yes,
                 ..Asked::default()
             };
-            check(ferro, own.is_some(), &theirs, Mode::Upgrade, &asked, out)?;
+            let agreed = match theirs.is_empty() {
+                false => check(ferro, own.is_some(), &theirs, Mode::Upgrade, &asked, out)?,
+                // That it cannot be planned does not keep FERRO's own ones back: it is told
+                // when their turn comes.
+                true if own.is_some() => {
+                    brew::agree(ferro, None, Some(&[]), Mode::Upgrade, &asked, out).ok()
+                }
+                true => None,
+            };
+            let asked = Asked { agreed, ..asked };
             out.then(match theirs.is_empty() {
                 true => vec!["the packages of Homebrew".to_owned()],
                 false => theirs.clone(),
@@ -686,8 +698,8 @@ fn run_brew(
     brew::run(ferro, &command, &BrewKind::default(), out).map(Some)
 }
 
-/// Says what cannot be done of `theirs` before anything is, when there are several things to
-/// do: `own`, among FERRO's packages too.
+/// Says what cannot be done of `theirs`, and has accepted what has to be, before anything is
+/// done, when there are several things to do: `own`, among FERRO's packages too.
 fn check(
     ferro: &Ferro,
     own: bool,
@@ -695,9 +707,9 @@ fn check(
     mode: Mode,
     asked: &Asked,
     out: &Output,
-) -> Result<(), Error> {
+) -> Result<Option<Agreed>, Error> {
     if theirs.is_empty() || (!own && theirs.len() == 1) {
-        return Ok(());
+        return Ok(None);
     }
     let kind = BrewKind::default();
     let (packages, casks) = match mode {
@@ -705,13 +717,9 @@ fn check(
         _ => cask::split(ferro, theirs, &kind)?,
     };
     // Without any name, all of them would be planned.
-    if !packages.is_empty() {
-        brew::planned(ferro, &packages, mode, asked)?;
-    }
-    if !casks.is_empty() {
-        ferro.cask_plan(&casks, mode, &cask::options(asked, out))?;
-    }
-    Ok(())
+    let packages = Some(&*packages).filter(|packages| !packages.is_empty());
+    let casks = Some(&*casks).filter(|casks| !casks.is_empty());
+    brew::agree(ferro, packages, casks, mode, asked, out).map(Some)
 }
 
 /// Runs the part about FERRO's own packages, if any, then the one about Homebrew's.

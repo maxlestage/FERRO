@@ -10,7 +10,7 @@ use ferro_core::{
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
-use crate::brew::{self, Asked};
+use crate::brew::{self, Agreed, Asked};
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
@@ -122,6 +122,35 @@ fn accepts(plan: &CaskPlan, out: &Output) -> bool {
     out.ask("Go on?")
 }
 
+/// Has accepted, before anything of a command is done, that the programs of vendors are run.
+/// Not accepted, nothing is installed; the rest of an upgrade goes on.
+pub fn agree(
+    ferro: &Ferro,
+    plan: &CaskPlan,
+    mode: Mode,
+    agreed: &mut Agreed,
+    out: &Output,
+) -> Result<(), Error> {
+    agreed.vendors = vendors(plan).into_iter().map(str::to_owned).collect();
+    if agreed.vendors.is_empty() {
+        return Ok(());
+    }
+    show_plan(ferro, plan, false, out)?;
+    if accepts(plan, out) {
+        return Ok(());
+    }
+    if mode == Mode::Upgrade {
+        out.warning("the applications stay as they are: `--yes` accepts the programs of vendors");
+        agreed.declined = true;
+        return Ok(());
+    }
+    Err(BrewError::Refused(
+        "nothing was installed: the program of a vendor is to be accepted (`--yes` accepts)"
+            .to_owned(),
+    )
+    .into())
+}
+
 /// Says how to allow what was refused because nobody could be asked.
 fn how(error: Error, consent: bool) -> Error {
     match error {
@@ -211,10 +240,22 @@ pub fn install(
     let (dry_run, yes) = (asked.dry_run, asked.yes);
     let options = options(asked, out);
     let plan = ferro.cask_plan(names, mode, &options)?;
-    show_plan(ferro, &plan, dry_run, out)?;
+    let agreed = asked.agreed.as_ref().filter(|a| !a.vendors.is_empty());
+    let agreed = agreed.map(|agreed| {
+        let mut vendors = vendors(&plan).into_iter();
+        let all = vendors.all(|name| agreed.vendors.iter().any(|agreed| agreed == name));
+        (all, agreed.declined)
+    });
+    if let Some((_, true)) = agreed {
+        return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
+    }
+    let agreed = agreed.is_some_and(|(all, _)| all);
+    if !agreed {
+        show_plan(ferro, &plan, dry_run, out)?;
+    }
     let mut done = Vec::new();
     if !dry_run {
-        if !yes && !accepts(&plan, out) {
+        if !yes && !agreed && !accepts(&plan, out) {
             out.line("Nothing was changed.");
             return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
         }

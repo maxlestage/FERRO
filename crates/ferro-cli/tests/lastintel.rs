@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
-use ferro_testkit::{Entry, TempDir, TestServer, sha256, tar_gz};
+use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 use serde_json::{Value, json};
 
 /// The last catalog is of 2026-08-27, and that of today of 2026-12-24.
@@ -438,4 +438,26 @@ fn nothing_is_up_to_date_without_a_catalog_of_homebrew() {
         assert!(all.contains(none), "{args}: {told:?}");
         assert!(!all.contains("up to date"), "{args}: {told:?}");
     }
+}
+
+/// What has to be accepted is before anything is there, FERRO's own packages included.
+#[test]
+fn nothing_is_installed_before_it_is_accepted() {
+    if !ready() {
+        return;
+    }
+    let world = World::new();
+    let registries = world.home().join("registries");
+    publish_tool(&world.server, &registries, "test", "mine", "1.0.0", &[]);
+    let mine = || world.ferro("list").out.contains("mine");
+    let told = world.ferro("install --last-intel mine player");
+    assert_eq!(told.code, Some(1), "{told:?}");
+    assert!(told.err.contains("nothing was installed"), "{told:?}");
+    assert!(!mine() && world.installed().is_empty(), "{told:?}");
+    let told = world.ferro("install --last-intel mine player --yes");
+    assert_eq!(told.code, Some(0), "{told:?}");
+    assert!(mine(), "{told:?}");
+    assert_eq!(world.installed(), ["codec", "data", "player"]);
+    let warned = told.err.matches("are the last ones Homebrew compiled");
+    assert_eq!(warned.count(), 1, "{told:?}");
 }
