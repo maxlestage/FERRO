@@ -178,7 +178,8 @@ upgrade() {
     echo "outdated: Homebrew $(wc -l < "$work/theirs"), FERRO $(wc -l < "$work/ours")"
     comm -12 "$work/theirs" "$work/ours" > "$work/both"
     # `tree`, which is removed and brought back further on, and a few: the image has large ones.
-    some="tree $(grep -Ev '/|gcc|llvm|python|openssl|^tree$' "$work/both" | head -n 3)"
+    some=$(grep -Ev '/|gcc|llvm|python|openssl' "$work/both" | grep -vx tree | head -n 3)
+    some="tree $some"
     # Those made old above can come; most others can no longer, on Intel.
     $intel && some=$past
     # On Intel, Homebrew also counts what it no longer compiles.
