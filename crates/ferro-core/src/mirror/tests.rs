@@ -382,6 +382,50 @@ fn a_new_machine_lives_on_a_mirror_alone() {
 
 /// With the network allowed, one's own copy serves when a server no longer answers.
 #[test]
+fn a_build_and_the_texts_of_a_formula_go_through_a_mirror() {
+    let mut world = World::new();
+    let archive = tool_archive("tool", "1.0.0.1+2");
+    // The name of the file has the `+` of the version, written as addresses write it or not.
+    let url = world
+        .server
+        .serve("/tool-1.0.0.1+2.tar.gz", archive.clone());
+    let formula = tool_formula("tool", "1.0.0.1+2", &url, &sha256(&archive), &[]);
+    let text = "\n[[install.file]]\npath = \"bin/NOTE\"\ntext = \"for you\\n\"\n";
+    world.own.insert("tool".to_owned(), formula + text);
+    world.own("tool2.0", "2.0.5", &[]);
+    world.publish();
+    let keeper = world.keeper();
+    // The name of a line is its package, as it is to install.
+    let plan = world.plan(&keeper, &create(&["tool@2.0"])).unwrap();
+    assert_eq!(names(&plan.systems[0]), ["official/tool2.0"]);
+    drop(plan);
+    // The one that is asked for, or none.
+    let refused = world
+        .plan(&keeper, &create(&["tool@1.0.0.1+9"]))
+        .unwrap_err();
+    assert!(refused.to_string().contains("1.0.0.1+2"), "{refused}");
+    let done = world.fill(&keeper, &create(&["tool@1.0.0.1+2"])).unwrap();
+    assert!(done.missed.is_empty(), "{done:?}");
+    assert!(world.check(&keeper).good);
+    // What it was made for is read again.
+    let plan = world.plan(&keeper, &update()).unwrap();
+    assert_eq!(names(&plan.systems[0]), ["official/tool@1.0.0.1+2"]);
+    assert_eq!(plan.download.files, 0);
+    drop(plan);
+
+    world.server.leave();
+    let mut alone = world.alone("alone", &world.mirror());
+    let updated = alone.update_official_from(&world.publisher(false));
+    assert!(updated.notes.is_empty(), "{updated:?}");
+    assert_eq!(own(&mut alone, "tool@1.0.0.1+2").unwrap(), ["tool"]);
+    let package = alone.paths().package_dir("tool", "1.0.0.1+2");
+    assert_eq!(
+        fs::read_to_string(package.join("bin/NOTE")).unwrap(),
+        "for you\n"
+    );
+}
+
+#[test]
 fn a_mirror_takes_over_from_servers_that_are_gone() {
     let world = World::full();
     world.fill(&world.keeper(), &create(&["app"])).unwrap();

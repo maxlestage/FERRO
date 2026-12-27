@@ -9,10 +9,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ferro_model::{
-    Dependency, Formula, PackageName, PackageSpec, Platform, Version, VersionReq, parse_version,
+    Dependency, Formula, PackageName, PackageSpec, Platform, Version, parse_version,
 };
 use ferro_registry::RegistryError;
-use ferro_resolver::{Action, Candidate, Failure, Installed, Mode, Provider, Request, resolve};
+use ferro_resolver::{
+    Action, Candidate, Failure, Installed, Mode, Provider, Request, Wanted, resolve,
+};
 
 use crate::{Error, Ferro, Target, Unfollowed, WithdrawnPackage};
 
@@ -133,7 +135,7 @@ struct Planner<'a> {
     /// Those of them that only others need.
     needed: HashSet<String>,
     /// The version asked for, when there is one.
-    wanted: HashMap<String, VersionReq>,
+    wanted: HashMap<String, Wanted>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
     handed: RefCell<Vec<(String, Formula)>>,
     /// Dependencies that were withdrawn: they have no candidate, so that another version of
@@ -383,8 +385,24 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
                 w.name == *package && own.is_none_or(|p| p.registry == *registry)
             });
             let told = withdrawals.map(|(registry, w)| format!("\n  {}", w.told(registry)));
+            let line = match planner.wanted.get(package) {
+                Some(Wanted::Asked(version)) => PackageName::new(package).ok().and_then(|name| {
+                    let (registry, version) = (None, Some(*version));
+                    ferro.registries.line_named(&PackageSpec {
+                        registry,
+                        name,
+                        version,
+                    })
+                }),
+                _ => None,
+            };
+            let line = line.map(|line| format!("\n  `{line}` is the package of that line"));
             Error::Conflict {
-                message: format!("{message}{}", told.collect::<String>()),
+                message: format!(
+                    "{message}{}{}",
+                    told.collect::<String>(),
+                    line.unwrap_or_default()
+                ),
             }
         }
     }
@@ -666,7 +684,14 @@ impl Ferro {
     /// when the requirements cannot all hold.
     pub fn plan_install(&self, targets: &[Target], options: InstallOptions) -> Result<Plan, Error> {
         self.policy_usable()?;
-        self.install_plan(targets, options, Asking::REALLY)
+        // The name of the line, in the plan, says which package it is.
+        let line = |target: &Target| match target {
+            Target::Package(spec) => self.registries.line_of(spec).map(Target::Package),
+            Target::File(_) => None,
+        };
+        let targets = targets.iter().map(|t| line(t).unwrap_or_else(|| t.clone()));
+        let targets: Vec<Target> = targets.collect();
+        self.install_plan(&targets, options, Asking::REALLY)
     }
 
     pub(crate) fn install_plan(
@@ -714,7 +739,7 @@ impl Ferro {
                     }
                     (
                         spec.name.as_str().to_owned(),
-                        spec.version.map(|v| v.to_req()),
+                        spec.version.map(Wanted::Asked),
                     )
                 }
                 Target::File(path) => {
@@ -846,7 +871,7 @@ impl Ferro {
         planner.handed.borrow_mut().push(theirs);
         let requests = needed.iter().map(|needed| Request {
             name: needed.name.as_str().to_owned(),
-            req: needed.req.clone(),
+            req: needed.req.clone().map(Wanted::Req),
             mode: Mode::Install,
         });
         let requests: Vec<Request> = requests.collect();
@@ -895,7 +920,7 @@ impl Ferro {
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {
                 let version = parse_version(&formulas.first()?.1.package.version).ok()?;
-                ferro_model::VersionReq::parse(&format!("={version}")).ok()
+                Some(Wanted::Exactly(version))
             });
             planner.requested.insert(name.clone());
             requests.push(Request {

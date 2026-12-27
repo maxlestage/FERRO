@@ -501,7 +501,8 @@ impl Ferro {
     fn resolve(&self, target: &Target) -> Result<(Formula, String), Error> {
         match target {
             Target::Package(spec) => {
-                let found = self.find(spec)?;
+                let line = self.registries.line_of(spec);
+                let found = self.find(line.as_ref().unwrap_or(spec))?;
                 Ok((found.formula, found.registry))
             }
             Target::File(path) => Ok((ferro_formula::load(path)?, "file".to_owned())),

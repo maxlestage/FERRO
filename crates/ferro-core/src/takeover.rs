@@ -142,6 +142,10 @@ impl Ferro {
         if !self.brew_enabled() || text.contains('/') || text.ends_with(".toml") {
             return Ok(None);
         }
+        // `python@3.14` is the name of a line, which FERRO's own registry may have too.
+        let line = ferro_model::PackageSpec::parse(text).ok();
+        let line = line.and_then(|spec| self.registries.line_of(&spec));
+        let text = line.as_ref().map_or(text, |line| line.name.as_str());
         let ours = match ferro_model::PackageSpec::parse(text) {
             Ok(spec) => self.registries.find(&spec).is_ok() || self.is_withdrawn(&spec)?,
             Err(_) => false,
@@ -203,7 +207,15 @@ impl Ferro {
         if !forced && self.db.installed(name)?.is_some() {
             return Ok(None);
         }
-        Ok(self.brew_installed(name)?.map(|p| p.keg.name))
+        if let Some(package) = self.brew_installed(name)? {
+            return Ok(Some(package.keg.name));
+        }
+        // The same program under Homebrew's name for it, as `ferro install` takes it.
+        let same = SAME.iter().find(|(ours, _)| !forced && *ours == name);
+        let Some((_, theirs)) = same.filter(|_| self.brew_adopted().unwrap_or_default()) else {
+            return Ok(None);
+        };
+        Ok(self.brew_installed(theirs)?.map(|p| p.keg.name))
     }
 
     /// What to say when `name`, of Homebrew, is about to be installed beside the same

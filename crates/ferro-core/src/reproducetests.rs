@@ -529,6 +529,27 @@ fn a_version_kept_side_by_side_is_compared_like_the_one_in_use() {
     assert!(!verdict(&mut ferro, "steady@2.0.0").quarantined);
 }
 
+#[test]
+fn a_build_that_is_not_the_one_installed_is_not_taken_for_it() {
+    let world = World::new();
+    world.publish("steady", "echo one > data");
+    let directory = world.paths().registries().join("test/formulas/steady");
+    let first = directory.join("steady-1.0.0.toml");
+    let formula = std::fs::read_to_string(&first).unwrap();
+    for build in ["1", "2"] {
+        let version = format!("version = \"1.0.0+{build}\"");
+        let text = formula.replacen("version = \"1.0.0\"", &version, 1);
+        std::fs::write(directory.join(format!("steady-{build}.toml")), text).unwrap();
+    }
+    std::fs::remove_file(first).unwrap();
+    let mut ferro = world.ferro("auto");
+    build(&mut ferro, "steady@1.0.0+1");
+    let subject = |what: &str| ferro.subject(&Target::parse(what).unwrap()).unwrap();
+    assert!(subject("steady@1.0.0+1").installed.is_some());
+    let other = subject("steady@1.0.0+2");
+    assert_eq!(other.formula.package.version, "1.0.0+2");
+}
+
 /// Installed with a number of jobs, then tried with others.
 #[test]
 fn the_number_of_jobs_is_among_what_changed() {

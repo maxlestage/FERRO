@@ -248,7 +248,7 @@ impl VersionSpec {
     }
 
     /// Whether it says more than three numbers.
-    fn has_rest(&self) -> bool {
+    pub fn has_rest(&self) -> bool {
         self.letter.is_some() || self.fourth.is_some() || self.build.is_some()
     }
 

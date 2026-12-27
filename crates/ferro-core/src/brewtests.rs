@@ -434,6 +434,46 @@ fn a_name_is_ours_first_then_homebrew_s() {
 }
 
 #[test]
+fn the_same_program_is_found_under_both_names() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("git-delta", "0.18.0", &[]);
+    let mut ferro = world.ferro();
+    assert_eq!(ferro.brew_takes("delta").unwrap(), None);
+    assert_eq!(ferro.brew_owns("delta").unwrap(), None);
+    install(&mut ferro, &["git-delta"], Mode::Install).unwrap();
+    // What installs it and what removes it agree.
+    let theirs = Some("git-delta".to_owned());
+    assert_eq!(ferro.brew_takes("delta").unwrap(), theirs);
+    assert_eq!(ferro.brew_owns("delta").unwrap(), theirs);
+}
+
+#[test]
+fn the_name_of_a_line_is_ours_where_there_is_its_package() {
+    if !ready() {
+        return;
+    }
+    let (theirs, ours) = ("python@3.14", "python3.14");
+    let mut world = World::new();
+    world.publish(theirs, "3.14.1", &[]);
+    world.publish("python@3.1", "3.1.5", &[]);
+    let mut ferro = world.ferro();
+    // A line that FERRO's registry has no more is Homebrew's again.
+    let spec = ferro_model::PackageSpec::parse(ours).unwrap();
+    if ferro.registries().find(&spec).is_ok() {
+        assert_eq!(ferro.brew_takes(theirs).unwrap(), None);
+    }
+    let without = ferro.brew_takes("python@3.1").unwrap();
+    assert_eq!(without.as_deref(), Some("python@3.1"));
+    // The one of Homebrew that is here stays the one that is meant.
+    install(&mut ferro, &[theirs], Mode::Install).unwrap();
+    assert_eq!(ferro.brew_takes(theirs).unwrap().as_deref(), Some(theirs));
+    assert_eq!(ferro.brew_owns(ours).unwrap().as_deref(), Some(theirs));
+}
+
+#[test]
 fn packages_downloaded_together_all_say_what_they_received() {
     if !ready() {
         return;

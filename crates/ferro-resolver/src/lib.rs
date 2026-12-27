@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use ferro_model::{Dependency, Version, VersionReq, written_version};
+use ferro_model::{Dependency, Version, VersionReq, VersionSpec, written_version};
 
 /// A version of a package that can be installed.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -57,10 +57,43 @@ pub enum Mode {
     Reinstall,
 }
 
+/// Which versions of a package answer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Wanted {
+    /// What a formula needs: it says nothing of builds, nor of a fourth number.
+    Req(VersionReq),
+    /// What somebody asked for: `3.15.3+20261215` is that build, `3.15.3` any of them.
+    Asked(VersionSpec),
+    /// What a bundle or a snapshot holds: this version and no other.
+    Exactly(Version),
+}
+
+impl Wanted {
+    pub fn matches(&self, version: &Version) -> bool {
+        match self {
+            Wanted::Req(req) => req.matches(version),
+            // The requirement refuses what comes before a release, which `1.2` does not mean.
+            Wanted::Asked(spec) => spec.to_req().matches(version) && spec.matches(version),
+            Wanted::Exactly(exact) => exact == version,
+        }
+    }
+}
+
+impl fmt::Display for Wanted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Wanted::Req(req) => req.fmt(f),
+            Wanted::Asked(spec) if spec.has_rest() => write!(f, "={spec}"),
+            Wanted::Asked(spec) => spec.to_req().fmt(f),
+            Wanted::Exactly(version) => write!(f, "={}", written_version(version)),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Request {
     pub name: String,
-    pub req: Option<VersionReq>,
+    pub req: Option<Wanted>,
     pub mode: Mode,
 }
 
@@ -106,7 +139,7 @@ pub struct Requirement {
     /// `your request`, or `app 2.0.0`, or `tool 1.0.0 (installed)`.
     pub from: String,
     /// `None`: any version.
-    pub req: Option<VersionReq>,
+    pub req: Option<Wanted>,
 }
 
 impl fmt::Display for Requirement {
@@ -151,7 +184,7 @@ impl<E: fmt::Display> fmt::Display for Failure<E> {
                     write!(f, "\n  - {requirement}")?;
                 }
                 if let Some(pinned) = pinned {
-                    write!(f, "\n  - it is pinned at {pinned}")?;
+                    write!(f, "\n  - it is pinned at {}", written_version(pinned))?;
                 }
                 let available: Vec<String> = available.iter().map(written_version).collect();
                 if available.is_empty() {
@@ -238,7 +271,7 @@ pub fn resolve<P: Provider>(
                     package: dependency.name.as_str().to_owned(),
                     requirement: Requirement {
                         from: format!("{name} {} (installed)", written_version(&installed.version)),
-                        req: dependency.req.clone(),
+                        req: dependency.req.clone().map(Wanted::Req),
                     },
                     owner: Some(name.clone()),
                     installed: true,
@@ -383,7 +416,7 @@ impl<P: Provider> Resolver<'_, P> {
                             package: package.clone(),
                             requirement: Requirement {
                                 from: label.clone(),
-                                req: dependency.req.clone(),
+                                req: dependency.req.clone().map(Wanted::Req),
                             },
                             owner: Some(name.clone()),
                             installed: false,

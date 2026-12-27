@@ -4814,6 +4814,7 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
     assert!(!report.unwrap().packages[0].quarantined);
 }
 
+mod builds;
 mod cache;
 mod carried;
 mod claimed;

@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::Read as _;
 use std::path::Path;
 
-use ferro_model::{Formula, PackageSpec, Version, parse_version, written_version};
+use ferro_model::{Formula, PackageName, PackageSpec, Version, parse_version, written_version};
 use ferro_security::printable;
 
 pub mod carried;
@@ -41,11 +41,13 @@ pub enum RegistryError {
         name: String,
         suggestions: Vec<String>,
     },
-    #[error("`{name}` has no version matching `{wanted}`: available: {}", available.join(", "))]
+    #[error("`{name}` has no version matching `{wanted}`: available: {}{}", available.join(", "), line.as_ref().map(|line| format!(". `{line}` is the package of that line")).unwrap_or_default())]
     NoSuchVersion {
         name: String,
         wanted: String,
         available: Vec<String>,
+        /// The package of the line that was asked for.
+        line: Option<String>,
     },
     /// What was asked for was withdrawn by its registry. `told` says when and why, `others`
     /// the registries that have a package of this name: it is taken only when it is named.
@@ -437,6 +439,37 @@ impl RegistrySet {
         registries
     }
 
+    /// FERRO's package of the line `spec` asks for, beside the one that goes from line to
+    /// line: `python3.14` for `python@3.14`. It is the one that stays there, whatever the
+    /// other one is at.
+    pub fn line_of(&self, spec: &PackageSpec) -> Option<PackageSpec> {
+        let version = spec
+            .version
+            .filter(|v| v.patch.is_none() && !v.has_rest())?;
+        let line = format!("{}{}.{}", spec.name, version.major, version.minor?);
+        let line = PackageSpec {
+            registry: Some(OFFICIAL_REGISTRY.to_owned()),
+            name: PackageName::new(&line).ok()?,
+            version: None,
+        };
+        let there = !self.offering(&line).is_empty() || !self.withdrawn_for(&line).is_empty();
+        // Another registry can be meant, or have versions of its own under this name.
+        let own = |registry: &String| registry == OFFICIAL_REGISTRY;
+        (there && spec.registry.as_ref().is_none_or(own) && self.offering(spec).iter().all(own))
+            .then_some(line)
+    }
+
+    /// The package that has the line `spec` asks for in its name, when there is one.
+    pub fn line_named(&self, spec: &PackageSpec) -> Option<String> {
+        let version = spec.version?;
+        let of_two = version
+            .minor
+            .map(|minor| format!("{}.{minor}", version.major));
+        let lines = of_two.into_iter().chain([version.major.to_string()]);
+        let mut names = lines.map(|line| format!("{}{line}", spec.name));
+        names.find(|name| self.formulas().any(|(_, f)| f.package.name == *name))
+    }
+
     /// The withdrawal that keeps the package of `from` from being taken for what `spec`
     /// asks for without naming a registry. `origins`: the registries what is asked for was
     /// expected from: that of the packages that need it, or of the one that is installed.
@@ -577,6 +610,7 @@ impl RegistrySet {
                 name: name.to_owned(),
                 wanted: spec.version.map(|v| v.to_string()).unwrap_or_default(),
                 available,
+                line: self.line_named(spec),
             });
         }
         let mut registries: Vec<String> =
