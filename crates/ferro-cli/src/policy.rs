@@ -211,13 +211,19 @@ pub fn unfollow(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCo
 
 /// What `ferro update` says of the policy that is followed.
 pub fn looked_at(out: &Output, update: &PolicyUpdate) {
-    let name = &update.name;
-    let is = version(update.version, &update.signed_at, &update.expires);
+    let of = update.name.as_ref().map(|name| format!("of {name}: "));
+    let of = of.unwrap_or_default();
+    let is = match (update.version, &update.signed_at, &update.expires) {
+        (Some(number), Some(signed_at), Some(expires)) => version(number, signed_at, expires),
+        _ => String::new(),
+    };
     if let Some(error) = &update.error {
-        out.failed(&format!("{:<12} of {name}: {error}", "policy"));
-        out.line(&format!("  The one that is here stays: {is}."));
+        out.failed(&format!("{:<12} {of}{error}", "policy"));
+        if !is.is_empty() {
+            out.line(&format!("  The one that is here stays: {is}."));
+        }
         return;
     }
-    out.done("policy", &format!("of {name}: {is}"));
+    out.done("policy", &format!("{of}{is}"));
     changed(&update.changes, out);
 }

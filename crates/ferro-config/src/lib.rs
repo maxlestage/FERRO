@@ -7,7 +7,7 @@
 mod paths;
 mod settings;
 
-pub use paths::{DEFAULT_PROFILE, MACHINE_POLICY, Paths};
+pub use paths::{DEFAULT_PROFILE, MACHINE_POLICY, Paths, create_private};
 pub use settings::{
     Attestations, BuildSettings, CONFIG_SCHEMA, Color, Config, ConfigError, OfficialCatalog,
     RegistrySettings, Sandbox, SecuritySettings, ServiceHardening, ServicesSettings,

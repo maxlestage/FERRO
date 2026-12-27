@@ -343,13 +343,13 @@ fn an_update_takes_the_newer_rules_and_says_what_changed() {
     company.rules(NO_OTHER).sign().publish();
     let before = company.asked();
     let update = update(&mut ferro);
-    assert_eq!((update.version, &update.error), (2, &None));
+    assert_eq!((update.version, &update.error), (Some(2), &None));
     assert_eq!(update.changes.added, ["versions.deny: other@1"]);
     assert_eq!(update.changes.removed.len(), 1, "the contact: {update:?}");
     assert!(refused(&ferro, "other").contains("the policy of company"));
     // Once for its formulas and its policy.
     assert_eq!(company.asked(), before + 1);
-    assert_eq!(update.name, "company");
+    assert_eq!(update.name.as_deref(), Some("company"));
     // The same registry under another name is that one.
     ferro.tap_remove("company", false).unwrap();
     let key = company.public();
@@ -359,7 +359,8 @@ fn an_update_takes_the_newer_rules_and_says_what_changed() {
     company.rules(NO_TOOL).sign().publish();
     let report = ferro.update(Some("renamed")).unwrap();
     let update = report[0].policy.as_ref().unwrap();
-    assert_eq!((update.version, &*update.name), (3, "company"));
+    assert_eq!(update.version, Some(3));
+    assert_eq!(update.name.as_deref(), Some("company"));
     let before = company.asked() - 1;
     // Another registry, or the official one, is not asked about it.
     for name in ["official", "nope"] {
@@ -378,7 +379,7 @@ fn an_update_from_any_profile_reads_the_address_that_was_followed() {
     company.rules(NO_OTHER).sign().publish();
     let mut other = world.profile("other");
     let update_ = update(&mut other);
-    assert_eq!((update_.version, update_.error), (2, None));
+    assert_eq!((update_.version, update_.error), (Some(2), None));
     assert!(other.taps().unwrap().len() == 1, "it is not added");
     assert!(!other.paths().tmp().join("tap-company").exists());
     // One of the same name, that somebody else signs, says nothing of it.
@@ -390,7 +391,11 @@ fn an_update_from_any_profile_reads_the_address_that_was_followed() {
     company.rules(NO_TOOL).sign().publish();
     let report = other.update(None).unwrap();
     let policies: Vec<_> = report.iter().filter_map(|r| r.policy.as_ref()).collect();
-    assert_eq!((policies.len(), policies[0].version), (1, 3), "{report:?}");
+    assert_eq!(
+        (policies.len(), policies[0].version),
+        (1, Some(3)),
+        "{report:?}"
+    );
     assert_eq!(here(&other).keys, company.public());
     assert!(other.update(Some("nope")).is_err());
 }
@@ -405,8 +410,11 @@ fn whatever_an_update_finds_wrong_the_policy_stays_and_it_says_why() {
     world.server.refuse(&path, 404);
     let mut other = world.profile("other");
     for ferro in [&mut ferro, &mut other] {
+        let before = company.asked();
         let update = update(ferro);
         assert!(update.error.unwrap().contains("404"));
+        // Once: it does not answer, for its formulas nor for its policy.
+        assert_eq!(company.asked(), before + 1);
     }
     drop(other);
     world.server.refuse(&path, 200);
@@ -462,7 +470,7 @@ fn an_older_version_than_the_one_followed_is_refused_from_any_profile() {
     let first = std::fs::read(company.directory.join(ferro_registry::MANIFEST)).unwrap();
     let signature = std::fs::read(company.directory.join(ferro_registry::SIGNATURE)).unwrap();
     company.rules(NO_OTHER).sign().publish();
-    assert_eq!(update(&mut ferro).version, 2);
+    assert_eq!(update(&mut ferro).version, Some(2));
     drop(ferro);
     // The first one, served again: signed all the same.
     std::fs::write(company.directory.join(ferro_registry::MANIFEST), first).unwrap();
@@ -535,6 +543,132 @@ fn as_many_keys_as_were_asked_for_sign_the_policy() {
     assert_eq!(update(&mut ferro).error, None);
 }
 
+/// A profile that did not see the rotation has an old copy, which verifies there.
+#[test]
+fn what_the_keys_of_before_a_rotation_signed_is_older() {
+    let world = World::new();
+    let (mut company, mut ferro) = followed_one(&world);
+    assert!(!kept(&world).contains("former"));
+    let mut first = world.profile("first");
+    company.add(&mut first);
+    let rotate = |company: &mut Company, name: &str| {
+        let next = new_key(&world, name);
+        let to = public_key(&next).unwrap().to_string();
+        rotate_registry(&company.directory, &company.key, &to).unwrap();
+        crate::cosign_rotation(&company.directory, &next).unwrap();
+        company.key = next;
+        company.rules(NO_OTHER).sign().publish();
+    };
+    let before = std::fs::read(world.followed()).unwrap();
+    rotate(&mut company, "second.key");
+    assert_eq!(update(&mut ferro).version, Some(2));
+    let mut second = world.profile("second");
+    let key = company.public();
+    let add = |ferro: &mut Ferro, key: &str| {
+        ferro
+            .tap_add("company", &company.publish(), Some(key))
+            .unwrap();
+    };
+    add(&mut second, &key);
+    rotate(&mut company, "third.key");
+    // All of them are known, seen one after the other by updates, or at once by a person.
+    let ways: [&dyn Fn(&mut Ferro); 2] =
+        [&|ferro| assert_eq!(update(ferro).error, None), &|ferro| {
+            // The policy alone is that of before.
+            std::fs::write(world.followed(), &before).unwrap();
+            ferro.policy_again();
+            follow(ferro);
+        }];
+    for way in ways {
+        way(&mut ferro);
+        assert_eq!(here(&ferro).version, 3);
+        for behind in [&mut first, &mut second] {
+            behind.policy_again();
+            let error = behind.policy_to_follow("company").unwrap_err().to_string();
+            assert!(error.contains("version 3 is followed"), "{error}");
+        }
+    }
+    // As it is told, an update brings them there.
+    assert_eq!(update(&mut first).error, None);
+    follow(&mut first);
+    // Whoever wants the older one says so.
+    second.policy_unfollow().unwrap();
+    follow(&mut second);
+    assert_eq!(here(&second).version, 2);
+}
+
+fn kept(world: &World) -> String {
+    std::fs::read_to_string(world.followed()).unwrap()
+}
+
+/// The registry changed its key without a rotation, and one profile follows the new one.
+#[test]
+fn what_this_profile_refuses_is_read_with_the_keys_of_the_policy() {
+    let world = World::new();
+    let (mut company, mut ferro) = followed_one(&world);
+    let mut behind = world.profile("behind");
+    company.add(&mut behind);
+    for file in [ferro_registry::MANIFEST, ferro_registry::SIGNATURE] {
+        std::fs::remove_file(company.directory.join(file)).unwrap();
+    }
+    company.key = new_key(&world, "new.key");
+    company.sign().publish();
+    ferro.tap_remove("company", false).unwrap();
+    company.add(&mut ferro);
+    follow(&mut ferro);
+    drop(ferro);
+
+    company.rules(NO_OTHER).sign().publish();
+    let report = behind.update(None).unwrap();
+    assert!(report[0].error.is_some(), "{report:?}");
+    let policy = report[0].policy.as_ref().unwrap();
+    assert_eq!((policy.version, &policy.error), (Some(2), &None));
+    assert_eq!(here(&behind).version, 2);
+    // Another registry of this profile has the same address, and is as it must be.
+    let key = company.public();
+    behind
+        .tap_add("later", &company.publish(), Some(&key))
+        .unwrap();
+    company.rules(NO_TOOL).sign().publish();
+    let before = company.asked();
+    let report = behind.update(None).unwrap();
+    assert_eq!(report.len(), 2);
+    assert!(report[0].error.is_some() && report[1].error.is_none());
+    let policy = report[1].policy.as_ref().unwrap();
+    assert_eq!((policy.version, &policy.error), (Some(3), &None));
+    assert_eq!(company.asked(), before + 2);
+}
+
+/// Its key signs two registries: nothing tells the other one from an older copy.
+#[test]
+fn another_registry_of_the_same_keys_is_told_from_an_older_version() {
+    let world = World::new();
+    let (company, mut ferro) = followed_one(&world);
+    company.sign().publish();
+    assert_eq!(update(&mut ferro).version, Some(2));
+    let other = Company {
+        key: company.key.clone(),
+        ..Company::new(&world, "other")
+    };
+    other.rules(NO_OTHER).sign();
+    let key = other.public();
+    ferro
+        .tap_add("other", &other.publish(), Some(&key))
+        .unwrap();
+    let error = ferro.policy_to_follow("other").unwrap_err().to_string();
+    assert!(!error.contains("ferro update"), "{error}");
+    for expected in [
+        "If it is another registry, `ferro policy unfollow` first",
+        &here(&ferro).source,
+    ] {
+        assert!(error.contains(expected), "{error}");
+    }
+    ferro.policy_unfollow().unwrap();
+    let shown = ferro.policy_to_follow("other").unwrap();
+    ferro.policy_follow(&shown).unwrap();
+    assert_eq!(here(&ferro).name, "other");
+}
+
 /// Its key was stolen, and whoever has it signed the highest version there can be.
 #[test]
 fn following_again_with_other_keys_starts_from_their_version() {
@@ -559,7 +693,7 @@ fn following_again_with_other_keys_starts_from_their_version() {
     ferro.policy_follow(&shown).unwrap();
     assert_eq!(here(&ferro).version, 1);
     new.sign().publish();
-    assert_eq!(update(&mut ferro).version, 2);
+    assert_eq!(update(&mut ferro).version, Some(2));
 }
 
 #[test]
@@ -604,7 +738,7 @@ fn a_registry_that_is_removed_or_expires_leaves_its_policy() {
 #[test]
 fn one_that_cannot_be_read_lets_nothing_in_until_it_is_put_right() {
     let world = World::new();
-    let (_company, mut ferro) = followed_one(&world);
+    let (company, mut ferro) = followed_one(&world);
     let whole = std::fs::read(world.followed()).unwrap();
     let file = world.followed();
     let spoil: [(&str, &dyn Fn()); 7] = [
@@ -638,13 +772,47 @@ fn one_that_cannot_be_read_lets_nothing_in_until_it_is_put_right() {
         let doctor = ferro.doctor();
         let told = |c: &&crate::Check| c.name == "policy" && c.status == crate::Status::Failure;
         assert_eq!(doctor.iter().filter(told).count(), 1, "{how}");
-        // The rest works, and following again puts it right.
-        ferro.update(None).unwrap();
+        // The rest works, and an update says that it did not renew it.
+        let report = ferro.update(None).unwrap();
+        let policies: Vec<_> = report.iter().filter_map(|u| u.policy.as_ref()).collect();
+        assert_eq!(policies.len(), 1, "{how}: {report:?}");
+        if how != "with rules of a newer FERRO" {
+            assert_eq!((policies[0].version, &policies[0].name), (None, &None));
+            let error = policies[0].error.as_ref().unwrap();
+            assert!(error.contains("ferro policy follow"), "{how}: {error}");
+        }
+        // Following again puts it right.
         follow(&mut ferro);
         assert!(planned_other(&ferro), "{how}");
         assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
     }
+    // One that is known, and that its registry does not put right.
+    world.change("policy", "[future]\n".into());
+    company.rules("[future]\n").sign_by_hand().publish();
+    let error = update(&mut ferro);
+    assert_eq!(error.version, None);
+    let error = error.error.unwrap();
+    assert!(error.contains("that of version 2 is not taken"), "{error}");
+    assert!(error.contains("ferro policy unfollow"), "{error}");
+    company.rules(NO_TOOL).sign().publish();
+    assert_eq!(update(&mut ferro).version, Some(3));
+
     std::fs::write(&file, "?").unwrap();
+    // A profile without the registry cannot follow it, nor add it: what it is told works.
+    let mut other = world.profile("other");
+    let source = company.publish();
+    let key = company.public();
+    let error = other.tap_add("company", &source, Some(&key)).unwrap_err();
+    for said in [error.to_string(), refused(&other, "other")] {
+        assert!(!said.contains("puts it right"), "{said}");
+        assert!(said.contains("not in this profile"), "{said}");
+    }
+    assert!(other.policy_unfollow().unwrap());
+    other.tap_add("company", &source, Some(&key)).unwrap();
+    follow(&mut other);
+    drop(other);
+
+    ferro.policy_again();
     assert!(ferro.policy_unfollow().unwrap());
     assert!(planned_tool(&ferro));
 }
@@ -659,22 +827,24 @@ fn a_write_that_stops_midway_leaves_the_policy_of_before() {
     use std::os::unix::fs::PermissionsExt;
     let world = World::new();
     let (company, mut ferro) = followed_one(&world);
-    let mode = std::fs::metadata(world.followed()).unwrap().permissions();
-    assert_eq!(mode.mode() & 0o777, 0o600);
-    // What an interruption leaves is no policy, and the next one writes over it.
+    let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode();
+    let whole = mode(&world.followed());
+    // What an interruption leaves is no policy, and the next one takes its place.
     let left = world.followed().with_file_name(".followed.tmp");
     std::fs::write(&left, "{\"schema\"").unwrap();
+    std::fs::set_permissions(&left, PermissionsExt::from_mode(0o600)).unwrap();
     assert!(refused(&ferro, "tool").contains("the policy of company"));
     company.rules(NO_OTHER).sign().publish();
-    assert_eq!(update(&mut ferro).version, 2);
+    assert_eq!(update(&mut ferro).version, Some(2));
     assert!(!left.exists());
+    assert_eq!(mode(&world.followed()), whole);
     // Nothing can be written: the one here holds, and it is said.
     std::fs::create_dir(&left).unwrap();
     company.rules(NO_TOOL).sign().publish();
     let said = not_taken_other(&world, &mut ferro);
     assert!(said.contains("followed.json"), "{said}");
     std::fs::remove_dir(&left).unwrap();
-    assert_eq!(update(&mut ferro).version, 3);
+    assert_eq!(update(&mut ferro).version, Some(3));
 }
 
 fn not_taken_other(world: &World, ferro: &mut Ferro) -> String {
@@ -712,7 +882,7 @@ fn of_two_updates_at_once_the_newer_policy_stays() {
         std::fs::write(&third, kept.to_string()).unwrap();
         world.server.release(&company.path());
         let update = slow.join().unwrap();
-        assert_eq!((update.version, update.error), (3, None));
+        assert_eq!((update.version, update.error), (Some(3), None));
     });
     assert_eq!(here(&alone(&world)).version, 3);
 }
@@ -756,7 +926,7 @@ fn whoever_replaces_the_policy_waits_for_the_other_who_does() {
         assert_eq!(std::fs::read(world.followed()).unwrap(), before);
         drop(lock);
         let update = waits.join().unwrap();
-        assert_eq!((update.version, update.error), (2, None));
+        assert_eq!((update.version, update.error), (Some(2), None));
     });
 }
 
@@ -772,7 +942,7 @@ fn many_at_once_leave_one_whole_policy() {
             scope.spawn(move || {
                 let mut ferro = world.profile(&format!("p{n}"));
                 let update = update(&mut ferro);
-                assert_eq!((update.version, update.error), (2, None));
+                assert_eq!((update.version, update.error), (Some(2), None));
             });
         }
     });
@@ -835,7 +1005,11 @@ fn a_policy_that_a_delegate_signed_is_refused() {
     assert!(error.contains("a registry of its own"), "{error}");
     // Some packages alone: it stays with the keys of the registry.
     delegate(&["tool", "lib*"]).unwrap();
+    company.sign();
+    // What it says is not the matter of who signs these packages.
+    company.rules("[future]\n");
     sign_delegation(&company.directory, &team, "team", 30).unwrap();
+    company.rules(NO_TOOL);
     company.publish();
     assert_eq!(update(&mut ferro).error, None);
 
@@ -889,6 +1063,29 @@ fn a_policy_that_cannot_be_read_is_not_signed() {
 }
 
 /// Text of others: shown as it is, it could hide what it says.
+/// Some disks would read it under another case, and the others not.
+#[test]
+fn a_policy_whose_name_is_not_in_capitals_is_told_of() {
+    let world = World::new();
+    let company = Company::new(&world, "company");
+    let lower = company.directory.join("formulas/rules.policy");
+    std::fs::write(&lower, NO_TOOL).unwrap();
+    let error = sign_registry(&company.directory, &company.key, 30).unwrap_err();
+    let expected = "must be named exactly `RULES.policy`";
+    assert!(error.to_string().contains(expected), "{error}");
+    company.sign_by_hand();
+    let mut ferro = alone(&world);
+    company.add(&mut ferro);
+    let error = ferro.policy_to_follow("company").unwrap_err().to_string();
+    assert!(error.contains(expected), "{error}");
+    // Where both can be, the good one counts; and a package can have that name.
+    company.rules(NO_TOOL).sign();
+    std::fs::remove_file(&lower).unwrap();
+    std::fs::create_dir(&lower).unwrap();
+    std::fs::remove_file(company.directory.join(PLACE)).unwrap();
+    company.sign();
+}
+
 #[test]
 fn what_a_registry_says_does_not_command_the_terminal() {
     let world = World::new();

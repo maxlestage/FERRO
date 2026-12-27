@@ -41,6 +41,9 @@ pub struct Followed {
     pub source: String,
     /// The keys it must be signed with, rotations included.
     pub keys: String,
+    /// Those that rotations replaced since it is followed: what they signed before is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    former: Vec<String>,
     /// The version of the registry that these rules are of.
     pub version: u64,
     pub signed_at: String,
@@ -76,16 +79,30 @@ pub struct RuleChanges {
 /// How the look of `ferro update` at the policy that is followed went.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct PolicyUpdate {
-    /// The name the registry had where it was followed.
-    pub name: String,
-    /// The version in force after it.
-    pub version: u64,
-    pub signed_at: String,
-    pub expires: String,
+    /// The name the registry had where it was followed. `None`: its file does not say it.
+    pub name: Option<String>,
+    /// The version in force after it. `None`: what is here cannot be used.
+    pub version: Option<u64>,
+    pub signed_at: Option<String>,
+    pub expires: Option<String>,
     /// Why the registry gives no newer one: the one that was here stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub changes: RuleChanges,
+}
+
+impl PolicyUpdate {
+    /// What failed, in a few words, if it did.
+    pub fn failure(&self) -> Option<String> {
+        self.error.as_ref()?;
+        Some(match (&self.name, self.version) {
+            (Some(name), Some(_)) => {
+                format!("the policy of {name} could not be renewed (the one that is here stays)")
+            }
+            _ => "the policy that is followed cannot be used (`ferro policy show` says why)"
+                .to_owned(),
+        })
+    }
 }
 
 /// What the file comes to.
@@ -176,6 +193,7 @@ impl Followed {
             name: name.to_owned(),
             source: source.to_owned(),
             keys: verified.trusted.clone(),
+            former: Vec::new(),
             version: verified.version,
             signed_at: verified.signed_at.clone(),
             expires: verified.expires.clone(),
@@ -214,6 +232,24 @@ impl Followed {
     /// Whether it is of the same registry, signed by the same keys.
     fn is_of(&self, other: &Followed) -> bool {
         (&self.name, &self.source, &self.keys) == (&other.name, &other.source, &other.keys)
+    }
+
+    /// Notes that it comes after `before`, whose keys and then `retired` were replaced by its own.
+    fn comes_after(&mut self, before: &Followed, retired: &[String]) {
+        for keys in before.former.iter().chain(retired) {
+            if *keys != self.keys && !self.former.contains(keys) {
+                self.former.push(keys.clone());
+            }
+        }
+    }
+
+    /// Whether it is an older version of what `here` says: signed by its keys, or by some that
+    /// rotations put before or after them.
+    fn is_older_than(&self, here: &Followed) -> bool {
+        self.version < here.version
+            && (self.keys == here.keys
+                || here.former.contains(&self.keys)
+                || self.former.contains(&here.keys))
     }
 }
 
@@ -270,7 +306,7 @@ fn hold(file: &Path) -> Result<File, Error> {
     // What another account (`sudo ferro`) would leave here, its owner could not replace.
     belongs_to_another(file).map_err(io)?;
     if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory).map_err(io)?;
+        ferro_config::create_private(directory).map_err(io)?;
     }
     let lock = File::create(&path).map_err(io)?;
     for _ in 0..100 {
@@ -297,9 +333,11 @@ fn unfinished(file: &Path) -> PathBuf {
     file.with_file_name(".followed.tmp")
 }
 
+/// For all to read, as the database says the same: whoever else uses this home is asked by the
+/// policy too.
 fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
     let written = serde_json::to_string_pretty(followed).map_err(std::io::Error::other);
-    let written = written.and_then(|text| put(file, &text, &unfinished(file)));
+    let written = written.and_then(|text| put(file, &text, &unfinished(file), 0o644));
     let written = written.and_then(|()| ferro_platform::flush_alone(file.parent()));
     written.map_err(|source| Error::Io {
         action: "write",
@@ -329,14 +367,35 @@ impl Ferro {
         let InForce::Unusable(problem) = held else {
             return None;
         };
-        let name = of.map_or("<registry>", |followed| &followed.name);
         let file = self.paths.followed_policy()?;
+        let name = of.map(|followed| &*followed.name);
+        let way_out = match self.can_be_followed_here(name) {
+            _ if belongs_to_another(&file).is_err() => {
+                "Only the owner of this home can put it right: `ferro policy follow`, or `ferro policy unfollow`".to_owned()
+            }
+            true => format!(
+                "`ferro policy follow {}` puts it right, `ferro policy unfollow` removes it",
+                name.unwrap_or("<registry>")
+            ),
+            // Nor can a registry be added while nobody knows what is allowed.
+            false => "The registry it is of is not in this profile: `ferro policy unfollow` removes it, then `ferro tap add` and `ferro policy follow` put it back".to_owned(),
+        };
         Some(unusable(
             file.display().to_string(),
-            format!(
-                "{problem}. `ferro policy follow {name}` puts it right, `ferro policy unfollow` removes it"
-            ),
+            format!("{problem}. {way_out}"),
         ))
+    }
+
+    /// Whether this profile has the registry `name`, or any when it is not known, signed and
+    /// with a policy.
+    fn can_be_followed_here(&self, name: Option<&str>) -> bool {
+        let taps = self.db.taps().unwrap_or_default();
+        taps.iter().any(|tap| {
+            let place = self.paths.registries().join(&tap.name);
+            tap.key.is_some()
+                && name.is_none_or(|name| name == tap.name)
+                && place.join(carried::PLACE).exists()
+        })
     }
 
     /// What to say, when something is installed, of a policy that is followed and that nobody
@@ -370,22 +429,35 @@ impl Ferro {
             TapKind::Local => ferro_db::now(),
             _ => tap.updated_at,
         };
-        let (followed, policy) = Followed::of(name, &tap.source, &directory, &verified, looked_at)
-            .map_err(|problem| unusable(format!("of {name}"), problem))?;
+        let taken = Followed::of(name, &tap.source, &directory, &verified, looked_at);
+        let (mut followed, policy) =
+            taken.map_err(|problem| unusable(format!("of {name}"), problem))?;
         let (before, held) = self.followed_policy();
+        // Its rotations may lead from the keys that were accepted to its own.
+        if let Some(here) = before
+            && let Ok(keys) = key_set(&here.keys)
+            && let seen = BTreeMap::new()
+            && let Ok(after) = manifest::verify_with(&directory, &keys, 0, &seen, ferro_db::now())
+            && after.trusted == followed.keys
+        {
+            followed.comes_after(here, &after.retired);
+        }
         // Other keys start from their own version: whoever stole one could have signed the
         // highest there is.
         if let Some(here) = before
-            && here.keys == followed.keys
-            && here.version > followed.version
+            && followed.is_older_than(here)
         {
-            return Err(unusable(
-                format!("of {name}"),
-                format!(
-                    "version {} is followed, and the registry is here in version {}: `ferro update` refreshes it. To go back to an older one, `ferro policy unfollow` first",
-                    here.version, followed.version
+            let (is, was) = (followed.version, here.version);
+            let problem = match here.source == followed.source {
+                true => format!(
+                    "version {was} is followed, and the registry is here in version {is}: `ferro update` refreshes it. To go back to an older one, `ferro policy unfollow` first"
                 ),
-            ));
+                false => format!(
+                    "it is in version {is}, and the same keys signed version {was} of the one that is followed, of {} ({}): it could be an older copy of it. If it is another registry, `ferro policy unfollow` first, then follow this one",
+                    here.name, here.source
+                ),
+            };
+            return Err(unusable(format!("of {name}"), problem));
         }
         Ok(Following {
             changes: RuleChanges::between(held.policy(), &policy),
@@ -481,6 +553,11 @@ impl Ferro {
         of.is_some_and(|followed| followed.name == name)
     }
 
+    /// Whether a policy is followed, and its file does not say of which registry.
+    pub(crate) fn follows_nobody_knows_what(&self) -> bool {
+        matches!(self.followed_policy(), (None, InForce::Unusable(_)))
+    }
+
     /// Whether `tap` is that registry, under any name.
     pub(crate) fn follows_what_is_at(&self, tap: &Tap) -> bool {
         let (of, _) = self.followed_policy();
@@ -488,9 +565,14 @@ impl Ferro {
     }
 
     /// Looks at the registry whose policy is followed, once those of this profile were
-    /// refreshed: `taps`, with how it went in `report`. All that can go wrong leaves the policy
-    /// that is here in force.
-    pub(crate) fn update_followed(&mut self, taps: &[Tap], report: &mut Vec<TapUpdate>) {
+    /// refreshed: `taps`, with how it went in `report`, `silent` being those that did not answer.
+    /// All that can go wrong leaves the policy that is here in force.
+    pub(crate) fn update_followed(
+        &mut self,
+        taps: &[Tap],
+        silent: &BTreeSet<String>,
+        report: &mut Vec<TapUpdate>,
+    ) {
         let Some(file) = self.paths.followed_policy() else {
             return;
         };
@@ -498,46 +580,75 @@ impl Ferro {
         let Some(here) = read.of else {
             // Which registry it was of, nobody knows.
             if let Some(unusable) = self.followed_unusable() {
-                tracing::warn!("{unusable}");
+                report.push(TapUpdate {
+                    kind: TapKind::Local,
+                    policy: Some(PolicyUpdate {
+                        name: None,
+                        version: None,
+                        signed_at: None,
+                        expires: None,
+                        error: Some(ferro_security::printable(&unusable.to_string(), 2_000)),
+                        changes: RuleChanges::default(),
+                    }),
+                    ..TapUpdate::named("policy/followed.json".to_owned())
+                });
             }
             return;
         };
-        let tap = taps.iter().find(|tap| tap.source == here.source);
-        let at = tap.and_then(|tap| report.iter().position(|update| update.name == tap.name));
-        let refreshed = tap.zip(at.map(|at| &report[at]));
-        let looked = match refreshed {
-            // Asked for once: what it would answer now is known.
-            Some((_, TapUpdate { error: Some(e), .. })) => Err(e.clone()),
-            Some((tap, _)) => {
-                let directory = self.paths.registries().join(&tap.name);
+        // Those of this profile at the same address, each with a key and a version of its own.
+        let same = |update: &TapUpdate| {
+            let mut taps = taps.iter();
+            taps.any(|tap| tap.name == update.name && tap.source == here.source)
+        };
+        let refreshed = |update: &TapUpdate| same(update) && update.error.is_none();
+        let first = report.iter().position(same);
+        let good = report.iter().position(refreshed);
+        let is_silent = |update: &TapUpdate| silent.contains(&update.name);
+        let looked = match (good, first) {
+            (Some(good), _) => {
+                let directory = self.paths.registries().join(&report[good].name);
                 self.renew(&file, &here, &directory)
             }
-            None => self.fetch_and_renew(&file, &here),
+            // Asked for once: it would not answer more now.
+            (None, Some(first)) if report.iter().filter(|update| same(update)).all(is_silent) => {
+                Err(report[first].error.clone().unwrap_or_default())
+            }
+            // What this profile refuses, the keys that are kept here may accept.
+            _ => self.fetch_and_renew(&file, &here),
         };
-        let update = match looked {
+        let at = good.or(first);
+        let mut update = match looked {
             Ok(Some(now)) => {
                 let before = read.held.policy();
                 let after = now.policy().unwrap_or_default();
                 PolicyUpdate {
                     changes: RuleChanges::between(before, &after),
-                    name: now.name,
-                    version: now.version,
-                    signed_at: now.signed_at,
-                    expires: now.expires,
+                    name: Some(now.name),
+                    version: Some(now.version),
+                    signed_at: Some(now.signed_at),
+                    expires: Some(now.expires),
                     error: None,
                 }
             }
             // No policy is followed any more, or that of another registry is.
             Ok(None) => return,
             Err(problem) => PolicyUpdate {
-                name: here.name.clone(),
-                version: here.version,
-                signed_at: here.signed_at.clone(),
-                expires: here.expires.clone(),
+                name: Some(here.name.clone()),
+                version: Some(here.version),
+                signed_at: Some(here.signed_at.clone()),
+                expires: Some(here.expires.clone()),
                 error: Some(ferro_security::printable(&problem, 2_000)),
                 changes: RuleChanges::default(),
             },
         };
+        self.policy_again();
+        // It could not be put right.
+        if let Some(unusable) = self.followed_unusable() {
+            let unusable = ferro_security::printable(&unusable.to_string(), 2_000);
+            let problem = update.error.take();
+            (update.version, update.signed_at, update.expires) = (None, None, None);
+            update.error = Some(problem.map_or(unusable.clone(), |p| format!("{p}; {unusable}")));
+        }
         match at {
             Some(at) => report[at].policy = Some(update),
             None => report.push(TapUpdate {
@@ -545,11 +656,6 @@ impl Ferro {
                 policy: Some(update),
                 ..TapUpdate::named(here.name)
             }),
-        }
-        self.policy_again();
-        // It could not be put right.
-        if let Some(unusable) = self.followed_unusable() {
-            tracing::warn!("{unusable}");
         }
     }
 
@@ -602,12 +708,13 @@ impl Ferro {
             Err(error) => return Err(error.to_string()),
         };
         let taken = Followed::of(&now.name, &now.source, directory, &verified, today);
-        let (new, _) = taken.map_err(|problem| {
+        let (mut new, _) = taken.map_err(|problem| {
             format!(
                 "that of version {} is not taken: {problem}",
                 verified.version
             )
         })?;
+        new.comes_after(&now, &verified.retired);
         write(file, &new).map_err(|e| e.to_string())?;
         Ok(Some(new))
     }

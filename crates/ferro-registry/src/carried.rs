@@ -25,9 +25,32 @@ pub fn is_in(packages: &[String]) -> bool {
 }
 
 /// The text of the file of the registry in `directory`, if there is one, whoever signed it:
-/// for whoever writes it.
+/// for whoever writes it. One that is there under another case is refused: some disks would
+/// read it, and nobody else would.
 pub fn text_of(directory: &Path) -> Result<Option<String>, String> {
+    if let Some(name) = misnamed(directory) {
+        return Err(format!(
+            "its file is there as `{name}`, and must be named exactly `RULES.policy`"
+        ));
+    }
     crate::read_if_there(&directory.join(PLACE), crate::LARGEST)
+}
+
+/// The name of the file, when it is not in capitals as it must be.
+pub fn misnamed(directory: &Path) -> Option<String> {
+    let place = Path::new(PLACE);
+    let there = std::fs::read_dir(directory.join(place).parent()?).ok()?;
+    let is = place.file_name()?.to_str()?;
+    // A package can have that name, and its directory with it.
+    let files = there
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()));
+    let names = files.filter_map(|entry| entry.file_name().into_string().ok());
+    let names: Vec<String> = names.filter(|name| name.eq_ignore_ascii_case(is)).collect();
+    match names.iter().any(|name| name == is) {
+        true => None,
+        false => names.into_iter().next(),
+    }
 }
 
 /// The text that the keys of the registry in `directory` signed, as `verified` says of it. One

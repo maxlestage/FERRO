@@ -297,7 +297,7 @@ impl Paths {
 }
 
 /// Creates a directory only its owner can write to.
-fn create_private(dir: &Path) -> io::Result<()> {
+pub fn create_private(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if dir.is_dir() {
         return Ok(());

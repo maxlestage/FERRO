@@ -276,8 +276,12 @@ pub enum Error {
     Git { origin: String, message: String },
     #[error(transparent)]
     Archive(#[from] ferro_archive::ArchiveError),
-    #[error("{failed} registr{} could not be refreshed (they keep their previous formulas)", if *failed == 1 { "y" } else { "ies" })]
-    UpdateFailed { failed: usize },
+    #[error("{}", not_updated(*.failed, .policy.as_deref()))]
+    UpdateFailed {
+        failed: usize,
+        /// What failed of the policy that is followed.
+        policy: Option<String>,
+    },
     #[error("there is nothing to roll back: no operation is left to undo")]
     NothingToRollBack,
     #[error("there is nothing to roll back for {0}: no operation of it is left to undo")]
@@ -317,4 +321,17 @@ impl From<ferro_brew::BrewError> for Error {
     fn from(error: ferro_brew::BrewError) -> Error {
         Error::Homebrew(Box::new(error))
     }
+}
+
+fn not_updated(failed: usize, policy: Option<&str>) -> String {
+    let registries = match failed {
+        0 => None,
+        1 => Some("1 registry".to_owned()),
+        _ => Some(format!("{failed} registries")),
+    };
+    let registries = registries.map(|registries| {
+        format!("{registries} could not be refreshed (they keep their previous formulas)")
+    });
+    let said = registries.into_iter().chain(policy.map(str::to_owned));
+    said.collect::<Vec<_>>().join("; ")
 }

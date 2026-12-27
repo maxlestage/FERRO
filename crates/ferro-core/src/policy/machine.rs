@@ -128,9 +128,9 @@ fn keep(copy: &Path, text: &str) -> io::Result<()> {
     let number = LAST.fetch_add(1, Ordering::Relaxed);
     let name = format!(".machine-{}-{number}.tmp", std::process::id());
     if let Some(directory) = copy.parent() {
-        fs::create_dir_all(directory)?;
+        ferro_config::create_private(directory)?;
     }
-    put(copy, text, &copy.with_file_name(name))
+    put(copy, text, &copy.with_file_name(name), 0o600)
 }
 
 /// Refuses to write `file`, of `<base>/policy/`, in the home of another account.
@@ -142,11 +142,13 @@ pub(super) fn belongs_to_another(file: &Path) -> io::Result<()> {
     }
 }
 
-/// Writes `file` in one step, through `temporary`, for this user alone.
-pub(super) fn put(file: &Path, text: &str, temporary: &Path) -> io::Result<()> {
+/// Writes `file` in one step, through `temporary`, with `mode`, or less if the umask says so.
+pub(super) fn put(file: &Path, text: &str, temporary: &Path, mode: u32) -> io::Result<()> {
+    // One that an interruption left has a mode of its own.
+    let _ = fs::remove_file(temporary);
     let put = || {
         let mut new = OpenOptions::new();
-        new.write(true).create(true).mode(0o600).open(temporary)?;
+        new.write(true).create(true).mode(mode).open(temporary)?;
         ferro_platform::write_flushed(temporary, text)?;
         fs::rename(temporary, file)
     };

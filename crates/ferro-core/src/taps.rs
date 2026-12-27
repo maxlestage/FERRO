@@ -15,7 +15,7 @@
 //! (`ferro tap sign`): its signature is checked before it is added, before a refresh
 //! replaces it, and every time it is read. See [`ferro_registry::manifest`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -540,10 +540,16 @@ impl Ferro {
         let official = name.is_none_or(|name| name == OFFICIAL_REGISTRY);
         let official = official.then(|| self.update_official()).flatten();
         let mut report = Vec::from_iter(official);
+        let mut silent = BTreeSet::new();
         for tap in &taps {
             let (formulas, error) = match self.refresh(tap) {
                 Ok(formulas) => (Some(formulas), None),
-                Err(error) => (None, Some(error.to_string())),
+                Err(error) => {
+                    if matches!(error, Error::Git { .. } | Error::Download(_)) {
+                        silent.insert(tap.name.clone());
+                    }
+                    (None, Some(error.to_string()))
+                }
             };
             report.push(TapUpdate {
                 kind: tap.kind,
@@ -569,9 +575,9 @@ impl Ferro {
         }
         // No policy keeps from it: it would refuse what puts it right.
         let is_followed =
-            |name| self.follows(name) || taps.iter().any(|t| self.follows_what_is_at(t));
-        if name.is_none_or(is_followed) {
-            self.update_followed(&taps, &mut report);
+            |name| self.follows(name) || taps.iter().any(|tap| self.follows_what_is_at(tap));
+        if name.is_none_or(is_followed) || self.follows_nobody_knows_what() {
+            self.update_followed(&taps, &silent, &mut report);
         }
         Ok(report)
     }

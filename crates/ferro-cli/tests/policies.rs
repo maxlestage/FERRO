@@ -87,6 +87,14 @@ impl World {
         self.home().join("policy/followed.json")
     }
 
+    /// The registry whose policy is followed was signed long ago.
+    fn expire(&self) {
+        let kept = std::fs::read_to_string(self.followed()).unwrap();
+        let mut kept: Value = serde_json::from_str(&kept).unwrap();
+        kept["expires"] = "2026-01-31".into();
+        std::fs::write(self.followed(), kept.to_string()).unwrap();
+    }
+
     fn publish(&self, name: &str, version: &str) -> PathBuf {
         let registries = self.home().join("registries");
         publish_tool(&self.server, &registries, "test", name, version, &[])
@@ -1731,11 +1739,119 @@ fn an_update_says_what_the_policy_became() {
         said.contains("The one that is here stays: version 2"),
         "{said}"
     );
+    // What failed is what is said last.
+    let policy = "the policy of company could not be renewed (the one that is here stays)";
+    assert!(said.contains(&format!("error: {policy}")), "{said}");
+    let both = world.fails(&["update", "company"]);
+    let registry = "error: 1 registry could not be refreshed (they keep their previous formulas)";
+    assert!(both.contains(&format!("{registry}; {policy}")), "{both}");
     let output = world.ferro(&["--profile", "work", "update", "company", "--json"]);
     let told: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(told[0]["policy"]["version"], 2);
     assert!(told[0]["policy"]["error"].is_string(), "{told}");
     world.fails(&["install", "tool"]);
+}
+
+/// Its file, for all the accounts that use this home: whoever could read the rest of it could
+/// not install anything otherwise.
+#[test]
+fn a_policy_that_is_followed_can_be_read_by_who_reads_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |file: PathBuf| {
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        format!("{:o}", mode & 0o777)
+    };
+    for (umask, has_machine) in [("002", false), ("022", true), ("027", true), ("002", true)] {
+        let mut world = World::new();
+        let run = |world: &World, args: &[&str]| {
+            let command = world.command(args);
+            let mut with = Command::new("sh");
+            with.args(["-c", "umask $0 && exec \"$@\"", umask])
+                .arg(command.get_program())
+                .args(command.get_args())
+                .current_dir(command.get_current_dir().unwrap());
+            for (name, value) in command.get_envs() {
+                match value {
+                    Some(value) => with.env(name, value),
+                    None => with.env_remove(name),
+                };
+            }
+            let output = world.output(&mut with);
+            assert!(output.status.success(), "{}", text_of(&output));
+        };
+        run(&world, &["list"]);
+        if has_machine {
+            world.give_machine();
+            std::fs::write(world.machine(), "# all is allowed\n").unwrap();
+            run(&world, &["list"]);
+            assert_eq!(mode(world.home().join("policy/machine.toml")), "600");
+        }
+        Company::new(&world, NO_OTHER);
+        run(&world, &["policy", "follow", "company", "--yes"]);
+        let rest = [
+            world.home().join("db/ferro.sqlite"),
+            world.home().join("db"),
+        ];
+        let its = [world.followed(), world.home().join("policy")];
+        assert_eq!(its.map(mode), rest.map(mode), "{umask} {has_machine}");
+    }
+}
+
+/// Nobody knows which registry it is of: the update says that it was not renewed all the same.
+#[test]
+fn an_update_fails_when_the_followed_policy_cannot_be_read() {
+    let world = World::new();
+    Company::new(&world, NO_OTHER);
+    world.ok(&["policy", "follow", "company", "--yes"]);
+    std::fs::write(world.followed(), "{").unwrap();
+    for args in [
+        &["update"][..],
+        &["update", "company"],
+        &["--quiet", "update"],
+    ] {
+        let said = world.fails(args);
+        assert!(
+            said.contains("the policy that is followed cannot be used"),
+            "{said}"
+        );
+        assert!(!said.contains("could not be refreshed"), "{said}");
+    }
+    let said = text_of(&world.ferro(&["update"]));
+    assert!(said.contains("✗ policy       the policy "), "{said}");
+    assert!(!said.contains("The one that is here stays"), "{said}");
+    let output = world.ferro(&["update", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let told: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let policies = told
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| !u["policy"].is_null());
+    let policies: Vec<_> = policies.collect();
+    assert_eq!(policies.len(), 1, "{told}");
+    assert_eq!(policies[0]["error"], Value::Null);
+    assert_eq!(policies[0]["policy"]["version"], Value::Null);
+    assert!(policies[0]["policy"]["error"].is_string(), "{told}");
+}
+
+/// FERRO's packages and Homebrew's have each their gate.
+#[test]
+fn what_is_said_of_the_policy_is_said_once_for_both_kinds_of_packages() {
+    let world = World::whole();
+    Company::new(&world, "# all is allowed\n");
+    world.ok(&["policy", "follow", "company", "--yes"]);
+    world.expire();
+    let output = world.whole_ferro(&["install", "new", "homebrew/brewed"]);
+    let said = text_of(&output);
+    assert_eq!(said.matches("expired on 2026-01-31").count(), 1, "{said}");
+    assert!(
+        world.installed().contains(&"new 1.0.0".to_owned()),
+        "{said}"
+    );
+    if !cfg!(target_os = "macos") && !ferro_core::homebrew::runtime::missing_runtime().any() {
+        assert!(output.status.success(), "{said}");
+        assert!(world.prefix().join("Cellar/brewed/1.0").is_dir(), "{said}");
+    }
 }
 
 /// Said by what installs, once, and not by the others.
@@ -1746,10 +1862,7 @@ fn a_policy_that_nobody_renews_is_told_of_at_each_installation() {
     world.publish("more", "1.0.0");
     Company::new(&world, NO_OTHER);
     world.ok(&["policy", "follow", "company", "--yes"]);
-    let mut kept: Value =
-        serde_json::from_str(&std::fs::read_to_string(world.followed()).unwrap()).unwrap();
-    kept["expires"] = "2026-01-31".into();
-    std::fs::write(world.followed(), kept.to_string()).unwrap();
+    world.expire();
     let output = world.ferro(&["install", "tool", "more"]);
     assert!(output.status.success());
     let said = text(&output.stderr);
@@ -1784,6 +1897,9 @@ fn another_account_leaves_the_followed_policy_as_it_is() {
     assert_eq!(output.status.code(), Some(1));
     world.fails(&["policy", "unfollow", "--yes"]);
     assert_eq!(std::fs::read(world.followed()).unwrap(), before);
+    std::fs::write(world.followed(), "{").unwrap();
+    let said = world.fails(&["policy", "show"]);
+    assert!(said.contains("Only the owner of this home"), "{said}");
 }
 
 /// Such a registry is checked and signed as any other.
@@ -1810,8 +1926,14 @@ fn a_registry_can_hold_nothing_but_a_policy() {
         let said = text_of(&output);
         assert!(said.contains("unknown field `future`"), "{args:?}: {said}");
     }
-    std::fs::remove_file(file).unwrap();
-    std::fs::create_dir_all(company.directory.join("formulas")).unwrap();
+    std::fs::rename(file, company.directory.join("formulas/rules.policy")).unwrap();
+    let said = text_of(&world.ferro(&["formula", "check", directory]));
+    assert!(
+        said.contains("must be named exactly `RULES.policy`"),
+        "{said}"
+    );
+    assert!(!said.contains("there is no formula in it"), "{said}");
+    std::fs::remove_file(company.directory.join("formulas/rules.policy")).unwrap();
     let said = text_of(&world.ferro(&["formula", "check", directory]));
     assert!(said.contains("there is no formula in it"), "{said}");
 }

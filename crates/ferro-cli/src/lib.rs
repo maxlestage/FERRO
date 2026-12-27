@@ -2435,22 +2435,21 @@ fn open_bundle(
     }
 }
 
-/// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed.
+/// `ferro update` and `ferro tap update`: fails when a registry could not be refreshed, or the
+/// policy that is followed not renewed.
 fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), ferro_core::Error> {
     out.step("Refreshing the registries...");
     let report = ferro.update(tap)?;
-    let failed = report.iter().filter(|r| {
-        let policy = r.policy.as_ref();
-        r.error.is_some() || policy.is_some_and(|policy| policy.error.is_some())
-    });
-    let failed = failed.count();
+    let failed = report.iter().filter(|r| r.error.is_some()).count();
+    let mut policies = report.iter().filter_map(|r| r.policy.as_ref());
+    let policy = policies.find_map(ferro_core::PolicyUpdate::failure);
     if out.json {
         out.json(&report);
     } else {
         out.updated(&report);
     }
-    if failed > 0 {
-        return Err(ferro_core::Error::UpdateFailed { failed });
+    if failed > 0 || policy.is_some() {
+        return Err(ferro_core::Error::UpdateFailed { failed, policy });
     }
     // What the refreshed registries offer.
     if !out.json {

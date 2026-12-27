@@ -373,7 +373,7 @@ fn collect_in(named: &Path, items: &mut Vec<Item>) {
     if items.len() == before
         && let (Some(root), Some(policy)) = (&root, policy)
         && let Ok(from_here) = policy.strip_prefix(&directory)
-        && policy.symlink_metadata().is_ok()
+        && (policy.symlink_metadata().is_ok() || carried::misnamed(root).is_some())
     {
         let place = (root.clone(), carried::PLACE.to_owned());
         items.push(Item::about(named.join(from_here), Some(place)));
