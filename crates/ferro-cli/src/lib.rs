@@ -39,7 +39,7 @@ use args::{
     KeyCommand, PolicyCommand, ProfileCommand, QuarantineCommand, SelfCommand, ServicesCommand,
     SnapshotCommand, SnapshotFormat, TapCommand,
 };
-use output::Output;
+use output::{Output, Whose};
 
 /// Does what these arguments ask, the name of the program first. `machine_policy`: the policy
 /// that holds for the whole machine.
@@ -687,6 +687,7 @@ fn own(
             all: true,
             dry_run,
             yes,
+            ..
         } => {
             let _ = package;
             let plans = ferro.plan_rollback_batch(*transaction)?;
@@ -2047,7 +2048,7 @@ fn sync_bundle(
     if out.json {
         out.json(&synced);
     } else {
-        out.synced(&synced);
+        out.synced(&synced, Whose::Bundle);
     }
     Ok(())
 }
@@ -2162,6 +2163,7 @@ fn snapshot(
         SnapshotCommand::Restore {
             name,
             file,
+            without,
             dry_run,
             yes,
         } => {
@@ -2186,7 +2188,11 @@ fn snapshot(
             // The directories of applications are chosen by who has this machine.
             let given = !ferro.is_saved_snapshot(&path);
             let plan = part.map(|part| ferro.brew_plan_restore(part, given));
-            let plan = plan.transpose()?;
+            let plan = match plan.transpose()? {
+                Some(plan) => Some(ferro.brew_leave_out(&plan, without)?),
+                None if stays.is_none() => back::only_theirs(without).map(|()| None)?,
+                None => None,
+            };
             // For a script, which does not see the warning.
             let left = stays.as_ref().map(|why| json!({ "stays": why }));
             if let Some(plan) = plan.as_ref().filter(|_| !*dry_run) {
@@ -2254,7 +2260,7 @@ fn snapshot(
                 }
                 out.json(&said);
             } else {
-                out.synced(&restored.synced);
+                out.synced(&restored.synced, went.of_snapshot(stays.is_some()));
                 for service in &restored.services_started {
                     out.done(service, "service started again");
                 }

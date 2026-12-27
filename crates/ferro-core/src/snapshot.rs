@@ -286,21 +286,21 @@ impl Ferro {
             }
             wanted.applications.insert(state.name.clone(), Some(state));
         }
-        let mut back = self.brew_plan_back(Todo::for_all(wanted, part.services.clone()))?;
+        let mut said = Vec::new();
         if !elsewhere.is_empty() {
-            back.warnings.push(format!(
+            said.push(format!(
                 "{}: the directories this file chose are not used, those of here are",
                 elsewhere.join(", ")
             ));
         }
         let root = place.prefix.root().display().to_string();
         if part.prefix != root {
-            back.warnings.push(format!(
+            said.push(format!(
                 "they were in {}, and are in {root} now",
                 part.prefix
             ));
         }
-        Ok(back)
+        self.brew_plan_back(Todo::for_all(wanted, part.services.clone(), said))
     }
 
     /// Whether `file` was saved by this FERRO: not a file that someone gave.

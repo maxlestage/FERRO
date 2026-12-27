@@ -1166,12 +1166,13 @@ impl Ferro {
             let found = Before::of_application(&place.prefix, &cask.token);
             let undoing = undoes.applications.contains_key(&cask.token);
             let found = found.asking(step.on_request).undoing(undoing);
+            let found = found.whole(undoes.whole);
             let id = self.brew_begin(action, (&cask.token, &cask.version), &found)?;
             tracing::debug!("{}: about to be {title}", cask.token);
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
                 Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
-                    if undoes.pinned_applications.contains(&cask.token)
+                    if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
                             pour::pin_cask(&place.prefix, &cask.token, &cask.version)
                     {

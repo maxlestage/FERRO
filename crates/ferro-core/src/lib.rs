@@ -239,6 +239,8 @@ pub struct Ferro {
     brew_unkept: std::cell::Cell<bool>,
     /// That Homebrew gives no catalog any more is said once.
     brew_gone_said: std::cell::Cell<bool>,
+    /// The operation that undid another, when it was interrupted after that was written.
+    brew_late: Option<i64>,
     /// What asks an installation to stop.
     stop: Stop,
     /// What runs the programs of applications.
@@ -397,6 +399,7 @@ impl Ferro {
             brew_latest: false,
             brew_unkept: std::cell::Cell::new(false),
             brew_gone_said: std::cell::Cell::new(false),
+            brew_late: None,
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
             mirror_state: MirrorState::default(),

@@ -724,6 +724,7 @@ ferro snapshot list                     # the most recent first
 ferro snapshot show <name>
 ferro snapshot restore [name] [--dry-run] [--yes]   # the most recent without a name
 ferro snapshot restore --file workstation.toml      # one taken on another machine
+ferro snapshot restore [name] --without <package>   # but for this package of Homebrew (repeatable)
 ferro snapshot export <name> --format toml|json [-o file]
 ferro snapshot remove <name>
 ```
@@ -748,6 +749,11 @@ accepts); those that cannot be put back at their version are said first, stay as
 the command ends as a failure. Those installed since are removed, as FERRO's own are, unless they
 are pinned. The directories that were chosen for applications (`--appdir`) are shown and used again
 for a snapshot saved here; those of a file (`--file`) are not, and it is said.
+When the file of one cannot be downloaded, nothing is changed, FERRO's own packages included: at a
+terminal, FERRO names it and asks whether to go on without it. With `--yes`, it goes on only when
+the file is no longer published; when it is refused, or the network is down, the command fails and
+says so. `--without <package>` leaves that one out, [as for `ferro
+rollback`](#ferro-rollback-package---all----transaction-id), and the rest is restored.
 With `--json`, `homebrew` holds the plan, or `stays`: why nothing of them changes.
 [How long, and what cannot come back](../homebrew/README.md#coming-back).
 
@@ -761,8 +767,10 @@ put a version back, as soon as it is not installed.
 Puts back in order what was interrupted, as any command that changes something does,
 removes what is left of it (staging directories, unfinished downloads), and removes the
 cached artifacts nothing needs: neither an installed package, those of Homebrew included,
-nor `ferro rollback` of one of the last 20 operations, or of the last command not undone yet that changed
-packages of Homebrew (the version an installation replaced, a removed package). The cache is the
+nor `ferro rollback` of one of the last 20 operations (the version an installation replaced, a
+removed package). For Homebrew's packages, the whole of a command is kept as long as one of its
+operations is among these, as long as it is the last one not undone yet, or as its undoing was begun
+and is not finished. The cache is the
 same for the default environment and every
 isolated profile: what any of them needs stays, and all of it does while the database of
 one cannot be read. `--all` also removes the cached artifacts of installed
@@ -1651,7 +1659,12 @@ command is undone, dependencies included, with or without `--all`: one of its pa
 often not go with the others. What changes is shown and asked for (`--yes` accepts). What changed since,
 or cannot come back, is left as it is and said, and the exit code is then `1`. When it is so of the
 whole command, nothing older is undone in its place, however often it is asked: FERRO names the command
-before it, to be undone with `--transaction <id>` (`further` in `--json`). Without an
+before it, to be undone with `--transaction <id>` (`further` in `--json`). The same goes for a
+command that was interrupted before it changed anything. When it was undone already, and only that was
+interrupted before the history said so, the history says it now and the command ends well (`finished`).
+`--without <package>` (repeatable) leaves a package or an application as it is, and what
+cannot come back without it, which is said: for one whose file the server refuses, for instance. What is
+named there does not make the exit code `1`, what needs it does. Without an
 argument, the last operation decides whose packages it is about; `--all` undoes both when the
 last command changed both. What they did under FERRO 0.58 or before can be undone when it replaced
 a version; for the rest, those did not write what was there before.

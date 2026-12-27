@@ -453,7 +453,7 @@ fn a_snapshot_brings_the_packages_of_homebrew_back() {
         .server
         .refuse(&format!("/bottles/lost/blobs/sha256:{digest}"), 404);
     let missing = match ferro.brew_go_back(&back, &mut Silent) {
-        Err(Error::BrewNotHad { missing }) => missing,
+        Err(Error::BrewNotHad { missing, .. }) => missing,
         other => panic!("{other:?}"),
     };
     assert_eq!(missing.len(), 1);
@@ -779,7 +779,8 @@ fn nothing_changes_when_the_network_is_down() {
     for status in [401, 403, 429, 500, 503] {
         world.server.refuse(&path, status);
         let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
-        assert!(matches!(error, Error::BrewUnchanged(_)), "{status} {error}");
+        let again = matches!(error, Error::BrewNotHad { gone: false, .. });
+        assert!(again, "{status} {error}");
         assert_eq!(there(&ferro), ["newer 1.0"]);
     }
     world.server.refuse(&path, 410);
@@ -791,8 +792,13 @@ fn nothing_changes_when_the_network_is_down() {
     assert!(matches!(error, Error::BrewNotHad { .. }), "{error}");
     offline(&mut ferro);
     let error = ferro.brew_go_back(&back, &mut Silent).unwrap_err();
-    assert!(matches!(error, Error::BrewUnchanged(_)), "{error}");
-    assert!(error.to_string().contains("nothing was changed"), "{error}");
+    assert!(
+        matches!(error, Error::BrewNotHad { gone: false, .. }),
+        "{error}"
+    );
+    let said = error.to_string();
+    assert!(said.starts_with("nothing was changed: "), "{said}");
+    assert!(said.ends_with(". `--without tool` leaves it out"), "{said}");
     assert_eq!(there(&ferro), ["newer 1.0"]);
 }
 
@@ -861,7 +867,7 @@ fn what_would_lose_its_commands_stays() {
         let mut back = ferro.brew_plan_rollback(&upgrade).unwrap();
         if cleaned {
             let missing = match ferro.brew_go_back(&back, &mut Silent) {
-                Err(Error::BrewNotHad { missing }) => missing,
+                Err(Error::BrewNotHad { missing, .. }) => missing,
                 other => panic!("{other:?}"),
             };
             back = ferro.brew_plan_without(&back, &missing).unwrap();
@@ -1244,7 +1250,7 @@ fn a_command_that_cannot_be_undone_says_what_came_before() {
 }
 
 #[test]
-fn an_operation_that_changed_nothing_is_not_in_the_way() {
+fn an_operation_that_changed_nothing_is_said() {
     if !ready() {
         return;
     }
@@ -1266,12 +1272,26 @@ fn an_operation_that_changed_nothing_is_not_in_the_way() {
     drop(ferro);
     let mut ferro = world.ferro();
     ferro.cleanup(false, false).unwrap();
-    let cut = &ferro.history(1).unwrap()[0];
+    let cut = ferro.history(1).unwrap().remove(0);
     assert_eq!(cut.status, TransactionStatus::Failed);
     assert_eq!(ferro.whose_operation(own, true).unwrap(), (true, true));
     command(&ferro);
-    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
-    assert_eq!(back.steps.len(), 1, "{back:?}");
+    // It is said, whether the history says that it was interrupted or not, and what is older
+    // stays until it is named.
+    for ended in [cut.status, TransactionStatus::Started] {
+        ferro
+            .db
+            .finish(cut.id, ended, cut.detail.as_deref())
+            .unwrap();
+        command(&ferro);
+        let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+        let said = "that was interrupted before it changed anything";
+        assert_eq!(why(&back), [("other", said)]);
+        assert!(back.is_empty() && !back.finished);
+        assert_eq!(back.further.unwrap().operation.package, "app");
+        assert_eq!(there(&ferro), ["app 1.0"]);
+    }
+    undo(&mut ferro, &BrewUndo::Command(own)).unwrap();
     assert!(there(&ferro).is_empty());
     // What is left of that command is about FERRO's own package alone.
     assert_eq!(ferro.whose_operation(own, true).unwrap(), (false, true));
@@ -1425,6 +1445,311 @@ fn what_another_one_needs_comes_as_it_is_today() {
     assert!(back.warnings[0].contains("2.0 comes with it"), "{back:?}");
     ferro.brew_go_back(&back, &mut Silent).unwrap();
     assert_eq!(held(&ferro), ["app 1.0 asked", "base 2.0 asked"]);
+}
+
+/// The pin was of the version that does not come back.
+#[test]
+fn a_pin_is_put_back_only_on_the_version_that_had_it() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    ferro.brew_pin("app", true).unwrap();
+    ferro.brew_pin("base", true).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let names = ["app", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    let kept = world.root().join("homebrew/entries/formula/base");
+    std::fs::remove_dir_all(kept).unwrap();
+    drop(ferro);
+    world.publish("base", "2.0", &[]);
+    let mut ferro = world.ferro();
+    let back = ferro.brew_plan_restore(&taken.homebrew.unwrap(), false);
+    ferro.brew_go_back(&back.unwrap(), &mut Silent).unwrap();
+    assert_eq!(held(&ferro), ["app 1.0 pinned asked", "base 2.0"]);
+}
+
+/// All that a command did can be undone as long as one of its operations is among the last
+/// ones, or as its undoing goes on.
+#[test]
+fn what_is_left_of_a_command_is_kept_whatever_comes_after() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    let names: Vec<String> = (10..36).map(|i| format!("p{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &names {
+        world.publish(name, "1.0", &[]);
+    }
+    world.publish("x", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &refs, Mode::Install).unwrap();
+    command(&ferro);
+    ferro.brew_uninstall(&names, false).unwrap();
+    drop(ferro);
+    for name in &names {
+        world.publish(name, "2.0", &[]);
+    }
+    let mut ferro = world.ferro();
+    let kept = |ferro: &mut Ferro| {
+        ferro.cleanup(false, false).unwrap();
+        ferro.brew_sweep(&ferro.brew_place().unwrap());
+        let kept = |name: &&String| ferro.brew_kept::<BrewFormula>(name, "1.0").is_some();
+        names.iter().filter(kept).count()
+    };
+    command(&ferro);
+    install(&mut ferro, &["x"], Mode::Install).unwrap();
+    assert_eq!(kept(&mut ferro), 26);
+    // One of them alone is no reason to keep the others any longer.
+    let one = ferro.history(100).unwrap();
+    let one = one.iter().find(|r| r.package == "p20").unwrap().id;
+    command(&ferro);
+    undo(&mut ferro, &BrewUndo::Operation(one)).unwrap();
+    assert!(!before_is_whole(&ferro));
+    undo(&mut ferro, &BrewUndo::Package("x".to_owned())).unwrap();
+
+    // The undoing of all of them is stopped, and the last operations are others.
+    let stop = Stop::default();
+    ferro.set_stop(stop.clone());
+    let mut progress = StopAt {
+        stop,
+        name: "p13",
+        steps: Vec::new(),
+    };
+    command(&ferro);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    assert_eq!(back.steps.len(), 25);
+    let stopped = ferro.brew_go_back(&back, &mut progress).unwrap_err();
+    assert!(matches!(stopped, Error::Stopped { .. }), "{stopped}");
+    ferro.set_stop(Stop::default());
+    let done = there(&ferro).len();
+    assert!((2..10).contains(&done), "{done}");
+    assert!(before_is_whole(&ferro));
+    for _ in 0..11 {
+        command(&ferro);
+        install(&mut ferro, &["x"], Mode::Install).unwrap();
+        ferro.brew_uninstall(&["x".to_owned()], false).unwrap();
+    }
+    // `brew install p35`: a rollback would leave it alone.
+    command(&ferro);
+    install(&mut ferro, &["p35"], Mode::Install).unwrap();
+    let id = ferro.history(1).unwrap()[0].id;
+    ferro.db.mark_reverted(id, id).unwrap();
+    assert!(kept(&mut ferro) >= 26 - done - 1);
+    assert!(ferro.brew_kept::<BrewFormula>("p35", "1.0").is_none());
+    offline(&mut ferro);
+    let back = undo(&mut ferro, &BrewUndo::Command(one)).unwrap();
+    assert_eq!(back.steps.len(), 26 - done - 1);
+    assert_eq!(there(&ferro).len(), 26);
+}
+
+/// The others of a command of which only one package went back, as it was asked, are not to
+/// come back later.
+#[test]
+fn what_one_package_came_back_without_is_not_kept_for_ever() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    for name in ["app", "other", "x"] {
+        world.publish(name, "1.0", &[]);
+    }
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "other"], Mode::Install).unwrap();
+    command(&ferro);
+    let names = ["app", "other"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    command(&ferro);
+    undo(&mut ferro, &BrewUndo::Package("app".to_owned())).unwrap();
+    let kept = |ferro: &Ferro| {
+        ferro.brew_sweep(&ferro.brew_place().unwrap());
+        ferro.brew_kept::<BrewFormula>("other", "1.0").is_some()
+    };
+    assert!(kept(&ferro));
+    for _ in 0..10 {
+        command(&ferro);
+        install(&mut ferro, &["x"], Mode::Install).unwrap();
+        ferro.brew_uninstall(&["x".to_owned()], false).unwrap();
+    }
+    assert!(!kept(&ferro));
+}
+
+/// Whether the last operation was a part of undoing a command.
+fn before_is_whole(ferro: &Ferro) -> bool {
+    let last = ferro.history(1).unwrap()[0].id;
+    let before = ferro.db.before(last).unwrap().unwrap();
+    before.contains("\"whole\":true")
+}
+
+/// The power goes when all is undone: before the history says it, or during the steps that
+/// come after an installation.
+#[test]
+fn what_was_all_undone_is_said_and_nothing_older_goes() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("old", "1.0", &[]);
+    world.publish("app", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    command(&ferro);
+    install(&mut ferro, &["old"], Mode::Install).unwrap();
+    drop(ferro);
+    world.publish("app", "1.1", &[]);
+    for late in [false, true] {
+        let mut ferro = world.ferro();
+        command(&ferro);
+        install(&mut ferro, &[], Mode::Upgrade).unwrap();
+        assert_eq!(there(&ferro), ["app 1.1", "old 1.0"]);
+        let upgrade = ferro.history(1).unwrap()[0].id;
+        command(&ferro);
+        let prefix = ferro.brew_place().unwrap().prefix;
+        if late {
+            undo(&mut ferro, &BrewUndo::Last).unwrap();
+            let task = ferro_brew::unfinished::Task {
+                name: "app".to_owned(),
+                version: "1.0".to_owned(),
+                steps: Vec::new(),
+                url: String::new(),
+                sha256: String::new(),
+            };
+            drop(ferro_brew::unfinished::Unfinished::begin(&prefix, vec![task]).unwrap());
+            assert!(ferro.brew_is_interrupted().unwrap());
+        } else {
+            let was = Before::of(&prefix, "app").undoing(true);
+            ferro
+                .brew_begin("brew-switch", ("app", "1.0"), &was)
+                .unwrap();
+            ferro_brew::pour::switch(&prefix, "app", "1.0").unwrap();
+        }
+        drop(ferro);
+
+        // Only shown, then done as the command does it.
+        let mut ferro = world.ferro();
+        let shown = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+        assert!(shown.finished, "{late}: {shown:?}");
+        ferro.brew_put_right().unwrap();
+        command(&ferro);
+        let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+        assert!(back.finished && back.is_empty() && back.left.is_empty());
+        assert_eq!(back.undoes[0].id, upgrade);
+        assert_eq!(back.further.unwrap().operation.package, "old");
+        assert_eq!(there(&ferro), ["app 1.0", "old 1.0"], "{late}");
+        let record = ferro.db.transaction(upgrade).unwrap().unwrap();
+        assert!(record.reverted_by.is_some(), "{late}");
+        if late {
+            // The same FERRO goes on, and undoes something else.
+            undo(&mut ferro, &BrewUndo::Package("old".to_owned())).unwrap();
+            let next = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+            assert!(!next.finished && next.steps[0].name == "app", "{next:?}");
+            break;
+        }
+        drop(ferro);
+        // It is known now: the next one is about the command before.
+        let ferro = world.ferro();
+        let next = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+        assert_eq!(next.steps[0].name, "old", "{late}: {next:?}");
+    }
+}
+
+#[test]
+fn what_is_left_out_stays_with_what_needs_it() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    for (name, needs) in [("base", &[][..]), ("app", &["base"]), ("alone", &[])] {
+        world.publish(name, "1.0", needs);
+    }
+    let options = in_fonts(&world);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "alone"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let (_, _, taken) = ferro.snapshot_create(None).unwrap();
+    let part = taken.homebrew.unwrap();
+    command(&ferro);
+    let names = ["app", "alone", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    let font = ["font-test".to_owned()];
+    ferro.cask_uninstall(&font, false, false, &options).unwrap();
+    let back = ferro.brew_plan_restore(&part, false).unwrap();
+    assert_eq!(back.steps.len(), 4);
+    let out = |ferro: &Ferro, back: &BrewBack, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        ferro.brew_leave_out(back, &names)
+    };
+    let error = out(&ferro, &back, &["other"]).unwrap_err().to_string();
+    assert!(error.contains("`other` is not one of"), "{error}");
+    let back = out(&ferro, &back, &["homebrew/base", "font-test"]).unwrap();
+    let left: Vec<_> = back
+        .left
+        .iter()
+        .map(|l| (l.name.as_str(), l.asked))
+        .collect();
+    assert_eq!(
+        left,
+        [("base", true), ("font-test", true), ("app", false)],
+        "{back:?}"
+    );
+    let said = "it needs base, which is not here: base is left out, as asked";
+    assert_eq!(back.left[2].why, said);
+    ferro.brew_go_back(&back, &mut Silent).unwrap();
+    assert_eq!(there(&ferro), ["alone 1.0"]);
+    assert!(applications(&ferro).is_empty());
+
+    // What the rollback left is still to undo, and nothing older goes with it.
+    command(&ferro);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let names: Vec<_> = back.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["base", "app", "font-test"]);
+    let back = out(&ferro, &back, &["app", "base", "font-test"]).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    let asked = back.left.iter().filter(|left| left.asked);
+    assert_eq!(asked.count(), 3, "{back:?}");
+    assert!(back.further.is_some());
+}
+
+/// The file that cannot be had is that of today's version too.
+#[test]
+fn a_file_that_cannot_be_had_is_asked_for_once() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    world.publish("app", "1.0", &["base"]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    command(&ferro);
+    let names = ["app", "base"].map(str::to_owned);
+    ferro.brew_uninstall(&names, false).unwrap();
+    ferro.cleanup(true, false).unwrap();
+    let base = world.catalog.formulas.iter().find(|f| f.name == "base");
+    let digest = &base.unwrap().bottle.as_ref().unwrap().sha256;
+    world
+        .server
+        .refuse(&format!("/bottles/base/blobs/sha256:{digest}"), 404);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    let missing = match ferro.brew_go_back(&back, &mut Silent) {
+        Err(Error::BrewNotHad {
+            missing,
+            gone: true,
+        }) => missing,
+        other => panic!("{other:?}"),
+    };
+    let back = ferro.brew_plan_without(&back, &missing).unwrap();
+    assert!(back.is_empty(), "{back:?}");
+    assert_eq!(back.left.len(), 2, "{back:?}");
 }
 
 #[test]

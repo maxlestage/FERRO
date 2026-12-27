@@ -179,6 +179,29 @@ pub fn room(path: &Path) -> Option<u64> {
     disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
+/// Has the system let this program have `count` files open at once besides those of the rest
+/// of its work: it raises its own limit when that is too low, and no further than its user may.
+/// The limit there is, when it is still too low.
+pub fn allow_open_files(count: usize) -> Result<(), u64> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    // For downloads and the database, comfortably, and at least.
+    const REST: (u64, u64) = (128, 32);
+    let count = count as u64;
+    let is_below = |limit: Rlimit, wanted: u64| limit.current.filter(|now| *now < wanted);
+    let limit = getrlimit(Resource::Nofile);
+    if is_below(limit, count + REST.0).is_none() {
+        return Ok(());
+    }
+    let wanted = count + 2 * REST.0;
+    let raised = Rlimit {
+        current: Some(limit.maximum.map_or(wanted, |most| most.min(wanted))),
+        ..limit
+    };
+    // Whether it did is looked at.
+    let _ = setrlimit(Resource::Nofile, raised);
+    is_below(getrlimit(Resource::Nofile), count + REST.1).map_or(Ok(()), Err)
+}
+
 /// Whether the current user can create files in `dir`.
 pub fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".ferro-write-test-{}", std::process::id()));

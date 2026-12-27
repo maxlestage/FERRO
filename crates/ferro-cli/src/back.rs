@@ -3,26 +3,45 @@
 
 use std::process::ExitCode;
 
+use ferro_core::homebrew::BrewError;
 use ferro_core::{
     BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewUndo, Error, Ferro, Further,
 };
 use ferro_model::TransactionRecord;
 use serde_json::{Value, json};
 
-use crate::output::Output;
+use crate::output::{Output, Whose};
 
 /// What `ferro rollback` is asked for.
 pub struct Undo<'a> {
     pub package: Option<&'a str>,
     pub transaction: Option<i64>,
     pub all: bool,
+    /// Those that are left out.
+    pub without: &'a [String],
     pub dry_run: bool,
     pub yes: bool,
 }
 
-/// What of Homebrew's a rollback is about, and whether FERRO's own packages have a part in it.
-/// `None`: it is about those alone.
+/// `--without` is about the packages of Homebrew: there are none here.
+pub fn only_theirs(without: &[String]) -> Result<(), Error> {
+    let Some(name) = without.first() else {
+        return Ok(());
+    };
+    let why = format!("`{name}` is not left out: none of Homebrew's packages is concerned");
+    Err(BrewError::Refused(why).into())
+}
+
+/// What of Homebrew's a rollback is about, but for what is left out, and whether FERRO's own
+/// packages have a part in it. `None`: it is about those alone.
 pub fn concerned(ferro: &Ferro, asked: &Undo) -> Result<Option<(BrewBack, bool)>, Error> {
+    let Some((back, own)) = whole(ferro, asked)? else {
+        return Ok(None);
+    };
+    Ok(Some((ferro.brew_leave_out(&back, asked.without)?, own)))
+}
+
+fn whole(ferro: &Ferro, asked: &Undo) -> Result<Option<(BrewBack, bool)>, Error> {
     if let Some(id) = asked.transaction {
         let which = match asked.all {
             true => BrewUndo::Command(id),
@@ -132,14 +151,31 @@ impl Went {
         Some(said)
     }
 
-    /// What could not come back makes the command fail: a script is to know it.
+    /// What could not come back makes the command fail: a script is to know it, unless it
+    /// asked for that itself.
     pub fn code(&self) -> ExitCode {
         match self {
             Went::Planned(_) => ExitCode::SUCCESS,
-            Went::Done(back, done) if back.left.is_empty() && done.left.is_empty() => {
+            Went::Done(back, done) if back.left.iter().chain(&done.left).all(|l| l.asked) => {
                 ExitCode::SUCCESS
             }
             _ => ExitCode::FAILURE,
+        }
+    }
+
+    /// The same for what `ferro snapshot restore` says at the end. `stays`: none of
+    /// Homebrew's was looked at.
+    pub fn of_snapshot(&self, stays: bool) -> Whose {
+        let (changed, left) = match self {
+            Went::Done(back, done) => (
+                !done.done.is_empty(),
+                !back.left.is_empty() || !done.left.is_empty(),
+            ),
+            _ => (false, false),
+        };
+        Whose::Snapshot {
+            changed,
+            left: left || stays,
         }
     }
 }
@@ -167,20 +203,26 @@ fn perform(
 ) -> Result<Went, Error> {
     loop {
         if back.is_empty() {
-            return Ok(Went::Done(back, BrewBackDone::default()));
+            // The history may have to say it.
+            let done = ferro.brew_go_back(&back, out)?;
+            return Ok(Went::Done(back, done));
         }
         let names = back.steps.iter().map(|step| step.name.clone());
         let went = out.stoppable(names.collect(), |out| ferro.brew_go_back(&back, out));
-        let missing = match went {
+        let (missing, gone) = match went {
             Ok(done) => {
                 show_done(&done, out);
                 return Ok(Went::Done(back, done));
             }
-            Err(Error::BrewNotHad { missing }) if go_on || !yes => missing,
+            Err(Error::BrewNotHad { missing, gone }) if !yes || (go_on && gone) => (missing, gone),
             Err(error) => return Err(error),
         };
         // What each lacks is said with the plan.
         let names: Vec<&str> = missing.iter().map(|(name, _)| name.as_str()).collect();
+        let error = Error::BrewNotHad {
+            missing: missing.clone(),
+            gone,
+        };
         out.warning(&format!(
             "{} cannot come back. Nothing was changed yet; without {}:",
             names.join(", "),
@@ -191,7 +233,12 @@ fn perform(
         ));
         back = ferro.brew_plan_without(&back, &missing)?;
         show(ferro, &back, out)?;
-        if back.changes() && !out.agreed(yes, "Do this?") {
+        // What comes after goes on without them too: to try again later may be better.
+        let asks = back.changes() || (go_on && !gone);
+        if !asks && !gone {
+            return Err(error);
+        }
+        if asks && !out.agreed(yes, "Do this?") {
             return Ok(Went::Refused);
         }
     }
@@ -206,6 +253,9 @@ pub fn show(ferro: &Ferro, back: &BrewBack, out: &Output) -> Result<(), Error> {
         out.note(&format!(
             "  {service} (homebrew), its service started again"
         ));
+    }
+    if back.finished {
+        out.note("It is all undone already: it ended just before that was known.");
     }
     show_left(&back.left, out);
     for warning in &back.warnings {

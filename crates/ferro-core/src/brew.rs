@@ -1046,12 +1046,13 @@ impl Ferro {
                 || undoes.parts.contains_key(&formula.name);
             let before = Before::of(&place.prefix, &formula.name)
                 .asking(step.on_request)
-                .undoing(undoing);
+                .undoing(undoing)
+                .whole(undoes.whole);
             let id = self.brew_begin(action, (&formula.name, &formula.version), &before)?;
             match self.brew_put(place, step, staged, overwrite) {
                 Ok(package) => {
                     // Before the history says that it is undone: a pin is not to be lost.
-                    if undoes.pinned.contains(&formula.name)
+                    if undoes.pinned.get(&formula.name) == Some(&formula.version)
                         && let Err(error) = pour::pin(&place.prefix, &package.keg, true)
                     {
                         tracing::warn!("{} is not pinned: {error}", formula.name);
@@ -1270,6 +1271,7 @@ impl Ferro {
         if !self.brew_is_interrupted()? {
             return Ok(());
         }
+        self.brew_late = self.brew_cut_late()?;
         let place = self.brew_place()?;
         let held = self.lock.is_some();
         self.lock()?;
