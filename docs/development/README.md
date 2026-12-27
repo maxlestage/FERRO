@@ -101,6 +101,10 @@ FERRO's own packages and for Homebrew's, and keep a version beside another. The 
 full from the nth request of each kind on, one n in five, and fewer among the thousands of
 writes of an extraction.
 
+27 December 2026, once what the catalog said of each package was kept: install, upgrade,
+install again, remove and switch, for Homebrew's package, 512 changes, all, 1,546 cuts on
+ext4, no problem found. What is kept of applications was not tried.
+
 In 42 of the 58 cuts, 0.39 was stopped while it deleted the files of a package it still
 said was installed: what is gone cannot come back. FERRO puts back what is left and says
 that it is not all there; the script checks that nothing else is lost. In the 16 others it
