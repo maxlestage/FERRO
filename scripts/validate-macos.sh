@@ -5,7 +5,7 @@
 #
 #   FERRO=target/release/ferro scripts/validate-macos.sh [part...]
 #
-# Parts: survey packages upgrade own casks installers services retire (default: all).
+# Parts: survey packages upgrade own mirror casks installers services retire (default: all).
 # It installs and removes packages and applications, one with an administrator's
 # installer: for a machine made for tests, not for yours. It refuses to run elsewhere
 # than in CI unless VALIDATE_ANYWAY=1.
@@ -327,10 +327,46 @@ retire() {
     check "in order for itself" git -C "$(brew --repository)" status --porcelain
 }
 
-[ $# -gt 0 ] || set -- survey packages upgrade own casks installers services retire
+# A mirror on a disk everybody can read, then a FERRO that knows nothing and has no network.
+mirror() {
+    part "A mirror, on an exFAT disk"
+    local disk=/Volumes/FERROMIRROR all="helm homebrew/tree homebrew/hiddenbar homebrew/font-hack"
+    check "an exFAT disk" hdiutil create -size 400m -fs ExFAT -volname FERROMIRROR "$work/mirror.dmg"
+    check "it is mounted" hdiutil attach -nobrowse "$work/mirror.dmg"
+    # macOS writes files of its own there (.fseventsd, ._name).
+    check "it is exFAT" grep -q "$disk (exfat" <(mount)
+    check "create" "$ferro" mirror create "$disk/mirror" $all --yes
+    check "show" "$ferro" mirror show "$disk/mirror"
+    check "every file of it is good" "$ferro" mirror verify "$disk/mirror"
+    check "update has nothing to do" "$ferro" mirror update "$disk/mirror" --yes
+    check "the disk goes and comes back" hdiutil detach "$disk"
+    check "read only" hdiutil attach -nobrowse -readonly "$work/mirror.dmg"
+    alone() {
+        FERRO_HOME="$work/second" sandbox-exec -p \
+            '(version 1)(allow default)(deny network-outbound (remote ip))' "$@"
+    }
+    check "nothing answers without the mirror" not alone curl -sS -m 20 https://formulae.brew.sh/api/
+    "$ferro" brew uninstall tree > /dev/null 2>&1
+    check "it is asked" alone "$ferro" config set download.mirror "$disk/mirror"
+    check "it alone" alone "$ferro" config set download.mirror_only true
+    check "update" alone "$ferro" update
+    check "install a package of FERRO" alone "$ferro" install helm
+    check "it runs" "$work/second/bin/helm" version
+    check "install a package of Homebrew" alone "$ferro" brew install tree
+    check "it runs too" "$prefix/bin/tree" --version
+    check "Homebrew sees it" brew list --versions tree
+    check "install an application" alone "$ferro" brew install --cask hiddenbar font-hack
+    application hiddenbar "/Applications/Hidden Bar.app"
+    check "the font is there" test -f "$HOME/Library/Fonts/Hack-Regular.ttf"
+    check "what is not in it is refused" not alone "$ferro" brew install jq
+    check "uninstall" alone "$ferro" brew uninstall --cask hiddenbar font-hack
+    check "the disk goes" hdiutil detach "$disk"
+}
+
+[ $# -gt 0 ] || set -- survey packages upgrade own mirror casks installers services retire
 for name in "$@"; do
     case $name in
-        survey | packages | upgrade | own | casks | installers | services | retire) $name ;;
+        survey | packages | upgrade | own | mirror | casks | installers | services | retire) $name ;;
         *) echo "unknown part: $name" >&2; exit 2 ;;
     esac
 done
