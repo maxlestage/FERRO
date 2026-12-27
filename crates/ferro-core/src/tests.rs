@@ -2164,7 +2164,8 @@ fn a_package_service_is_described_started_and_stopped() {
     let (mut ferro, mut other) = (world.ferro(), world.ferro());
     other.alone().unwrap();
     assert!(matches!(ferro.service_start("daemon"), Err(Error::Busy)));
-    assert!(matches!(ferro.service_stop("daemon"), Err(Error::Busy)));
+    // It is stopped all the same: FERRO never keeps a service from that.
+    assert_eq!(ferro.service_stop("daemon").unwrap().state, "stopped");
     drop(other);
 
     // Started for real where the system has a service manager for the user.
