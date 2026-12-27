@@ -3283,15 +3283,13 @@ fn a_bundle_stopped_by_a_false_attestation_leaves_no_registry() {
     there.bundle_sync(&only, false, &mut Silent).unwrap_err();
     assert_eq!(there.bundle_drop_taps(&added), ["other"]);
     assert!(!named(&there));
-    // What needs it is there.
+    // Refused before anything is installed, with others too.
     let error = there.bundle_sync(&all, false, &mut Silent).unwrap_err();
     assert!(matches!(error, Error::Attestation { .. }), "{error}");
-    assert_eq!(there.installed("app").unwrap().is_some(), named(&there));
+    assert!(there.installed("app").unwrap().is_none() && !named(&there));
 
     // One that was here before the bundle is not its own.
-    if !named(&there) {
-        there.tap_add("other", &source, None).unwrap();
-    }
+    there.tap_add("other", &source, None).unwrap();
     there.bundle_sync(&only, false, &mut Silent).unwrap_err();
     assert!(named(&there));
 
@@ -3305,6 +3303,39 @@ fn a_bundle_stopped_by_a_false_attestation_leaves_no_registry() {
     empty.set_config("homebrew.enabled", "false").unwrap();
     empty.bundle_add_taps(&two).unwrap_err();
     assert!(!named(&empty));
+}
+
+/// What was installed before the bundle was stopped needs the registry it comes from.
+#[test]
+fn a_bundle_stopped_after_a_package_leaves_its_registry() {
+    let world = World::new();
+    for name in ["atool", "btool"] {
+        world.publish(name, "1.0.0", &[]);
+    }
+    let root = world.dir.path();
+    let source = root.join("source");
+    std::fs::rename(world.paths().registries().join("test"), &source).unwrap();
+    let mut here = world.ferro();
+    here.tap_add("other", &source.display().to_string(), None)
+        .unwrap();
+    install(&mut here, &["atool", "btool"], InstallOptions::default()).unwrap();
+    let bundle = here.bundle_export().unwrap();
+    let mut there = Ferro::open(Paths::at(root.join("there"))).unwrap();
+    there.set_config("homebrew.enabled", "false").unwrap();
+    let in_the_way = there.paths().packages().join("btool");
+    std::fs::create_dir_all(in_the_way.parent().unwrap()).unwrap();
+    std::fs::write(&in_the_way, "").unwrap();
+    there.bundle_sync(&bundle, false, &mut Silent).unwrap_err();
+    let is_here = |name: &str| there.installed(name).unwrap().is_some();
+    assert!(is_here("atool") && !is_here("btool"));
+    assert!(there.registries.has("other"));
+    assert!(
+        there
+            .taps()
+            .unwrap()
+            .iter()
+            .any(|tap| tap.tap.name == "other")
+    );
 }
 
 #[test]
