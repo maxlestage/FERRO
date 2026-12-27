@@ -901,9 +901,10 @@ impl<'a> Installer<'a> {
         let file = self.paths.downloads().join(digest.as_str());
         let downloaded = self
             .downloader
-            .download(url, &file, &mut |received, total| {
+            .known(url, digest, &file, &mut |received, total| {
                 progress.downloading(name, received, total);
-            })?;
+            })
+            .map_err(|error| error.of(name))?;
         progress.step(name, Step::Verify);
         if &downloaded.sha256 != digest {
             let _ = fs::remove_file(&file);

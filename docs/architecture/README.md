@@ -23,14 +23,14 @@ understood, tested and replaced on its own.
 | `ferro-messages` | What a session is asked and tells: the lists, the plan, the progress, the end; the number of the protocol. Data only: it depends on `serde`, and a test keeps it so |
 | `ferro-services` | Services: systemd units and launchd agents of the user, start, stop, state |
 | `ferro-build` | Builds from source: Cargo, Make, CMake, Meson or a command; parallel jobs, cleared environment, isolation (bubblewrap, sandbox-exec), the same conditions for every build, the record of its toolchain, logs, collecting the artifacts; two builds compared and their differences explained |
-| `ferro-downloader` | HTTPS downloads: time limits, retries, resume, stop on request |
+| `ferro-downloader` | HTTPS downloads: time limits, retries, resume, stop on request; a [mirror](#mirrors) asked before or instead |
 | `ferro-cache` | Verified artifacts, kept by SHA-256 |
 | `ferro-archive` | Safe extraction of `tar.gz`, `tar.xz` and `zip`; files already on the disk cloned |
 | `ferro-security` | SHA-256 digests, Ed25519 keys and signatures, the policy for addresses |
 | `ferro-attest` | Build attestations (Sigstore bundles of GitHub, npm and PyPI), verified offline: certificates, signatures, the transparency log, where they are published |
 | `ferro-platform` | What depends on the operating system |
 | `ferro-logging` | Logs, to the terminal and to `logs/ferro.log` |
-| `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory |
+| `ferro-testkit` | Test helpers: a local HTTP server, archives built in memory, signatures made up as those of Homebrew and of a CI |
 
 Bundles, audits and trust policies live in `ferro-core`.
 
@@ -323,6 +323,44 @@ network, and reads the file again under it: the registry is checked against the 
 that are kept at that moment. So of two updates at once the newer policy stays, and one that was left
 meanwhile does not come back. Its signature is checked then, and not each time the file is read:
 whoever could change the file could remove it as well.
+
+## Mirrors
+
+```
+mirror/
+├── sha256/<ab>/<digest>        the files of the packages, as they were published
+├── attestations/<digest>.json  their build attestations; an empty list when the project has none
+├── homebrew/internal/packages.<system>.jws.json
+│                               the catalog of Homebrew, as it is signed
+├── ferro/                      FERRO and its catalog, under the names they are published with
+├── mirror.json                 what was asked for, and what is there
+├── mirror.lock                 held by the FERRO that writes
+└── partial/                    downloads in progress (gone once it is finished)
+```
+
+Whoever downloads always gives the address where a file is published; only `ferro-downloader` knows
+the mirror (`mirror.rs`). There are two ways to ask it. A file whose SHA-256 is known (`known`) is
+looked for there first, by that digest. What is published under an address that a mirror copies
+(`homebrew.api`, those of FERRO) is asked for there, and the copy only serves when that fails: `Answer`
+says so (`mirrored`), for whoever must not take an old one for the last. Everything else (`head`, `post`, git) does
+not know mirrors, and is refused with `download.mirror_only`. A mirror that does not answer is told
+once, and left alone for five minutes, by all the downloaders of a command (`MirrorState`). What FERRO
+publishes has several addresses: they are all asked before the mirror is (`Asker`).
+
+`ferro-core` makes it (`mirror/plan.rs`, `mirror/fill.rs`). The plan of each system is the one of a
+machine that has nothing: with no database for FERRO's packages, and in the default prefix of that system
+for Homebrew's. What is written goes in an order that holds at any moment:
+
+1. `mirror.json`, with what is asked for, so that `update` can go on without being told again;
+2. the files, one by one: written in `partial/`, read again from the disk, flushed, then renamed;
+3. once all of them are on the disk, the catalogs that name them, each replaced in one step. What
+   announces FERRO (`*.tar.gz.json`) goes away before what it announces is replaced, and comes back last;
+4. `mirror.json` again, with what is there.
+
+So a catalog never names, among the packages of the mirror, one whose file is not there. When a file
+cannot be had, what needs it is not said to be there, and nothing is removed. A plan says why it cannot be
+sure of what is of no use (`uncertain`): nothing is removed then either. A file that is there is
+read whole again at each `update`: disks that are kept in a drawer lose some.
 
 ## The versions of a directory
 

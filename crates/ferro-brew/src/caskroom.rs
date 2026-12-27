@@ -28,7 +28,7 @@ use crate::survey::{self, Cask};
 use crate::{BrewError, Prefix, valid_name};
 use artifact::{Artifact, Phase, Site};
 
-pub use container::needs;
+pub use container::{may_need, needs};
 pub use record::Places;
 pub use run::{Answer, Call, Runner, System};
 

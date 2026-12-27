@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ferro_downloader::{Answer, Ask, Downloader};
+use ferro_downloader::{Answer, Ask, DownloadError, Downloader};
 
 use crate::api::catalog_url;
 use crate::fs::{alone, failed, write_atomically};
@@ -13,10 +13,17 @@ use crate::{BrewError, Catalog, Index, Tag, jws};
 
 /// Far more than the catalog, which is 4 MB compressed and 40 MB read.
 const LARGEST: u64 = 512 * 1024 * 1024;
+/// Recorded instead of an `ETag`, which is quoted, when only a mirror was asked.
+const MIRROR: &str = "mirror";
 
 /// What a refresh did.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refreshed {
+    /// The same, and the one of the mirror is not newer than the one here, which stays.
+    NotNewer,
+    /// The published one could not be had, or was not to be asked for: this is the one of the
+    /// mirror.
+    Mirrored,
     /// It was the current one already.
     Same,
     New,
@@ -30,6 +37,8 @@ pub enum Refreshed {
 pub struct Store {
     directory: PathBuf,
     tag: Tag,
+    /// `None`: that of Homebrew.
+    key: Option<jws::Key>,
 }
 
 impl Store {
@@ -37,7 +46,15 @@ impl Store {
         Store {
             directory: directory.to_path_buf(),
             tag: tag.clone(),
+            key: None,
         }
+    }
+
+    /// Takes catalogs signed with this key, instead of that of Homebrew.
+    #[must_use]
+    pub fn signed_with(mut self, key: Option<jws::Key>) -> Store {
+        self.key = key;
+        self
     }
 
     fn file(&self, extension: &str) -> PathBuf {
@@ -70,12 +87,13 @@ impl Store {
             .is_some()
             .then(|| fs::read_to_string(&record).ok())
             .flatten()
-            .filter(|etag| !etag.is_empty());
+            .filter(|etag| !etag.is_empty() && etag != MIRROR);
         let url = catalog_url(api, &self.tag);
         let received = self.file(&format!("{}.download", alone()));
         let ask = Ask {
             etag: known.as_deref(),
             gzip: true,
+            limit: Some(LARGEST as usize),
             ..Ask::default()
         };
         let answer = downloader
@@ -83,26 +101,77 @@ impl Store {
             .map_err(|e| {
                 // Nobody continues it: the next one has another name.
                 let _ = fs::remove_file(received.with_added_extension("part"));
-                BrewError::Catalog(e.to_string())
+                let system = format!("--system {}", self.tag);
+                BrewError::Catalog(e.of(&system).to_string())
             })?;
-        let (etag, compressed) = match answer {
+        let (etag, compressed, mirrored) = match answer {
             Answer::Unchanged => {
                 self.checked(known.as_deref())?;
                 return Ok(Refreshed::Same);
             }
             Answer::File {
-                etag, compressed, ..
-            } => (etag, compressed),
+                etag,
+                compressed,
+                mirrored,
+                ..
+            } => (etag, compressed, mirrored),
         };
         let document = read(&received, compressed);
         let _ = fs::remove_file(&received);
-        let catalog = Catalog::read(&jws::open(&document?)?, &self.tag)?;
+        let catalog = self.signed(&document?)?;
+        if mirrored {
+            return self.take_copy(&catalog, current.as_ref(), downloader.is_mirror_only());
+        }
         self.take(
             &catalog,
             current.as_ref(),
             known.as_deref(),
             etag.as_deref(),
         )
+    }
+
+    /// Whether the last time it was looked at, only a mirror was asked: nobody knows then
+    /// that it is the one that is published.
+    pub fn is_mirrored(&self) -> bool {
+        fs::read_to_string(self.file("etag")).is_ok_and(|record| record == MIRROR)
+    }
+
+    /// The published catalog as it is signed, and what it says: for a copy of it; `None`:
+    /// none is published. What is here is not looked at, and does not change. `work`: a
+    /// directory for what is received.
+    pub fn published(
+        &self,
+        downloader: &Downloader,
+        api: &str,
+        work: &Path,
+    ) -> Result<Option<(Vec<u8>, Catalog)>, BrewError> {
+        let to = work.join(format!("{}.download", self.tag));
+        let ask = Ask {
+            gzip: true,
+            limit: Some(LARGEST as usize),
+            ..Ask::default()
+        };
+        let compressed =
+            match downloader.ask(&catalog_url(api, &self.tag), &ask, &to, &mut |_, _| {}) {
+                Ok(Answer::File { compressed, .. }) => compressed,
+                Ok(Answer::Unchanged) => false,
+                Err(DownloadError::Status {
+                    status: 404 | 410, ..
+                }) => return Ok(None),
+                Err(error) => return Err(BrewError::Catalog(error.to_string())),
+            };
+        let document = read(&to, compressed)?;
+        let catalog = self.signed(&document)?;
+        Ok(Some((document, catalog)))
+    }
+
+    /// What a document says, once its signature verified.
+    pub fn signed(&self, document: &[u8]) -> Result<Catalog, BrewError> {
+        let payload = match &self.key {
+            Some(key) => jws::open_with(document, key)?,
+            None => jws::open(document)?,
+        };
+        Catalog::read(&payload, &self.tag)
     }
 
     /// Puts a catalog signed by Homebrew in place, unless it is older than the one there is.
@@ -120,6 +189,33 @@ impl Store {
         Index::write(&self.index_file(), catalog, &self.tag)?;
         self.checked(etag)?;
         Ok(Refreshed::New)
+    }
+
+    /// The same for the copy a mirror has. It is not known to be the published one: that one
+    /// is still asked for the next time, whole. `only`: it is not to be, and the mirror is not
+    /// read again at each command.
+    fn take_copy(
+        &self,
+        catalog: &Catalog,
+        current: Option<&Index>,
+        only: bool,
+    ) -> Result<Refreshed, BrewError> {
+        let record = |refreshed| match only {
+            true => self.checked(Some(MIRROR)).map(|()| refreshed),
+            false => Ok(refreshed),
+        };
+        if current.is_some_and(|c| catalog.generated_at <= c.generated_at()) {
+            return record(Refreshed::NotNewer);
+        }
+        // First: what it names would no longer be the one that is here.
+        let etag = self.file("etag");
+        if let Err(error) = fs::remove_file(&etag)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(failed("remove", &etag)(error));
+        }
+        Index::write(&self.index_file(), catalog, &self.tag)?;
+        record(Refreshed::Mirrored)
     }
 
     /// Records that the catalog here was compared just now, with what names it.

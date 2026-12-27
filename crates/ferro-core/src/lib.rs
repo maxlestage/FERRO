@@ -29,6 +29,7 @@ mod graph;
 mod health;
 mod impact;
 mod maintain;
+mod mirror;
 mod offline;
 mod othertap;
 mod plan;
@@ -62,7 +63,7 @@ use std::path::{Path, PathBuf};
 use ferro_cache::ArtifactCache;
 use ferro_config::{Config, Paths};
 use ferro_db::Database;
-use ferro_downloader::{Downloader, Options as DownloadOptions};
+use ferro_downloader::{Downloader, Mirror, MirrorState, Options as DownloadOptions};
 use ferro_installer::{Installer, Request};
 use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, TransactionRecord};
 use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
@@ -114,6 +115,10 @@ pub use graph::{Graph, GraphPackage, Kind, Link, Needed, Shared, Source, Summary
 pub use health::Leaving;
 pub use impact::{Added, Arrival, Change, Effect, Held, Refusal, UpgradeImpact, User};
 pub use maintain::{Autoremove, CacheEntry, Cleanup, Left, Outdated, SearchResult};
+pub use mirror::{
+    Counted, LeftOut, MirrorAsk, MirrorCheck, MirrorDone, MirrorInfo, MirrorPackage, MirrorPlan,
+    MirrorSystem,
+};
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
 pub use plan::{InstallOptions, Plan, PlanStep};
@@ -190,6 +195,13 @@ pub struct Info {
     pub release: Option<LastRelease>,
 }
 
+/// Someone who may have what FERRO publishes.
+struct Asker {
+    downloader: Downloader,
+    /// It is a mirror.
+    mirrored: bool,
+}
+
 #[derive(Debug)]
 pub struct Ferro {
     paths: Paths,
@@ -223,12 +235,27 @@ pub struct Ferro {
     stop: Stop,
     /// What runs the programs of applications.
     runner: std::sync::Arc<dyn ferro_brew::caskroom::Runner + Send + Sync>,
+    /// Whether the mirror answers, for all that a command asks it.
+    mirror_state: MirrorState,
+    /// Who signs the catalog of Homebrew; `None`: Homebrew.
+    brew_key: Option<ferro_brew::jws::Key>,
+    /// What this system lacks to run the packages of Homebrew; `None`: it is looked at.
+    brew_runtime: Option<ferro_brew::runtime::Needs>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
 /// and notes the manifest versions seen (an older one is refused later: a rollback).
 fn load_registries(paths: &Paths, config: &Config, db: &Database) -> Result<RegistrySet, Error> {
-    let (catalog, problem) = catalog::load(paths, config);
+    load_registries_with(paths, config, db, catalog::load(paths, config))
+}
+
+/// The same with this official catalog instead of the one embedded, or why there is none.
+fn load_registries_with(
+    paths: &Paths,
+    config: &Config,
+    db: &Database,
+    (catalog, problem): (Option<ferro_registry::Catalog>, Option<String>),
+) -> Result<RegistrySet, Error> {
     let seen = db.seen_withdrawals()?;
     let mut remembered = withdrawn::remembered(&seen);
     if problem.is_none() {
@@ -363,6 +390,9 @@ impl Ferro {
             brew_unkept: std::cell::Cell::new(false),
             stop: Stop::default(),
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
+            mirror_state: MirrorState::default(),
+            brew_key: None,
+            brew_runtime: None,
         }
     }
 
@@ -624,11 +654,58 @@ impl Ferro {
 
     /// A downloader with the settings of the configuration.
     fn downloader(&self) -> Result<Downloader, Error> {
-        Ok(Downloader::new(DownloadOptions {
+        self.downloader_with(self.patience())
+    }
+
+    /// The mirror of the settings, and what it has under the names it is published with.
+    fn mirror(&self) -> Option<Mirror> {
+        let download = &self.config.download;
+        let mirror = Mirror::new(&download.mirror, download.mirror_only)?
+            .sharing(&self.mirror_state)
+            .with(&self.config.homebrew.api, mirror::HOMEBREW);
+        let of_ferro = Ferro::self_sources().into_iter();
+        Some(of_ferro.fold(mirror, |mirror, address| {
+            mirror.with(&address, mirror::FERRO)
+        }))
+    }
+
+    /// The same, as patient as `options` say.
+    fn downloader_with(&self, options: DownloadOptions) -> Result<Downloader, Error> {
+        Ok(Downloader::new(options)?
+            .with_stop(self.stop.clone())
+            .with_mirror(self.mirror()))
+    }
+
+    /// Who to ask for what FERRO publishes, one after the other: the network, where each of
+    /// its addresses may be out of reach, then `mirror`, where it may be old.
+    fn askers(
+        &self,
+        options: DownloadOptions,
+        mirror: Option<Mirror>,
+    ) -> Result<Vec<Asker>, Error> {
+        let asker = |mirror: Option<Mirror>| -> Result<Asker, Error> {
+            Ok(Asker {
+                mirrored: mirror.is_some(),
+                downloader: self.downloader_with(options)?.with_mirror(mirror),
+            })
+        };
+        let only = self.config.download.mirror_only;
+        let mut askers = Vec::new();
+        if !only {
+            askers.push(asker(None)?);
+        }
+        if let Some(mirror) = mirror {
+            askers.push(asker(Some(mirror.alone()))?);
+        }
+        Ok(askers)
+    }
+
+    /// How patient the settings are.
+    fn patience(&self) -> DownloadOptions {
+        DownloadOptions {
             timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
             retries: self.config.download.retries,
-        })?
-        .with_stop(self.stop.clone()))
+        }
     }
 
     /// The SHA-256 of an artifact, for a formula (`ferro formula digest`): a file of
@@ -840,6 +917,8 @@ impl Ferro {
         config.set(key, value)?;
         config.save(&self.paths.config_file())?;
         self.config = config;
+        // It may be another one.
+        self.mirror_state = MirrorState::default();
         Ok(())
     }
 

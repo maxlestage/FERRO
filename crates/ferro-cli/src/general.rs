@@ -281,6 +281,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let leaving = ferro.on_their_way_out().unwrap_or_default();
             let elsewhere = othertap::compared(ferro, &BrewKind::default(), false, None)?;
             othertap::say(&elsewhere, out);
+            brew::mirrored(ferro, out);
             let none = outdated.is_empty() && casks.is_empty() && elsewhere.newer.is_empty();
             if none && leaving.is_empty() && elsewhere.rest.is_empty() {
                 return Ok(None);

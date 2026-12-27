@@ -35,6 +35,15 @@ impl Downloader {
         time: Duration,
     ) -> Vec<Small> {
         let mut answers: Vec<Small> = wanted.iter().map(|_| Small::NotAsked).collect();
+        if self.is_mirror_only() {
+            for (answer, addresses) in answers.iter_mut().zip(&wanted) {
+                let url = addresses.first().map_or("", String::as_str);
+                *answer = self
+                    .allowed(url)
+                    .map_or_else(Small::Failed, |()| Small::Absent);
+            }
+            return answers;
+        }
         self.runtime.block_on(async {
             let end = tokio::time::Instant::now() + time;
             let mut waiting = wanted.into_iter().enumerate();

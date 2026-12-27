@@ -118,6 +118,10 @@ pub struct Published {
     /// The archive (filled in by FERRO).
     #[serde(default)]
     pub archive: String,
+    /// None of those addresses had it: it is the one of the mirror, which may be old (filled
+    /// in by FERRO).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirrored: bool,
 }
 
 /// The binary in use and the one published, compared.
@@ -158,6 +162,12 @@ pub struct SelfUpdated {
     pub attestation: Attestation,
 }
 
+/// The name of the archive of FERRO for a platform.
+pub(crate) fn archive_of(platform: ferro_model::Platform) -> String {
+    let (os, arch) = (platform.os.as_str(), platform.arch.as_str());
+    format!("ferro-{os}-{arch}.tar.gz")
+}
+
 fn failed(problem: impl Into<String>) -> Error {
     Error::SelfUpdate(problem.into())
 }
@@ -165,11 +175,7 @@ fn failed(problem: impl Into<String>) -> Error {
 impl Ferro {
     /// The name of the archive of FERRO for this machine (`ferro-linux-x86_64.tar.gz`).
     pub fn self_archive(&self) -> String {
-        format!(
-            "ferro-{}-{}.tar.gz",
-            self.platform.os.as_str(),
-            self.platform.arch.as_str()
-        )
+        archive_of(self.platform)
     }
 
     /// Where to look for the binaries: `FERRO_DOWNLOAD_URL` alone when it is set
@@ -186,13 +192,17 @@ impl Ferro {
     /// The binary published for this machine, from the first source that answers,
     /// compared with this one.
     pub fn self_check(&self, sources: &[String]) -> Result<SelfCheck, Error> {
-        let downloader = self.downloader()?;
         let archive = self.self_archive();
         let mut problems = Vec::new();
-        for base in sources {
+        let askers = self.askers(self.patience(), self.mirror())?;
+        // All the addresses before the mirror, which would hide those that answer.
+        for (asker, base) in
+            (askers.iter()).flat_map(|asker| sources.iter().map(move |base| (asker, base)))
+        {
             let file = self.paths.tmp().join(format!("{archive}.json"));
             let url = format!("{base}/{archive}.json");
-            let read = downloader
+            let read = asker
+                .downloader
                 .download(&url, &file, &mut |_, _| {})
                 .map_err(|e| e.to_string())
                 .and_then(|_| std::fs::read_to_string(&file).map_err(|e| e.to_string()));
@@ -209,6 +219,7 @@ impl Ferro {
                     let schema = published.schema(&version);
                     published.source = base.clone();
                     published.archive = archive;
+                    published.mirrored = asker.mirrored;
                     return Ok(SelfCheck {
                         current: crate::VERSION.to_owned(),
                         comparison: match version.cmp(&current) {
@@ -221,6 +232,7 @@ impl Ferro {
                         published,
                     });
                 }
+                Err(problem) if asker.mirrored => problems.push(problem),
                 Err(problem) => problems.push(format!("{base}: {problem}")),
             }
         }
@@ -264,7 +276,15 @@ impl Ferro {
         trust: &TrustRoot,
         target: &Path,
     ) -> Result<SelfUpdated, Error> {
-        let downloader = self.downloader()?;
+        // All from the same one: they would not go together.
+        let askers = self.askers(self.patience(), self.mirror())?;
+        let asker = askers
+            .iter()
+            .find(|asker| asker.mirrored == published.mirrored);
+        let downloader = match asker {
+            Some(asker) => &asker.downloader,
+            None => &self.downloader()?,
+        };
         let work = self
             .paths
             .tmp()

@@ -214,6 +214,25 @@ for what Homebrew itself installed and FERRO takes care of, before another catal
 downloaded, with the next installation, and when Homebrew is put aside. It goes with the version, once no prefix that FERRO used has it. A file there that is damaged, or was
 changed, is not used, and FERRO says so.
 
+## When Homebrew's servers are gone
+
+What is installed goes on working, and can be put back, upgraded or not. To install a package
+again, or on another machine, FERRO needs its archive and the signed catalog that names it:
+[`ferro mirror`](../commands/README.md#ferro-mirror) keeps both, on a disk or on a server of yours.
+
+```sh
+ferro mirror create /media/disk/mirror                 # while they are there
+ferro config set download.mirror /media/disk/mirror    # they come from it from now on
+```
+
+The archives in it are those Homebrew compiled, and its catalog is as Homebrew signed it: they are
+checked as if they came from Homebrew, on any machine, and no key of anyone else is needed. The
+applications are there too, from their vendors, when these give a digest in the catalog. Nothing newer
+ever comes from a mirror alone: it holds what there was the last time it was updated.
+
+Once Homebrew no longer publishes a catalog, for Intel Macs for instance, `ferro mirror update` keeps the
+last one that is there, says its date, and [goes on with the rest](../commands/README.md#when-something-is-no-longer-published).
+
 ## What is checked
 
 - **The catalog** is the one Homebrew signs. FERRO verifies its signature (PS512)

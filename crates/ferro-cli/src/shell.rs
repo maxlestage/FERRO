@@ -53,7 +53,7 @@ impl Shell {
     }
 
     /// A word of the shell that is exactly `text`.
-    fn quote(self, text: &str) -> String {
+    pub fn quote(self, text: &str) -> String {
         match self {
             // Inside single quotes, fish reads `\\` and `\'`.
             Shell::Fish => format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'")),

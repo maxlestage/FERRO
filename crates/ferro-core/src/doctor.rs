@@ -161,6 +161,10 @@ impl Ferro {
         });
 
         checks.push(self.check_official());
+        if let Some(day) = self.brew_mirrored() {
+            let of = format!("of {day}, from the mirror: only it was asked");
+            checks.push(Check::new("homebrew catalog", Status::Ok, of));
+        }
         checks.extend(self.check_withdrawn());
 
         // A registry added with `ferro tap add` whose files are gone.

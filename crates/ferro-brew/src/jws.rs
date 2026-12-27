@@ -5,6 +5,9 @@
 
 use base64::Engine;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig, general_purpose};
+use ring::signature::{
+    ECDSA_P256_SHA256_FIXED, RSA_PSS_2048_8192_SHA512, UnparsedPublicKey, VerificationAlgorithm,
+};
 use serde::Deserialize;
 
 use crate::BrewError;
@@ -18,6 +21,37 @@ const URL_SAFE: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new()
         .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
 );
+
+/// Who signs a catalog.
+#[derive(Clone, Debug)]
+pub struct Key {
+    id: String,
+    /// The name of its algorithm, which a document must give too.
+    algorithm: &'static str,
+    verifies: &'static dyn VerificationAlgorithm,
+    public: Vec<u8>,
+}
+
+impl Key {
+    /// Someone else than Homebrew, by a point of P-256.
+    pub fn new(id: &str, public: &[u8]) -> Key {
+        Key {
+            id: id.to_owned(),
+            algorithm: "ES256",
+            verifies: &ECDSA_P256_SHA256_FIXED,
+            public: public.to_vec(),
+        }
+    }
+
+    pub fn homebrew() -> Result<Key, BrewError> {
+        Ok(Key {
+            id: KEY_ID.to_owned(),
+            algorithm: "PS512",
+            verifies: &RSA_PSS_2048_8192_SHA512,
+            public: public_key()?,
+        })
+    }
+}
 
 #[derive(Deserialize)]
 struct Document {
@@ -49,7 +83,7 @@ struct Protected {
 
 /// The payload of a signed document, once its signature verified.
 pub fn open(document: &[u8]) -> Result<String, BrewError> {
-    open_with(document, KEY_ID, &public_key()?)
+    open_with(document, &Key::homebrew()?)
 }
 
 /// The RSA key as `ring` takes it: PKCS#1, which is the end of the PEM file's
@@ -69,14 +103,15 @@ fn public_key() -> Result<Vec<u8>, BrewError> {
         .ok_or_else(|| BrewError::Signature("the key of Homebrew is cut".to_owned()))
 }
 
-fn open_with(document: &[u8], key_id: &str, key: &[u8]) -> Result<String, BrewError> {
+/// The same, signed with another key.
+pub fn open_with(document: &[u8], key: &Key) -> Result<String, BrewError> {
     let refused = |problem: &str| BrewError::Signature(problem.to_owned());
     let document: Document = serde_json::from_slice(document)
         .map_err(|e| BrewError::Signature(format!("not a signed document: {e}")))?;
     let signature = document
         .signatures
         .iter()
-        .find(|s| s.header.kid == key_id)
+        .find(|s| s.header.kid == key.id)
         .ok_or_else(|| {
             refused("it is not signed with the key FERRO knows (`homebrew-1`): Homebrew may have changed its key, update FERRO")
         })?;
@@ -85,7 +120,7 @@ fn open_with(document: &[u8], key_id: &str, key: &[u8]) -> Result<String, BrewEr
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Protected>(&bytes).ok())
         .ok_or_else(|| refused("its header cannot be read"))?;
-    if protected.alg != "PS512" || protected.b64 != Some(false) || protected.crit != ["b64"] {
+    if protected.alg != key.algorithm || protected.b64 != Some(false) || protected.crit != ["b64"] {
         return Err(refused("it is not signed the way Homebrew signs"));
     }
     let bytes = URL_SAFE
@@ -95,7 +130,7 @@ fn open_with(document: &[u8], key_id: &str, key: &[u8]) -> Result<String, BrewEr
     signed.extend_from_slice(signature.protected.as_bytes());
     signed.push(b'.');
     signed.extend_from_slice(document.payload.as_bytes());
-    ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PSS_2048_8192_SHA512, key)
+    UnparsedPublicKey::new(key.verifies, &key.public)
         .verify(&signed, &bytes)
         .map_err(|_| refused("its signature is not Homebrew's: it was changed on the way"))?;
     Ok(document.payload)

@@ -30,7 +30,7 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
-use crate::brewaccess::{is_fresh, unusable};
+use crate::brewaccess::unusable;
 use crate::brewkept::kept_from;
 use crate::graph::{Kind, Names};
 use crate::health;
@@ -289,6 +289,7 @@ impl Ferro {
     }
 
     pub(crate) fn brew_system<'a>(
+        &self,
         place: &'a Place,
         index: Option<&Index>,
         today: &'a str,
@@ -303,11 +304,7 @@ impl Ferro {
             held: held.collect(),
             prefix: &place.prefix,
             tag: &place.tag,
-            needs: if linux {
-                missing_runtime()
-            } else {
-                Needs::default()
-            },
+            needs: self.brew_lacks(),
             today,
             command_line_tools: linux
                 || Path::new("/Library/Developer/CommandLineTools/usr/bin").is_dir()
@@ -315,10 +312,15 @@ impl Ferro {
         })
     }
 
+    /// What this system lacks, which packages then bring.
+    pub(crate) fn brew_lacks(&self) -> Needs {
+        self.brew_runtime.unwrap_or_else(missing_runtime)
+    }
+
     // ----- The catalog -------------------------------------------------------------------
 
     pub(crate) fn brew_store(&self, tag: &Tag) -> Store {
-        Store::new(&self.brew_directory(), tag)
+        Store::new(&self.brew_directory(), tag).signed_with(self.brew_key.clone())
     }
 
     /// Downloads the catalog of Homebrew if a newer one is published.
@@ -330,8 +332,32 @@ impl Ferro {
         let refreshed = store.refresh(&self.downloader()?, &self.config.homebrew.api)?;
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
+            self.brew_from_mirror(refreshed, &index);
         }
         Ok(refreshed)
+    }
+
+    /// Says so when the catalog that serves is the one of the mirror, which nobody knows to be
+    /// the last one. One command does not ask for that one again.
+    fn brew_from_mirror(&self, refreshed: Refreshed, index: &Index) {
+        let made = made_on(index);
+        match refreshed {
+            Refreshed::Mirrored => {
+                tracing::warn!(
+                    "the catalog of Homebrew used now is the one of the mirror, of {made}"
+                );
+            }
+            Refreshed::NotNewer => tracing::warn!(
+                "the catalog of Homebrew used now is the one here, of {made}: the mirror has no newer one"
+            ),
+            Refreshed::New | Refreshed::Same | Refreshed::Older => return,
+        }
+        // Nothing failed when nobody else is to be asked.
+        if !self.config.download.mirror_only {
+            self.brew_access.note(format!(
+                "only the mirror could be asked, for the one of {made}"
+            ));
+        }
     }
 
     /// The catalog of Homebrew, looked at again when it is more than a day old. Without
@@ -341,7 +367,7 @@ impl Ferro {
         let mut turn = None;
         loop {
             let current = store.open()?;
-            if current.is_some() && is_fresh(&store) {
+            if current.is_some() && self.brew_is_fresh(&store) {
                 return current.ok_or(Error::NoHomebrew);
             }
             // Without a network, one command does not wait for it several times.
@@ -361,9 +387,10 @@ impl Ferro {
                 self.brew_keep_all(current);
             }
             return match store.refresh(&self.downloader()?, &self.config.homebrew.api) {
-                Ok(_) => {
+                Ok(refreshed) => {
                     let index = store.open()?.ok_or(Error::NoHomebrew)?;
                     self.brew_keep_all(&index);
+                    self.brew_from_mirror(refreshed, &index);
                     Ok(index)
                 }
                 Err(error) => {
@@ -441,7 +468,7 @@ impl Ferro {
         };
         let place = self.brew_place()?;
         let today = today();
-        let refusal = plan::refusal(&formula, &Self::brew_system(&place, Some(&index), &today)?);
+        let refusal = plan::refusal(&formula, &self.brew_system(&place, Some(&index), &today)?);
         let closure = index.closure(std::slice::from_ref(&formula.name))?;
         let retired = leaving::formula(&index, &formula, &today);
         let installed = place.prefix.installed(&formula.name);
@@ -624,7 +651,7 @@ impl Ferro {
             return Ok(());
         }
         let place = self.brew_place()?;
-        let held = Self::brew_system(&place, Some(index), &today)?.held;
+        let held = self.brew_system(&place, Some(index), &today)?.held;
         for name in over {
             // The name it has here can still be a former one.
             let former = plan.renames.iter().find(|(_, now)| *now == name);
@@ -662,7 +689,7 @@ impl Ferro {
         let names = &names.collect::<Result<Vec<_>, _>>()?;
         let place = self.brew_place()?;
         let today = today();
-        let system = Self::brew_system(&place, Some(index), &today)?;
+        let system = self.brew_system(&place, Some(index), &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(index, &system);
         }
@@ -1762,7 +1789,7 @@ impl Ferro {
                 waiting.push(package.keg.name.clone());
             }
         }
-        if place.tag.is_linux() && missing_runtime().any() {
+        if place.tag.is_linux() && self.brew_lacks().any() {
             waiting.extend(["gcc".to_owned(), "glibc".to_owned()]);
         }
         let index = self.brew_known()?;
@@ -2091,7 +2118,10 @@ impl Workshop<'_> {
             None => {
                 tell(Step::Download);
                 let path = self.downloads.join(digest.as_str());
-                let file = self.downloader.download(&url, &path, received)?;
+                let file = self
+                    .downloader
+                    .known(&url, &digest, &path, received)
+                    .map_err(|error| error.of(&format!("homebrew/{}", formula.name)))?;
                 tell(Step::Verify);
                 if file.sha256 != digest {
                     let _ = std::fs::remove_file(&path);
