@@ -358,8 +358,9 @@ mirror() {
     check "install an application" alone "$ferro" brew install --cask hiddenbar font-hack
     application hiddenbar "/Applications/Hidden Bar.app"
     check "the font is there" test -f "$HOME/Library/Fonts/Hack-Regular.ttf"
-    check "what is not in it is refused" not alone "$ferro" brew install jq
+    check "what is not in it is refused" not alone "$ferro" brew install cowsay
     check "uninstall" alone "$ferro" brew uninstall --cask hiddenbar font-hack
+    check "and the package" alone "$ferro" brew uninstall tree
     check "the disk goes" hdiutil detach "$disk"
 }
 
