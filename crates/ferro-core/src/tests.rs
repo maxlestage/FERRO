@@ -2159,6 +2159,14 @@ fn a_package_service_is_described_started_and_stopped() {
     ));
     assert!(ferro.service_info("nothing").is_err());
 
+    // Not while another FERRO changes the installation.
+    drop(ferro);
+    let (mut ferro, mut other) = (world.ferro(), world.ferro());
+    other.alone().unwrap();
+    assert!(matches!(ferro.service_start("daemon"), Err(Error::Busy)));
+    assert!(matches!(ferro.service_stop("daemon"), Err(Error::Busy)));
+    drop(other);
+
     // Started for real where the system has a service manager for the user.
     match ferro.service_manager().available() {
         Ok(()) => {
@@ -2788,6 +2796,61 @@ fn a_bundle_does_not_borrow_the_keys_of_a_registry() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_bundle_that_is_not_installed_leaves_the_pins() {
+    let world = World::new();
+    world.publish("app", "2.0.0", &[]);
+    world.publish("lint", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["app", "lint"], InstallOptions::default()).unwrap();
+    let bundle = ferro.bundle_export().unwrap();
+    for name in ["app", "lint"] {
+        ferro.uninstall(name, false).unwrap();
+        world.publish(name, "1.0.0", &[]);
+    }
+    drop(ferro);
+    let mut ferro = world.ferro();
+    install(
+        &mut ferro,
+        &["app@1.0.0", "lint@1.0.0"],
+        InstallOptions::default(),
+    )
+    .unwrap();
+    ferro.pin("app").unwrap();
+    ferro.pin("lint").unwrap();
+    let pins = |ferro: &Ferro| {
+        let pins = ferro.pins().unwrap().into_iter();
+        pins.map(|(name, version, _)| (name, version))
+            .collect::<Vec<_>>()
+    };
+    let before = pins(&ferro);
+    assert_eq!(before.len(), 2);
+
+    // Neither when it cannot be planned, nor when it cannot be downloaded.
+    let mut other = bundle.clone();
+    other.packages[1].formula_sha256 = "0".repeat(64);
+    ferro.bundle_sync(&other, false, &mut Silent).unwrap_err();
+    assert_eq!(pins(&ferro), before);
+    let cache = ferro.paths().cache();
+    std::fs::remove_dir_all(&cache).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    world.server.serve("/lint-2.0.0.tar.gz", "something else");
+    ferro.bundle_sync(&bundle, false, &mut Silent).unwrap_err();
+    // What was done before that is done.
+    let same = |(name, version): &(String, String)| {
+        ferro.installed(name).unwrap().unwrap().version == *version
+    };
+    let kept: Vec<_> = before.into_iter().filter(same).collect();
+    assert_eq!(pins(&ferro), kept);
+    assert_eq!(kept.last().unwrap().0, "lint");
+
+    // Those that changed are no longer held at what they were.
+    world.publish("lint", "2.0.0", &[]);
+    let synced = ferro.bundle_sync(&bundle, false, &mut Silent).unwrap();
+    assert_eq!(synced.unpinned.last().unwrap(), "lint");
+    assert_eq!(pins(&ferro), []);
 }
 
 #[test]

@@ -170,10 +170,12 @@ impl Ferro {
 
     /// Starts the service of a package (restarts it when it runs), now and at every
     /// login, until it is stopped.
-    pub fn service_start(&self, name: &str) -> Result<ServiceInfo, Error> {
+    pub fn service_start(&mut self, name: &str) -> Result<ServiceInfo, Error> {
         if let Some(reason) = self.policy_service_refusal() {
             return Err(refused(name, &reason));
         }
+        // Another FERRO could be replacing the package, or removing it.
+        self.lock()?;
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
         manager.available()?;
@@ -203,7 +205,8 @@ impl Ferro {
     }
 
     /// Stops the service of a package: it no longer starts at login.
-    pub fn service_stop(&self, name: &str) -> Result<ServiceInfo, Error> {
+    pub fn service_stop(&mut self, name: &str) -> Result<ServiceInfo, Error> {
+        self.lock()?;
         let (package, formula) = self.installed_service(name)?;
         let manager = self.service_manager();
         if manager.file(&self.service_name(name)).is_file() {

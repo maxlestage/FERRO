@@ -681,17 +681,20 @@ impl Ferro {
         let mut synced = Synced::default();
         self.bundle_taps(bundle, &mut synced)?;
         // A pin would hold a package at another version: released first.
+        let mut released = Vec::new();
         for package in &bundle.packages {
             if let Some(pinned) = self.db.pinned(&package.name)?
                 && pinned != package.version
             {
                 self.db.unpin(&package.name)?;
                 synced.unpinned.push(package.name.clone());
+                released.push((package.name.as_str(), pinned));
             }
         }
-        let plan = self.plan_bundle(bundle)?;
-        let installed = self.install(&plan, progress)?;
-        synced.notes = plan.notes;
+        let done = self.plan_bundle(bundle);
+        let done = done.and_then(|plan| Ok((self.install(&plan, progress)?, plan.notes)));
+        let (installed, notes) = done.inspect_err(|_| self.pin_again(&released))?;
+        synced.notes = notes;
         synced.installed = installed
             .iter()
             .map(|p| format!("{} {}", p.name, p.version))
@@ -733,5 +736,19 @@ impl Ferro {
             }
         }
         Ok(synced)
+    }
+
+    /// Puts back the pins that were released for nothing: those of packages that are still at
+    /// their version.
+    fn pin_again(&self, released: &[(&str, String)]) {
+        for (name, version) in released {
+            let pinned = self.db.installed(name).and_then(|there| match there {
+                Some(package) if package.version == *version => self.db.pin(name, version),
+                _ => Ok(()),
+            });
+            if let Err(error) = pinned {
+                tracing::warn!("{name} is no longer pinned at {version}: {error}");
+            }
+        }
     }
 }
