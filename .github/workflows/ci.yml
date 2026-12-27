@@ -154,6 +154,17 @@ jobs:
           $ferro history --limit 5
           $ferro cleanup --all
           test -z "$($ferro list)"
+      # FERRO installs on a Mac that has nothing: it may need the libraries of macOS, and
+      # none of Homebrew, which the runners have and a person may not.
+      - name: Only the libraries of macOS
+        if: runner.os == 'macOS'
+        run: |
+          libraries=$(otool -L "target/$TARGET/release/ferro" | tail -n +2)
+          echo "$libraries"
+          test -n "$libraries"
+          if echo "$libraries" | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo "::error::ferro would not start on a Mac without these"; exit 1
+          fi
       # The binary that was just tested, as the installation script expects it.
       - name: Package the binary
         run: |
