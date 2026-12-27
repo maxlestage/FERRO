@@ -1216,7 +1216,10 @@ fn given_away(cask: &CaskEntry, step: &Value, system: &CaskSystem<'_>) -> Result
                 "its installation changes the owner of {path}, which is not only its own"
             ))
         };
-        if !is_its_own(cask, base, path) {
+        let shared = is_of_the_system(&normalize(Path::new(path)).to_string_lossy());
+        let shared = shared && absolute && path.starts_with('/');
+        let that_alone = shared && alone && below(path, "/usr/local").is_some();
+        if !that_alone && !is_its_own(cask, base, path, system) {
             return others();
         }
         if !absolute || !path.starts_with('/') {
@@ -1227,12 +1230,7 @@ fn given_away(cask: &CaskEntry, step: &Value, system: &CaskSystem<'_>) -> Result
         let inside = roots
             .iter()
             .any(|root| below(path, root).is_some_and(names_one));
-        let shared = is_of_the_system(&normalize(Path::new(path)).to_string_lossy());
-        if system.linux
-            || climbs(path)
-            || !inside
-            || (shared && !(alone && below(path, "/usr/local").is_some()))
-        {
+        if system.linux || climbs(path) || !inside || (shared && !that_alone) {
             return others();
         }
     }
@@ -1240,9 +1238,9 @@ fn given_away(cask: &CaskEntry, step: &Value, system: &CaskSystem<'_>) -> Result
 }
 
 /// Whether what a step gives away can only be of the cask: a pattern, in its own directory
-/// alone; an application, only one that it brings, unless an installer brings some; and
-/// nothing of the packages, nor of the other casks.
-fn is_its_own(cask: &CaskEntry, base: Option<&str>, path: &str) -> bool {
+/// alone; an application, or what is for all the users, only one that it brings, unless an
+/// installer brings some; and nothing of the packages, nor of the other casks.
+fn is_its_own(cask: &CaskEntry, base: Option<&str>, path: &str, system: &CaskSystem<'_>) -> bool {
     let absolute = matches!(base, None | Some("absolute"));
     let within = |of: &str, roots: &[&str]| match absolute {
         true => roots.iter().find_map(|root| below(path, root)),
@@ -1266,25 +1264,25 @@ fn is_its_own(cask: &CaskEntry, base: Option<&str>, path: &str) -> bool {
             .iter()
             .any(|dir| first(rest).eq_ignore_ascii_case(dir));
     }
-    let Some(rest) = within("appdir", &["{{appdir}}", "/Applications"]) else {
+    let application = within("appdir", &["{{appdir}}", "/Applications"]).map(first);
+    // The files of the user, which nobody else has.
+    if application.is_none() && !(absolute && path.starts_with('/')) {
         return true;
-    };
-    let name = first(rest);
+    }
+    let path = normalize(Path::new(path));
     cask.stanzas().any(|(stanza, args)| {
-        let target = || {
-            let mut args = args.as_array()?.iter();
-            let source = args.next()?.as_str()?;
-            let target = args.find_map(|arg| arg.get("target")?.as_str());
-            target
-                .unwrap_or(source)
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
+        let args = args.as_array().map(Vec::as_slice).unwrap_or_default();
+        let name = || {
+            let target = args.iter().find_map(|arg| arg.get("target")?.as_str());
+            let target = target.or_else(|| args.first()?.as_str())?;
+            target.trim_end_matches('/').rsplit('/').next()
         };
-        match stanza {
-            "pkg" | "installer" => true,
-            "app" | "suite" | "artifact" => target().is_some_and(|own| own == name),
-            _ => false,
+        match (stanza, &application) {
+            ("pkg" | "installer", _) => true,
+            ("app" | "suite" | "artifact", Some(own)) => name() == Some(own),
+            (_, Some(_)) => false,
+            _ => for_everyone(stanza, args, system)
+                .is_some_and(|target| path.starts_with(normalize(Path::new(&target)))),
         }
     })
 }
@@ -1980,6 +1978,18 @@ mod tests {
             artifacts(json!([[format!(":{stanza}"), ["x"], {":target": target}]]))
         };
         assert_eq!(run(json!({})), None);
+        // What it brings there is its own, and what it holds.
+        let driver = |path: &str| {
+            let hal = "/Library/Audio/Plug-Ins/HAL";
+            let given = json!({":type": "set_ownership",
+                               ":paths": [{":path": path.replace("{hal}", hal)}]});
+            artifacts(json!([
+                [":artifact", ["X.driver"], {":target": format!("{hal}/X.driver")}],
+                [":postflight_steps", {":steps": [given]}],
+            ]))
+        };
+        assert_eq!(driver("{hal}/X.driver"), None);
+        assert_eq!(driver("{hal}//X.driver/Contents"), None);
         for (said, why) in [
             (run(json!({":chdir": {":path": "/"}})), "has `chdir`"),
             (run(json!({":args": ["{{moon}}"]})), "`{{moon}}`"),
@@ -2007,6 +2017,14 @@ mod tests {
             (owner("{{appdir}}/Other.app"), "is not only its own"),
             (owner("{{appdir}}/{X,Other}.app"), "is not only its own"),
             (owner("/Library/X*/x"), "is not only its own"),
+            (
+                owner("/Library/Audio/Plug-Ins/HAL/Other.driver"),
+                "is not only its own",
+            ),
+            (owner("/opt/other"), "is not only its own"),
+            (driver("{hal}/Other.driver"), "is not only its own"),
+            (driver("{hal}/X.driver.other"), "is not only its own"),
+            (driver("{hal}"), "is not only its own"),
             (owner("{{HOMEBREW_PREFIX}}/Cellar/y"), "is not only its own"),
             (
                 owner("{{HOMEBREW_PREFIX}}/caskroom/y"),
@@ -2072,13 +2090,15 @@ mod tests {
             assert!(said.contains(why), "{why}: {said}");
         }
         for allowed in [
-            owner("/opt/X"),
-            owner("/usr/local/lib/pkgconfig"),
             artifacts(json!([
                 [":pkg", ["x.pkg"]],
                 [":postflight_steps", {":steps": [
-                    {":type": "set_ownership", ":paths": [{":path": "/Applications/MAMP"}]}]}]
+                    {":type": "set_ownership", ":paths": [
+                        {":path": "/Applications/MAMP"}, {":path": "/opt/X"},
+                        {":path": "/usr/local/lib/pkgconfig"}, {":path": "/Library/X/x"}]}]}]
             ])),
+            step(json!({":type": "set_ownership", ":non_recursive": true,
+                        ":paths": [{":path": "/usr/local/include"}]})),
             artifacts(json!([
                 [":app", ["X.app"]],
                 [":postflight_steps", {":steps": [
