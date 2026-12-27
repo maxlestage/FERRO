@@ -46,6 +46,9 @@ const LARGEST: usize = 64 * 1024 * 1024;
 /// The largest other file that is read whole: a catalog, or FERRO.
 const MOST: u64 = 512 * 1024 * 1024;
 
+/// A catalog, or FERRO: its name in a mirror, and what it holds.
+type Named = (String, Vec<u8>);
+
 /// What a file of a mirror holds: anybody may have put something else there.
 fn content(path: &Path) -> std::io::Result<Vec<u8>> {
     ferro_platform::read_ordinary(path, MOST)

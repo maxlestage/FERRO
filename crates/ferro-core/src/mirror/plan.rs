@@ -14,8 +14,8 @@ use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use super::{
-    Asked, Counted, Document, LeftOut, MirrorPackage, MirrorSystem, OfficialThere, Piece, Work,
-    document_in, files_in, io_error, refused, whole,
+    Asked, Counted, Document, LeftOut, MirrorPackage, MirrorSystem, Named, OfficialThere, Piece,
+    Work, document_in, files_in, io_error, refused, whole,
 };
 use crate::brew::made_on;
 use crate::catalog::{self, ARCHIVE, Publisher};
@@ -54,7 +54,7 @@ pub struct MirrorPlan {
     pub(super) pieces: Vec<Piece>,
     /// Catalogs, by their name in the mirror: put there once their files are.
     #[serde(skip)]
-    pub(super) catalogs: Vec<(String, Vec<u8>)>,
+    pub(super) catalogs: Vec<Named>,
     #[serde(skip)]
     pub(super) official: Option<OfficialThere>,
     #[serde(skip)]
@@ -469,7 +469,7 @@ impl Ferro {
         &self,
         ground: &Ground<'_>,
         publisher: &Publisher,
-        catalogs: &mut Vec<(String, Vec<u8>)>,
+        catalogs: &mut Vec<Named>,
         notes: &mut Vec<String>,
     ) -> (Option<Catalog>, Option<OfficialThere>) {
         if !catalog::wanted(self.config.registry.official, publisher.embedded) {
@@ -679,7 +679,7 @@ impl Ferro {
         names: &Names,
         system: &mut MirrorSystem,
         pieces: &mut Pieces,
-        catalogs: &mut Vec<(String, Vec<u8>)>,
+        catalogs: &mut Vec<Named>,
     ) -> Result<(), Error> {
         let store = self.brew_store(tag);
         let api = &self.config.homebrew.api;

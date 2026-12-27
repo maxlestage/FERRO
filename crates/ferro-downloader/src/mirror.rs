@@ -17,7 +17,8 @@ use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, CONTENT_RANGE, RANGE};
 
 use crate::{
-    Answer, Ask, DownloadError, Downloaded, Downloader, io_error, part_path, public_token,
+    Answer, Ask, DownloadError, Downloaded, Downloader, NotMirrored, io_error, part_path,
+    public_token,
 };
 
 /// Where a mirror is, and what it has under a name.
@@ -96,6 +97,16 @@ impl Mirror {
 }
 
 const ALONE: &str = "and nothing else is asked (`download.mirror_only`)";
+
+fn not_mirrored(url: &str, mirror: &Mirror, has: &'static str, instead: String) -> DownloadError {
+    DownloadError::NotMirrored(Box::new(NotMirrored {
+        adding: String::new(),
+        url: url.to_owned(),
+        mirror: mirror.to_string(),
+        has,
+        instead,
+    }))
+}
 
 /// An error of one's own server is not one of the file: the others are still looked for
 /// elsewhere.
@@ -184,17 +195,11 @@ impl Downloader {
             );
             lies = true;
         }
-        let missing = |instead: String| DownloadError::NotMirrored {
-            adding: String::new(),
-            url: url.to_owned(),
-            mirror: mirror.to_string(),
-            has: if lies {
-                "has a wrong one"
-            } else {
-                "does not have it"
-            },
-            instead,
+        let has = match lies {
+            true => "has a wrong one",
+            false => "does not have it",
         };
+        let missing = |instead: String| not_mirrored(url, mirror, has, instead);
         if mirror.only {
             return Err(missing(ALONE.to_owned()));
         }
@@ -236,13 +241,7 @@ impl Downloader {
             return self.fetch(url, ask, destination, progress);
         };
         let error = if mirror.only {
-            DownloadError::NotMirrored {
-                adding: String::new(),
-                url: url.to_owned(),
-                mirror: mirror.to_string(),
-                has: "does not have it",
-                instead: ALONE.to_owned(),
-            }
+            not_mirrored(url, mirror, "does not have it", ALONE.to_owned())
         } else {
             match self.fetch(url, ask, destination, progress) {
                 Err(error) if passes(&error) => error,

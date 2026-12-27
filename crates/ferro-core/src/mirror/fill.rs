@@ -17,8 +17,8 @@ use serde::Serialize;
 
 use super::plan::{Binary, MirrorPlan, brew_catalog};
 use super::{
-    Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem, PARTIAL,
-    Piece, document_in, files_in, io_error, refused, whole,
+    Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem, Named,
+    PARTIAL, Piece, document_in, files_in, io_error, refused, whole,
 };
 use crate::catalog::{ARCHIVE, Publisher};
 use crate::{Error, Ferro, Published};
@@ -575,7 +575,7 @@ impl Ferro {
         room: &Room<'_>,
         binary: &Binary,
         publisher: &Publisher,
-    ) -> Result<(Vec<(String, Vec<u8>)>, u64), Error> {
+    ) -> Result<(Vec<Named>, u64), Error> {
         let Binary {
             published, text, ..
         } = binary;

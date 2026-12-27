@@ -52,15 +52,8 @@ pub enum DownloadError {
     #[error("the download was stopped")]
     Stopped,
     /// Neither the mirror nor, if it could be asked, its own address has it.
-    #[error("{url} cannot be had: the mirror {mirror} {has}, {instead}{adding}")]
-    NotMirrored {
-        /// How to add it (see [`DownloadError::of`]).
-        adding: String,
-        url: String,
-        mirror: String,
-        has: &'static str,
-        instead: String,
-    },
+    #[error(transparent)]
+    NotMirrored(Box<NotMirrored>),
     /// Not something a mirror has.
     #[error(
         "{url} is not asked: only the mirror {mirror} is (`ferro config set download.mirror_only false` lets the network be used)"
@@ -68,11 +61,25 @@ pub enum DownloadError {
     MirrorOnly { url: String, mirror: String },
 }
 
+/// What a mirror does not have.
+#[derive(Debug, thiserror::Error)]
+#[error("{url} cannot be had: the mirror {mirror} {has}, {instead}{adding}")]
+pub struct NotMirrored {
+    /// How to add it (see [`DownloadError::of`]).
+    adding: String,
+    url: String,
+    mirror: String,
+    has: &'static str,
+    /// What came of the other places.
+    instead: String,
+}
+
 impl DownloadError {
     /// Says how a mirror gets the package this was about, or the system (`--system <tag>`).
     #[must_use]
     pub fn of(mut self, package: &str) -> DownloadError {
-        if let DownloadError::NotMirrored { mirror, adding, .. } = &mut self {
+        if let DownloadError::NotMirrored(missing) = &mut self {
+            let mirror = &missing.mirror;
             // The directory behind an address is not known here.
             let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
             let directory = if !mirror.starts_with('/') {
@@ -82,7 +89,7 @@ impl DownloadError {
             } else {
                 format!("'{}'", mirror.replace('\'', "'\\''"))
             };
-            *adding = format!(
+            missing.adding = format!(
                 ". With a network, `ferro mirror update {directory} {package}` puts it there"
             );
         }
