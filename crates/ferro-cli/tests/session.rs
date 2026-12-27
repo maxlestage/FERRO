@@ -499,8 +499,9 @@ fn another_ferro_is_waited_for_until_it_is_done_or_not() {
     assert_eq!(world.installed(), ["app"]);
 }
 
-/// Several packages, each needing the one before.
+/// Several packages, each needing the one before, downloaded one after the other.
 fn many(world: &World, count: usize) -> Vec<String> {
+    world.set("[download]\nparallel = 1\n");
     let all: Vec<String> = (0..count).map(|n| format!("p{n:02}")).collect();
     for (at, name) in all.iter().enumerate() {
         let needs: Vec<&str> = all[..at].last().map(String::as_str).into_iter().collect();
@@ -509,12 +510,20 @@ fn many(world: &World, count: usize) -> Vec<String> {
     all
 }
 
+/// The installation goes no further than before `package`, however long a test takes to act.
+fn hold(world: &World, package: &str) -> String {
+    let path = format!("/{package}-1.0.0.tar.gz");
+    world.server.hold_after(&path, 100);
+    path
+}
+
 #[test]
 fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
     let world = World::new();
-    let all = many(&world, 30);
+    let all = many(&world, 12);
+    let held = hold(&world, "p08");
     let mut talk = world.talk();
-    talk.go(Want::Install(own("p29")));
+    talk.go(Want::Install(own("p11")));
     talk.installs("p03");
     let (status, said) = talk.leave();
     assert!(status.success() && said.is_empty(), "{status}: {said}");
@@ -522,12 +531,13 @@ fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
     assert!(end.stopped && end.troubles.is_empty(), "{end:?}");
     // Those that were begun, and no other.
     let done = names(&end.done);
-    assert!((4..30).contains(&done.len()), "{done:?}");
+    assert!((4..9).contains(&done.len()), "{done:?}");
     assert_eq!(done, all[..done.len()]);
     assert_eq!(world.installed(), done);
     world.is_sound();
     // Nobody holds it.
-    assert!(world.ferro(&["install", "p29"]).status.success());
+    world.server.release(&held);
+    assert!(world.ferro(&["install", "p11"]).status.success());
     assert_eq!(world.installed(), all);
 }
 
@@ -535,9 +545,10 @@ fn left_during_an_installation_it_finishes_a_package_and_frees_the_rest() {
 #[test]
 fn when_what_it_tells_is_read_no_more_it_leaves() {
     let world = World::new();
-    many(&world, 30);
+    many(&world, 12);
+    let held = hold(&world, "p08");
     let (mut talk, told) = Talk::unread(world.command(&["session"]));
-    talk.ask(&Ask::Plan(Want::Install(own("p29"))));
+    talk.ask(&Ask::Plan(Want::Install(own("p11"))));
     let mut told = BufReader::new(told);
     told.read_line(&mut String::new()).unwrap();
     talk.ask(&Ask::Go { plan: 1 });
@@ -547,12 +558,15 @@ fn when_what_it_tells_is_read_no_more_it_leaves() {
         told.read_line(&mut line).unwrap();
     }
     drop(told);
+    // It may have told all it has to before that, and be waiting for what is held.
+    talk.ask(&Ask::Hello);
     let (status, said) = talk.ended();
     assert!(status.success() && said.is_empty(), "{status}: {said}");
     let installed = world.installed();
-    assert!((1..30).contains(&installed.len()), "{installed:?}");
+    assert!((1..9).contains(&installed.len()), "{installed:?}");
     world.is_sound();
-    assert!(world.ferro(&["install", "p29"]).status.success());
+    world.server.release(&held);
+    assert!(world.ferro(&["install", "p11"]).status.success());
 
     // With nothing going on, the first message that nobody can read is enough.
     let (mut talk, told) = Talk::unread(world.command(&["session"]));
@@ -606,8 +620,9 @@ fn killed_at_any_moment_it_leaves_what_the_next_one_puts_right() {
     let mut pauses = [0, 1, 3, 7, 13, 21].into_iter();
     loop {
         let mut talk = world.talk();
-        let card = talk.go(Want::Install(own("p23")));
+        let (plan, card) = talk.plan(Want::Install(own("p23")));
         let Some(pause) = pauses.next() else {
+            talk.ask(&Ask::Go { plan });
             let end = talk.end();
             assert!(end.troubles.is_empty() && end.left.is_empty(), "{end:?}");
             talk.leaves();
@@ -616,10 +631,14 @@ fn killed_at_any_moment_it_leaves_what_the_next_one_puts_right() {
         let first = card.changes.first().unwrap();
         assert!(matches!(first.how, How::Install { .. }), "{first:?}");
         let name = first.id.name.clone();
+        // Killed late, it has not done all of it.
+        let held = hold(&world, &card.changes[3].id.name);
+        talk.ask(&Ask::Go { plan });
         talk.installs(&name);
         std::thread::sleep(Duration::from_millis(pause));
         talk.child.kill().unwrap();
         assert_eq!(talk.child.wait().unwrap().signal(), Some(9));
+        world.server.release(&held);
     }
     assert_eq!(world.installed(), all);
     world.is_sound();
