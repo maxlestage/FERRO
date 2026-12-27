@@ -54,6 +54,32 @@ impl Tag {
         }
     }
 
+    /// Every system Homebrew publishes for, the newest macOS first.
+    pub fn all() -> impl Iterator<Item = Tag> {
+        let macs = MACOS
+            .iter()
+            .flat_map(|(name, _)| [format!("arm64_{name}"), (*name).to_owned()]);
+        let linux = ["x86_64_linux", "arm64_linux"].map(str::to_owned);
+        macs.chain(linux).map(Tag)
+    }
+
+    /// The tag written so, when Homebrew publishes for it.
+    pub fn parse(text: &str) -> Option<Tag> {
+        Tag::all().find(|tag| tag.0 == text)
+    }
+
+    pub fn platform(&self) -> Platform {
+        let os = match self.is_linux() {
+            true => Os::Linux,
+            false => Os::Macos,
+        };
+        let arch = match self.0.starts_with("arm64_") {
+            true => Arch::Aarch64,
+            false => Arch::X86_64,
+        };
+        Platform::new(os, arch)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -112,5 +138,12 @@ mod tests {
         assert_eq!(linux.default_prefix(), "/home/linuxbrew/.linuxbrew");
         assert_eq!(linux.macos(), None);
         assert_eq!(Tag("arm64_sequoia".into()).macos(), Some(15));
+        assert_eq!(
+            Tag::parse("arm64_linux").unwrap().platform().arch,
+            Arch::Aarch64
+        );
+        assert_eq!(Tag::parse("sonoma").unwrap().platform(), intel);
+        assert_eq!(Tag::parse("arm64_tahoe").unwrap().platform(), mac);
+        assert_eq!(Tag::parse("linux"), None);
     }
 }

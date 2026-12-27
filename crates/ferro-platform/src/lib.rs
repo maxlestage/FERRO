@@ -134,6 +134,12 @@ pub fn is_mine(meta: &std::fs::Metadata) -> bool {
     std::os::unix::fs::MetadataExt::uid(meta) == rustix::process::geteuid().as_raw()
 }
 
+/// The bytes that this user can still write where `path` is, when the system says it.
+pub fn room(path: &Path) -> Option<u64> {
+    let disk = rustix::fs::statvfs(path).ok()?;
+    disk.f_bavail.checked_mul(disk.f_frsize)
+}
+
 /// Whether the current user can create files in `dir`.
 pub fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".ferro-write-test-{}", std::process::id()));
