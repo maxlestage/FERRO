@@ -30,7 +30,7 @@ jobs:
       matrix:
         os: [macos-latest, macos-15-intel]
         parts:
-          - { name: packages, run: survey packages upgrade own }
+          - { name: packages, run: survey packages upgrade own last }
           - { name: applications, run: mirror casks installers services retire }
         include:
           - { os: macos-latest, name: Apple Silicon }
