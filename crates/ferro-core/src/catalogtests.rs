@@ -205,6 +205,25 @@ fn a_catalog_published_by_the_ci_is_used_from_then_on() {
     assert!(ferro.update(None).unwrap().is_empty());
 }
 
+/// The published catalog tells nobody what to install, whatever is in it.
+#[test]
+fn a_catalog_brings_no_policy() {
+    let site = Site::new();
+    let mut ferro = site.ferro();
+    let mut published = catalog(40_101, "1.90.0");
+    let place = ferro_registry::carried::PLACE.to_owned();
+    let rules = "[packages]\ndeny = [\"*\"]\n";
+    published.files.push((place, rules.to_owned()));
+    site.publish("dl", &published);
+    let report = site.update(&mut ferro);
+    assert!(
+        report.error.is_none() && report.policy.is_none(),
+        "{report:?}"
+    );
+    assert!(ferro.policies().is_empty());
+    assert!(ferro.policy_to_follow(OFFICIAL_REGISTRY).is_err());
+}
+
 /// What the projects say travels with the catalog, and never keeps it from being used.
 #[test]
 fn a_catalog_says_when_the_projects_released_their_latest_version() {

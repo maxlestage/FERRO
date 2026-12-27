@@ -342,8 +342,8 @@ pub enum Command {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// The rules of this environment (policy.toml): registries, packages, versions,
-    /// attestations, platforms, builds, services
+    /// The rules of this environment (policy.toml), or those of a company, carried by its
+    /// registry: registries, packages, versions, attestations, platforms, builds, services
     Policy {
         #[command(subcommand)]
         command: PolicyCommand,
@@ -778,8 +778,8 @@ pub enum ProfileCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PolicyCommand {
-    /// The policies in force, that of the machine (/etc/ferro/policy.toml) and that of this
-    /// environment, and their files
+    /// The policies in force, that of the machine (/etc/ferro/policy.toml), the one that is
+    /// followed and that of this environment, and where they come from
     Show,
     /// Check the policies in force (or --file alone) against all that is here: the packages, those
     /// of Homebrew, the versions kept, the services (exit code 1 when something breaks it)
@@ -796,8 +796,25 @@ pub enum PolicyCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Remove the policy of this environment (that of the machine stays)
+    /// Remove the policy of this environment (that of the machine and the one that is followed
+    /// stay)
     Clear,
+    /// Put in force, for every profile, the policy that a signed registry carries
+    /// (formulas/RULES.policy); `ferro update` then takes the newer ones
+    #[command(arg_required_else_help = true)]
+    Follow {
+        /// A registry added with `ferro tap add --key`
+        registry: String,
+        /// Accept these rules and these keys without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Stop following the policy of a registry, whichever it is
+    Unfollow {
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

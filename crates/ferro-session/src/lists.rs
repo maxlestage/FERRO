@@ -147,7 +147,8 @@ impl Reader {
         for warning in ferro.registries().warnings() {
             self.tell(Tell::Warning(warning.replace('\n', " ")));
         }
-        if let Some(warning) = ferro.policy_warning() {
+        let warnings = [ferro.policy_warning(), ferro.followed_notice()];
+        for warning in warnings.into_iter().flatten() {
             self.tell(Tell::Warning(warning));
         }
         let mut lists = Lists {

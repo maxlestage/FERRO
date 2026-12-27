@@ -118,6 +118,44 @@ fn a_warning_takes_the_place_of_the_line_of_the_downloads() {
     }
 }
 
+/// It is asked about after it is shown, and not before.
+#[test]
+fn a_policy_is_followed_once_somebody_says_yes() {
+    let dir = TempDir::new("cli-terminal");
+    let home = dir.path().join("ferro");
+    let (registry, key) = (dir.path().join("company"), dir.path().join("key"));
+    std::fs::create_dir_all(registry.join("formulas")).unwrap();
+    let rules = "[packages]\ndeny = [\"other\"]\n";
+    std::fs::write(registry.join("formulas/RULES.policy"), rules).unwrap();
+    let public = ferro_core::generate_key(&key).unwrap().to_string();
+    ferro_core::sign_registry(&registry, &key, 30).unwrap();
+    let ferro = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(args)
+            .env("FERRO_HOME", &home)
+            .env("HOME", dir.path())
+            .env("FERRO_HOMEBREW", "0")
+            .env("NO_COLOR", "1");
+        command
+    };
+    let source = registry.to_str().unwrap();
+    let added = ferro(&["tap", "add", "company", source, "--key", &public]);
+    on_a_terminal(added, |_, _| {});
+    let mut answers = ["y\n"].into_iter();
+    let shown = on_a_terminal(ferro(&["policy", "follow", "company"]), |shown, keys| {
+        if shown.contains("Follow it? [y/N]")
+            && let Some(answer) = answers.next()
+        {
+            keys.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let (before, after) = shown.split_once("Follow it?").unwrap();
+    assert!(before.contains("deny = [\"other\"]"), "{shown}");
+    assert!(after.contains("that of company is followed"), "{shown}");
+    assert!(home.join("policy/followed.json").exists());
+}
+
 /// What is on the screen once `shown` was written there: only what an interface uses, which
 /// goes to a place and writes.
 fn screen(shown: &str) -> String {

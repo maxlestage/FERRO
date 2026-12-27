@@ -47,16 +47,19 @@ use crate::{Error, Ferro};
 
 mod again;
 mod check;
+mod follow;
 mod machine;
 mod names;
 mod renamed;
 mod shared;
 mod versions;
 
+pub(crate) use follow::{carried_problem, check_carried, check_delegated};
 pub(crate) use machine::Policies;
 pub(crate) use renamed::Renamed;
 
 pub use check::{NotJudged, PolicyCheck, Violation};
+pub use follow::{Followed, Following, PolicyUpdate, RuleChanges};
 pub use machine::InForce;
 use versions::{Covers, VersionRule};
 
@@ -160,9 +163,13 @@ pub struct Policy {
     pub platforms: PlatformRules,
     pub builds: BuildRules,
     pub services: ServiceRules,
-    /// The file it comes from, which each refusal names. Empty for the default rules.
+    /// The file it comes from, or the registry that carries it, which each refusal names.
+    /// Empty for the default rules.
     #[serde(skip)]
     pub origin: String,
+    /// Whether it comes from a registry.
+    #[serde(skip)]
+    carried: bool,
     /// As it was written, comments included: they say why.
     #[serde(skip)]
     text: String,
@@ -465,6 +472,19 @@ impl Policy {
         toml::to_string_pretty(self).unwrap_or_default()
     }
 
+    /// The same, for the terminal, when the rules are written by the owner of a registry:
+    /// without what is not seen.
+    pub fn to_show(&self) -> String {
+        let mut shown = String::new();
+        for line in self.to_toml().lines() {
+            let text = line.trim_start();
+            shown.push_str(&line[..line.len() - text.len()]);
+            shown.push_str(&ferro_security::printable(text, 2_000));
+            shown.push('\n');
+        }
+        shown
+    }
+
     fn unsigned(&self, registry: &str) -> String {
         format!(
             "{} requires signed registries, and `{registry}` is not signed",
@@ -526,11 +546,20 @@ impl Policy {
         }
     }
 
+    /// How it is called alone: a file by its path.
+    pub(crate) fn called(&self) -> String {
+        match self.carried {
+            true => self.named(),
+            false => self.origin.clone(),
+        }
+    }
+
     /// How a refusal calls it.
-    pub(crate) fn named(&self) -> String {
-        match self.origin.is_empty() {
-            true => "the policy".to_owned(),
-            false => format!("the policy {}", self.origin),
+    pub fn named(&self) -> String {
+        match (self.origin.is_empty(), self.carried) {
+            (true, _) => "the policy".to_owned(),
+            (false, true) => format!("the policy of {}", self.origin),
+            (false, false) => format!("the policy {}", self.origin),
         }
     }
 }
@@ -544,7 +573,8 @@ impl Ferro {
     /// Whether what each policy allows is known. While it is not, nothing is installed nor
     /// started.
     pub fn policy_usable(&self) -> Result<(), Error> {
-        match self.machine_unusable() {
+        let unusable = self.machine_unusable();
+        match unusable.or_else(|| self.followed_unusable()) {
             Some(unusable) => Err(unusable),
             None => self.environment_policy_usable(),
         }

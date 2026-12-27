@@ -12,6 +12,7 @@ use std::path::Path;
 use ferro_model::{Formula, PackageSpec, Version, parse_version};
 use ferro_security::printable;
 
+pub mod carried;
 pub mod catalog;
 pub mod manifest;
 pub mod projects;
@@ -656,9 +657,14 @@ impl RegistrySet {
     fn suggestions(&self, name: &str) -> Vec<String> {
         let mut names: Vec<String> = self
             .formulas()
-            .map(|(_, formula)| formula.package.name.clone())
-            .filter(|known| {
-                known.contains(name) || name.contains(known.as_str()) || distance(known, name) <= 2
+            .map(|(registry, formula)| (registry, formula.package.name.as_str()))
+            .filter(|(_, known)| {
+                known.contains(name) || name.contains(known) || distance(known, name) <= 2
+            })
+            // The same name is the one of another registry.
+            .map(|(registry, known)| match known == name {
+                true => format!("{registry}/{known}"),
+                false => known.to_owned(),
             })
             .collect();
         names.sort();
@@ -1397,6 +1403,8 @@ bin = ["{name}"]
         let set = RegistrySet::load(dir.path());
         let error = set.find(&spec("gripper")).unwrap_err().to_string();
         assert!(error.contains("did you mean grepper?"), "{error}");
+        let error = set.find(&spec("official/grepper")).unwrap_err().to_string();
+        assert!(error.contains("did you mean community/grepper?"), "{error}");
         let error = set.find(&spec("zzzzzz")).unwrap_err().to_string();
         assert_eq!(error, "no package named `zzzzzz` is known");
         assert!(matches!(

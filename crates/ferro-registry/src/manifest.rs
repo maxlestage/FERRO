@@ -138,15 +138,19 @@ pub struct Delegation {
     pub packages: Vec<String>,
 }
 
+/// Whether the package `name` is one of `packages`: names, or prefixes ending with `*`.
+pub(crate) fn covers(packages: &[String], name: &str) -> bool {
+    let mut patterns = packages.iter();
+    patterns.any(|pattern| match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == pattern,
+    })
+}
+
 impl Delegation {
     /// Whether the package `name` is delegated by this delegation.
     pub fn covers(&self, name: &str) -> bool {
-        self.packages
-            .iter()
-            .any(|pattern| match pattern.strip_suffix('*') {
-                Some(prefix) => name.starts_with(prefix),
-                None => name == pattern,
-            })
+        covers(&self.packages, name)
     }
 
     /// Whether every package `pattern` (a name or a prefix ending with `*`) names
@@ -328,6 +332,13 @@ pub struct Verified {
     /// The keys the registry is trusted with once the rotations it announces are
     /// followed: to be recorded when they differ from those it was checked with.
     pub trusted: String,
+    /// The SHA-256 of the [policy](crate::carried) that the keys of the registry signed, and
+    /// not those of a delegation. Known once verified, and not to whoever signs.
+    #[serde(skip)]
+    pub policy: Option<String>,
+    /// The keys that the rotations it announces replaced, from those it was checked with.
+    #[serde(skip)]
+    pub retired: Vec<String>,
 }
 
 /// A delegation of a registry whose signature holds.
@@ -744,9 +755,14 @@ fn rotation_numbers(directory: &Path) -> Result<Vec<u64>, TrustError> {
 /// The keys the registry is signed with, from `trusted`, once its rotations are
 /// followed: a rotation is applied when enough of the keys trusted at that point
 /// and enough of the keys it announces signed it. One already applied (its keys
-/// are those trusted) is passed; one signed by neither is refused.
-fn follow_rotations(directory: &Path, trusted: &KeySet) -> Result<KeySet, TrustError> {
+/// are those trusted) is passed; one signed by neither is refused. With them, those that
+/// were replaced, `trusted` first.
+fn follow_rotations(
+    directory: &Path,
+    trusted: &KeySet,
+) -> Result<(KeySet, Vec<String>), TrustError> {
     let mut keys = trusted.clone();
+    let mut retired = Vec::new();
     for number in rotation_numbers(directory)? {
         let (manifest_file, signature_file) = rotation_files(number);
         let in_rotation =
@@ -775,13 +791,14 @@ fn follow_rotations(directory: &Path, trusted: &KeySet) -> Result<KeySet, TrustE
         let by_trusted = signers_of(&keys, ROTATION_CONTEXT, &text, &signatures)
             .0
             .len();
-        if by_trusted >= keys.threshold() || next == keys {
+        if by_trusted >= keys.threshold() && next != keys {
+            retired.push(keys.to_string());
             keys = next;
         }
         // Otherwise a rotation of keys this client never trusted: the next ones may
         // still lead to the keys it trusts, or the manifest's check fails.
     }
-    Ok(keys)
+    Ok((keys, retired))
 }
 
 /// The root manifest as it is, unverified (to sign the next one).
@@ -1138,7 +1155,7 @@ pub fn verify_with(
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
     // The keys announced by the registry's rotations, from those trusted.
-    let keys = follow_rotations(directory, keys)?;
+    let (keys, retired) = follow_rotations(directory, keys)?;
     let (text, signatures) = read_signed(directory, MANIFEST, SIGNATURE)?;
     // Nothing of the manifest is believed before its signatures hold: each key
     // counts once, whatever the number of its signatures.
@@ -1159,6 +1176,10 @@ pub fn verify_with(
     verified.files = files;
     verified.delegations = delegations;
     verified.trusted = keys.to_string();
+    verified.retired = retired;
+    let mut root = manifest.files.iter();
+    let policy = root.find(|file| file.path == crate::carried::PLACE);
+    verified.policy = policy.map(|file| file.sha256.clone());
     Ok(verified)
 }
 
@@ -1412,6 +1433,8 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
         .join(", ");
     Verified {
         trusted: key.clone(),
+        policy: None,
+        retired: Vec::new(),
         key,
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),

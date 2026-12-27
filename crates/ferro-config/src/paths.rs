@@ -17,7 +17,7 @@ pub struct Paths {
     /// The policy of the machine, which holds for every account and every root: always
     /// [`MACHINE_POLICY`] for `ferro`. Neither the environment nor a setting changes it, which
     /// would be a way round it: only the code that calls FERRO does, such as its tests. `None`:
-    /// no such policy is looked for.
+    /// no such policy is looked for, nor the one [followed](Self::followed_policy).
     pub machine_policy: Option<PathBuf>,
 }
 
@@ -263,6 +263,14 @@ impl Paths {
         self.base.join("policy").join("machine.toml")
     }
 
+    /// The policy of a signed registry that is followed (`ferro policy follow`), for all the
+    /// profiles, with what says which registry it is. `None` where no policy but that of the
+    /// environment is looked for.
+    pub fn followed_policy(&self) -> Option<PathBuf> {
+        let looked_for = self.machine_policy.is_some();
+        looked_for.then(|| self.base.join("policy").join("followed.json"))
+    }
+
     /// Every directory, with what it is for.
     pub fn directories(&self) -> Vec<(&'static str, PathBuf)> {
         vec![
@@ -289,7 +297,7 @@ impl Paths {
 }
 
 /// Creates a directory only its owner can write to.
-fn create_private(dir: &Path) -> io::Result<()> {
+pub fn create_private(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if dir.is_dir() {
         return Ok(());

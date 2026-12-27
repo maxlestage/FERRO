@@ -692,9 +692,12 @@ fn a_copy_that_cannot_be_written_changes_nothing() {
     alone(&world);
     std::fs::write(world.copy().parent().unwrap(), "mine").unwrap();
     world.on_machine("[packages]\ndeny = [\"tool\"]\n");
-    let ferro = alone(&world);
+    let mut ferro = alone(&world);
     assert!(refused(&ferro, "tool").contains("tool is denied by"));
     assert_eq!(planned(&ferro, "other"), ["other 1.0.0"]);
+    // Nor is a policy followed there.
+    assert!(!ferro.policy_unfollow().unwrap());
+    drop(ferro);
     std::fs::remove_file(world.machine()).unwrap();
     assert_eq!(planned(&alone(&world), "tool"), ["tool 1.0.0"]);
     let aside = std::fs::read_to_string(world.copy().parent().unwrap());

@@ -25,8 +25,19 @@ impl Ferro {
         }
     }
 
+    /// Says, once for a command that installs, what there is to say of the policy that is
+    /// followed.
+    fn notice(&self) {
+        if !self.policy_noticed.replace(true)
+            && let Some(notice) = self.followed_notice()
+        {
+            tracing::warn!("{notice}");
+        }
+    }
+
     /// Refuses the plan that a policy changed since does not let in, before anything changes.
     pub(crate) fn still_allowed(&self, plan: &Plan) -> Result<(), Error> {
+        self.notice();
         if !self.policy_moved {
             return Ok(());
         }
@@ -57,6 +68,7 @@ impl Ferro {
 
     /// The same for the packages of Homebrew.
     pub(crate) fn brew_still_allowed(&self, plan: &BrewPlan) -> Result<(), Error> {
+        self.notice();
         match self.policy_moved {
             true => self.brew_plan_allowed(plan),
             false => Ok(()),
@@ -65,6 +77,7 @@ impl Ferro {
 
     /// The same for its applications, and for the packages they need.
     pub(crate) fn casks_still_allowed(&self, plan: &CaskPlan) -> Result<(), Error> {
+        self.notice();
         if !self.policy_moved {
             return Ok(());
         }

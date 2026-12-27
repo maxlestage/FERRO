@@ -784,6 +784,12 @@ impl Output {
                 warning.replace('\n', " ")
             );
         }
+        if carries(info) {
+            self.hint(&format!(
+                "It carries a policy, which does nothing here unless it is followed: `ferro policy follow {}`.",
+                info.tap.name
+            ));
+        }
     }
 
     pub fn tap_info(&self, info: &TapInfo) {
@@ -814,6 +820,15 @@ impl Output {
                 };
                 row("Needs newer:", format!("{} ({used})", formula.package));
             }
+        }
+        if carries(info) {
+            row(
+                "Carries:",
+                format!(
+                    "a policy, for those who follow it (`ferro policy follow {}`)",
+                    tap.name
+                ),
+            );
         }
         if tap.kind != ferro_model::TapKind::Embedded {
             row(
@@ -1114,15 +1129,14 @@ impl Output {
                         crate::withdrawn::changes(self, &tap.name, changes);
                     }
                 }
-                (None, Some(error)) => self.line(&format!(
-                    "{} {:<12} {error}",
-                    self.paint(RED, "✗"),
-                    tap.name
-                )),
+                (None, Some(error)) => self.failed(&format!("{:<12} {error}", tap.name)),
                 (None, None) => {}
             }
             for note in &tap.notes {
                 self.note(&format!("  {note}"));
+            }
+            if let Some(policy) = &tap.policy {
+                crate::policy::looked_at(self, policy);
             }
         }
         if report.is_empty() {
@@ -1800,6 +1814,11 @@ impl Output {
 }
 
 /// Colors when they are forced, or when the output is a terminal that wants them.
+/// Whether a registry carries a policy that can be followed: its keys signed it.
+fn carries(info: &TapInfo) -> bool {
+    matches!(&info.signature, Some(SignatureStatus::Valid(verified)) if verified.policy.is_some())
+}
+
 fn colors_wanted(setting: Color) -> bool {
     match setting {
         Color::Always => true,
