@@ -2038,21 +2038,42 @@ fn sync_bundle(
         }
         return would_be_refused(ferro, bundle, out);
     }
-    let added = ferro.bundle_add_taps(bundle)?;
-    for tap in &added {
-        out.done(tap, "registry added");
-    }
-    let plan = ferro.plan_bundle(bundle)?;
-    out.plan(&plan, false);
-    confirm_builds(ferro, &plan, yes, out)?;
-    let mut synced = ferro.bundle_sync(bundle, prune, out)?;
-    synced.taps_added = added;
+    let synced = with_taps(ferro, bundle, out, |ferro, added, out| {
+        let plan = ferro.plan_bundle(bundle)?;
+        out.plan(&plan, false);
+        confirm_builds(ferro, &plan, yes, out)?;
+        let mut synced = ferro.bundle_sync(bundle, prune, out)?;
+        synced.taps_added = added.to_vec();
+        Ok(Some(synced))
+    })?;
+    let synced = synced.unwrap_or_default();
     if out.json {
         out.json(&synced);
     } else {
         out.synced(&synced, Whose::Bundle);
     }
     Ok(())
+}
+
+/// Does `rest` once the registries of `bundle` are added, and takes them back if it fails, or
+/// if it is not agreed to (`None`): but for those that something was installed from.
+fn with_taps<T>(
+    ferro: &mut Ferro,
+    bundle: &ferro_core::Bundle,
+    out: &mut Output,
+    rest: impl FnOnce(&mut Ferro, &[String], &mut Output) -> Result<Option<T>, ferro_core::Error>,
+) -> Result<Option<T>, ferro_core::Error> {
+    let added = ferro.bundle_add_taps(bundle)?;
+    for tap in &added.names {
+        out.done(tap, "registry added");
+    }
+    let done = rest(ferro, &added.names, out);
+    if !matches!(done, Ok(Some(_))) {
+        for tap in ferro.bundle_drop_taps(&added) {
+            out.done(&tap, "registry removed: nothing was installed from it");
+        }
+    }
+    done
 }
 
 /// `ferro snapshot …`
@@ -2232,22 +2253,24 @@ fn snapshot(
                 would_be_refused(ferro, &bundle, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
-            let added = ferro.bundle_add_taps(&bundle)?;
-            for tap in &added {
-                out.done(tap, "registry added");
-            }
-            let own = ferro.plan_bundle(&bundle)?;
-            out.plan(&own, false);
-            confirm_builds(ferro, &own, *yes, out)?;
-            let went = match plan {
-                Some(plan) => back::restore(ferro, plan, *yes, out)?,
-                None => back::Went::Done(Default::default(), Default::default()),
-            };
-            if let back::Went::Refused = went {
+            let done = with_taps(ferro, &bundle, out, |ferro, added, out| {
+                let own = ferro.plan_bundle(&bundle)?;
+                out.plan(&own, false);
+                confirm_builds(ferro, &own, *yes, out)?;
+                let went = match plan {
+                    Some(plan) => back::restore(ferro, plan, *yes, out)?,
+                    None => back::Went::Done(Default::default(), Default::default()),
+                };
+                if let back::Went::Refused = went {
+                    return Ok(None);
+                }
+                let mut restored = ferro.snapshot_restore(&bundle, out)?;
+                restored.synced.taps_added = added.to_vec();
+                Ok(Some((went, restored)))
+            })?;
+            let Some((went, mut restored)) = done else {
                 return Ok(ExitCode::FAILURE);
-            }
-            let mut restored = ferro.snapshot_restore(&bundle, out)?;
-            restored.synced.taps_added = added;
+            };
             if let back::Went::Done(plan, _) = &went {
                 let (started, problems) = ferro.brew_restore_services(&plan.services);
                 restored.services_started.extend(started);

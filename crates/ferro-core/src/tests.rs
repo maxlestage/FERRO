@@ -3214,19 +3214,23 @@ fn an_attestation_of_another_repository_is_refused() {
     assert!(ferro.db.installed("sigstore").unwrap().is_none());
 }
 
-#[test]
-fn a_false_attestation_is_refused_even_when_only_checked() {
-    let world = World::new();
-    // The signed statement, replaced by another one: its signature no longer holds.
+/// The signed statement, replaced by another one: its signature no longer holds.
+fn false_attestations() -> String {
     let mut document: serde_json::Value = serde_json::from_str(NPM_ATTESTATIONS).unwrap();
     for attestation in document["attestations"].as_array_mut().unwrap() {
         attestation["bundle"]["dsseEnvelope"]["payload"] =
             serde_json::Value::String("eyJfdHlwZSI6ImZvcmdlZCJ9".to_owned());
     }
+    document.to_string()
+}
+
+#[test]
+fn a_false_attestation_is_refused_even_when_only_checked() {
+    let world = World::new();
     publish_attested(
         &world,
         "https://github.com/sigstore/sigstore-js",
-        &document.to_string(),
+        &false_attestations(),
     );
     let mut ferro = world.ferro();
     let error = install(&mut ferro, &["sigstore"], InstallOptions::default()).unwrap_err();
@@ -3239,6 +3243,68 @@ fn a_false_attestation_is_refused_even_when_only_checked() {
     let audit = &ferro.audit(&["sigstore".to_owned()]).unwrap()[0];
     assert_eq!(audit.provenance.attestation, None);
     assert_eq!(world.server.hits("/sigstore-5.0.1.attestations.json"), 1);
+}
+
+/// A bundle that is stopped takes back the registry it brought, unless something came from it.
+#[test]
+fn a_bundle_stopped_by_a_false_attestation_leaves_no_registry() {
+    let world = World::new();
+    publish_attested(
+        &world,
+        "https://github.com/sigstore/sigstore-js",
+        &false_attestations(),
+    );
+    world.publish("app", "1.0.0", &[]);
+    let root = world.dir.path();
+    let source = root.join("source");
+    std::fs::rename(world.paths().registries().join("test"), &source).unwrap();
+    let source = source.display().to_string();
+    let mut here = world.ferro();
+    here.set_config("security.attestations", "off").unwrap();
+    here.tap_add("other", &source, None).unwrap();
+    let options = InstallOptions::default();
+    install(&mut here, &["app", "sigstore"], options).unwrap();
+    let all = here.bundle_export().unwrap();
+    let mut only = all.clone();
+    only.packages.retain(|p| p.name == "sigstore");
+    let mut there = Ferro::open(Paths::at(root.join("there"))).unwrap();
+    there.set_config("homebrew.enabled", "false").unwrap();
+    let named = |ferro: &Ferro| {
+        let taps = ferro.taps().unwrap();
+        taps.iter().any(|tap| tap.tap.name == "other")
+    };
+
+    let error = there.bundle_sync(&only, false, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::Attestation { .. }), "{error}");
+    assert!(!named(&there) && !there.registries.has("other"));
+    // The same when the registry was added first, to show the plan.
+    let added = there.bundle_add_taps(&only).unwrap();
+    assert!(named(&there));
+    there.bundle_sync(&only, false, &mut Silent).unwrap_err();
+    assert_eq!(there.bundle_drop_taps(&added), ["other"]);
+    assert!(!named(&there));
+    // What needs it is there.
+    let error = there.bundle_sync(&all, false, &mut Silent).unwrap_err();
+    assert!(matches!(error, Error::Attestation { .. }), "{error}");
+    assert_eq!(there.installed("app").unwrap().is_some(), named(&there));
+
+    // One that was here before the bundle is not its own.
+    if !named(&there) {
+        there.tap_add("other", &source, None).unwrap();
+    }
+    there.bundle_sync(&only, false, &mut Silent).unwrap_err();
+    assert!(named(&there));
+
+    // The second registry of a bundle cannot be had: neither stays.
+    let mut two = all;
+    let mut second = two.taps[0].clone();
+    second.name = "second".to_owned();
+    second.source = root.join("nowhere").display().to_string();
+    two.taps.push(second);
+    let mut empty = Ferro::open(Paths::at(root.join("empty"))).unwrap();
+    empty.set_config("homebrew.enabled", "false").unwrap();
+    empty.bundle_add_taps(&two).unwrap_err();
+    assert!(!named(&empty));
 }
 
 #[test]

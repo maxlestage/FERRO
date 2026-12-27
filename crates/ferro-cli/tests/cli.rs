@@ -4756,3 +4756,34 @@ fn a_package_of_a_line_answers_to_its_name_at_homebrew() {
     let said = world.fails(&["uninstall", "python@3.13"]);
     assert!(said.contains("python 3.13 is not kept"), "{said}");
 }
+
+/// The registry a bundle adds does not stay when the bundle is stopped, and it is said.
+#[test]
+fn a_bundle_that_is_stopped_takes_its_registry_back() {
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "other", "tool", "1.0.0", &[]);
+    let source = root.join("other").display().to_string();
+    world.ok(&["tap", "add", "other", &source]);
+    world.ok(&["install", "tool"]);
+    let exported = world.ok(&["bundle", "export", "-"]);
+    world.ok(&["uninstall", "tool"]);
+    world.ok(&["tap", "remove", "other"]);
+    let file = root.join("bundle.toml").display().to_string();
+    let changed = exported.replace("version = \"1.0.0\"", "version = \"1.0.1\"");
+    std::fs::write(&file, changed).unwrap();
+    for command in [
+        &["bundle", "import", &file][..],
+        &["snapshot", "restore", "--file", &file],
+    ] {
+        let output = world.ferro(command);
+        assert_eq!(output.status.code(), Some(1), "{command:?}");
+        let said = text(&output.stdout);
+        assert!(said.contains("registry added"), "{command:?}: {said}");
+        assert!(said.contains("registry removed: nothing"), "{said}");
+        assert!(!world.ok(&["tap", "list"]).contains("other"));
+    }
+    std::fs::write(&file, exported).unwrap();
+    world.ok(&["bundle", "import", &file]);
+    assert!(world.ok(&["tap", "list"]).contains("other"));
+}
