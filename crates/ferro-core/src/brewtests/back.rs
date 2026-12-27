@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::brewback::Before;
+use crate::tests::stopping::StopAt;
 
 /// `name version`, one for each package that is installed.
 fn there(ferro: &Ferro) -> Vec<String> {
@@ -134,15 +135,20 @@ fn what_was_removed_comes_back_as_it_was_without_a_network() {
     // As Homebrew reads it.
     assert_eq!(here("app").receipt.needs(), was.receipt.needs());
 
-    // Once it cannot be undone any more, nothing of it stays: here, it was undone.
+    // Whatever came after, as long as nothing newer of Homebrew's is to undo.
     ferro.brew_uninstall(&names, false).unwrap();
+    let after = |ferro: &mut Ferro, action: &str| {
+        command(ferro);
+        let id = ferro.db.begin(action, "x", "1").unwrap();
+        let done = TransactionStatus::Committed;
+        ferro.db.finish(id, done, None).unwrap();
+    };
     for _ in 0..21 {
-        let id = ferro.db.begin("install", "x", "1").unwrap();
-        ferro
-            .db
-            .finish(id, TransactionStatus::Committed, None)
-            .unwrap();
+        after(&mut ferro, "install");
     }
+    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 0);
+    // Then nothing of it stays.
+    after(&mut ferro, "brew-install");
     assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 3);
     assert!(ferro.brew_kept::<BrewFormula>("app", "1.0").is_some());
     ferro.brew_sweep(&ferro.brew_place().unwrap());
@@ -579,4 +585,55 @@ fn a_snapshot_says_what_it_does_not_know() {
     ] {
         assert!(part(wrong).is_err(), "{wrong}");
     }
+}
+
+/// More packages than what the history is looked at for the last operations.
+#[test]
+fn a_long_rollback_that_was_stopped_goes_on() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    let names: Vec<String> = (10..36).map(|i| format!("p{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &names {
+        world.publish(name, "1.0", &[]);
+    }
+    let mut ferro = world.ferro();
+    command(&ferro);
+    install(&mut ferro, &["p10"], Mode::Install).unwrap();
+    command(&ferro);
+    install(&mut ferro, &refs[1..], Mode::Install).unwrap();
+    command(&ferro);
+    ferro.brew_uninstall(&names, false).unwrap();
+    drop(ferro);
+    for name in &names {
+        world.publish(name, "2.0", &[]);
+    }
+    let mut ferro = world.ferro();
+    command(&ferro);
+    let back = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
+    assert_eq!(back.steps.len(), 26);
+    let stop = Stop::default();
+    ferro.set_stop(stop.clone());
+    let mut progress = StopAt {
+        stop,
+        name: "p33",
+        steps: Vec::new(),
+    };
+    let stopped = ferro.brew_go_back(&back, &mut progress).unwrap_err();
+    assert!(matches!(stopped, Error::Stopped { .. }), "{stopped}");
+    ferro.set_stop(Stop::default());
+    let done = there(&ferro).len();
+    assert!((21..26).contains(&done), "{done}");
+
+    // Nothing of the others was forgotten, and the same command goes on.
+    assert_eq!(ferro.cleanup(false, false).unwrap().cache_files, 0);
+    ferro.brew_sweep(&ferro.brew_place().unwrap());
+    offline(&mut ferro);
+    command(&ferro);
+    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+    assert!(back.left.is_empty(), "{:?}", back.left);
+    assert_eq!(back.steps.len(), 26 - done);
+    assert_eq!(there(&ferro).len(), 26);
 }

@@ -370,6 +370,20 @@ fn counts(record: &TransactionRecord) -> bool {
     done && record.reverted_by.is_none() && actions.contains(&record.action.as_str())
 }
 
+/// What an operation found, when it was written.
+fn before(db: &Database, record: &TransactionRecord) -> Option<Before> {
+    let text = db.before(record.id).ok().flatten()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether an operation is one that is undone when none is named: not one that undid
+/// another, interrupted or not.
+fn is_to_undo(db: &Database, record: &TransactionRecord) -> bool {
+    let failed = record.status == TransactionStatus::Failed;
+    let undoing = || before(db, record).is_some_and(|before| before.undoing);
+    counts(record) && record.reverts.is_none() && !(failed && undoing())
+}
+
 /// The version that an older FERRO wrote that an operation replaced.
 fn replaced(record: &TransactionRecord) -> Option<&str> {
     let named = matches!(record.action.as_str(), "brew-upgrade" | "brew-switch");
@@ -391,17 +405,26 @@ impl Ferro {
     // ----- What may come back ------------------------------------------------------------
 
     /// The operations of Homebrew's packages that `ferro rollback` may be asked to undo: the
-    /// last ones, and all those of the last command, however many it changed.
+    /// last ones, and all those of the last command that has some left to undo, however many it
+    /// changed and whatever came after. A rollback that was stopped may have filled the history.
     fn brew_undoable(db: &Database) -> Result<Vec<TransactionRecord>, Error> {
         let mut records = db.history(ROLLBACK_DEPTH)?;
-        let command = records.iter().find(|r| counts(r) && r.reverts.is_none());
-        if let Some(batch) = command.and_then(|r| r.batch) {
-            for record in db.batch(batch)? {
-                if !records.iter().any(|r| r.id == record.id) {
-                    records.push(record);
-                }
+        let (mut depth, mut looked) = (ROLLBACK_DEPTH, records.clone());
+        let last = loop {
+            let last = looked.iter().find(|record| is_to_undo(db, record));
+            if last.is_some() || looked.len() < depth as usize {
+                break last.cloned();
             }
-        }
+            depth = depth.saturating_mul(8);
+            looked = db.history(depth)?;
+        };
+        let command = match last.as_ref().and_then(|last| last.batch) {
+            Some(batch) => db.batch(batch)?,
+            None => last.into_iter().collect(),
+        };
+        let new = |record: &TransactionRecord| !records.iter().any(|r| r.id == record.id);
+        let command: Vec<_> = command.into_iter().filter(new).collect();
+        records.extend(command);
         records.retain(counts);
         Ok(records)
     }
@@ -507,7 +530,7 @@ impl Ferro {
             }
             BrewUndo::Package(name) => {
                 let mut history = self.db.history(u32::MAX)?;
-                history.retain(|r| r.package == *name && self.is_to_undo(r));
+                history.retain(|r| r.package == *name && is_to_undo(&self.db, r));
                 match history.into_iter().next() {
                     Some(record) => self.brew_undo(vec![record]),
                     None => Err(Error::NothingToRollBackFor(name.clone())),
@@ -515,7 +538,7 @@ impl Ferro {
             }
             BrewUndo::Last => {
                 let history = self.db.history(u32::MAX)?;
-                let undoable = |r: &&TransactionRecord| self.is_to_undo(r);
+                let undoable = |r: &&TransactionRecord| is_to_undo(&self.db, r);
                 let mut seen = HashSet::new();
                 for record in history.iter().filter(undoable) {
                     let of = |r: &TransactionRecord| r.batch.map_or((0, r.id), |b| (1, b));
@@ -537,18 +560,6 @@ impl Ferro {
                 Err(Error::NothingToRollBack)
             }
         }
-    }
-
-    /// Whether an operation is one that is undone when none is named: not one that undid
-    /// another, interrupted or not.
-    fn is_to_undo(&self, record: &TransactionRecord) -> bool {
-        let undoing = || {
-            let before = self.db.before(record.id).ok().flatten();
-            let before = before.and_then(|text| serde_json::from_str::<Before>(&text).ok());
-            before.is_some_and(|before| before.undoing)
-        };
-        let failed = record.status == TransactionStatus::Failed;
-        counts(record) && record.reverts.is_none() && !(failed && undoing())
     }
 
     /// Whether this operation of the history was on a package of Homebrew.
