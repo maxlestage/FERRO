@@ -429,30 +429,8 @@ impl Linker<'_> {
         if is_cask_link(self.prefix, path) {
             return true;
         }
-        let Some(formula) = self.formula else {
-            return false;
-        };
-        // Another user's file was not put there by a package manager.
-        let user = |path: &Path| fs::metadata(path).ok().map(|m| m.uid());
-        if user(path).is_none() || user(path) != user(self.prefix.cellar()) {
-            return false;
-        }
-        let owner = self.prefix.owner(path);
-        if let Some(owner) = &owner
-            && owner.receipt().and_then(|r| r.tap()).is_none()
-        {
-            return false;
-        }
-        let below = path.strip_prefix(self.prefix.root()).unwrap_or(path);
-        formula
-            .link_overwrite
-            .iter()
-            .any(|allowed| covers(allowed, below))
-            || owner.is_some_and(|owner| {
-                owner.name != formula.name
-                    && stem(&owner.name) == stem(&formula.name)
-                    && (!owner.name.contains('@') || formula.versioned.contains(&owner.name))
-            })
+        self.formula
+            .is_some_and(|formula| replaces(self.prefix, formula, path))
     }
 
     fn directory(&mut self, dir: &Path) -> Result<(), Stop> {
@@ -924,6 +902,18 @@ pub fn conflicts(prefix: &Prefix, keg: &Keg) -> Result<Vec<Conflict>, BrewError>
     Ok(Rehearsal::run(prefix, keg)?.conflicts)
 }
 
+/// The same, but for what `formula` may take the place of: `keg` may still be where it was
+/// prepared.
+pub fn conflicts_of(
+    prefix: &Prefix,
+    keg: &Keg,
+    formula: &BrewFormula,
+) -> Result<Vec<Conflict>, BrewError> {
+    let mut conflicts = conflicts(prefix, keg)?;
+    conflicts.retain(|conflict| !replaces(prefix, formula, &conflict.path));
+    Ok(conflicts)
+}
+
 /// The links that a linked package should have and has not. A place taken by something
 /// else is not one: it is among its [`conflicts`].
 pub fn missing(prefix: &Prefix, keg: &Keg) -> Result<Vec<PathBuf>, BrewError> {
@@ -987,6 +977,31 @@ fn leads_nowhere(link: &Path) -> bool {
         Ok(_) => false,
         Err(error) => error.kind() != io::ErrorKind::PermissionDenied,
     }
+}
+
+/// Whether `formula` says that it replaces `path`, or a version of it under another name has it.
+fn replaces(prefix: &Prefix, formula: &BrewFormula, path: &Path) -> bool {
+    // Another user's file was not put there by a package manager.
+    let user = |path: &Path| fs::metadata(path).ok().map(|m| m.uid());
+    if user(path).is_none() || user(path) != user(prefix.cellar()) {
+        return false;
+    }
+    let owner = prefix.owner(path);
+    if let Some(owner) = &owner
+        && owner.receipt().and_then(|r| r.tap()).is_none()
+    {
+        return false;
+    }
+    let below = path.strip_prefix(prefix.root()).unwrap_or(path);
+    formula
+        .link_overwrite
+        .iter()
+        .any(|allowed| covers(allowed, below))
+        || owner.is_some_and(|owner| {
+            owner.name != formula.name
+                && stem(&owner.name) == stem(&formula.name)
+                && (!owner.name.contains('@') || formula.versioned.contains(&owner.name))
+        })
 }
 
 /// Whether an entry of `link_overwrite` covers a path: the path itself, a directory
