@@ -1244,6 +1244,38 @@ fn a_command_that_cannot_be_undone_says_what_came_before() {
 }
 
 #[test]
+fn an_operation_that_changed_nothing_is_not_in_the_way() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &[]);
+    world.publish("other", "1.0", &[]);
+    let mut ferro = world.ferro();
+    command(&ferro);
+    let own = ferro.db.begin("install", "tool", "1").unwrap();
+    let done = TransactionStatus::Committed;
+    ferro.db.finish(own, done, None).unwrap();
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+    // The power goes before the first change.
+    command(&ferro);
+    let before = Before::of(&ferro.brew_place().unwrap().prefix, "other");
+    ferro
+        .brew_begin("brew-install", ("other", "1.0"), &before)
+        .unwrap();
+    drop(ferro);
+    let mut ferro = world.ferro();
+    ferro.brew_put_right().unwrap();
+    assert_eq!(ferro.whose_operation(own, true).unwrap(), (true, true));
+    command(&ferro);
+    let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
+    assert_eq!(back.steps.len(), 1, "{back:?}");
+    assert!(there(&ferro).is_empty());
+    // What is left of that command is about FERRO's own package alone.
+    assert_eq!(ferro.whose_operation(own, true).unwrap(), (false, true));
+}
+
+#[test]
 fn what_was_interrupted_before_it_was_held_is_held() {
     if !ready() {
         return;

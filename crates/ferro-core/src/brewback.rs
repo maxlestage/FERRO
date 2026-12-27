@@ -673,18 +673,23 @@ impl Ferro {
         }
     }
 
-    /// Whether this operation of the history was on a package of Homebrew, and whether one is
-    /// to undo on a package of FERRO's own. `all`: any of those of its command.
+    /// Whether undoing this operation of the history, or with `all` those of its command, is
+    /// about packages of Homebrew, and whether it is about FERRO's own.
     pub fn whose_operation(&self, id: i64, all: bool) -> Result<(bool, bool), Error> {
         let Some(record) = self.db.transaction(id)? else {
             return Ok((false, true));
         };
+        let theirs = record.action.starts_with("brew-");
         let records = match record.batch.filter(|_| all) {
             Some(batch) => self.db.batch(batch)?,
             None => vec![record],
         };
-        let theirs = |r: &TransactionRecord| r.action.starts_with("brew-");
-        Ok((records.iter().any(theirs), records.iter().any(is_undoable)))
+        // Those that were undone already are not to keep the others from it.
+        let of_homebrew = |record: &TransactionRecord| is_to_undo(&self.db, record);
+        Ok((
+            theirs || records.iter().any(of_homebrew),
+            records.iter().any(is_undoable),
+        ))
     }
 
     /// What undoing these operations comes to: each package is again what the first of them
@@ -763,7 +768,9 @@ impl Ferro {
                 let ids = of.iter().map(|record| record.id);
                 todo.settled
                     .extend(ids.map(|id| (id, cut.map(|cut| cut.id))));
-                if cut.is_none() {
+                if cut.is_none() && end.status == TransactionStatus::Failed {
+                    // Interrupted before it changed anything: the one before it is the last.
+                } else if cut.is_none() {
                     // Put back by hand, or never changed.
                     let why = match (&was, end.action.as_str()) {
                         (Some(was), "brew-install") if *was == end.version => {
