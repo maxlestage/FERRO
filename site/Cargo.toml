@@ -35,7 +35,7 @@ paquets = { git = "https://github.com/maxlestage/Paquets", default-features = fa
 serde_json = "1"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 # The icons of the installable app and the social image, drawn from the logo.
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 paquets = { git = "https://github.com/maxlestage/Paquets", default-features = false, features = ["client"] }

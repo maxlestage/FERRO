@@ -55,7 +55,8 @@ pub static IMAGES: [Image; 6] = [
 
 /// Rasterizes an SVG document at its own size.
 fn png(svg: &str) -> Vec<u8> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("a valid SVG");
+    let (options, resolvers) = (usvg::Options::default(), usvg::Resolvers::default());
+    let tree = usvg::Tree::from_str(svg, &options, &resolvers).expect("a valid SVG");
     let size = tree.size().to_int_size();
     let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).expect("a size");
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
