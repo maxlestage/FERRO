@@ -675,6 +675,16 @@ impl Ferro {
         Ok(plan)
     }
 
+    /// The same for packages that something needs, and that nobody asks for by name: they go
+    /// with what needs them.
+    pub fn brew_plan_as_needed(&self, names: &[String]) -> Result<Plan, Error> {
+        self.policy_usable()?;
+        if names.is_empty() {
+            return Ok(Plan::default());
+        }
+        self.brew_plan_for(&self.brew_index()?, names, Mode::Install, true)
+    }
+
     /// Says of those Homebrew disabled at the version they have that they stay there, and
     /// why, rather than that they are up to date.
     fn brew_over(&self, index: &Index, plan: &mut Plan) -> Result<(), Error> {
@@ -744,7 +754,9 @@ impl Ferro {
         }
         if needed {
             for step in &mut plan.steps {
-                step.on_request = false;
+                // One that its user asked for before stays so.
+                let here = place.prefix.installed(&step.formula.name);
+                step.on_request = here.is_some_and(|here| here.receipt.on_request());
             }
             plan.to_keep.clear();
         }
@@ -2069,6 +2081,17 @@ impl Ferro {
 
     /// Removes the versions kept to go back to; returns what they were.
     pub fn brew_cleanup(&mut self, dry_run: bool) -> Result<Vec<(String, String)>, Error> {
+        self.brew_cleanup_of(&[], dry_run)
+    }
+
+    /// The same of these packages alone; of none, of all.
+    pub fn brew_cleanup_of(
+        &mut self,
+        names: &[String],
+        dry_run: bool,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let named = names.iter().map(|name| self.brew_need(name));
+        let named = named.collect::<Result<Vec<_>, _>>()?;
         if dry_run {
             self.hold_to_look()?;
         } else {
@@ -2085,6 +2108,9 @@ impl Ferro {
         };
         let mut removed = Vec::new();
         for package in place.prefix.all() {
+            if !names.is_empty() && !named.iter().any(|n| n.keg.name == package.keg.name) {
+                continue;
+            }
             // Not the one its user holds, nor the one other packages are led to.
             let kept = [package.pinned, place.prefix.in_opt(&package.keg.name)];
             for version in package.others.iter() {

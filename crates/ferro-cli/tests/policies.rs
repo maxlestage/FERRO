@@ -870,6 +870,10 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("brew unlink", Nothing),
     ("brew postinstall", Not("what is installed already")),
     ("brew services list", Nothing),
+    ("brew services info", Nothing),
+    ("brew services run", Refused(&["brew services run wget"])),
+    ("brew services kill", Nothing),
+    ("brew services cleanup", Nothing),
     (
         "brew services start",
         Refused(&["brew services start wget"]),

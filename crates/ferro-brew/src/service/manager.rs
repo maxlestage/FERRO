@@ -240,6 +240,104 @@ impl Manager {
         self.launch(service, keg, true)
     }
 
+    /// Starts a service now, and does not have it started at the next login. One that is
+    /// started at login goes on being so.
+    pub fn run(&self, service: &Service, keg: &Keg) -> Result<Vec<String>, BrewError> {
+        let name = service.formula();
+        let registered = self.registered_as(name);
+        if registered.iter().any(|r| r.root) || self.foreign(service.label()).is_some() {
+            // Refused there, with the reason.
+            return self.launch(service, keg, false);
+        }
+        let mut labels = self.labels(name, &registered);
+        if !labels.iter().any(|label| label == service.label()) {
+            labels.insert(0, service.label().to_owned());
+        }
+        let probes = self.probe_all(&labels)?;
+        let is_well = |probe: &Probe| {
+            matches!(probe.state, State::Running { .. } | State::Scheduled)
+                && !probe.loaded.is_empty()
+        };
+        if probes.iter().any(is_well) {
+            return Ok(Vec::new());
+        }
+        if service.require_root() && registered.is_empty() {
+            return Err(self.needs_root(service, keg));
+        }
+        // What failed, or waits to be tried again.
+        self.unload(name, &probes)?;
+        if let Some(known) = registered.first() {
+            let timed = known.file.with_extension("timer").is_file();
+            self.begin(&known.label, &known.file, timed)?;
+            return Ok(Vec::new());
+        }
+        let mut notes = Vec::new();
+        let definition = self.definition(service, keg, &mut notes)?;
+        for directory in service.directories() {
+            fs::create_dir_all(directory).map_err(failed("create", directory))?;
+        }
+        if self.linux {
+            // systemd starts at login only what it is told to.
+            let directory = self.directories[0].as_path();
+            fs::create_dir_all(directory).map_err(failed("create", directory))?;
+            let file = directory.join(service.file_name());
+            write_file(&file, &definition.main, definition.mode)?;
+            if let Some(timer) = &definition.timer {
+                write_file(&file.with_extension("timer"), timer, 0o644)?;
+            }
+            self.systemctl(&["daemon-reload"])?;
+            self.begin(service.label(), &file, definition.timer.is_some())?;
+        } else {
+            // launchd starts at login all that is in its directory, and reads this one once.
+            let label = plist_label(&definition.main);
+            let label = label.unwrap_or_else(|| service.label().to_owned());
+            let aside = self.prefix.root().join("var");
+            fs::create_dir_all(&aside).map_err(failed("create", &aside))?;
+            let file = aside.join(format!(".ferro-{}-{label}.plist", std::process::id()));
+            write_file(&file, &definition.main, definition.mode)?;
+            let begun = self.begin(&label, &file, false);
+            let _ = fs::remove_file(&file);
+            begun?;
+        }
+        Ok(notes)
+    }
+
+    /// Has the manager start what `file` describes, and nothing more.
+    fn begin(&self, label: &str, file: &Path, timed: bool) -> Result<(), BrewError> {
+        if self.linux {
+            self.systemctl(&["start", &format!("{label}.service")])?;
+            if timed {
+                self.systemctl(&["start", &format!("{label}.timer")])?;
+            }
+            return Ok(());
+        }
+        let domain = &self.domains[0];
+        self.check("launchctl", &["enable", &format!("{domain}/{label}")])?;
+        self.check("launchctl", &["bootstrap", domain, &file.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Stops the service of the package `name` now: one that is started at login is started
+    /// again at the next one. Returns whether there was something to stop.
+    pub fn kill(&self, name: &str) -> Result<bool, BrewError> {
+        let registered = self.registered_as(name);
+        if let Some(root) = registered.iter().find(|r| r.root) {
+            return Err(BrewError::NeedsRoot {
+                reason: format!("root started the service of {name}, and only root can stop it"),
+                commands: vec![match self.linux {
+                    true => format!("sudo systemctl stop {}.service", root.label),
+                    false => format!("sudo launchctl bootout system/{}", root.label),
+                }],
+            });
+        }
+        let probes = self.probe_all(&self.labels(name, &registered))?;
+        let there = probes.iter().any(|probe| !probe.loaded.is_empty());
+        if there {
+            self.unload(name, &probes)?;
+        }
+        Ok(there)
+    }
+
     /// Stops the service of the package `name`, under all its names, and no longer
     /// starts it at login. Returns whether there was something to stop.
     pub fn stop(&self, name: &str) -> Result<bool, BrewError> {
@@ -1339,6 +1437,38 @@ mod tests {
         );
         assert!(!old.exists());
         assert!(!machine.manager.registered()[0].legacy);
+    }
+
+    #[test]
+    fn one_that_runs_for_now_is_not_started_at_login() {
+        for linux in [true, false] {
+            let machine = Machine::new(linux);
+            let (service, keg) = machine.redis();
+            let manager = &machine.manager;
+            let files = || manager.registered().len();
+            let running = || matches!(manager.state("redis"), State::Running { .. });
+            manager.run(&service, &keg).unwrap();
+            let asked = machine.fake.asked().join("\n");
+            assert!(!asked.contains("systemctl --user enable"), "{asked}");
+            // systemd reads its file each time; launchd has read it, and it is gone.
+            assert_eq!((running(), files()), (true, usize::from(linux)));
+            let var = fs::read_dir(machine.prefix.root().join("var")).unwrap();
+            let hidden = |name: std::ffi::OsString| name.to_string_lossy().starts_with('.');
+            assert!(!var.flatten().any(|entry| hidden(entry.file_name())));
+            // It runs: nothing more is asked.
+            manager.run(&service, &keg).unwrap();
+            assert!(machine.fake.asked().is_empty());
+            assert!(manager.stop("redis").unwrap());
+            assert_eq!((manager.state("redis"), files()), (State::NotRegistered, 0));
+
+            // Stopped for now, it is started at the next login, or before.
+            manager.start(&service, &keg).unwrap();
+            assert!(manager.kill("redis").unwrap());
+            assert_eq!((manager.state("redis"), files()), (State::Stopped, 1));
+            assert!(!manager.kill("redis").unwrap());
+            manager.run(&service, &keg).unwrap();
+            assert_eq!((running(), files()), (true, 1));
+        }
     }
 
     #[test]

@@ -2,23 +2,28 @@
 //! that habits and scripts go on.
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
+use ferro_core::homebrew::cask::Greedy;
 use ferro_core::homebrew::index::{Hit, Index};
+use ferro_core::homebrew::look::{Pattern, Where};
 use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewService, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
+    BrewDone, BrewInfo, BrewOutdated, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, LastIntel, Leaving, RetiredState,
-    Retirement, ServiceAction, last_intel_told,
+    Retirement, last_intel_told,
 };
 use serde_json::{Value, json};
 
 use crate::administrator;
-use crate::args::{BrewBundleCommand, BrewCommand, BrewKind, BrewServicesCommand, CaskArgs};
+use crate::args::{BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewListed, CaskArgs};
+use crate::brewask;
 use crate::brewjson;
+use crate::brewservices;
 use crate::cask;
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
@@ -63,12 +68,22 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         if !command.is_empty() {
             *first = command.to_owned().into();
         }
-        // What scripts say, and is always so here: a list has one name a line, only what is
-        // installed is searched, no old download is kept.
+        // What scripts say, and is always so here: a list has one name a line, no old download
+        // is kept.
         let idle: &[&str] = match command {
             "list" | "ls" => &["-1"],
-            "uses" => &["--installed"],
             "cleanup" => &["-s", "--scrub"],
+            // It has nothing else than compiled packages, and asks only what has to be accepted.
+            "install" | "reinstall" | "upgrade" | "fetch" => &[
+                "--force-bottle",
+                "--no-ask",
+                "--display-times",
+                "--keep-tmp",
+                "--binaries",
+            ],
+            // The whole catalog is asked for each time.
+            "update" => &["--force", "-f", "--auto-update"],
+            "tap" => &["--force", "-f", "--repair"],
             _ => &[],
         };
         if matches!(command, "info" | "abv" | "outdated")
@@ -79,12 +94,24 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             let format = arguments[at].to_string_lossy()["--json=".len()..].to_owned();
             arguments.splice(at..=at, ["--json", "--as", &format].map(OsString::from));
         }
-        let cleanup = command == "cleanup";
-        arguments.retain(|a| {
-            let a = a.to_str().unwrap_or_default();
-            let prune = cleanup && a.starts_with("--prune=");
-            !(prune || idle.contains(&a))
-        });
+        let command = command.to_owned();
+        let given = arguments.iter().skip(at + 1).filter_map(|a| a.to_str());
+        let given = given.take_while(|a| *a != "--");
+        let refused = given.map(|a| a.split('=').next().unwrap_or_default());
+        let refused = { refused }.find(|a| option_not_here(&command, a).is_some());
+        if let Some(option) = refused {
+            let asked = format!("{command} {option}");
+            arguments.splice(at.., ["not-here", "--", &asked].map(OsString::from));
+            return arguments;
+        }
+        if command == "cleanup" {
+            // `--prune 30`, `--prune=all`.
+            if let Some(prune) = arguments.iter().position(|a| a == "--prune") {
+                arguments.drain(prune..(prune + 2).min(arguments.len()));
+            }
+            arguments.retain(|a| !a.to_str().is_some_and(|a| a.starts_with("--prune=")));
+        }
+        arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
     }
     arguments
 }
@@ -175,8 +202,70 @@ fn not_here(command: &str) -> Option<&'static str> {
     })
 }
 
+/// The same of an option of a command that FERRO has.
+fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
+    let sources = "FERRO installs the packages that Homebrew compiled, and compiles none of its \
+                   formulas, which are programs in Ruby";
+    let runs = "the catalog says what a package needs to run, and nothing of what it takes to \
+                compile or to test it";
+    Some(match (command, option) {
+        (
+            "install" | "reinstall" | "upgrade" | "fetch",
+            "-s"
+            | "--build-from-source"
+            | "--HEAD"
+            | "--fetch-HEAD"
+            | "--build-bottle"
+            | "--bottle-arch"
+            | "--cc"
+            | "-i"
+            | "--interactive"
+            | "-g"
+            | "--git"
+            | "--debug-symbols",
+        ) if !(command == "upgrade" && option == "-g") => sources,
+        ("install", "--include-test") => runs,
+        (
+            "deps" | "uses",
+            "--include-build"
+            | "--include-test"
+            | "--include-optional"
+            | "--include-implicit"
+            | "--include-requirements"
+            | "--skip-recommended"
+            | "--annotate"
+            | "--HEAD",
+        ) => runs,
+        ("deps", "--graph" | "--dot") => "`--tree` shows what needs what",
+        ("install", "--ignore-dependencies" | "--skip-cask-deps")
+        | ("reinstall" | "upgrade", "--skip-cask-deps") => {
+            "a package without what it needs does not work"
+        }
+        ("install", "--skip-link") => {
+            "`ferro brew unlink` takes the commands of a package out of the prefix"
+        }
+        ("install", "--skip-post-install") => "a package that is not finished may not work",
+        ("install" | "reinstall" | "upgrade", "--no-binaries") => {
+            "the commands of an application come with it"
+        }
+        ("outdated" | "upgrade", "--vulnerable" | "--severity") => {
+            "`ferro audit --vulnerabilities` says what is known against each package"
+        }
+        ("outdated" | "upgrade", "--minimum-version") => {
+            "`ferro brew outdated` compares with the version that Homebrew publishes"
+        }
+        (
+            "search",
+            "--pull-request" | "--open" | "--closed" | "--alpine" | "--repology" | "--macports"
+            | "--fink" | "--opensuse" | "--fedora" | "--archlinux" | "--debian" | "--ubuntu",
+        ) => "it searches the catalog of Homebrew, and no other place",
+        ("cleanup", "--prune-prefix") => "the links FERRO made for a package go with it",
+        _ => return None,
+    })
+}
+
 /// Whether it was called under the name `brew` (see `ferro_brew::shellenv::shim`).
-fn as_brew() -> bool {
+pub fn as_brew() -> bool {
     std::env::var_os("FERRO_AS_BREW").is_some()
 }
 
@@ -211,11 +300,15 @@ pub fn run(
             force,
             dry_run,
             last_intel,
+            only_dependencies,
+            as_dependency,
             casks,
         } => {
             let options = Asked {
                 force: *force,
                 dry_run: *dry_run,
+                only_dependencies: *only_dependencies,
+                as_dependency: *as_dependency,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -224,10 +317,12 @@ pub fn run(
         }
         BrewCommand::Reinstall {
             packages,
+            force,
             last_intel,
             casks,
         } => {
             let options = Asked {
+                force: *force,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -239,12 +334,14 @@ pub fn run(
         BrewCommand::Upgrade {
             packages,
             dry_run,
+            force,
             greedy,
             casks,
         } => {
             let options = Asked {
                 dry_run: *dry_run,
-                greedy: *greedy,
+                force: *force,
+                greedy: greedy.into(),
                 ..Asked::of(casks)
             };
             install(ferro, packages, Mode::Upgrade, kind, &options, out)?;
@@ -299,30 +396,45 @@ pub fn run(
                 out.done("homebrew", &format!("{count} packages{state}"));
             }
         }
-        BrewCommand::List { pinned: true, .. } => {
-            let mut pinned: Vec<String> = Vec::new();
+        BrewCommand::List {
+            packages,
+            pinned: true,
+            versions,
+            ..
+        } => {
+            let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
+            let some = !packages.is_empty() || !casks.is_empty();
+            let mut pinned: Vec<(String, String)> = Vec::new();
             if !kind.cask {
-                let all = ferro.brew_list()?.into_iter();
-                pinned.extend(all.filter(|p| p.pinned.is_some()).map(|p| p.keg.name));
+                for package in ferro.brew_list()? {
+                    let named = !some || packages.contains(&package.keg.name);
+                    let version = package.pinned.filter(|_| named);
+                    pinned.extend(version.map(|version| (package.keg.name, version)));
+                }
             }
             if !kind.formula {
-                let all = ferro.cask_list()?.into_iter();
-                pinned.extend(all.filter(|c| c.pinned.is_some()).map(|c| c.token));
+                for cask in ferro.cask_list()? {
+                    let named = !some || casks.contains(&cask.token);
+                    let version = cask.pinned.filter(|_| named);
+                    pinned.extend(version.map(|version| (cask.token, version)));
+                }
             }
-            names(&pinned, out);
+            let pinned = pinned.into_iter().map(|(name, version)| match versions {
+                true => format!("{name} {version}"),
+                false => name,
+            });
+            names(&pinned.collect::<Vec<_>>(), out);
         }
         BrewCommand::List {
-            packages, versions, ..
-        } => list(ferro, packages, *versions, kind, out)?,
-        BrewCommand::Leaves => {
-            let leaves: Vec<String> = ferro
-                .brew_leaves()?
-                .into_iter()
-                // As Homebrew says it: one from another source with its source.
-                .map(|p| p.full_name())
-                .collect();
-            names(&leaves, out);
-        }
+            packages,
+            versions,
+            listed,
+            ..
+        } => list(ferro, packages, *versions, listed, kind, out)?,
+        BrewCommand::Leaves {
+            installed_on_request,
+            installed_as_dependency,
+        } => brewask::leaves(ferro, *installed_on_request, *installed_as_dependency, out)?,
         BrewCommand::Info {
             packages, format, ..
         } if out.json && (format.is_some() || as_brew()) => {
@@ -367,16 +479,44 @@ pub fn run(
                 (true, _) => out.json(&said),
             }
         }
-        BrewCommand::Desc { packages } => {
+        BrewCommand::Desc {
+            packages,
+            search: false,
+            name: false,
+            description: false,
+        } => {
             say_of_each(ferro, packages, kind, "description", out)?;
+        }
+        BrewCommand::Desc {
+            packages,
+            name,
+            description,
+            ..
+        } => {
+            let at = match (name, description) {
+                (true, _) => Where::Names,
+                (_, true) => Where::Descriptions,
+                _ => Where::Both,
+            };
+            brewask::described(ferro, &packages.join(" "), at, kind, out)?;
         }
         BrewCommand::Home { packages } => {
             say_of_each(ferro, packages, kind, "homepage", out)?;
         }
-        BrewCommand::Search { query } => {
-            let (hits, casks) = search(ferro, query, 50, kind)?;
+        BrewCommand::Search { query, desc } => {
+            let query = &query.join(" ");
+            let (hits, casks) = match (desc, Pattern::expression(query)) {
+                (true, _) => brewask::look(ferro, query, Where::Descriptions, kind)?,
+                (_, Some(_)) => brewask::look(ferro, query, Where::Names, kind)?,
+                _ => search(ferro, query, 50, kind)?,
+            };
             if out.json {
                 out.json(&hits_json(&hits, &casks));
+            } else if as_brew() && !std::io::stdout().is_terminal() {
+                // The names alone, as scripts read them.
+                hits.iter()
+                    .chain(&casks)
+                    .for_each(|hit| out.line(&hit.name));
             } else {
                 for hit in &hits {
                     out.line(&match state(hit) {
@@ -402,6 +542,7 @@ pub fn run(
             greedy,
             format,
         } => {
+            let greedy = Greedy::from(greedy);
             let (named, named_casks) = cask::split_installed(ferro, packages, kind)?;
             let mut outdated = match kind.cask {
                 true => Vec::new(),
@@ -409,7 +550,7 @@ pub fn run(
             };
             let mut casks = match kind.formula {
                 true => Vec::new(),
-                false => ferro.cask_outdated(*greedy)?,
+                false => ferro.cask_outdated(greedy)?,
             };
             let named = named.iter().map(|name| ferro.brew_name(name));
             let named = named.collect::<Result<Vec<_>, _>>()?;
@@ -421,7 +562,7 @@ pub fn run(
                 }
             };
             let of_these = (!packages.is_empty()).then_some(&is_named as othertap::Wanted<'_>);
-            let elsewhere = othertap::compared(ferro, kind, *greedy, of_these)?;
+            let elsewhere = othertap::compared(ferro, kind, greedy, of_these)?;
             if !packages.is_empty() {
                 outdated.retain(|o| is_named(Kind::Package, &o.name));
                 casks.retain(|o| is_named(Kind::Cask, &o.name));
@@ -445,37 +586,7 @@ pub fn run(
                 return Ok(ExitCode::FAILURE);
             }
         }
-        BrewCommand::Deps {
-            package: Some(package),
-            tree: true,
-            ..
-        } => {
-            // What it needs itself; the catalog says the rest.
-            let formula = ferro.brew_info(package)?.formula;
-            let index = ferro.brew_index().ok();
-            let needs = |name: &str| dependencies(ferro, index.as_ref(), name);
-            if out.json {
-                out.json(&tree_json(&needs, &formula.name, &formula.dependencies)?);
-            } else {
-                out.line(&formula.name);
-                show_tree(&needs, &formula.dependencies, "", out)?;
-            }
-        }
-        BrewCommand::Deps {
-            package: Some(package),
-            ..
-        } => names(&ferro.brew_info(package)?.closure, out),
-        BrewCommand::Deps { .. } => {
-            let mut all = serde_json::Map::new();
-            let index = index_or_receipts(ferro, out);
-            for installed in ferro.brew_list()? {
-                let needs = needs(ferro, index.as_ref(), &installed)?;
-                let name = installed.keg.name;
-                out.line(&format!("{name}: {}", needs.join(" ")));
-                all.insert(name, json!(needs));
-            }
-            out.json_only(&all);
-        }
+        BrewCommand::Deps(options) => brewask::deps(ferro, options, kind, out)?,
         BrewCommand::Fetch { packages, deps, .. } => {
             let (packages, casks) = cask::split(ferro, packages, kind)?;
             let fetched = ferro.brew_fetch(&packages, &casks, *deps, out)?;
@@ -514,42 +625,30 @@ pub fn run(
         }
         BrewCommand::Commands => names(&commands(), out),
         BrewCommand::NotHere { command, .. } => {
-            let why = not_here(command).unwrap_or("it is not known");
+            let why = match command.split_once(' ') {
+                Some((command, option)) => option_not_here(command, option),
+                None => not_here(command),
+            };
+            let why = why.unwrap_or("it is not known");
             let status = ferro.brew_status()?;
             let back = match (status.retired, status.homebrew) {
                 (true, _) => ". Homebrew does it, once `ferro brew restore` has put it back",
                 (_, true) => ". Homebrew, which is here, does it with its own `brew`",
                 _ => "",
             };
-            let why = format!("`brew {command}` is not a command of FERRO; {why}{back}");
+            let is = match command.contains(' ') {
+                true => "is not something FERRO does",
+                false => "is not a command of FERRO",
+            };
+            let why = format!("`brew {command}` {is}; {why}{back}");
             return Err(BrewError::Refused(why).into());
         }
-        BrewCommand::Missing { packages } => {
-            let mut found = serde_json::Map::new();
-            let index = index_or_receipts(ferro, out);
-            let all = ferro.brew_list()?;
-            // `acme/tools/app` is `app` here.
-            let called = |name: &String| Ok(ferro.brew_called(name)?.unwrap_or(name.clone()));
-            let packages = packages.iter().map(called);
-            let packages = packages.collect::<Result<Vec<_>, Error>>()?;
-            for installed in &all {
-                let name = installed.keg.name.clone();
-                if !packages.is_empty() && !packages.contains(&name) {
-                    continue;
-                }
-                let mut missing = needs(ferro, index.as_ref(), installed)?;
-                missing.retain(|need| !all.iter().any(|p| p.keg.name == *need));
-                if !missing.is_empty() {
-                    out.line(&format!("{name}: {}", missing.join(" ")));
-                    found.insert(name, json!(missing));
-                }
-            }
-            out.json_only(&found);
-            if !found.is_empty() {
+        BrewCommand::Missing { packages, hide } => {
+            if brewask::missing(ferro, packages, hide, kind, out)? {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        BrewCommand::Uses { package } => names(&ferro.brew_uses(package)?, out),
+        BrewCommand::Uses(options) => brewask::uses(ferro, options, kind, out)?,
         BrewCommand::Autoremove { dry_run } => {
             let orphans = ferro.brew_orphans()?;
             let orphans: Vec<String> = orphans.into_iter().map(|p| p.keg.name).collect();
@@ -571,8 +670,13 @@ pub fn run(
                 }
             }
         }
-        BrewCommand::Cleanup { dry_run } => {
-            let removed = ferro.brew_cleanup(*dry_run)?;
+        BrewCommand::Cleanup { packages, dry_run } => {
+            // Nothing is kept of the applications that were there before.
+            let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
+            let removed = match packages.is_empty() && !casks.is_empty() {
+                true => Vec::new(),
+                false => ferro.brew_cleanup_of(&packages, *dry_run)?,
+            };
             if out.json {
                 out.json(&json!({ "removed": removed, "dry_run": dry_run }));
             } else {
@@ -621,7 +725,9 @@ pub fn run(
                 out.json(&done);
             }
         }
-        BrewCommand::Services { command } => services(ferro, command.as_ref(), out)?,
+        BrewCommand::Services { command } => {
+            return brewservices::run(ferro, command.as_ref(), out);
+        }
         BrewCommand::Prefix { packages } => {
             let prefix = ferro.brew_place()?.prefix;
             let opt = |name: &String| Ok(prefix.opt(&ferro.brew_name(name)?));
@@ -840,11 +946,25 @@ pub struct Asked {
     pub yes: bool,
     /// What Homebrew last compiled for Intel Macs too.
     pub last_intel: bool,
-    pub greedy: bool,
+    pub greedy: Greedy,
+    /// What the packages need, and not them.
+    pub only_dependencies: bool,
+    /// As what another one needs.
+    pub as_dependency: bool,
+    pub require_sha: bool,
     pub adopt: bool,
     pub appdir: Option<String>,
     /// What was accepted before anything was done, when there are several things to do.
     pub agreed: Option<Agreed>,
+}
+
+impl From<&BrewGreedy> for Greedy {
+    fn from(asked: &BrewGreedy) -> Greedy {
+        Greedy {
+            latest: asked.greedy || asked.greedy_latest,
+            auto_updates: asked.greedy || asked.greedy_auto_updates,
+        }
+    }
 }
 
 /// What was accepted, by application.
@@ -909,6 +1029,7 @@ impl Asked {
         Asked {
             yes: casks.yes,
             adopt: casks.adopt,
+            require_sha: casks.require_sha,
             appdir: casks.appdir.clone(),
             ..Asked::default()
         }
@@ -969,9 +1090,22 @@ fn put_right(ferro: &mut Ferro, dry_run: bool, out: &Output) -> Result<(), Error
 
 /// What it comes to, with what Homebrew last compiled for Intel Macs when that is asked for.
 pub fn planned(ferro: &Ferro, names: &[String], mode: Mode, asked: &Asked) -> Result<Plan, Error> {
-    match asked.last_intel {
-        true => ferro.brew_plan_last(names, mode),
-        false => ferro.brew_plan(names, mode),
+    if asked.only_dependencies {
+        let mut needed: Vec<String> = Vec::new();
+        for name in names {
+            needed.extend(ferro.brew_needs_of(name)?.direct);
+        }
+        let mut seen = std::collections::HashSet::new();
+        // One that is named is not installed for another one either.
+        let named = names.iter().map(|name| ferro.brew_name(name));
+        seen.extend(named.collect::<Result<Vec<_>, _>>()?);
+        needed.retain(|name| seen.insert(name.clone()));
+        return ferro.brew_plan_as_needed(&needed);
+    }
+    match (asked.last_intel, asked.as_dependency) {
+        (true, _) => ferro.brew_plan_last(names, mode),
+        (_, true) => ferro.brew_plan_as_needed(names),
+        _ => ferro.brew_plan(names, mode),
     }
 }
 
@@ -1029,6 +1163,13 @@ pub fn install(
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
         _ => cask::split(ferro, names, kind)?,
     };
+    if let (true, Some(token)) = (asked.only_dependencies, casks.first()) {
+        return Err(BrewError::Refused(format!(
+            "`--only-dependencies` is for packages, and {token} is an application: `ferro brew \
+             deps {token}` names what it needs"
+        ))
+        .into());
+    }
     let mut said = json!({});
     let any = !packages.is_empty() || (all && !kind.cask);
     let elsewhere = match mode == Mode::Upgrade && !all {
@@ -1336,18 +1477,26 @@ fn list(
     ferro: &Ferro,
     packages: &[String],
     versions: bool,
+    listed: &BrewListed,
     kind: &BrewKind,
     out: &Output,
 ) -> Result<(), Error> {
+    let versions = versions || listed.multiple;
     if packages.is_empty() {
         let all = match kind.cask {
             true => Vec::new(),
-            false => ferro.brew_list()?,
+            false => brewask::listed(ferro, listed)?,
         };
-        let casks = match kind.formula {
+        let mut casks = match kind.formula || listed.is_of_packages() {
             true => Vec::new(),
             false => ferro.cask_list()?,
         };
+        if listed.by_time {
+            casks.sort_by_key(|cask| std::cmp::Reverse(cask.time));
+        }
+        if listed.reversed {
+            casks.reverse();
+        }
         if out.json {
             let casks = casks.iter().map(cask::json);
             out.json(
@@ -1359,22 +1508,34 @@ fn list(
             return Ok(());
         }
         for package in &all {
+            let name = match listed.full_name {
+                true => package.full_name(),
+                false => package.keg.name.clone(),
+            };
             if versions {
                 let others = package.others.iter().map(String::as_str);
                 let versions: Vec<&str> = std::iter::once(package.keg.version.as_str())
                     .chain(others)
                     .collect();
-                out.line(&format!("{} {}", package.keg.name, versions.join(" ")));
+                out.line(&format!("{name} {}", versions.join(" ")));
             } else {
-                out.line(&package.keg.name);
+                out.line(&name);
             }
         }
         for cask in &casks {
             let version = cask.version.as_deref().filter(|_| versions);
-            out.line(format!("{} {}", cask.token, version.unwrap_or_default()).trim_end());
+            let tap = cask.tap.as_deref().filter(|tap| *tap != "homebrew/cask");
+            let name = match tap.filter(|_| listed.full_name) {
+                Some(tap) => format!("{tap}/{}", cask.token),
+                None => cask.token.clone(),
+            };
+            out.line(format!("{name} {}", version.unwrap_or_default()).trim_end());
         }
         if all.is_empty() && casks.is_empty() {
-            out.hint("No package of Homebrew is installed.");
+            out.hint(match listed.is_of_packages() {
+                true => "No installed package is one of these.",
+                false => "No package of Homebrew is installed.",
+            });
         }
         return Ok(());
     }
@@ -1492,7 +1653,7 @@ fn say_of_each(
 }
 
 /// The catalog; without one, what the receipts of the packages say is used, and it is told.
-fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
+pub fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
     let index = ferro.brew_index();
     index
         .map_err(|error| {
@@ -1505,7 +1666,7 @@ fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
 
 /// All that an installed package needs; as its receipt says when it is not the version
 /// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
-fn needs(
+pub fn needs(
     ferro: &Ferro,
     index: Option<&Index>,
     installed: &Installed,
@@ -1532,16 +1693,20 @@ fn needs(
 
 /// What the package `name` needs itself; as it was when it was installed, if the catalog
 /// does not have it.
-fn dependencies(ferro: &Ferro, index: Option<&Index>, name: &str) -> Result<Vec<String>, Error> {
+pub fn dependencies(
+    ferro: &Ferro,
+    index: Option<&Index>,
+    name: &str,
+) -> Result<Vec<String>, Error> {
     let known = index.map(|index| index.get(name)).transpose()?.flatten();
     let known = known.or_else(|| Some(ferro.brew_info(name).ok()?.formula));
     Ok(known.map(|f| f.dependencies).unwrap_or_default())
 }
 
 /// What each package needs, by its name.
-type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
+pub type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
 
-fn show_tree(
+pub fn show_tree(
     needs: NeedsOf<'_>,
     needed: &[String],
     before: &str,
@@ -1559,13 +1724,13 @@ fn show_tree(
     Ok(())
 }
 
-fn tree_json(needs: NeedsOf<'_>, name: &str, needed: &[String]) -> Result<Value, Error> {
+pub fn tree_json(needs: NeedsOf<'_>, name: &str, needed: &[String]) -> Result<Value, Error> {
     let needed = needed.iter();
     let needed = needed.map(|name| tree_json(needs, name, &needs(name)?));
     Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
 }
 
-fn names(names: &[String], out: &Output) {
+pub fn names(names: &[String], out: &Output) {
     if out.json {
         out.json(&names);
     }
@@ -1964,56 +2129,6 @@ fn show_status(ferro: &Ferro, status: &BrewStatus, out: &Output) {
             out.line(&format!("  {}  {what}", path.display()));
         }
     }
-}
-
-fn services(
-    ferro: &mut Ferro,
-    command: Option<&BrewServicesCommand>,
-    out: &Output,
-) -> Result<(), Error> {
-    let (package, action, what) = match command {
-        None | Some(BrewServicesCommand::List) => {
-            let services = ferro.brew_services()?;
-            if out.json {
-                let services: Vec<Value> = services.iter().map(service_json).collect();
-                out.json(&services);
-            } else {
-                for service in &services {
-                    out.line(&format!("{:<20} {}", service.name, service.state));
-                }
-                if services.is_empty() {
-                    out.hint("No installed package of Homebrew runs in the background.");
-                }
-            }
-            return Ok(());
-        }
-        Some(BrewServicesCommand::Start { package }) => (package, ServiceAction::Start, "started"),
-        Some(BrewServicesCommand::Stop { package }) => (package, ServiceAction::Stop, "stopped"),
-        Some(BrewServicesCommand::Restart { package }) => {
-            (package, ServiceAction::Restart, "started again")
-        }
-    };
-    for message in ferro.brew_service(package, action)? {
-        out.note(&message);
-    }
-    if out.json {
-        out.json(&json!({ "name": package, "action": what }));
-    } else {
-        out.done(package, what);
-    }
-    Ok(())
-}
-
-pub fn service_json(service: &BrewService) -> Value {
-    json!({
-        "package": service.name,
-        "version": service.version,
-        "state": service.state.to_string(),
-        "file": service.registered.as_ref().map(|r| &r.file),
-        "timed": service.timed,
-        "root": service.root,
-        "source": "homebrew",
-    })
 }
 
 pub fn hit_json(hit: &Hit) -> Value {

@@ -61,8 +61,12 @@ pub struct BrewService {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ServiceAction {
     Start,
+    /// Now, and not at the next login.
+    Run,
     Restart,
     Stop,
+    /// Now: one that is started at login is again at the next one.
+    Kill,
 }
 
 /// What prepares the place every compiled package of Homebrew works in.
@@ -545,15 +549,19 @@ impl Ferro {
         name: &str,
         action: ServiceAction,
     ) -> Result<Vec<String>, Error> {
-        if action != ServiceAction::Stop {
+        let stops = matches!(action, ServiceAction::Stop | ServiceAction::Kill);
+        if !stops {
             self.lock()?;
         }
         let place = self.brew_place()?;
         let installed = self.brew_need(name)?;
         let keg = &installed.keg;
         let manager = Manager::for_system(&place.prefix, &home());
-        if action == ServiceAction::Stop {
-            manager.stop(&keg.name)?;
+        if stops {
+            match action {
+                ServiceAction::Kill => manager.kill(&keg.name)?,
+                _ => manager.stop(&keg.name)?,
+            };
             return Ok(Vec::new());
         }
         if let Some(reason) = self.brew_service_refusal() {
@@ -581,9 +589,35 @@ impl Ferro {
         let mut messages: Vec<String> = from.into_iter().collect();
         messages.extend(match action {
             ServiceAction::Start => manager.start(&service, keg)?,
+            ServiceAction::Run => manager.run(&service, keg)?,
             _ => manager.restart(&service, keg)?,
         });
         Ok(messages)
+    }
+
+    /// Stops the services of packages that are gone, and no longer starts them at login.
+    /// Returns their names, and those that only root can take away, with why.
+    pub fn brew_services_cleanup(&mut self) -> Result<(Vec<String>, Vec<Error>), Error> {
+        self.lock()?;
+        let place = self.brew_place()?;
+        let here = place.prefix.names();
+        let manager = Manager::for_system(&place.prefix, &home());
+        let mut gone: Vec<String> = manager
+            .registered()
+            .into_iter()
+            .map(|r| r.formula)
+            .collect();
+        gone.dedup();
+        // One that was renamed is here under its new name.
+        gone.retain(|name| !here.contains(&place.prefix.current_name(name.clone())));
+        let (mut stopped, mut left) = (Vec::new(), Vec::new());
+        for name in gone {
+            match manager.stop(&name) {
+                Ok(_) => stopped.push(name),
+                Err(error) => left.push(error.into()),
+            }
+        }
+        Ok((stopped, left))
     }
 
     // ----- A place for the packages ------------------------------------------------------

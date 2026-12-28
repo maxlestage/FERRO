@@ -3,6 +3,7 @@
 
 use std::process::ExitCode;
 
+use ferro_core::homebrew::cask::Greedy;
 use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::{BrewError, Installed, valid_name};
 use ferro_core::{Autoremove, BrewWhy, Error, Ferro, SearchResult, VerifyReport, full_name};
@@ -310,7 +311,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let casks = ferro.cask_outdated(false)?;
             // Only told: without it, the rest is answered all the same.
             let leaving = ferro.on_their_way_out().unwrap_or_default();
-            let elsewhere = othertap::compared(ferro, &BrewKind::default(), false, None)?;
+            let elsewhere =
+                othertap::compared(ferro, &BrewKind::default(), Greedy::default(), None)?;
             othertap::say(&elsewhere, out);
             brew::mirrored(ferro, out);
             let lasts = ferro.brew_lasts()?;
@@ -417,7 +419,10 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         }
         // The versions kept to go back to are not leftovers: only `--all` takes them.
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
-            let command = BrewCommand::Cleanup { dry_run: *dry_run };
+            let command = BrewCommand::Cleanup {
+                packages: Vec::new(),
+                dry_run: *dry_run,
+            };
             both(ferro, cli, Some(&cli.command), out, |ferro, out| {
                 brew::run(ferro, &command, &BrewKind::default(), out).map(drop)
             })
@@ -859,13 +864,20 @@ fn services(
             });
         }
         ServicesCommand::Start { package } => {
-            installed(ferro, package)?.map(|package| BrewServicesCommand::Start { package })
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Start {
+                which: package.into(),
+            })
         }
         ServicesCommand::Stop { package } => {
-            installed(ferro, package)?.map(|package| BrewServicesCommand::Stop { package })
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Stop {
+                which: package.into(),
+                keep: false,
+            })
         }
         ServicesCommand::Restart { package } => {
-            installed(ferro, package)?.map(|package| BrewServicesCommand::Restart { package })
+            installed(ferro, package)?.map(|package| BrewServicesCommand::Restart {
+                which: package.into(),
+            })
         }
         ServicesCommand::Info { package } => {
             let Some(name) = installed(ferro, package)? else {
@@ -880,7 +892,7 @@ fn services(
                 .into());
             };
             if out.json {
-                out.json(&brew::service_json(service));
+                out.json(&crate::brewservices::json_of(service));
             } else {
                 out.line(&format!("{name} {}  {}", service.version, service.state));
                 if let Some(registered) = &service.registered {

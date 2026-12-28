@@ -1167,11 +1167,17 @@ pub enum BrewCommand {
         #[arg(required = true)]
         packages: Vec<String>,
         /// Replace the files in the way of its links (they are kept aside)
-        #[arg(long, visible_alias = "overwrite")]
+        #[arg(short, long, visible_alias = "overwrite")]
         force: bool,
         /// Show what would be installed, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
+        /// What these packages need, and not them
+        #[arg(long, conflicts_with_all = ["last_intel", "as_dependency"])]
+        only_dependencies: bool,
+        /// As what another one needs: `ferro brew autoremove` removes them when nothing does
+        #[arg(long, conflicts_with = "last_intel")]
+        as_dependency: bool,
         /// On an Intel Mac, also take what Homebrew no longer compiles for these Macs, at
         /// the last version it compiled: nothing corrects it any more
         #[arg(long)]
@@ -1184,6 +1190,9 @@ pub enum BrewCommand {
     Reinstall {
         #[arg(required = true)]
         packages: Vec<String>,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(short, long, visible_alias = "overwrite")]
+        force: bool,
         /// Also those that are the last ones Homebrew compiled for Intel Macs
         #[arg(long)]
         last_intel: bool,
@@ -1218,9 +1227,11 @@ pub enum BrewCommand {
         /// Show what would be upgraded, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
-        /// Also the applications that update themselves, or have no version
-        #[arg(long)]
-        greedy: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(short, long, visible_alias = "overwrite")]
+        force: bool,
+        #[command(flatten)]
+        greedy: BrewGreedy,
         #[command(flatten)]
         casks: CaskArgs,
     },
@@ -1234,11 +1245,20 @@ pub enum BrewCommand {
         #[arg(long)]
         versions: bool,
         /// Only those held at their version
-        #[arg(long, conflicts_with = "packages")]
+        #[arg(long)]
         pinned: bool,
+        #[command(flatten)]
+        listed: BrewListed,
     },
     /// The installed packages nothing else needs
-    Leaves,
+    Leaves {
+        /// Only those that were asked for
+        #[arg(short = 'r', long)]
+        installed_on_request: bool,
+        /// Only those that came for another one, which is gone
+        #[arg(short = 'p', long, conflicts_with = "installed_on_request")]
+        installed_as_dependency: bool,
+    },
     /// Show what is known about a package
     #[command(visible_alias = "abv")]
     Info {
@@ -1253,33 +1273,41 @@ pub enum BrewCommand {
     },
     /// Say in a line what packages are
     #[command(arg_required_else_help = true)]
-    Desc { packages: Vec<String> },
+    Desc {
+        packages: Vec<String>,
+        /// Those whose name or description has these words, or matches `/an expression/`
+        #[arg(short, long, conflicts_with_all = ["name", "description"])]
+        search: bool,
+        /// The same in the names alone
+        #[arg(short, long, conflicts_with = "description")]
+        name: bool,
+        /// The same in the descriptions alone
+        #[arg(short, long)]
+        description: bool,
+    },
     /// Show the web page of packages
     #[command(arg_required_else_help = true, visible_alias = "homepage")]
     Home { packages: Vec<String> },
-    /// Search the catalog of Homebrew
-    Search { query: String },
+    /// Search the catalog of Homebrew: words, or `/a regular expression/` for the names
+    Search {
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// In the descriptions alone
+        #[arg(long)]
+        desc: bool,
+    },
     /// List the packages that have a newer version (exit code 1 when one of those named has)
     Outdated {
         packages: Vec<String>,
-        /// Also the applications that update themselves, or have no version
-        #[arg(long)]
-        greedy: bool,
+        #[command(flatten)]
+        greedy: BrewGreedy,
         /// With `--json`: as Homebrew's command says it (also `--json=v2`)
         #[arg(long = "as", value_name = "FORMAT", value_parser = ["v1", "v2"], requires = "json")]
         format: Option<String>,
     },
-    /// All that a package needs, itself left out
-    Deps {
-        #[arg(required_unless_present = "installed")]
-        package: Option<String>,
-        /// What needs what, as a tree
-        #[arg(long, conflicts_with = "installed")]
-        tree: bool,
-        /// What each installed package needs
-        #[arg(long, conflicts_with = "package")]
-        installed: bool,
-    },
+    /// All that a package or an application needs, itself left out; of several, what they all
+    /// need
+    Deps(BrewDeps),
     /// Download packages and applications without installing them: checked, and kept for
     /// their installation
     #[command(arg_required_else_help = true)]
@@ -1311,16 +1339,24 @@ pub enum BrewCommand {
         rest: Vec<String>,
     },
     /// The installed packages without all that they need (exit code 1 when there is one)
-    Missing { packages: Vec<String> },
-    /// The installed packages that need this one
-    Uses { package: String },
+    Missing {
+        packages: Vec<String>,
+        /// As if these were not installed
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        hide: Vec<String>,
+    },
+    /// The installed packages and applications that need this one; of several, those that need
+    /// them all
+    #[command(arg_required_else_help = true)]
+    Uses(BrewUses),
     /// Remove the dependencies nothing needs any more
     Autoremove {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
-    /// Remove the versions kept to go back to
+    /// Remove the versions kept to go back to, of all packages or of some
     Cleanup {
+        packages: Vec<String>,
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
@@ -1406,6 +1442,110 @@ pub struct BrewKind {
     pub cask: bool,
 }
 
+/// Which installed packages are listed, and how.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct BrewListed {
+    /// Those of other sources with their source (`acme/tools/app`)
+    #[arg(long)]
+    pub full_name: bool,
+    /// Only those that were asked for
+    #[arg(long = "installed-on-request", conflicts_with = "not_on_request")]
+    pub on_request: bool,
+    /// Only those that came because another one needs them
+    #[arg(
+        long = "no-installed-on-request",
+        visible_alias = "installed-as-dependency"
+    )]
+    pub not_on_request: bool,
+    /// Only those that came compiled
+    #[arg(long = "poured-from-bottle", conflicts_with = "built")]
+    pub poured: bool,
+    /// Only those that were compiled here
+    #[arg(long = "built-from-source")]
+    pub built: bool,
+    /// Only those of which several versions are there, with these versions
+    #[arg(long)]
+    pub multiple: bool,
+    /// The last installed first
+    #[arg(short = 't')]
+    pub by_time: bool,
+    /// In the opposite order
+    #[arg(short = 'r')]
+    pub reversed: bool,
+}
+
+impl BrewListed {
+    /// Whether it is about packages alone: applications do not say as much.
+    pub fn is_of_packages(&self) -> bool {
+        self.on_request || self.not_on_request || self.poured || self.built || self.multiple
+    }
+}
+
+/// The applications that are left alone unless it is asked.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct BrewGreedy {
+    /// Also the applications that update themselves, or have no version
+    #[arg(short, long)]
+    pub greedy: bool,
+    /// Also those that have no version
+    #[arg(long)]
+    pub greedy_latest: bool,
+    /// Also those that update themselves
+    #[arg(long)]
+    pub greedy_auto_updates: bool,
+}
+
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewDeps {
+    #[arg(required_unless_present = "installed")]
+    pub packages: Vec<String>,
+    /// What needs what, as a tree
+    #[arg(
+        long,
+        conflicts_with_all = ["installed", "missing", "union", "direct", "for_each", "topological"]
+    )]
+    pub tree: bool,
+    /// Those that are installed alone; with no package, what each installed one needs
+    #[arg(long, conflicts_with = "missing")]
+    pub installed: bool,
+    /// Those that are not installed alone
+    #[arg(long)]
+    pub missing: bool,
+    /// Those it asks for itself alone
+    #[arg(short = '1', long)]
+    pub direct: bool,
+    /// Of several packages, what any of them needs
+    #[arg(long)]
+    pub union: bool,
+    /// Of several packages, a line for each
+    #[arg(long, conflicts_with = "union")]
+    pub for_each: bool,
+    /// In the order they are installed
+    #[arg(short = 'n', long)]
+    pub topological: bool,
+    /// Those of other sources with their source (`acme/tools/app`)
+    #[arg(long)]
+    pub full_name: bool,
+}
+
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewUses {
+    #[arg(required = true)]
+    pub packages: Vec<String>,
+    /// Those that need it through others too
+    #[arg(long)]
+    pub recursive: bool,
+    /// Those that are installed: what `ferro brew uses` says unless it is told otherwise
+    #[arg(long, conflicts_with_all = ["missing", "all"])]
+    pub installed: bool,
+    /// All those of the catalog, installed or not
+    #[arg(long, visible_alias = "eval-all")]
+    pub all: bool,
+    /// Those of the catalog that are not installed
+    #[arg(long, conflicts_with = "all")]
+    pub missing: bool,
+}
+
 /// How applications are installed.
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct CaskArgs {
@@ -1415,6 +1555,9 @@ pub struct CaskArgs {
     /// Where applications go, instead of `/Applications`
     #[arg(long, value_name = "DIRECTORY")]
     pub appdir: Option<String>,
+    /// Refuse an application whose vendor gives no digest to check it by
+    #[arg(long)]
+    pub require_sha: bool,
     /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,
@@ -1440,12 +1583,66 @@ pub enum BrewBundleCommand {
 pub enum BrewServicesCommand {
     /// The packages that run in the background, and what they are doing
     List,
+    /// All that is known of some services
+    #[command(arg_required_else_help = true)]
+    Info {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+    },
     /// Start at once, and at each login
-    Start { package: String },
+    #[command(arg_required_else_help = true)]
+    Start {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+    },
+    /// Start at once, and not at the next login
+    #[command(arg_required_else_help = true)]
+    Run {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+    },
     /// Stop, and no longer start at login
-    Stop { package: String },
+    #[command(arg_required_else_help = true)]
+    Stop {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+        /// Start again at the next login all the same
+        #[arg(long)]
+        keep: bool,
+    },
+    /// Stop, and start again at the next login
+    #[command(arg_required_else_help = true)]
+    Kill {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+    },
     /// Stop and start again
-    Restart { package: String },
+    #[command(arg_required_else_help = true)]
+    Restart {
+        #[command(flatten)]
+        which: BrewServicesNamed,
+    },
+    /// Take away the services of packages that are gone
+    Cleanup,
+}
+
+/// Services by the names of their packages.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewServicesNamed {
+    #[arg(required_unless_present = "all")]
+    pub packages: Vec<String>,
+    /// Every one there is
+    #[arg(long, conflicts_with = "packages")]
+    pub all: bool,
+}
+
+impl From<String> for BrewServicesNamed {
+    fn from(package: String) -> BrewServicesNamed {
+        BrewServicesNamed {
+            packages: vec![package],
+            all: false,
+        }
+    }
 }
 
 #[cfg(test)]

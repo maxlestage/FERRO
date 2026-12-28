@@ -388,6 +388,8 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
     CaskOptions {
         adopt: asked.adopt,
         greedy: asked.greedy,
+        needed: asked.as_dependency,
+        require_digest: asked.require_sha,
         places: asked
             .appdir
             .iter()
