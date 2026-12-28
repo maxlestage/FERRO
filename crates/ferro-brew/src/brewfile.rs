@@ -973,6 +973,84 @@ pub struct Dumped<'a> {
     pub services: &'a [String],
     /// What says, above it, what a `brew` or a `cask` is.
     pub describe: &'a dyn Fn(&str, &str) -> Option<String>,
+    pub trusted: &'a Trusted,
+}
+
+/// What the user lets run among the sources that are not Homebrew's own (`brew trust`): FERRO
+/// runs none, and writes it down for the Homebrew that will.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Trusted {
+    pub taps: Vec<String>,
+    pub formulas: Vec<String>,
+    pub casks: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+impl Trusted {
+    /// From the file of Homebrew (`trust.json`): nothing when it is not there.
+    pub fn read(file: &std::path::Path) -> Trusted {
+        let text = std::fs::read(file).unwrap_or_default();
+        let said: Value = serde_json::from_slice(&text).unwrap_or_default();
+        let list = |key: &str| {
+            let names = said
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            let names = names.filter_map(Value::as_str);
+            names.map(|name| name.trim().to_lowercase()).collect()
+        };
+        Trusted {
+            taps: list("trustedtaps"),
+            formulas: list("trustedformulae"),
+            casks: list("trustedcasks"),
+            commands: list("trustedcommands"),
+        }
+    }
+
+    /// The end of the line of a tap; `written`: the packages and applications that have a line
+    /// of their own.
+    fn of_tap(&self, name: &str, remote: Option<&str>, written: &[String]) -> String {
+        let plain = |address: &str| {
+            let address = address.trim_end_matches('/');
+            address.trim_end_matches(".git").to_lowercase()
+        };
+        let remote = remote.map(plain);
+        let is = |said: &str| said == name || remote.as_deref() == Some(&*plain(said));
+        if self.taps.iter().any(|tap| is(tap)) {
+            return ", trusted: true".to_owned();
+        }
+        let part = |key: &str, trusted: &[String]| {
+            let mut items: Vec<&str> = trusted
+                .iter()
+                .filter_map(|entry| entry.rsplit_once('/'))
+                .filter(|(tap, item)| is(tap) && !written.contains(&format!("{name}/{item}")))
+                .map(|(_, item)| item)
+                .collect();
+            items.sort_unstable();
+            items.dedup();
+            let items: Vec<String> = items.into_iter().map(quoted).collect();
+            (!items.is_empty()).then(|| format!("{key}: [{}]", items.join(", ")))
+        };
+        let parts = [
+            part("formulae", &self.formulas),
+            part("casks", &self.casks),
+            part("commands", &self.commands),
+        ];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        match parts.is_empty() {
+            true => String::new(),
+            false => format!(", trusted: {{ {} }}", parts.join(", ")),
+        }
+    }
+}
+
+/// The name of an application, with its source when that is not Homebrew's own.
+fn cask_name(cask: &crate::survey::Cask) -> String {
+    match cask.tap.as_deref() {
+        None | Some("homebrew/cask") => cask.token.clone(),
+        Some(tap) => format!("{tap}/{}", cask.token),
+    }
 }
 
 /// A Brewfile of what a Homebrew has, as `brew bundle dump` writes it: what was asked
@@ -983,17 +1061,24 @@ pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
         let text = (dumped.describe)(kind, name).unwrap_or_default();
         lines.extend(text.lines().map(|line| format!("# {line}")));
     };
+    let trusted = dumped.trusted;
+    let asked = survey.formulas.iter().filter(|f| f.on_request);
+    let asked = asked.filter(|_| dumped.formulas).map(full_name);
+    let casks = survey.casks.iter().filter(|_| dumped.casks);
+    let written: Vec<String> = asked.chain(casks.map(cask_name)).collect();
     for tap in survey.taps.iter().filter(|_| dumped.taps) {
         let default = tap
             .name
             .split_once('/')
             .map(|(user, repo)| format!("https://github.com/{user}/homebrew-{repo}"));
-        lines.push(match &tap.remote {
-            Some(remote) if Some(remote) != default.as_ref() => {
-                format!("tap {}, {}", quoted(&tap.name), quoted(remote))
-            }
-            _ => format!("tap {}", quoted(&tap.name)),
-        });
+        let mut line = format!("tap {}", quoted(&tap.name));
+        let other = tap.remote.as_ref();
+        if let Some(remote) = other.filter(|remote| Some(*remote) != default.as_ref()) {
+            line.push_str(&format!(", {}", quoted(remote)));
+        }
+        let remote = tap.remote.as_deref().or(default.as_deref());
+        line.push_str(&trusted.of_tap(&tap.name, remote, &written));
+        lines.push(line);
     }
     for formula in needed_first(&survey.formulas) {
         if !formula.on_request || !dumped.formulas {
@@ -1032,14 +1117,14 @@ pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
         if formula.pinned.is_some() {
             line.push_str(", pin: true");
         }
+        if trusted.formulas.contains(&name) {
+            line.push_str(", trusted: true");
+        }
         describe(&mut lines, "brew", &name);
         lines.push(line);
     }
     for cask in survey.casks.iter().filter(|_| dumped.casks) {
-        let name = match cask.tap.as_deref() {
-            None | Some("homebrew/cask") => cask.token.clone(),
-            Some(tap) => format!("{tap}/{}", cask.token),
-        };
+        let name = cask_name(cask);
         let mut line = format!("cask {}", quoted(&name));
         let args: Vec<String> = cask
             .chosen
@@ -1057,6 +1142,9 @@ pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
         }
         if cask.pinned.is_some() {
             line.push_str(", pin: true");
+        }
+        if trusted.casks.contains(&name) {
+            line.push_str(", trusted: true");
         }
         describe(&mut lines, "cask", &name);
         lines.push(line);
@@ -1348,12 +1436,14 @@ mas "Xcode", id: 497_799_835
             ],
             ..Survey::default()
         };
+        let nothing = Trusted::default();
         let mut dumped = Dumped {
             taps: true,
             formulas: true,
             casks: true,
             services: &["zlib".to_owned()],
             describe: &|_, _| None,
+            trusted: &nothing,
         };
         let text = dump(&survey, &dumped);
         assert_eq!(
@@ -1379,6 +1469,32 @@ cask "acme/tools/other"
         assert_eq!(back.casks[0].args["appdir"], "~/A \"b\" #{x}");
         assert_eq!(back.casks[1].tap.as_deref(), Some("acme/tools"));
         assert_eq!(dump(&Survey::default(), &dumped), "");
+        // What is trusted is said, once.
+        let dir = ferro_testkit::TempDir::new("brew-trusted");
+        let file = dir.path().join("trust.json");
+        assert_eq!(Trusted::read(&file), Trusted::default());
+        let said = r#"{
+            "trustedtaps": ["https://github.com/Acme/homebrew-more.git"],
+            "trustedformulae": ["acme/tools/foo", "acme/tools/absent"],
+            "trustedcasks": ["acme/tools/other", "else/where/x"]
+        }"#;
+        std::fs::write(&file, said).unwrap();
+        let trusted = Trusted::read(&file);
+        dumped.trusted = &trusted;
+        let text = dump(&survey, &dumped);
+        for line in [
+            r#"tap "acme/more", trusted: true"#,
+            r#"tap "acme/tools", "https://git.example.com/t.git", trusted: { formulae: ["absent"] }"#,
+            r#"brew "acme/tools/foo", args: ["HEAD", "with-bar"], trusted: true"#,
+            r#"cask "acme/tools/other", trusted: true"#,
+        ] {
+            assert!(
+                text.lines().any(|written| written == line),
+                "{line}: {text}"
+            );
+        }
+        assert_eq!(accepted(&text).taps.len(), 2);
+        dumped.trusted = &nothing;
         // Only the applications, each with what it is.
         (dumped.taps, dumped.formulas) = (false, false);
         dumped.describe = &|kind, name| Some(format!("The {kind} {name}"));

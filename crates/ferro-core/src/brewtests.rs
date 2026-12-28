@@ -1022,6 +1022,31 @@ fn a_brewfile_is_followed() {
     );
     let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
+
+    // What Homebrew installed from another source is there, and says what it is itself.
+    let keg = world.root().join("Cellar/c/2");
+    std::fs::create_dir_all(keg.join(".brew")).unwrap();
+    let receipt = r#"{"source": {"tap": "a/b"}, "installed_on_request": true}"#;
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+    let definition = "class C < Formula\n  desc \"A \\\"tool\\\"\"\nend\n";
+    std::fs::write(keg.join(".brew/c.rb"), definition).unwrap();
+    std::fs::create_dir_all(world.root().join("opt")).unwrap();
+    std::os::unix::fs::symlink(&keg, world.root().join("opt/c")).unwrap();
+    let node = world.root().join("lib/node_modules/@x/y");
+    std::fs::create_dir_all(&node).unwrap();
+    std::fs::write(node.join("package.json"), "{}").unwrap();
+    let text = "brew \"a/b/c\"\nbrew \"z/b/c\"\nnpm \"@x/y\"\nnpm \"other\"\n";
+    std::fs::write(&path, text).unwrap();
+    let file = ferro.brewfile(&path).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
+    let lines: Vec<usize> = needs.gaps.iter().map(|gap| gap.line).collect();
+    assert_eq!(lines, [2, 4]);
+    let described = crate::BundleDump {
+        describe: true,
+        ..EVERYTHING
+    };
+    let text = ferro.brew_bundle_dump(&described).unwrap();
+    assert!(text.contains("# A \"tool\"\nbrew \"a/b/c\"\n"), "{text}");
 }
 
 /// All that a Brewfile can have, and nothing said of it.

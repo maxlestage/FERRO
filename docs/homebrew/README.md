@@ -236,7 +236,11 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   `LDFLAGS`, `PKG_CONFIG_PATH`, `CMAKE_PREFIX_PATH`). `--check` runs nothing unless all that is
   listed is there; `--no-secrets` leaves out the variables that look like secrets. The rest of
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
-- **`dump`** says above each what it is, as Homebrew does; `--no-describe`, `--no-restart`,
+- **What comes from other sources** (`someone/tools/app`) and is installed already is there for
+  `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
+  so is what other programs install (`npm`, `cargo`, App Store…).
+- **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
+  does. What other programs installed is not written; `--no-describe`, `--no-restart`,
   `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.
 - The variables of Homebrew count: `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL`,
   `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),

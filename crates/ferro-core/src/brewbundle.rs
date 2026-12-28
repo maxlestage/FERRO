@@ -3,13 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ferro_brew::brewfile::{self, Brewfile, Dumped, FormulaEntry, Link, Restart};
+use ferro_brew::brewfile::{self, Brewfile, Dumped, FormulaEntry, Link, Restart, Trusted};
 use ferro_brew::index::Index;
 use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
 use ferro_brew::{BrewError, CaskLookup, Installed, Lookup, caskroom, survey};
 
-use crate::brew::today;
+use crate::brew::{home, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::brewneeds::Node;
 use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, ServiceAction};
@@ -157,8 +157,14 @@ impl Ferro {
                 possible,
             });
         };
+        // What another one installed from there is there all the same.
+        let here = match file.taps.is_empty() {
+            true => Vec::new(),
+            false => survey::survey(&place.as_homebrew(), Some(&index), &today)?.taps,
+        };
+        let has = |tap: &str| here.iter().any(|t| t.path.is_some() && t.name == tap);
         for tap in &file.taps {
-            if !tap.name.starts_with("homebrew/") {
+            if !tap.name.starts_with("homebrew/") && !has(&tap.name) {
                 gap(
                     tap.line,
                     format!(
@@ -171,11 +177,12 @@ impl Ferro {
         }
         for entry in &file.formulas {
             let Some(name) = core_name(&entry.name) else {
-                gap(
-                    entry.line,
-                    format!("{}: from another source", entry.name),
-                    false,
-                );
+                let short = entry.name.rsplit('/').next().unwrap_or(&entry.name);
+                let installed = self.brew_installed(short)?;
+                if installed.is_none_or(|here| here.full_name() != entry.name) {
+                    let what = format!("{}: from another source", entry.name);
+                    gap(entry.line, what, false);
+                }
                 continue;
             };
             if !entry.args.is_empty() {
@@ -255,7 +262,11 @@ impl Ferro {
                 .as_deref()
                 .is_some_and(|tap| tap != "homebrew/cask")
             {
-                gap(cask.line, format!("{token}: from another source"), false);
+                let installed = self.cask_installed(token)?;
+                if installed.is_none_or(|here| here.tap != cask.tap) {
+                    let what = format!("{}: from another source", cask.full_name());
+                    gap(cask.line, what, false);
+                }
                 continue;
             }
             let installed = self.cask_installed(token)?;
@@ -298,7 +309,12 @@ impl Ferro {
                 needs.commands.push(command);
             }
         }
-        for other in &file.others {
+        let node = place.prefix.root().join("lib/node_modules");
+        let others = file.others.iter().filter(|other| {
+            // The packages of npm are where the Node.js of Homebrew puts them.
+            other.kind != "npm" || !node.join(&other.name).join("package.json").is_file()
+        });
+        for other in others {
             let what = format!("{} {}: not a package of Homebrew", other.kind, other.name);
             gap(other.line, what, false);
         }
@@ -578,6 +594,31 @@ impl Ferro {
         described(&index, kind, name)
     }
 
+    /// What a package of another source says of itself, in the file that installed it.
+    fn brew_says_itself(&self, kind: Kind, name: &str) -> Option<String> {
+        let name = name.rsplit('/').next()?;
+        let file = match kind {
+            Kind::Package => {
+                let keg = self.brew_installed(name).ok()??.keg;
+                keg.path.join(format!(".brew/{name}.rb"))
+            }
+            Kind::Cask => {
+                let root = self.brew_place().ok()?.prefix.root().to_path_buf();
+                let kept = root.join(format!("Caskroom/{name}/.metadata"));
+                let version = self.cask_installed(name).ok()??.version?;
+                let times = std::fs::read_dir(kept.join(version)).ok()?.flatten();
+                let last = times.map(|time| time.path()).max()?;
+                last.join(format!("Casks/{name}.rb"))
+            }
+        };
+        let text = std::fs::read_to_string(file).ok()?;
+        let said = text.lines().find_map(|line| {
+            let said = line.trim().strip_prefix("desc \"")?;
+            said.strip_suffix('"')
+        })?;
+        Some(said.replace("\\\"", "\""))
+    }
+
     /// A Brewfile of what is installed here; `about` says what it has.
     pub fn brew_bundle_dump(&self, about: &BundleDump) -> Result<String, Error> {
         let place = self.brew_place()?;
@@ -596,14 +637,24 @@ impl Ferro {
                 Kind::Package
             };
             let index = index.as_ref().filter(|_| about.describe)?;
-            described(index, kind, name).map(|(_, text)| text)
+            match described(index, kind, name) {
+                Some((_, text)) => Some(text),
+                None => self.brew_says_itself(kind, name),
+            }
         };
+        let config = std::env::var_os("XDG_CONFIG_HOME").filter(|config| !config.is_empty());
+        let config = match config {
+            Some(config) => PathBuf::from(config).join("homebrew"),
+            None => home().join(".homebrew"),
+        };
+        let trusted = Trusted::read(&config.join("trust.json"));
         let dumped = Dumped {
             taps: about.taps,
             formulas: about.formulas,
             casks: about.casks,
             services: if about.services { &running } else { &[] },
             describe: &describe,
+            trusted: &trusted,
         };
         Ok(brewfile::dump(&survey, &dumped))
     }

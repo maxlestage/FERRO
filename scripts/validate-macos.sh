@@ -447,6 +447,8 @@ bundle() {
     local file="$work/Brewfile" kind
     versions > "$work/before-bundle"
     check "Homebrew writes one" brew bundle dump --file="$file"
+    # What other package managers installed (`npm "corepack"`) is not of Homebrew.
+    sed -i '' -E '/^(tap|brew|cask|#) ?/!d' "$file"
     check "FERRO writes the same" diff <(sort "$file") <("$ferro" brew bundle dump --file=- | sort)
     for kind in --formula --cask --tap --all; do
         check "list $kind" diff <(brew bundle list --file="$file" $kind | sort) \
