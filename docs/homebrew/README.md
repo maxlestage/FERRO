@@ -260,7 +260,9 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
 - **What comes from other sources** (`someone/tools/app`) and is installed already is there for
   `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
-  so is what other programs install (`npm`, `cargo`, App Store…).
+  so is what other programs install (`npm`, `cargo`, App Store…), with the command to type. A name
+  Homebrew does not have comes with what it may stand for, as for
+  [an installation](#which-package-a-name-is).
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
   does. What other programs installed is not written; `--no-describe`, `--no-restart`,
   `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.

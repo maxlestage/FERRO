@@ -551,6 +551,36 @@ fn a_brewfile_is_changed_where_it_has_to_be() {
     assert_eq!(text(), "");
 }
 
+/// What is left out of a Brewfile is told with what can be done about it.
+#[test]
+fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let lines = "brew \"oo\"\nbrew \"base\"\ncask \"viewr\"\n\
+                 vscode \"rust-lang.rust-analyzer\"\ngo \"example.com/tool\"\n\
+                 npm \"a;b\"\nuv \"ruff\", with: [\"x\"]\ncask \"base\"\n";
+    std::fs::write(&file, lines).unwrap();
+    let args = format!("bundle check --verbose --file={}", file.display());
+    let [out, _] = world.said(&args, 1);
+    let left = "  (left to you)";
+    let said = [
+        "line 1: oo: no package of Homebrew has this name. `oo` is a command of other, in Homebrew.",
+        "line 3: viewr: no application of Homebrew has this name. Did you mean viewer?",
+        "line 4: vscode rust-lang.rust-analyzer: not a package of Homebrew: \
+         `code --install-extension rust-lang.rust-analyzer`",
+        "line 5: go example.com/tool: not a package of Homebrew: `go install example.com/tool@latest`",
+        // What a shell would read otherwise, or that asks for more, is not written.
+        "line 6: npm a;b: not a package of Homebrew",
+        "line 7: uv ruff: not a package of Homebrew",
+        "line 8: base: it is a package, not an application: `brew \"base\"`",
+    ];
+    for line in said {
+        assert!(out.contains(&format!("{line}{left}")), "{line}\n{out}");
+    }
+    let lines = out.lines().map(|line| line.trim().get(..6));
+    assert!(lines.is_sorted(), "{out}");
+}
+
 /// What a Brewfile does not list goes, and nothing that something it lists needs.
 #[test]
 fn what_a_brewfile_does_not_list_is_removed_once_accepted() {

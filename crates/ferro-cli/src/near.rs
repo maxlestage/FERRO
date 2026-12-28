@@ -22,21 +22,7 @@ pub fn advise(ferro: &Ferro, command: &Command, error: &Error, out: &Output) {
 /// What the person may have meant by the name that `error` says there is not.
 fn meant(ferro: &Ferro, error: &Error) -> Option<String> {
     let (name, near) = ferro.brew_unknown(error)?;
-    if !near.versions.is_empty() {
-        Some(format!("Homebrew has {}.", listed(&near.versions, "and")))
-    } else if !near.providers.is_empty() {
-        let of = listed(&near.providers, "and");
-        Some(format!("`{name}` is a command of {of}, in Homebrew."))
-    } else if !near.close.is_empty() {
-        Some(format!("Did you mean {}?", listed(&near.close, "or")))
-    } else {
-        (near.holding > 0).then(|| {
-            format!(
-                "`ferro brew search {name}` shows those that have it in their name: {}.",
-                near.holding
-            )
-        })
-    }
+    near.sentence(&name)
 }
 
 /// When one of several packages cannot be installed, the others that cannot be either, all at
@@ -136,14 +122,4 @@ fn alone(ferro: &Ferro, kind: Option<&BrewKind>, name: &str, out: &Output) -> Re
         cask::planned(ferro, &casks, Mode::Install, &cask::options(&look, out))?;
     }
     Ok(())
-}
-
-/// `a, b or c`.
-fn listed(names: &[String], word: &str) -> String {
-    match names {
-        [first @ .., last] if !first.is_empty() => {
-            format!("{} {word} {last}", first.join(", "))
-        }
-        _ => names.concat(),
-    }
 }

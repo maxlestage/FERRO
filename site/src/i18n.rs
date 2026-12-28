@@ -1288,7 +1288,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.82",
-            "When some of the packages you ask for cannot be installed, FERRO names them all at once, with the reason of each, and gives you the command for the rest. A refusal only names the packages it is about.",
+            "When some of the packages you ask for cannot be installed, FERRO names them all at once, with the reason of each, and gives you the command for the rest. The lines of a Brewfile that are left to you come with what to do.",
         ),
     ],
     faq: Head {
@@ -2859,7 +2859,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.82",
-            "Quand certains des paquets demandés ne peuvent pas être installés, FERRO les nomme tous d'un coup, avec la raison de chacun, et vous donne la commande pour les autres. Un refus ne nomme que les paquets concernés.",
+            "Quand certains des paquets demandés ne peuvent pas être installés, FERRO les nomme tous d'un coup, avec la raison de chacun, et vous donne la commande pour les autres. Les lignes d'un Brewfile qui vous sont laissées disent quoi faire.",
         ),
     ],
     faq: Head {
@@ -4423,7 +4423,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.82",
-            "Cuando algunos de los paquetes pedidos no se pueden instalar, FERRO los nombra todos de una vez, con el motivo de cada uno, y le da la orden para los demás. Un rechazo solo nombra los paquetes afectados.",
+            "Cuando algunos de los paquetes pedidos no se pueden instalar, FERRO los nombra todos de una vez, con el motivo de cada uno, y le da la orden para los demás. Las líneas de un Brewfile que quedan a su cargo dicen qué hacer.",
         ),
     ],
     faq: Head {
