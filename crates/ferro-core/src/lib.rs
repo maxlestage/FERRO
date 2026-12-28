@@ -73,7 +73,7 @@ use ferro_model::{Binary, Formula, InstalledPackage, PackageSpec, Platform, Tran
 use ferro_registry::{OFFICIAL_REGISTRY, RegistrySet, Trust};
 
 pub use audit::{Audit, Provenance};
-pub use brew::{BrewDone, BrewInfo, BrewOutdated, Place, today};
+pub use brew::{BrewDone, BrewInfo, BrewOutdated, LinkPreview, Place, today};
 pub use brewaccess::BrewAccess;
 pub use brewback::{
     BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewState, BrewUndo, Further,
@@ -109,6 +109,7 @@ pub use explain::{ExplainedStep, Explanation};
 pub use ferro_attest::Attestation;
 /// The packages of Homebrew.
 pub use ferro_brew as homebrew;
+pub use ferro_brew::cask::is_language;
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
 pub use ferro_downloader::{AGAIN, Stop};

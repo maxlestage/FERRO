@@ -11,9 +11,11 @@ use ferro_core::{Among, BrewNeeds, Error, Ferro, Kind};
 use serde_json::json;
 
 use crate::args::{BrewDeps, BrewKind, BrewListed, BrewUses};
-use crate::brew::{as_brew, index_or_receipts, names, needs, show_tree, tree_json};
+use crate::brew::{
+    as_brew, index_or_receipts, installed_names, names, needs, show_tree, tree_json,
+};
 use crate::cask;
-use crate::output::Output;
+use crate::output::{Output, size};
 
 /// The packages `listed` asks for, in the order it asks for.
 pub fn listed(ferro: &Ferro, options: &BrewListed) -> Result<Vec<Installed>, Error> {
@@ -349,4 +351,86 @@ pub fn missing(
     }
     out.json_only(&found);
     Ok(!found.is_empty())
+}
+
+/// The place that `asked` take on the disk, or all that is installed, the largest first.
+pub fn sizes(
+    ferro: &Ferro,
+    asked: &[String],
+    kind: &BrewKind,
+    out: &mut Output,
+) -> Result<(), Error> {
+    let of_all = asked.is_empty();
+    let asked = match of_all {
+        true => installed_names(ferro, kind)?,
+        false => asked.to_vec(),
+    };
+    let (packages, casks) = cask::split_installed(ferro, &asked, kind)?;
+    let of = |(name, bytes): (&String, Result<u64, Error>)| Ok((name.clone(), bytes?));
+    let packages = packages
+        .iter()
+        .map(|name| of((name, ferro.brew_size(name))));
+    let casks = casks.iter().map(|name| of((name, ferro.cask_size(name))));
+    let mut all = packages.chain(casks).collect::<Result<Vec<_>, Error>>()?;
+    all.sort_by(|(a, more), (b, less)| less.cmp(more).then_with(|| a.cmp(b)));
+    let total: u64 = all.iter().map(|(_, bytes)| bytes).sum();
+    if out.json {
+        let each = all.iter();
+        let each = each.map(|(name, bytes)| json!({ "name": name, "bytes": bytes }));
+        out.json(&json!({ "sizes": each.collect::<Vec<_>>(), "total": total }));
+        return Ok(());
+    }
+    if all.len() > 1 {
+        all.push(("Total".to_owned(), total));
+    }
+    let width = all.iter().map(|(name, _)| name.chars().count()).max();
+    for (name, bytes) in &all {
+        out.line(&format!(
+            "{name:<width$}  {:>9}",
+            size(*bytes),
+            width = width.unwrap_or(0)
+        ));
+    }
+    Ok(())
+}
+
+/// What `link` would link, or `unlink` take away when `replace` is not said: `replace`, that
+/// what is in the way would leave its place.
+pub fn linking(
+    ferro: &Ferro,
+    asked: &[String],
+    replace: Option<bool>,
+    out: &mut Output,
+) -> Result<(), Error> {
+    let mut said = Vec::new();
+    for name in asked {
+        let preview = ferro.brew_link_preview(name, replace.is_some())?;
+        let (links, occupied) = (&preview.links, &preview.occupied);
+        let titles = match replace {
+            None => ["Would remove:", ""],
+            Some(true) => ["Would link:", "Would remove:"],
+            Some(false) => ["Would link:", "In the way (`--overwrite` replaces it):"],
+        };
+        said.push(json!({ "name": name, "links": links, "in_the_way": occupied }));
+        if links.is_empty() && occupied.is_empty() {
+            let is = if replace.is_some() {
+                "linked"
+            } else {
+                "unlinked"
+            };
+            out.note(&format!("{name} is {is} already."));
+        }
+        for (title, places) in titles.iter().zip([links, occupied]) {
+            if !places.is_empty() {
+                out.line(title);
+            }
+            for place in places {
+                out.line(&place.display().to_string());
+            }
+        }
+    }
+    if out.json {
+        out.json(&said);
+    }
+    Ok(())
 }

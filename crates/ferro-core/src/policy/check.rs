@@ -7,7 +7,7 @@ use ferro_model::InstalledPackage;
 use serde::Serialize;
 
 use super::{Asked, HOMEBREW, Names, Policy};
-use crate::brewcask::{has_digest, languages};
+use crate::brewcask::{has_digest, wanted_languages};
 use crate::services::breaks;
 use crate::{Error, Ferro};
 
@@ -252,8 +252,8 @@ impl Ferro {
         }
         if let Some(reason) = policy.no_vendor_checksum() {
             let index = self.brew_known()?;
-            let languages = languages(!cfg!(target_os = "macos"));
             for cask in &casks {
+                let languages = wanted_languages(!cfg!(target_os = "macos"), Some(cask));
                 let version = cask.version.as_deref().unwrap_or("?");
                 // Homebrew does not write down whether there was one: its catalog knows, for
                 // the version it has now.

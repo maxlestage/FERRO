@@ -479,6 +479,11 @@ pub fn run(
             installed_as_dependency,
         } => brewask::leaves(ferro, *installed_on_request, *installed_as_dependency, out)?,
         BrewCommand::Info {
+            packages,
+            sizes: true,
+            ..
+        } => brewask::sizes(ferro, packages, kind, out)?,
+        BrewCommand::Info {
             packages, format, ..
         } if out.json && (format.is_some() || as_brew()) => {
             let format = format.as_deref().unwrap_or("v1");
@@ -666,7 +671,7 @@ pub fn run(
                 return Ok(ExitCode::FAILURE);
             }
         }
-        BrewCommand::Commands => names(&commands(), out),
+        BrewCommand::Commands { include_aliases } => names(&commands(*include_aliases), out),
         BrewCommand::NotHere { command, .. } => {
             let why = match command.split_once(' ') {
                 Some((command, option)) => option_not_here(command, option),
@@ -746,11 +751,22 @@ pub fn run(
             let unpin = |name: &str| ferro.brew_pin(name, false);
             each(packages, unpin, "no longer pinned", out)?;
         }
-        BrewCommand::Link { packages, force } => {
+        BrewCommand::Link {
+            packages,
+            force,
+            dry_run: true,
+        } => brewask::linking(ferro, packages, Some(*force), out)?,
+        BrewCommand::Unlink {
+            packages,
+            dry_run: true,
+        } => brewask::linking(ferro, packages, None, out)?,
+        BrewCommand::Link {
+            packages, force, ..
+        } => {
             let link = |name: &str| ferro.brew_link(name, true, *force);
             each(packages, link, "linked", out)?;
         }
-        BrewCommand::Unlink { packages } => {
+        BrewCommand::Unlink { packages, .. } => {
             let unlink = |name: &str| ferro.brew_link(name, false, false);
             each(packages, unlink, "unlinked", out)?;
         }
@@ -892,12 +908,17 @@ pub fn agree_removal(
 }
 
 /// The commands `ferro brew` has, by name.
-fn commands() -> Vec<String> {
+fn commands(aliases: bool) -> Vec<String> {
     let mut all = <crate::args::Cli as clap::CommandFactory>::command();
     let brew = all.find_subcommand_mut("brew");
     let brew = brew.into_iter().flat_map(|brew| brew.get_subcommands());
     let shown = brew.filter(|command| !command.is_hide_set());
-    let mut names: Vec<String> = shown.map(|c| c.get_name().to_owned()).collect();
+    let mut names = Vec::new();
+    for command in shown {
+        names.push(command.get_name().to_owned());
+        let others = command.get_all_aliases().filter(|_| aliases);
+        names.extend(others.map(str::to_owned));
+    }
     names.sort();
     names
 }
@@ -996,7 +1017,8 @@ pub struct Asked {
     pub as_dependency: bool,
     pub require_sha: bool,
     pub adopt: bool,
-    pub appdir: Option<String>,
+    /// The directories and the languages chosen for applications.
+    pub places: Vec<(String, String)>,
     /// What was accepted before anything was done, when there are several things to do.
     pub agreed: Option<Agreed>,
 }
@@ -1073,7 +1095,7 @@ impl Asked {
             yes: casks.yes,
             adopt: casks.adopt,
             require_sha: casks.require_sha,
-            appdir: casks.appdir.clone(),
+            places: casks.chosen(),
             ..Asked::default()
         }
     }
@@ -1643,7 +1665,7 @@ fn list(
     Ok(())
 }
 
-fn installed_names(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<String>, Error> {
+pub fn installed_names(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();
     if !kind.cask {
         names.extend(ferro.brew_list()?.into_iter().map(|p| p.keg.name));

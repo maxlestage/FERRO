@@ -260,6 +260,9 @@ impl Ferro {
             }
             let installed = self.cask_installed(token)?;
             let places = cask.args.iter().filter_map(|(key, value)| {
+                if key == "language" {
+                    return Some(("languages".to_owned(), value.as_str()?.to_owned()));
+                }
                 let place = key.ends_with("dir").then(|| value.as_str()).flatten()?;
                 Some((key.clone(), place.to_owned()))
             });

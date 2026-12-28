@@ -1086,3 +1086,55 @@ fn what_was_asked_for_stays_so_when_another_one_needs_it() {
     assert_eq!(asked(&ferro, "new"), ("1.0".to_owned(), false));
     assert!(ferro.brew_plan_as_needed(&[]).unwrap().steps.is_empty());
 }
+
+#[test]
+fn the_language_of_an_application_is_the_one_that_was_chosen() {
+    use ferro_brew::cask::LanguageVariation;
+    // What it has by default is neither French nor German.
+    let speaking = |world: &mut World, version: &str| {
+        font(world, version, true);
+        let spoken = ["fr", "de"].map(|language| {
+            let text = format!("{language} {version}");
+            let archive = tar_gz(&[Entry::file("fonts/Test.ttf", &text)]);
+            let path = format!("/fonts/{language}-{version}.tar.gz");
+            let sha256 = sha256(&archive);
+            let url = world.server.serve(&path, archive);
+            let overrides = serde_json::json!({ "url_args": [url], "sha256": sha256 });
+            LanguageVariation {
+                languages: vec![language.to_owned()],
+                overrides: overrides.as_object().unwrap().clone(),
+                ..LanguageVariation::default()
+            }
+        });
+        world.catalog.casks[0].languages = spoken.to_vec();
+    };
+    let mut world = World::new();
+    speaking(&mut world, "1.0");
+    let fonts = TempDir::new("core-fonts-spoken");
+    let read = || std::fs::read_to_string(fonts.path().join("Test.ttf")).unwrap();
+    let options = |language: Option<&str>| {
+        let place = ("fontdir".to_owned(), fonts.path().display().to_string());
+        let language = language.map(|language| ("languages".to_owned(), language.to_owned()));
+        CaskOptions {
+            places: std::iter::once(place).chain(language).collect(),
+            ..CaskOptions::default()
+        }
+    };
+    let mut ferro = world.ferro();
+    // The first that it has.
+    cask(&mut ferro, Mode::Install, &options(Some("it,de,fr"))).unwrap();
+    assert_eq!(read(), "de 1.0");
+    drop(ferro);
+    // Kept without saying it again, as the directory.
+    speaking(&mut world, "1.1");
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Upgrade, &CaskOptions::default()).unwrap();
+    assert_eq!(read(), "de 1.1");
+    let info = ferro.cask_info("font-test").unwrap();
+    assert!(info.cask.urls[0].contains("de-1.1"), "{:?}", info.cask.urls);
+    // Until another one is.
+    cask(&mut ferro, Mode::Reinstall, &options(Some("fr"))).unwrap();
+    assert_eq!(read(), "fr 1.1");
+    cask(&mut ferro, Mode::Reinstall, &CaskOptions::default()).unwrap();
+    assert_eq!(read(), "fr 1.1");
+}

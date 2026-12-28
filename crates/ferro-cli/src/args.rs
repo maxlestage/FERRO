@@ -1261,8 +1261,11 @@ pub enum BrewCommand {
     /// Show what is known about a package
     #[command(visible_alias = "abv")]
     Info {
-        #[arg(required_unless_present = "installed")]
+        #[arg(required_unless_present_any = ["installed", "sizes"])]
         packages: Vec<String>,
+        /// The place that these take on the disk, or all that is installed
+        #[arg(long)]
+        sizes: bool,
         /// All that is installed
         #[arg(long, conflicts_with = "packages")]
         installed: bool,
@@ -1329,7 +1332,11 @@ pub enum BrewCommand {
     #[command(arg_required_else_help = true)]
     WhichFormula { commands: Vec<String> },
     /// The commands `ferro brew` has
-    Commands,
+    Commands {
+        /// Their other names too
+        #[arg(long)]
+        include_aliases: bool,
+    },
     /// One Homebrew has, and FERRO does not
     #[command(hide = true)]
     NotHere {
@@ -1375,10 +1382,18 @@ pub enum BrewCommand {
         // Scripts give both names at once.
         #[arg(long, visible_alias = "overwrite", overrides_with = "force")]
         force: bool,
+        /// Show what would be linked, and what is in the way, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
     },
     /// Take the commands and libraries of packages out of the prefix
     #[command(arg_required_else_help = true)]
-    Unlink { packages: Vec<String> },
+    Unlink {
+        packages: Vec<String>,
+        /// Show the links that would go, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
     /// Do again what is done once a package is in place
     #[command(arg_required_else_help = true)]
     Postinstall { packages: Vec<String> },
@@ -1555,12 +1570,108 @@ pub struct CaskArgs {
     /// Where applications go, instead of `/Applications`
     #[arg(long, value_name = "DIRECTORY")]
     pub appdir: Option<String>,
+    /// The language of an application that has several (`fr`, `pt-BR`), best first
+    #[arg(long, value_name = "LANGUAGES", value_delimiter = ',', value_parser = language)]
+    pub language: Vec<String>,
     /// Refuse an application whose vendor gives no digest to check it by
     #[arg(long)]
     pub require_sha: bool,
     /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,
+    #[command(flatten)]
+    pub places: Box<CaskPlaces>,
+}
+
+/// Where an application puts the rest of what it has.
+#[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Where applications put what they have")]
+pub struct CaskPlaces {
+    /// Where AppImages go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub appimagedir: Option<String>,
+    /// Where keyboard layouts go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub keyboard_layoutdir: Option<String>,
+    /// Where color pickers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub colorpickerdir: Option<String>,
+    /// Where panes of the settings go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub prefpanedir: Option<String>,
+    /// Where Quick Look plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub qlplugindir: Option<String>,
+    /// Where Spotlight importers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub mdimporterdir: Option<String>,
+    /// Where dictionaries go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub dictionarydir: Option<String>,
+    /// Where fonts go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub fontdir: Option<String>,
+    /// Where services go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub servicedir: Option<String>,
+    /// Where input methods go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub input_methoddir: Option<String>,
+    /// Where plug-ins of browsers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub internet_plugindir: Option<String>,
+    /// Where Audio Unit plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub audio_unit_plugindir: Option<String>,
+    /// Where VST plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub vst_plugindir: Option<String>,
+    /// Where VST3 plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub vst3_plugindir: Option<String>,
+    /// Where screen savers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub screen_saverdir: Option<String>,
+}
+
+impl CaskArgs {
+    /// The places and the languages that are chosen, by the names Homebrew keeps them under.
+    pub fn chosen(&self) -> Vec<(String, String)> {
+        let places = &self.places;
+        let languages = self.language.join(",");
+        let languages = Some(languages).filter(|languages| !languages.is_empty());
+        let chosen = [
+            ("languages", &languages),
+            ("appdir", &self.appdir),
+            ("appimagedir", &places.appimagedir),
+            ("keyboard_layoutdir", &places.keyboard_layoutdir),
+            ("colorpickerdir", &places.colorpickerdir),
+            ("prefpanedir", &places.prefpanedir),
+            ("qlplugindir", &places.qlplugindir),
+            ("mdimporterdir", &places.mdimporterdir),
+            ("dictionarydir", &places.dictionarydir),
+            ("fontdir", &places.fontdir),
+            ("servicedir", &places.servicedir),
+            ("input_methoddir", &places.input_methoddir),
+            ("internet_plugindir", &places.internet_plugindir),
+            ("audio_unit_plugindir", &places.audio_unit_plugindir),
+            ("vst_plugindir", &places.vst_plugindir),
+            ("vst3_plugindir", &places.vst3_plugindir),
+            ("screen_saverdir", &places.screen_saverdir),
+        ];
+        let chosen = chosen.into_iter();
+        chosen
+            .filter_map(|(key, value)| Some((key.to_owned(), value.clone()?)))
+            .collect()
+    }
+}
+
+/// A language, for clap.
+fn language(name: &str) -> Result<String, String> {
+    match ferro_core::is_language(name) {
+        true => Ok(name.to_owned()),
+        false => Err("a language is written `fr`, `pt-BR` or `zh-Hant`".to_owned()),
+    }
 }
 
 /// What is asked with `ferro brew bundle`, whatever its command.

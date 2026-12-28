@@ -141,7 +141,14 @@ deps --for-each glib automake
 uses --installed gettext
 uses --installed --recursive gettext
 search --formula /^automake/
+unlink --dry-run tree
+unlink -n imagemagick
 END
+    brew unlink tree > /dev/null
+    check "brew link --dry-run tree" diff <(brew link --dry-run tree | grep "^$prefix" | sort) \
+        <("$ferro" brew link --dry-run tree | grep "^$prefix" | sort)
+    check "FERRO links it" "$ferro" brew link tree
+    check "it runs again" "$prefix/bin/tree" --version
     check "verify" "$ferro" verify
     check "Homebrew reinstalls over it" brew reinstall tree
     check "FERRO reinstalls over that" "$ferro" brew reinstall tree

@@ -2477,7 +2477,10 @@ ferro brew services run redis                # for now: not at the next login
 
 | Command | Options |
 |---|---|
-| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--appdir` |
+| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
+| `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite` |
+| `info` | `--sizes`: the place that packages and applications take, those named or all of them |
+| `commands` | `--include-aliases` |
 | `list` | `--versions`, `--pinned`, `--multiple`, `--full-name`, `--installed-on-request`, `--no-installed-on-request`, `--poured-from-bottle`, `--built-from-source`, `-t` (the last installed first), `-r` (in the opposite order) |
 | `leaves` | `--installed-on-request`, `--installed-as-dependency` |
 | `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name` |

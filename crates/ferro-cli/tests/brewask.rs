@@ -587,3 +587,66 @@ fn a_command_runs_with_what_a_brewfile_lists() {
     let [_, err] = world.said(&of("exec --check tool"), 1);
     assert!(err.contains("line 2: other is not installed"), "{err}");
 }
+
+#[test]
+fn links_and_sizes_are_shown_before_anything_is_changed() {
+    let world = World::new();
+    let bin = world.prefix().join("bin");
+    let program = world.prefix().join("Cellar/app/1/bin/app");
+    std::fs::write(&program, "x".repeat(3000)).unwrap();
+    let place = bin.join("app").display().to_string();
+    let would = format!("Would link:, {place}");
+    assert_eq!(world.brew("link -n app"), would);
+    assert!(!bin.join("app").exists());
+    // What is not of a package is in the way, and is not touched.
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("app"), "mine").unwrap();
+    let way = format!("In the way (`--overwrite` replaces it):, {place}");
+    assert_eq!(world.brew("link --dry-run app"), way);
+    let replaced = format!("Would remove:, {place}");
+    assert_eq!(world.brew("link --dry-run --overwrite app"), replaced);
+    assert_eq!(std::fs::read(bin.join("app")).unwrap(), b"mine");
+    std::fs::remove_file(bin.join("app")).unwrap();
+
+    world.brew("link app");
+    assert_eq!(world.brew("link -n app"), "app is linked already.");
+    assert_eq!(world.brew("unlink --dry-run app"), replaced);
+    assert!(bin.join("app").exists());
+    world.brew("unlink app");
+    assert!(!bin.join("app").exists());
+    assert_eq!(world.brew("unlink -n app"), "app is unlinked already.");
+
+    let said = world.brew("info --sizes base app");
+    let names: Vec<&str> = said
+        .split(", ")
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    assert_eq!(names, ["app", "base", "Total"], "{said}");
+    let [said, _] = world.said("info --sizes --json", 0);
+    let all: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(all["sizes"][0]["name"], "app");
+    assert!(all["sizes"][0]["bytes"].as_u64().unwrap() >= 3000, "{all}");
+    let named = all["sizes"].as_array().unwrap().iter();
+    let mut named: Vec<&str> = named.map(|one| one["name"].as_str().unwrap()).collect();
+    named.sort_unstable();
+    assert!(
+        named.contains(&"viewer") && named.contains(&"theirs"),
+        "{all}"
+    );
+}
+
+#[test]
+fn the_places_of_an_application_are_chosen() {
+    let world = World::new();
+    let [_, err] = world.said("install -n --language=french suite", 2);
+    assert!(err.contains("a language is written `fr`"), "{err}");
+    let [_, err] = world.said("install -n --fontdir=fonts suite", 1);
+    assert!(err.contains("fontdir"), "{err}");
+    let options = "--fontdir=~/F --keyboard-layoutdir=/K --vst3-plugindir=/V --language=pt-BR,fr";
+    world.said(&format!("install -n --yes {options} suite"), 0);
+    let commands = world.brew("commands --include-aliases");
+    assert!(
+        commands.split(", ").any(|l| l == "rm") && commands.split(", ").any(|l| l == "uninstall")
+    );
+    assert!(!world.brew("commands").split(", ").any(|line| line == "rm"));
+}
