@@ -361,7 +361,8 @@ fn an_option_that_ferro_does_not_have_is_answered() {
             "nothing of what it takes to compile",
         ),
         ("search --debian app", "no other place"),
-        ("upgrade --vulnerable", "ferro audit --vulnerabilities"),
+        ("vulns --severity high", "ferro audit --vulnerabilities"),
+        ("reinstall --zap viewer", "ferro brew uninstall --zap"),
     ] {
         let [_, err] = world.said(asked, 1);
         let words: Vec<&str> = asked.split([' ', '=']).collect();
@@ -649,4 +650,101 @@ fn the_places_of_an_application_are_chosen() {
         commands.split(", ").any(|l| l == "rm") && commands.split(", ").any(|l| l == "uninstall")
     );
     assert!(!world.brew("commands").split(", ").any(|line| line == "rm"));
+}
+
+#[test]
+fn the_files_of_the_settings_of_homebrew_are_read() {
+    let world = World::new();
+    let file = world.prefix().join("etc/homebrew/brew.env");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    world.said("install -n --yes suite", 0);
+    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_EMOJI=1\n\
+                HOMEBREW_BOTTLE_DOMAIN=https://me:secret@example.com/b\n";
+    std::fs::write(&file, text).unwrap();
+    let [_, err] = world.said("install -n --yes suite", 1);
+    assert!(
+        err.contains("HOMEBREW_FORBIDDEN_CASKS") && err.contains("brew.env"),
+        "{err}"
+    );
+    let said = world.brew("status");
+    assert!(said.contains("HOMEBREW_FORBIDDEN_CASKS=suite,"), "{said}");
+    assert!(
+        said.contains("HOMEBREW_NO_EMOJI=1  (for Homebrew only)"),
+        "{said}"
+    );
+    assert!(!said.contains("secret"), "{said}");
+    let [said, _] = world.said("status --json", 0);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let told = said["told"].as_array().unwrap();
+    assert!(
+        told.contains(&json!("HOMEBREW_FORBIDDEN_CASKS")),
+        "{told:?}"
+    );
+}
+
+/// The aliases are the files of Homebrew: each one reads those of the other.
+#[test]
+fn the_words_added_to_brew_go_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let script = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(path, PermissionsExt::from_mode(0o744)).unwrap();
+    };
+    let aliases = world.dir.path().join(".brew-aliases");
+    // One that Homebrew wrote.
+    let theirs = "#! /bin/sh\n# alias: brew say-it\n#:  * `say-it` [args...]\n\
+                  #:    `brew say-it` is an alias for `echo said`\necho said $HOMEBREW_CELLAR $*\n";
+    script(aliases.join("say_it"), theirs);
+    assert_eq!(
+        world.brew("alias"),
+        "brew alias say-it='!echo said $HOMEBREW_CELLAR'"
+    );
+    let said = format!("said {} --json a", world.prefix().join("Cellar").display());
+    assert_eq!(world.brew("say-it --json a"), said);
+    // The commands of FERRO, and those of Homebrew alone, are not replaced.
+    script(
+        aliases.join("list"),
+        "#! /bin/sh\n# alias: brew list\necho no\n",
+    );
+    assert!(world.brew("list").contains("app"));
+    std::fs::remove_file(aliases.join("list")).unwrap();
+    for taken in [
+        "list=info",
+        "up=info",
+        "style=info",
+        "say-it=info",
+        "a/b=info",
+        "-x",
+    ] {
+        let output = world.said(&format!("alias {taken}"), if taken == "-x" { 2 } else { 1 });
+        assert!(!output[1].is_empty(), "{taken}");
+    }
+
+    std::fs::create_dir_all(world.prefix().join("bin")).unwrap();
+    assert_eq!(world.brew("alias hey=!echo"), "");
+    let file = std::fs::read_to_string(aliases.join("hey")).unwrap();
+    assert!(file.starts_with("#! /"), "{file}");
+    assert!(file.contains("\n# alias: brew hey\n"), "{file}");
+    assert!(
+        file.ends_with("is an alias for `echo`\necho $*\n"),
+        "{file}"
+    );
+    assert_eq!(world.brew("hey you"), "you");
+    let link = world.prefix().join("bin/brew-hey");
+    assert_eq!(std::fs::read_link(&link).unwrap(), aliases.join("hey"));
+    world.brew("alias twice=deps");
+    assert_eq!(world.brew("alias twice"), "brew alias twice='deps'");
+    let commands = world.brew("commands");
+    assert!(
+        commands.contains("hey, ") && commands.contains("say-it"),
+        "{commands}"
+    );
+    // None goes when one is not an alias.
+    world.said("unalias hey list", 1);
+    world.brew("unalias hey twice");
+    assert!(!link.exists() && !aliases.join("hey").exists());
+    let [_, err] = world.said("hey", 2);
+    assert!(err.contains("unrecognized subcommand 'hey'"), "{err}");
 }

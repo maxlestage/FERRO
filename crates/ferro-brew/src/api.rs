@@ -163,6 +163,23 @@ impl BrewFormula {
         Some(format!("{base}/{image}/blobs/sha256:{}", bottle.sha256))
     }
 
+    /// The same on a mirror that has the files by their names (`HOMEBREW_BOTTLE_DOMAIN`), for
+    /// the system `tag` of the catalog.
+    pub fn bottle_file(&self, base: &str, tag: &Tag) -> Option<String> {
+        let bottle = self.bottle.as_ref()?;
+        let tag = bottle.tag.as_deref().unwrap_or(tag.as_str());
+        let rebuild = match self.rebuild {
+            0 => String::new(),
+            rebuild => format!(".{rebuild}"),
+        };
+        let file = format!(
+            "{}-{}.{tag}.bottle{rebuild}.tar.gz",
+            self.name, self.version
+        );
+        let file = file.replace('@', "%40").replace('+', "%2B");
+        Some(format!("{base}/{file}"))
+    }
+
     /// Whether Homebrew no longer serves it, on `today` (`2026-12-23`).
     pub fn is_disabled(&self, today: &str) -> bool {
         self.disabled

@@ -101,7 +101,8 @@ impl Ferro {
             ..Asked::application(&cask.token, &cask.version, needed)
         };
         let digest = crate::brewcask::has_digest(cask);
-        let refused = self.brew_refusal(asked);
+        let refused = self.brew_settings().forbids_cask(cask);
+        let refused = refused.or_else(|| self.brew_refusal(asked));
         match refused.or_else(|| self.vendor_refusal().filter(|_| !digest)) {
             Some(reason) => Err(ferro_brew::BrewError::Unavailable {
                 name: cask.token.clone(),

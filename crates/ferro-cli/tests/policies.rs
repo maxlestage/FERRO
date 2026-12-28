@@ -869,6 +869,9 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("brew casks", Nothing),
     ("brew which-formula", Nothing),
     ("brew commands", Nothing),
+    ("brew alias", Nothing),
+    ("brew unalias", Nothing),
+    ("brew own", Nothing),
     ("brew not-here", Nothing),
     ("brew missing", Nothing),
     ("brew uses", Nothing),
@@ -1051,7 +1054,7 @@ const COMMANDS: &[(&str, Asks)] = &[
 ];
 
 /// Those that no help lists, and that are in the table all the same.
-const HIDDEN: [&str; 2] = ["session", "brew not-here"];
+const HIDDEN: [&str; 3] = ["session", "brew own", "brew not-here"];
 
 /// The commands that `ferro <of> --help` lists, those of each in turn.
 fn commands(world: &World, of: &str) -> Vec<String> {

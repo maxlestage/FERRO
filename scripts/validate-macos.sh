@@ -474,6 +474,38 @@ bundle() {
     check "nothing else went" diff <(cut -d ' ' -f 1 "$work/before-bundle" | grep -vxFf "$work/ours") "$work/after"
 }
 
+# The settings of Homebrew hold for FERRO: what they forbid, and where to download.
+told() {
+    part "What Homebrew was told"
+    local file
+    file="$(brew --prefix)/etc/homebrew/brew.env"
+    mkdir -p "${file%/*}"
+    [ ! -f "$file" ] || cp "$file" "$work/brew.env"
+    brew uninstall sl hello > /dev/null 2>&1
+    printf '%s\n' HOMEBREW_FORBIDDEN_FORMULAE=sl HOMEBREW_FORBIDDEN_LICENSES=GPL-3.0-or-later \
+        HOMEBREW_FORBIDDEN_CASKS=font-hack HOMEBREW_FORBIDDEN_OWNER=validation > "$file"
+    for name in sl hello font-hack; do
+        check "Homebrew refuses $name" refused validation brew install "$name"
+        check "FERRO refuses $name" refused "forbidden by validation" "$ferro" brew install --yes "$name"
+    done
+    check "it says why" grep "HOMEBREW_FORBIDDEN_FORMULAE=sl" <("$ferro" brew config)
+    # Nobody answers there: the usual address does.
+    echo HOMEBREW_BOTTLE_DOMAIN=https://127.0.0.1:9 > "$file"
+    check "a mirror that does not answer" "$ferro" brew install sl
+    check "Homebrew removes it" brew uninstall sl
+    rm "$file"
+    [ ! -f "$work/brew.env" ] || cp "$work/brew.env" "$file"
+    # The aliases of the one are those of the other.
+    check "Homebrew adds an alias" brew alias "theirs=!echo said"
+    check "FERRO runs it" grep -x "said twice" <("$ferro" brew theirs twice)
+    check "FERRO adds one" "$ferro" brew alias "ours=!echo said"
+    check "Homebrew runs it" grep -x "said twice" <(brew ours twice)
+    check "both tell the same" diff <(brew alias | sort) <("$ferro" brew alias | sort)
+    check "FERRO removes theirs" "$ferro" brew unalias theirs
+    check "Homebrew removes ours" brew unalias ours
+    check "none is left" diff /dev/null <("$ferro" brew alias)
+}
+
 services() {
     part "Services"
     # Redis, or on Intel one that Homebrew still compiles for it.
@@ -653,10 +685,10 @@ last() {
     check "FERRO the others" "$ferro" brew uninstall "${list[@]:1}"
 }
 
-[ $# -gt 0 ] || set -- survey packages upgrade own last mirror casks installers bundle services retire
+[ $# -gt 0 ] || set -- survey packages upgrade own last mirror casks installers bundle told services retire
 for name in "$@"; do
     case $name in
-        survey | packages | upgrade | own | last | mirror | casks | installers | bundle | services | retire) $name ;;
+        survey | packages | upgrade | own | last | mirror | casks | installers | bundle | told | services | retire) $name ;;
         *) echo "unknown part: $name" >&2; exit 2 ;;
     esac
 done

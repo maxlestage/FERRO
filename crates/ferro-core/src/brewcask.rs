@@ -26,6 +26,7 @@ use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
 use crate::othertap::{cask_of_homebrew, full_name};
 use crate::{Error, Ferro, health};
+use ferro_brew::settings::Settings;
 
 /// What the user accepts, and wants, for casks.
 #[derive(Clone, Debug, Default)]
@@ -42,6 +43,10 @@ pub struct CaskOptions {
     pub needed: bool,
     /// Refuse those whose vendor gives no digest to check them by.
     pub require_digest: bool,
+    /// Homebrew was told never to ask for the administrator (`HOMEBREW_NO_SUDO`).
+    pub no_sudo: bool,
+    /// An upgrade does not close the applications that are open.
+    pub leave_open: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
     /// What the user accepted, by application, when they were asked about it: any other
@@ -55,6 +60,15 @@ impl CaskOptions {
         let Some(consent) = consent else {
             return Ok(());
         };
+        // What is not needed is left to type when nobody accepts it.
+        let asks = consent.runs().iter().any(|run| run.starts_with("sudo "));
+        if self.no_sudo && asks && (consent.needed || self.administrator) {
+            return Err(BrewError::Unavailable {
+                name: name.to_owned(),
+                reason: "it needs the administrator, and `HOMEBREW_NO_SUDO` says never to ask"
+                    .to_owned(),
+            });
+        }
         if !self.administrator && consent.needed {
             return Err(consent.refusal());
         }
@@ -206,7 +220,8 @@ impl Ground {
             linux: self.linux,
             library: Path::new("/Library"),
             runner: &*self.runner,
-            administrator: self.options.administrator,
+            administrator: self.options.administrator && !self.options.no_sudo,
+            leave_open: self.options.leave_open,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
         }
@@ -273,10 +288,14 @@ pub(crate) fn languages(linux: bool) -> Vec<String> {
 
 /// The languages to take an application in, best first: those chosen for the one that is
 /// `here`, that of `HOMEBREW_CASK_OPTS`, then those of the user.
-pub(crate) fn wanted_languages(linux: bool, here: Option<&Cask>) -> Vec<String> {
+pub(crate) fn wanted_languages(
+    settings: &Settings,
+    linux: bool,
+    here: Option<&Cask>,
+) -> Vec<String> {
     let mut places = Places::new(&home(), linux, None).languages(&languages(linux));
-    if let Ok(set) = std::env::var("HOMEBREW_CASK_OPTS") {
-        places = places.options(&set);
+    if let Some(set) = settings.get("CASK_OPTS") {
+        places = places.options(set);
     }
     match here {
         Some(here) => places.keeping(&here.chosen).spoken(),
@@ -431,15 +450,19 @@ pub(crate) fn headers(cask: &CaskEntry) -> Vec<(&str, String)> {
 }
 
 impl Ferro {
-    fn cask_ground(&self, options: CaskOptions) -> Result<Ground, Error> {
+    fn cask_ground(&self, mut options: CaskOptions) -> Result<Ground, Error> {
         let place = self.brew_place()?;
         let (home, linux) = (home(), place.tag.is_linux());
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
         let data = data.filter(|data| data.is_absolute());
         let mut places = Places::new(&home, linux, data.as_deref()).languages(&languages(linux));
-        if let Ok(set) = std::env::var("HOMEBREW_CASK_OPTS") {
-            places = places.options(&set);
+        let settings = self.brew_settings();
+        if let Some(set) = settings.get("CASK_OPTS") {
+            places = places.options(set);
+            options.require_digest |= set.split_whitespace().any(|word| word == "--require-sha");
         }
+        options.no_sudo |= settings.is_set("NO_SUDO");
+        options.leave_open |= settings.is_set("NO_UPGRADE_QUIT_CASKS");
         for (key, path) in &options.places {
             places = places.choose(key, path)?;
         }
@@ -588,7 +611,11 @@ impl Ferro {
             Err(error) => return self.cask_kept_info(name)?.ok_or(error),
         };
         let installed = self.cask_installed(&cask.token)?;
-        let languages = wanted_languages(place.tag.is_linux(), installed.as_ref());
+        let languages = wanted_languages(
+            self.brew_settings(),
+            place.tag.is_linux(),
+            installed.as_ref(),
+        );
         let cask = cask.localised(&languages)?;
         let refusal = self.cask_system(&place, |system| Ok(cask::refusal(&cask, system)))?;
         let retired = leaving::cask(&index, &cask, &today());
@@ -616,7 +643,11 @@ impl Ferro {
         let Some(kept) = self.brew_kept::<CaskEntry>(&here.token, &version) else {
             return Ok(None);
         };
-        let languages = wanted_languages(self.brew_place()?.tag.is_linux(), Some(&here));
+        let languages = wanted_languages(
+            self.brew_settings(),
+            self.brew_place()?.tag.is_linux(),
+            Some(&here),
+        );
         Ok(Some(CaskInfo {
             kept: Some(kept.day()),
             cask: kept.entry.localised(&languages)?,
@@ -653,6 +684,7 @@ impl Ferro {
                 CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => cask,
                 _ => continue,
             };
+            let greedy = self.brew_greedy(greedy, &entry.token);
             if entry.is_disabled(&today) || !cask::is_outdated(&installed, &entry, greedy) {
                 continue;
             }
@@ -1483,9 +1515,31 @@ impl Ferro {
         });
         let downloader = self.downloader()?;
         let mut told = |received, total| progress.downloading(token, received, total);
-        let answer = match &digest {
-            Some(digest) => downloader.ask_known(url, digest, &ask, &path, &mut told),
-            None => downloader.ask(url, &ask, &path, &mut told),
+        let (urls, _) = self.brew_artifact(url);
+        if urls.is_empty() {
+            let why = "the mirror of `HOMEBREW_ARTIFACT_DOMAIN` cannot be used";
+            return Err(refused(why.to_owned()).into());
+        }
+        let mut urls = urls.iter().peekable();
+        let answer = loop {
+            let url = urls.next().map_or("", String::as_str);
+            let answer = match &digest {
+                Some(digest) => downloader.ask_known(url, digest, &ask, &path, &mut told),
+                None => downloader.ask(url, &ask, &path, &mut told),
+            };
+            // What a mirror does not have, or has wrong, is asked where it comes from.
+            let wrong = |answer: &Answer| match (answer, &digest) {
+                (Answer::File { file, .. }, Some(digest)) => file.sha256 != *digest,
+                _ => false,
+            };
+            match answer {
+                Ok(answer) if urls.peek().is_some() && wrong(&answer) => {
+                    tracing::warn!("{url} is not what Homebrew signed: not used");
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(error) if urls.peek().is_some() => tracing::debug!("{url}: {error}"),
+                answer => break answer,
+            }
         };
         let answer = answer.map_err(|error| match cask.languages.is_empty() {
             true => error.of(&format!("homebrew/cask/{token}")),
@@ -1540,6 +1594,11 @@ impl Ferro {
             name: token.clone(),
             reason: reason.to_owned(),
         };
+        if !self.brew_artifact(url).1 {
+            let why = "its files are on GitHub, and `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK` says to \
+                       ask nobody but the mirror";
+            return Err(refused(why).into());
+        }
         let repository = url
             .strip_prefix("https://github.com/")
             .and_then(|rest| rest.strip_suffix(".git"))
@@ -1671,7 +1730,7 @@ impl Ferro {
         let runs = |cask: &Cask| -> Result<Vec<String>, BrewError> {
             let runs = cask::removal(&context, cask);
             if options.accepted.is_some() {
-                options.accepts(&cask.token, runs.clone())?;
+                ground.options.accepts(&cask.token, runs.clone())?;
             }
             Ok(runs.map(|runs| runs.removal).unwrap_or_default())
         };

@@ -182,7 +182,7 @@ impl Downloader {
     pub fn with_mirror(mut self, mirror: Option<Mirror>) -> Self {
         let spared = |it: &Mirror| !it.only && matches!(it.place, Place::Address(_));
         self.hurried = (mirror.as_ref().filter(|it| spared(it)))
-            .and_then(|_| client(self.timeout.min(PATIENCE), secure()).ok());
+            .and_then(|_| client(self.timeout.min(PATIENCE), secure(), &self.proxies).ok());
         self.mirror = mirror;
         self
     }

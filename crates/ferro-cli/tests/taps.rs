@@ -90,6 +90,10 @@ fn catalog() -> Catalog {
             formula("user", &["app"]),
             formula("made", &[]),
             BrewFormula {
+                source: "https://github.com/holed/holed/archive/v2.tar.gz".into(),
+                ..formula("holed", &[])
+            },
+            BrewFormula {
                 version: "1".into(),
                 ..formula("small", &[])
             },
@@ -1013,4 +1017,76 @@ fn what_nobody_updates_once_homebrew_is_aside_is_told() {
             "because": "from acme/tools, whose casks are in Ruby",
         })
     );
+}
+
+/// Of those that have a newer version, those with a known vulnerability, or a version that is
+/// too old.
+#[test]
+fn only_the_vulnerable_ones_are_upgraded() {
+    let world = World::new();
+    let core = json!({ "tap": "homebrew/core", "spec": "stable" });
+    for name in ["holed", "deep"] {
+        world.keg(name, &[], &core);
+    }
+    let hit = json!({ "vulns": [{ "id": "CVE-2026-1" }] });
+    let batch = json!({ "results": [hit] });
+    world.server.serve("/v1/querybatch", batch.to_string());
+    let known = json!({ "vulns": [{
+        "id": "CVE-2026-1", "summary": "A hole",
+        "affected": [{ "ranges": [{ "type": "GIT", "repo": "https://github.com/holed/holed",
+            "events": [{ "introduced": "0" }, { "fixed": "abc" }],
+            "database_specific": { "versions": [{ "introduced": "0" }, { "fixed": "2" }] } }] }],
+    }] });
+    world.server.serve("/v1/query", known.to_string());
+
+    let names = |args: &str| -> Vec<String> {
+        let said = world.ferro(args);
+        let lines = said.out.lines().map(str::trim);
+        let names = lines.filter_map(|line| line.split(' ').next());
+        let names = names.filter(|name| ["holed", "deep"].contains(name));
+        names.map(str::to_owned).collect()
+    };
+    assert_eq!(names("brew outdated"), ["deep", "holed"]);
+    let said = world.ferro("brew outdated --vulnerable");
+    assert_eq!(names("brew outdated --vulnerable"), ["holed"], "{said:?}");
+    assert_eq!(said.code, Some(0));
+    assert!(said.err.contains("left out: deep"), "{said:?}");
+    // Nobody rated it: it may be as severe as any.
+    let severe = "brew outdated --vulnerable --severity critical";
+    assert_eq!(names(severe), ["holed"]);
+    assert_eq!(names("brew outdated --vulnerable deep"), [""; 0]);
+    let said = world.ferro("brew outdated --vulnerable holed");
+    assert_eq!(said.code, Some(1), "{said:?}");
+
+    let said = world.ferro("--json brew upgrade --dry-run --vulnerable");
+    let plan = said.json()["plan"].to_string();
+    assert!(plan.contains("holed") && !plan.contains("deep"), "{said:?}");
+    let said = world.ferro("--json brew upgrade --dry-run --vulnerable deep");
+    assert_eq!(said.json()["plan"], json!([]), "{said:?}");
+    world.ferro("brew pin holed");
+    let said = world.ferro("brew upgrade --dry-run --vulnerable");
+    let held = "vulnerable, and pinned at their version: holed";
+    assert!(said.err.contains(held), "{said:?}");
+
+    let minimum = |of: &str| world.ferro(&format!("brew outdated --minimum-version {of}"));
+    assert_eq!(minimum("2 deep").code, Some(1));
+    assert_eq!(minimum("1 deep").code, Some(0));
+    let said = minimum("3 deep");
+    let never = "the newest version of deep is 2: 3 is not published";
+    assert!(said.err.contains(never), "{said:?}");
+    assert!(
+        minimum("2 deep holed")
+            .err
+            .contains("name it, and no other")
+    );
+    for wrong in [
+        "--severity high",
+        "--minimum-version 2",
+        "--vulnerable --severity bad",
+    ] {
+        let said = world.ferro(&format!("brew outdated {wrong}"));
+        assert_eq!(said.code, Some(2), "{said:?}");
+    }
+    let said = world.ferro("brew outdated --vulnerable --cask");
+    assert_eq!(said.code, Some(1), "{said:?}");
 }

@@ -1232,6 +1232,12 @@ pub enum BrewCommand {
         #[command(flatten)]
         greedy: BrewGreedy,
         #[command(flatten)]
+        only: BrewOnly,
+        /// Do not close the applications that are open: they are the old ones until they are
+        /// opened again
+        #[arg(long)]
+        no_quit: bool,
+        #[command(flatten)]
         casks: CaskArgs,
     },
     /// Download the catalog of Homebrew again
@@ -1303,6 +1309,8 @@ pub enum BrewCommand {
         packages: Vec<String>,
         #[command(flatten)]
         greedy: BrewGreedy,
+        #[command(flatten)]
+        only: BrewOnly,
         /// With `--json`: as Homebrew's command says it (also `--json=v2`)
         #[arg(long = "as", value_name = "FORMAT", value_parser = ["v1", "v2"], requires = "json")]
         format: Option<String>,
@@ -1336,6 +1344,26 @@ pub enum BrewCommand {
         /// Their other names too
         #[arg(long)]
         include_aliases: bool,
+    },
+    /// Your own words for `brew` (`brew alias up2='upgrade --greedy'`, then `brew up2`), kept
+    /// where Homebrew keeps them
+    Alias {
+        /// The name to show, or `<name>=<command>` to add one: a `!` before the command runs
+        /// another program than `brew`
+        name: Option<String>,
+        /// Open it, or all of them, in your editor
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Remove some of these words
+    #[command(arg_required_else_help = true)]
+    Unalias { names: Vec<String> },
+    /// One the user added
+    #[command(hide = true)]
+    Own {
+        command: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<std::ffi::OsString>,
     },
     /// One Homebrew has, and FERRO does not
     #[command(hide = true)]
@@ -1508,6 +1536,26 @@ pub struct BrewGreedy {
     /// Also those that update themselves
     #[arg(long)]
     pub greedy_auto_updates: bool,
+}
+
+/// Some of those that have a newer version.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewOnly {
+    /// Only the packages with a known vulnerability (asks the service of
+    /// `ferro audit --vulnerabilities`)
+    #[arg(long)]
+    pub vulnerable: bool,
+    /// Only the vulnerabilities at or above this rating, and those that have none
+    #[arg(
+        long,
+        value_name = "RATING",
+        value_parser = ["low", "medium", "high", "critical"],
+        requires = "vulnerable"
+    )]
+    pub severity: Option<String>,
+    /// Only if the one that is named is installed in a version below this one
+    #[arg(long, value_name = "VERSION", requires = "packages")]
+    pub minimum_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, clap::Args)]

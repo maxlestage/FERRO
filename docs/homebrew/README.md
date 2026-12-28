@@ -40,7 +40,7 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
 `desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
-`which-formula`, `formulae`, `casks`, `commands`, `autoremove`,
+`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
@@ -246,6 +246,53 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),
   `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
   `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
+
+### Your own words for `brew`
+
+```sh
+ferro brew alias up2='upgrade --greedy'   # then `brew up2`, or `ferro brew up2`
+ferro brew alias big='!du -sh'            # `!`: another program than `brew`
+ferro brew alias                          # those there are (`--edit`: in your editor)
+ferro brew unalias up2 big
+```
+
+- Those you have already go on working. They are kept where Homebrew keeps them
+  (`~/.config/brew-aliases` or `~/.brew-aliases`), in the same form: Homebrew finds yours again
+  if it comes back.
+- A program `brew-<name>` of your `PATH` is run by `brew <name>` too, told where the packages are
+  (`HOMEBREW_PREFIX`, `HOMEBREW_CELLAR`, `HOMEBREW_REPOSITORY`, `HOMEBREW_CACHE`).
+  `ferro brew commands` lists them.
+- A command that `brew` has cannot be replaced. Those that come from another source, in Ruby
+  (`brew cu`), are not run.
+
+### What Homebrew was told
+
+The settings you, or the administrator of the machine, gave to Homebrew go on counting: the
+variables of the shell, then `/etc/homebrew/brew.env`, `<prefix>/etc/homebrew/brew.env` and
+`~/.homebrew/brew.env` (or `$XDG_CONFIG_HOME/homebrew/brew.env`), each before the ones that come
+earlier. With `HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY`, the first file has the last word. `ferro brew
+config` shows what they say, and what is `for Homebrew only`.
+
+| Variable | What FERRO does |
+| --- | --- |
+| `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
+| `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
+| `HOMEBREW_NO_UPGRADE_QUIT_CASKS` | Upgrades an application without closing it, as `--no-quit`: it is the old one until it is opened again |
+| `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
+| `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
+| `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
+| `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
+| `HOMEBREW_CASK_OPTS` | Uses its directories, its language and `--require-sha` |
+| `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
+| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
+
+- What a mirror sends is checked as ever: the catalog is signed by Homebrew and has the digest
+  of each package. One that is wrong is not used. Its address must be in `https` (or on this
+  machine) and hold no password.
+- `homebrew.api` and `homebrew.bottles` in the settings of FERRO go before these mirrors.
+- These prohibitions are about the packages of Homebrew. For those of FERRO's registries too, and
+  for a whole team, see [the policy](../policies/README.md).
 
 ### What FERRO never does
 

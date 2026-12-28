@@ -94,6 +94,8 @@ pub struct Context<'a> {
     pub administrator: bool,
     /// The user accepts that programs of the vendor are run to install or remove.
     pub vendor_programs: bool,
+    /// An upgrade does not close the applications that are open.
+    pub leave_open: bool,
     /// The application this runs in (`__CFBundleIdentifier`): never closed.
     pub host: Option<&'a str>,
 }

@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["site"]
 
 [workspace.package]
-version = "0.65.0"
+version = "0.68.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]
@@ -45,7 +45,7 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm",
 clap_complete = "4.6"                                                 # shell completions
 flate2 = "1.1"                                                        # .tar.gz archives
 liblzma = { version = "0.4", features = ["static"] }                  # .tar.xz archives (maintained successor of xz2); in FERRO itself, never that of the system or of Homebrew
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] } # HTTPS downloads
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks"] } # HTTPS downloads
 regex = "1"                                                          # the rules of Homebrew's linking and of its installation steps
 rustix = { version = "1.1", default-features = false, features = ["std", "fs", "system", "process", "stdio", "termios"] }  # flushing a disk (and knowing which system does), trading two directories, cloning a file of this user, the pipes of a session kept from the programs it runs, the width of the terminal (already there for the terminal)
 ring = "0.17"                                                         # the signature of Homebrew's catalog (RSA-PSS; already there for TLS)

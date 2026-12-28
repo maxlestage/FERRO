@@ -89,21 +89,21 @@ fn is_on(state: &State) -> bool {
 impl Ferro {
     /// Where a Brewfile is: the one named, the one of the user, or that of the
     /// current directory.
-    pub fn brewfile_path(file: Option<&Path>, global: bool) -> PathBuf {
+    pub fn brewfile_path(&self, file: Option<&Path>, global: bool) -> PathBuf {
         match file {
             // `--file=~/Brewfile`: the shell leaves it as it is.
             Some(file) => match file.strip_prefix("~") {
                 Ok(rest) => crate::brew::home().join(rest),
                 Err(_) => file.to_path_buf(),
             },
-            None if global => match std::env::var_os("HOMEBREW_BUNDLE_FILE_GLOBAL") {
-                Some(named) if !named.is_empty() => PathBuf::from(named),
+            None if global => match self.brew_settings().get("BUNDLE_FILE_GLOBAL") {
+                Some(named) => PathBuf::from(named),
                 _ => {
                     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|c| !c.is_empty());
                     own_brewfile(&crate::brew::home(), config.map(PathBuf::from))
                 }
             },
-            None => std::env::var_os("HOMEBREW_BUNDLE_FILE")
+            None => (self.brew_settings().get("BUNDLE_FILE"))
                 .map_or_else(|| PathBuf::from("Brewfile"), PathBuf::from),
         }
     }

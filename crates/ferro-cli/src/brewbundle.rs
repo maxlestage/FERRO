@@ -66,7 +66,7 @@ pub fn run(
         BrewBundleCommand::Cleanup => cleanup(ferro, asked, with.force, out),
         BrewBundleCommand::Check => {
             let file = to_follow(ferro, path)?;
-            brew::bundle_check(ferro, &file, &upgrade(with, false), true, out)
+            brew::bundle_check(ferro, &file, &upgrade(ferro, with, false), true, out)
         }
         BrewBundleCommand::List => {
             list(&ferro.brewfile(path)?, asked, out);
@@ -81,7 +81,7 @@ pub fn run(
             names, no_describe, ..
         } => add(ferro, asked, names, *no_describe, out),
         BrewBundleCommand::Remove { names } => remove(ferro, asked, names, out),
-        BrewBundleCommand::Edit => edit(path),
+        BrewBundleCommand::Edit => edit(ferro, path),
         BrewBundleCommand::Exec { with, command } => {
             exec(prepared(ferro, path, *with)?, command, out)
         }
@@ -105,13 +105,13 @@ fn refused<T>(why: impl Into<String>) -> Result<T, Error> {
 }
 
 /// A variable that is set to something.
-fn is_set(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+fn is_set(ferro: &Ferro, name: &str) -> bool {
+    ferro.brew_settings().is_set(name)
 }
 
 /// Which packages are brought up to date.
-fn upgrade(with: &BrewBundleWith, asked: bool) -> impl Fn(&str) -> bool + use<> {
-    let not = with.no_upgrade || is_set("HOMEBREW_BUNDLE_NO_UPGRADE");
+fn upgrade(ferro: &Ferro, with: &BrewBundleWith, asked: bool) -> impl Fn(&str) -> bool + use<> {
+    let not = with.no_upgrade || is_set(ferro, "BUNDLE_NO_UPGRADE");
     let all = asked || with.upgrade || !not;
     let named = with.upgrade_formulae.clone();
     move |name| all || named.iter().any(|one| one.eq_ignore_ascii_case(name))
@@ -120,7 +120,11 @@ fn upgrade(with: &BrewBundleWith, asked: bool) -> impl Fn(&str) -> bool + use<> 
 /// A Brewfile without what the variables of Homebrew say to leave out.
 fn to_follow(ferro: &Ferro, path: &Path) -> Result<Brewfile, Error> {
     let mut file = ferro.brewfile(path)?;
-    file.leave_out(|name| std::env::var(name).ok());
+    let settings = ferro.brew_settings();
+    file.leave_out(|name| {
+        let name = name.strip_prefix("HOMEBREW_")?;
+        settings.get(name).map(str::to_owned)
+    });
     Ok(file)
 }
 
@@ -131,7 +135,7 @@ fn install(
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
     let file = to_follow(ferro, asked.path)?;
-    let upgrade = upgrade(asked.with, upgrades);
+    let upgrade = upgrade(ferro, asked.with, upgrades);
     brew::bundle_install(ferro, (asked.path, &file), &upgrade, asked.yes, out)
 }
 
@@ -215,11 +219,11 @@ fn dump(
 ) -> Result<ExitCode, Error> {
     asked.only_of_homebrew("writes down")?;
     let text = ferro.brew_bundle_dump(&BundleDump {
-        taps: asked.means("tap", true) && !is_set("HOMEBREW_BUNDLE_DUMP_NO_TAP"),
-        formulas: asked.means("brew", true) && !is_set("HOMEBREW_BUNDLE_DUMP_NO_BREW"),
-        casks: asked.means("cask", true) && !is_set("HOMEBREW_BUNDLE_DUMP_NO_CASK"),
+        taps: asked.means("tap", true) && !is_set(ferro, "BUNDLE_DUMP_NO_TAP"),
+        formulas: asked.means("brew", true) && !is_set(ferro, "BUNDLE_DUMP_NO_BREW"),
+        casks: asked.means("cask", true) && !is_set(ferro, "BUNDLE_DUMP_NO_CASK"),
         services: !no_restart,
-        describe: !no_describe && !is_set("HOMEBREW_BUNDLE_NO_DESCRIBE"),
+        describe: !no_describe && !is_set(ferro, "BUNDLE_NO_DESCRIBE"),
     })?;
     if out.json {
         out.json(&json!({ "brewfile": text }));
@@ -287,7 +291,7 @@ fn add(
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    let describe = !no_describe && !is_set("HOMEBREW_BUNDLE_NO_DESCRIBE");
+    let describe = !no_describe && !is_set(ferro, "BUNDLE_NO_DESCRIBE");
     let (mut added, mut already) = (Vec::new(), Vec::new());
     for name in names {
         // One that does not exist is not written down; those of other sources are not known.
@@ -397,10 +401,10 @@ fn cleanup(
     asked.only_of_homebrew("removes")?;
     let file = ferro.brewfile(asked.path)?;
     let [mut packages, mut casks] = ferro.brew_bundle_extra(&file)?;
-    if !asked.means("brew", true) || is_set("HOMEBREW_BUNDLE_CLEANUP_NO_BREW") {
+    if !asked.means("brew", true) || is_set(ferro, "BUNDLE_CLEANUP_NO_BREW") {
         packages.clear();
     }
-    if !asked.means("cask", true) || is_set("HOMEBREW_BUNDLE_CLEANUP_NO_CASK") {
+    if !asked.means("cask", true) || is_set(ferro, "BUNDLE_CLEANUP_NO_CASK") {
         casks.clear();
     }
     let nothing = packages.is_empty() && casks.is_empty();
@@ -462,14 +466,16 @@ fn would_go(packages: &[String], casks: &[String], out: &Output) {
     }
 }
 
-fn edit(path: &Path) -> Result<ExitCode, Error> {
+pub fn edit(ferro: &Ferro, path: &Path) -> Result<ExitCode, Error> {
     if path == Path::new("-") {
         return refused("the standard input is not a file to edit");
     }
-    let names = ["HOMEBREW_EDITOR", "VISUAL", "EDITOR"];
-    let editor = names.iter().find_map(|name| {
-        let editor = std::env::var(name).ok();
-        editor.filter(|editor| !editor.is_empty())
+    let told = ferro.brew_settings().get("EDITOR").map(str::to_owned);
+    let editor = told.or_else(|| {
+        ["VISUAL", "EDITOR"].iter().find_map(|name| {
+            let editor = std::env::var(name).ok();
+            editor.filter(|editor| !editor.is_empty())
+        })
     });
     let editor = editor.unwrap_or("vi".to_owned());
     // It may have options: `code --wait`.
@@ -493,7 +499,7 @@ type Changes = Vec<(String, Option<String>)>;
 
 fn prepared(ferro: &Ferro, path: &Path, with: BrewBundleRun) -> Result<Changes, Error> {
     let file = to_follow(ferro, path)?;
-    if with.check || is_set("HOMEBREW_BUNDLE_CHECK") {
+    if with.check || is_set(ferro, "BUNDLE_CHECK") {
         // One that is there but is not the newest does.
         let gaps = ferro.brew_bundle_needs(&file, |_| false)?.gaps;
         if let Some(gap) = gaps.first() {

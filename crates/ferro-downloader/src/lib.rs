@@ -314,11 +314,64 @@ fn secure() -> reqwest::redirect::Policy {
     })
 }
 
+/// By whom to go through, when it is not what the environment says (`https_proxy`).
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Proxies {
+    pub http: Option<String>,
+    pub https: Option<String>,
+    /// For those that say none.
+    pub all: Option<String>,
+    /// The hosts to reach without any.
+    pub none: Option<String>,
+}
+
+impl std::fmt::Debug for Proxies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // An address can hold a password.
+        f.write_str("Proxies")
+    }
+}
+
+impl Proxies {
+    fn on(
+        &self,
+        mut builder: reqwest::ClientBuilder,
+    ) -> Result<reqwest::ClientBuilder, DownloadError> {
+        let wrong = |name: &str| {
+            DownloadError::Setup(format!("the address of the proxy `{name}` cannot be used"))
+        };
+        let none = self.none.as_deref().and_then(reqwest::NoProxy::from_string);
+        // The first one that suits an address is the one.
+        for (name, said) in [
+            ("http_proxy", &self.http),
+            ("https_proxy", &self.https),
+            ("all_proxy", &self.all),
+        ] {
+            let Some(said) = said.as_deref().filter(|said| !said.is_empty()) else {
+                continue;
+            };
+            let address = match said.contains("://") {
+                true => said.to_owned(),
+                false => format!("http://{said}"),
+            };
+            let proxy = match name {
+                "http_proxy" => reqwest::Proxy::http(address),
+                "https_proxy" => reqwest::Proxy::https(address),
+                _ => reqwest::Proxy::all(address),
+            };
+            builder = builder.proxy(proxy.map_err(|_| wrong(name))?.no_proxy(none.clone()));
+        }
+        Ok(builder)
+    }
+}
+
 fn client(
     timeout: Duration,
     redirects: reqwest::redirect::Policy,
+    proxies: &Proxies,
 ) -> Result<reqwest::Client, DownloadError> {
-    reqwest::Client::builder()
+    proxies
+        .on(reqwest::Client::builder())?
         .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(timeout)
         .read_timeout(timeout)
@@ -342,6 +395,9 @@ pub struct Downloader {
     stop: Stop,
     timeout: Duration,
     mirror: Option<Mirror>,
+    proxies: Proxies,
+    /// What says who asks (`Authorization`), by the start of the addresses it is for.
+    known: Vec<(String, String)>,
     /// Asks the mirror, when what it has can be had elsewhere.
     hurried: Option<reqwest::Client>,
     /// That a copy of the mirror serves instead of what is published was said.
@@ -350,19 +406,26 @@ pub struct Downloader {
 
 impl Downloader {
     pub fn new(options: Options) -> Result<Self, DownloadError> {
+        Downloader::through(options, Proxies::default())
+    }
+
+    /// Through these proxies; without any, through those of the environment.
+    pub fn through(options: Options, proxies: Proxies) -> Result<Self, DownloadError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DownloadError::Setup(e.to_string()))?;
         Ok(Downloader {
-            client: client(options.timeout, secure())?,
-            direct: client(options.timeout, reqwest::redirect::Policy::none())?,
+            client: client(options.timeout, secure(), &proxies)?,
+            direct: client(options.timeout, reqwest::redirect::Policy::none(), &proxies)?,
             runtime: Runtime(Some(runtime)),
             retries: options.retries,
             backoff: Duration::from_millis(500),
             stop: Stop::default(),
             timeout: options.timeout,
             mirror: None,
+            proxies,
+            known: Vec::new(),
             hurried: None,
             told: AtomicBool::new(false),
         })
@@ -371,6 +434,13 @@ impl Downloader {
     /// Shortens the pauses between attempts (tests).
     pub fn with_backoff(mut self, backoff: Duration) -> Self {
         self.backoff = backoff;
+        self
+    }
+
+    /// Says who asks (the header `Authorization`) at the addresses that start so, and not where
+    /// they redirect.
+    pub fn with_authorization(mut self, start: String, says: String) -> Self {
+        self.known.push((start, says));
         self
     }
 
@@ -618,6 +688,16 @@ impl Downloader {
         }
         if let Some(token) = public_token(url) {
             request = request.header(AUTHORIZATION, token);
+        }
+        let known = |(start, _): &&(String, String)| url.starts_with(start.as_str());
+        if let Some((_, says)) = self.known.iter().find(known) {
+            let says = reqwest::header::HeaderValue::from_str(says);
+            let mut says = says.map_err(|_| {
+                let why = "what says who asks cannot be sent: it has other characters";
+                Failure::Fatal(DownloadError::Setup(why.to_owned()))
+            })?;
+            says.set_sensitive(true);
+            request = request.header(AUTHORIZATION, says);
         }
         if let Some(accept) = ask.accept {
             request = request.header(ACCEPT, accept);
@@ -1203,6 +1283,49 @@ mod tests {
             .ask(&url, &ask, &dir.path().join("a"), &mut |_, _| {})
             .unwrap_err();
         assert!(!format!("{error}{error:?}").contains("s3cret"), "{error}");
+    }
+
+    #[test]
+    fn a_mirror_is_told_who_asks_and_a_proxy_is_gone_through() {
+        let (server, other) = (TestServer::start(), TestServer::start());
+        let dir = TempDir::new("told");
+        let mine = server.serve("/v2/a", "content");
+        let to = other.serve("/away", "content");
+        server.redirect("/v2/moved", &to);
+        let options = Options {
+            retries: 0,
+            ..Options::default()
+        };
+        let start = server.url("/v2/");
+        let ours = Downloader::new(options)
+            .unwrap()
+            .with_authorization(start, "Basic s3cret".to_owned());
+        for (place, url) in [mine.clone(), server.url("/v2/moved"), to]
+            .iter()
+            .enumerate()
+        {
+            ours.download(url, &dir.path().join(place.to_string()), &mut |_, _| {})
+                .unwrap();
+        }
+        assert_eq!(
+            server.asked_with("/v2/a", "authorization"),
+            ["Basic s3cret"]
+        );
+        assert_eq!(other.asked_with("/away", "authorization"), [""; 0]);
+
+        // The test server takes the whole address for a path: it is asked, not the host.
+        let through = |none: Option<&str>| {
+            let proxies = Proxies {
+                all: Some(other.url("").trim_start_matches("http://").to_owned()),
+                none: none.map(str::to_owned),
+                ..Proxies::default()
+            };
+            assert!(!format!("{proxies:?}").contains("127"));
+            let ours = Downloader::through(options, proxies).unwrap();
+            ours.download(&mine, &dir.path().join("p"), &mut |_, _| {})
+        };
+        assert!(through(None).is_err());
+        assert!(through(Some("127.0.0.1")).is_ok());
     }
 
     #[test]

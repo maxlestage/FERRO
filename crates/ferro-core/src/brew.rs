@@ -34,6 +34,7 @@ use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
+use crate::brewsettings::Addresses;
 use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::{Left, size_of};
@@ -344,12 +345,26 @@ impl Ferro {
         if let Ok(Some(current)) = store.open() {
             self.brew_keep_all(&current);
         }
-        let refreshed = store.refresh(&self.downloader()?, &self.config.homebrew.api)?;
+        let refreshed = self.brew_refresh(&store, &self.downloader()?)?;
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
             self.brew_from_mirror(refreshed, &index);
         }
         Ok(refreshed)
+    }
+
+    /// From the first address that answers.
+    fn brew_refresh(&self, store: &Store, downloader: &Downloader) -> Result<Refreshed, BrewError> {
+        let mut asked = self.brew_catalogs().into_iter().peekable();
+        loop {
+            let api = asked.next().unwrap_or_default();
+            match store.refresh(downloader, &api) {
+                Err(error) if asked.peek().is_some() => {
+                    tracing::warn!("the next address is asked, {api} having failed: {error}");
+                }
+                done => return done,
+            }
+        }
     }
 
     /// Says so when the catalog that serves is the one of the mirror, which nobody knows to be
@@ -409,7 +424,7 @@ impl Ferro {
             if let Some(current) = &current {
                 self.brew_keep_all(current);
             }
-            return match store.refresh(&self.downloader()?, &self.config.homebrew.api) {
+            return match self.brew_refresh(store, &self.downloader()?) {
                 Ok(refreshed) => {
                     let index = store.open()?.ok_or(Error::NoHomebrew)?;
                     self.brew_keep_all(&index);
@@ -773,12 +788,14 @@ impl Ferro {
         for step in &plan.steps {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
+            let license = step.formula.license.as_deref();
+            let forbidden = self.brew_settings().forbids_formula(name, license);
             let asked = Asked {
                 others: &self.brew_other_names(&self.policies(), name, false),
                 last_intel: step.formula.last.is_some(),
                 ..Asked::brewed(name, version, needed)
             };
-            let Some(reason) = self.brew_refusal(asked) else {
+            let Some(reason) = forbidden.or_else(|| self.brew_refusal(asked)) else {
                 continue;
             };
             // Of a dependency, the user knows the package that brings it.
@@ -1017,13 +1034,13 @@ impl Ferro {
         done: &mut Vec<BrewDone>,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
+        let (addresses, tag) = (self.brew_addresses(), &place.tag);
         let task = |step: &plan::Step| Task {
             name: step.formula.name.clone(),
             version: step.formula.version.clone(),
             steps: step.formula.steps.clone(),
-            url: step
-                .formula
-                .bottle_url(&self.config.homebrew.bottles)
+            url: (addresses.of(&step.formula, tag).into_iter())
+                .next()
                 .unwrap_or_default(),
             sha256: step
                 .formula
@@ -1496,7 +1513,8 @@ impl Ferro {
                 downloader: &downloader,
                 cache: cache.as_ref(),
                 downloads: &downloads,
-                address: &self.config.homebrew.bottles,
+                addresses: self.brew_addresses(),
+                tag: &place.tag,
             },
             environments: (self.paths.environments().into_iter())
                 .map(|environment| environment.root)
@@ -1967,11 +1985,13 @@ impl Ferro {
         let all = place.prefix.all();
         let mut needed: HashSet<String> = HashSet::new();
         let mut waiting: Vec<String> = Vec::new();
+        let left = self.brew_settings().list("NO_CLEANUP_FORMULAE");
         for package in &all {
             // What was compiled here, or comes from elsewhere, was wanted by someone.
             if package.receipt.on_request()
                 || package.pinned.is_some()
                 || !package.receipt.poured_from_bottle()
+                || left.contains(&package.keg.name.as_str())
             {
                 waiting.push(package.keg.name.clone());
             }
@@ -2107,8 +2127,13 @@ impl Ferro {
             false => Some(self.brew_settle(&place)?),
         };
         let mut removed = Vec::new();
+        let left: Vec<String> = (self.brew_settings().list("NO_CLEANUP_FORMULAE").into_iter())
+            .map(str::to_owned)
+            .collect();
         for package in place.prefix.all() {
-            if !names.is_empty() && !named.iter().any(|n| n.keg.name == package.keg.name) {
+            if left.contains(&package.keg.name)
+                || !names.is_empty() && !named.iter().any(|n| n.keg.name == package.keg.name)
+            {
                 continue;
             }
             // Not the one its user holds, nor the one other packages are led to.
@@ -2344,7 +2369,9 @@ pub(crate) struct Bottles<'a> {
     pub downloader: &'a Downloader,
     pub cache: Option<&'a ArtifactCache>,
     pub downloads: &'a Path,
-    pub address: &'a str,
+    pub addresses: Addresses,
+    /// The system of the catalog.
+    pub tag: &'a Tag,
 }
 
 /// A compiled package, checked.
@@ -2373,9 +2400,14 @@ impl Bottles<'_> {
             name: formula.name.clone(),
             problem,
         };
-        let url = formula
-            .bottle_url(self.address)
-            .ok_or_else(|| bottle("there is none for this system".to_owned()))?;
+        let urls = self.addresses.of(formula, self.tag);
+        if urls.is_empty() {
+            let why = match formula.bottle {
+                None => "there is none for this system",
+                Some(_) => "the mirror of `HOMEBREW_ARTIFACT_DOMAIN` cannot be used",
+            };
+            return Err(bottle(why.to_owned()).into());
+        }
         let digest = formula.bottle.as_ref().map(|b| b.sha256.as_str());
         let digest = Sha256Hex::parse(digest.unwrap_or_default())
             .map_err(|_| bottle("its digest cannot be read".to_owned()))?;
@@ -2389,10 +2421,25 @@ impl Bottles<'_> {
             None => {
                 tell(Step::Download);
                 let path = self.downloads.join(digest.as_str());
-                let file = self
-                    .downloader
-                    .known(&url, &digest, &path, received)
-                    .map_err(|error| error.of(&format!("homebrew/{}", formula.name)))?;
+                let mut urls = urls.iter().peekable();
+                let file = loop {
+                    let url = urls.next().map_or("", String::as_str);
+                    let answer = self.downloader.known(url, &digest, &path, received);
+                    // What a mirror does not have, or has wrong, is asked where it comes from.
+                    match answer {
+                        Ok(file) if file.sha256 != digest && urls.peek().is_some() => {
+                            tracing::warn!("{url} is not what Homebrew signed: not used");
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        Err(error) if urls.peek().is_some() => {
+                            tracing::debug!("{url}: {error}");
+                        }
+                        answer => {
+                            let of = format!("homebrew/{}", formula.name);
+                            break answer.map_err(|error| error.of(&of))?;
+                        }
+                    }
+                };
                 tell(Step::Verify);
                 if file.sha256 != digest {
                     let _ = std::fs::remove_file(&path);

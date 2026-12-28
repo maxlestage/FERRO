@@ -116,6 +116,7 @@ struct World {
     mac: Mac,
     library: PathBuf,
     administrator: bool,
+    leave_open: bool,
     vendor_programs: bool,
 }
 
@@ -144,6 +145,7 @@ impl World {
             mac: Mac::new(reply),
             library,
             administrator: false,
+            leave_open: false,
             vendor_programs: false,
         }
     }
@@ -159,6 +161,7 @@ impl World {
             runner: &self.mac,
             administrator: self.administrator,
             vendor_programs: self.vendor_programs,
+            leave_open: self.leave_open,
             host: Some("com.example.terminal"),
         }
     }
@@ -892,7 +895,7 @@ fn an_application_that_does_not_answer_is_not_waited_for() {
 fn an_application_is_moved_and_keeps_its_directory() {
     // Open once, then closed.
     let open = std::cell::Cell::new(true);
-    let world = World::with(false, move |call| {
+    let mut world = World::with(false, move |call| {
         let args: Vec<_> = call.args.iter().map(|a| a.to_string_lossy()).collect();
         match call.program.file_name()?.to_str()? {
             "who" => says("ada console Dec 23 10:21\n"),
@@ -963,6 +966,18 @@ fn an_application_is_moved_and_keeps_its_directory() {
     assert!(!app.join("Contents/only-1.0").exists());
     assert_eq!(world.mac.ran("open"), ["/usr/bin/open -g -b com.example.x"]);
 
+    // It stays open when that is asked for, and closes all the same when it is removed.
+    let closed = world.mac.ran("osascript").len();
+    world.leave_open = true;
+    world
+        .upgrade(
+            &order("x", "2.1", &artifacts),
+            &bundle("2.1", "com.example.x"),
+        )
+        .unwrap();
+    assert_eq!(world.mac.ran("osascript").len(), closed);
+    assert_eq!(world.mac.ran("open").len(), 1);
+
     // Back as it was, the content of the bundle too.
     let before = world.state();
     let mut broken = artifacts.clone();
@@ -975,7 +990,7 @@ fn an_application_is_moved_and_keeps_its_directory() {
     // What the user put instead of it stays.
     let mine = world.path("Applications/Y.app");
     fs::rename(&app, &mine).unwrap();
-    fs::remove_file(world.path("brew/Caskroom/x/2.0/X.app")).unwrap();
+    fs::remove_file(world.path("brew/Caskroom/x/2.1/X.app")).unwrap();
     fs::rename(&mine, &app).unwrap();
     let done = world.uninstall("x").unwrap();
     assert!(
@@ -995,18 +1010,18 @@ fn an_application_is_moved_and_keeps_its_directory() {
         .install(&adopting("3.0"), &bundle("3.0", "com.example.x"))
         .unwrap_err();
     assert!(
-        error.to_string().ends_with("it is version 2.0, not 3.0"),
+        error.to_string().ends_with("it is version 2.1, not 3.0"),
         "{error}"
     );
     let error = world
-        .install(&adopting("2.0"), &bundle("2.0", "com.other"))
+        .install(&adopting("2.1"), &bundle("2.1", "com.other"))
         .unwrap_err();
     assert!(
         error.to_string().ends_with("it is another application"),
         "{error}"
     );
     world
-        .install(&adopting("2.0"), &bundle("2.0", "com.example.x"))
+        .install(&adopting("2.1"), &bundle("2.1", "com.example.x"))
         .unwrap();
     assert_eq!(fs::metadata(&app).unwrap().ino(), inode);
     world.uninstall("x").unwrap();
