@@ -361,7 +361,8 @@ fn an_option_that_ferro_does_not_have_is_answered() {
             "nothing of what it takes to compile",
         ),
         ("search --debian app", "no other place"),
-        ("upgrade --vulnerable", "ferro audit --vulnerabilities"),
+        ("vulns --severity high", "ferro audit --vulnerabilities"),
+        ("reinstall --zap viewer", "ferro brew uninstall --zap"),
     ] {
         let [_, err] = world.said(asked, 1);
         let words: Vec<&str> = asked.split([' ', '=']).collect();

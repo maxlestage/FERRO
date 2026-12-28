@@ -1590,6 +1590,7 @@ mod tests {
             runner: &Nothing,
             library: &library,
             administrator: false,
+            leave_open: false,
             vendor_programs: false,
             host: None,
         };

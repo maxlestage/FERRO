@@ -10,6 +10,7 @@ mod brewalias;
 mod brewask;
 mod brewbundle;
 mod brewjson;
+mod brewonly;
 mod brewservices;
 mod cask;
 mod formula;

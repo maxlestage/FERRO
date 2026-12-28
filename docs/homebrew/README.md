@@ -277,6 +277,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | --- | --- |
 | `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
 | `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
+| `HOMEBREW_NO_UPGRADE_QUIT_CASKS` | Upgrades an application without closing it, as `--no-quit`: it is the old one until it is opened again |
 | `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |

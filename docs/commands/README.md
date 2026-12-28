@@ -2482,6 +2482,8 @@ ferro brew services run redis                # for now: not at the next login
 | `info` | `--sizes`: the place that packages and applications take, those named or all of them |
 | `alias` | `--edit` |
 | `commands` | `--include-aliases` |
+| `outdated`, `upgrade` | `--vulnerable`: only the packages with a known vulnerability, `--severity high` from that rating on (one that nobody rated counts); those of which nothing can be told are named and left out. `--minimum-version 3.2 openssl@3`: only if the one installed is older |
+| `upgrade` | `--no-quit`: applications that are open are not closed |
 | `list` | `--versions`, `--pinned`, `--multiple`, `--full-name`, `--installed-on-request`, `--no-installed-on-request`, `--poured-from-bottle`, `--built-from-source`, `-t` (the last installed first), `-r` (in the opposite order) |
 | `leaves` | `--installed-on-request`, `--installed-as-dependency` |
 | `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name` |

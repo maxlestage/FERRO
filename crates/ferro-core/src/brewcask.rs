@@ -45,6 +45,8 @@ pub struct CaskOptions {
     pub require_digest: bool,
     /// Homebrew was told never to ask for the administrator (`HOMEBREW_NO_SUDO`).
     pub no_sudo: bool,
+    /// An upgrade does not close the applications that are open.
+    pub leave_open: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
     /// What the user accepted, by application, when they were asked about it: any other
@@ -219,6 +221,7 @@ impl Ground {
             library: Path::new("/Library"),
             runner: &*self.runner,
             administrator: self.options.administrator && !self.options.no_sudo,
+            leave_open: self.options.leave_open,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
         }
@@ -459,6 +462,7 @@ impl Ferro {
             options.require_digest |= set.split_whitespace().any(|word| word == "--require-sha");
         }
         options.no_sudo |= settings.is_set("NO_SUDO");
+        options.leave_open |= settings.is_set("NO_UPGRADE_QUIT_CASKS");
         for (key, path) in &options.places {
             places = places.choose(key, path)?;
         }

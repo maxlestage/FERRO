@@ -471,6 +471,7 @@ impl Work<'_> {
                         self.stop_service(service)?;
                     }
                 }
+                "quit" | "signal" if self.upgrade && self.context.leave_open => {}
                 "quit" if mac => {
                     for application in words() {
                         self.quit(application)?;

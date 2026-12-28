@@ -395,6 +395,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         vendor_programs: consent,
         accepted: None,
         no_sudo: false,
+        leave_open: asked.leave_open,
     }
 }
 
