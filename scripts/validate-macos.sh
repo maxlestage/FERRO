@@ -125,6 +125,23 @@ packages() {
         check "postgresql has its first database" test -f "$prefix/var/postgresql@17/PG_VERSION"
     fi
     check "nothing is missing, says Homebrew" brew missing
+    # The same answers as Homebrew's, whatever the order.
+    local asked
+    while read -r asked; do
+        # shellcheck disable=SC2086
+        check "brew $asked" diff <(brew $asked | sort) <(FERRO_AS_BREW=1 "$ferro" brew $asked | sort)
+    done << 'END'
+leaves
+list --installed-on-request
+list --no-installed-on-request
+list --formula --full-name
+deps --union tree automake
+deps --direct glib
+deps --for-each glib automake
+uses --installed gettext
+uses --installed --recursive gettext
+search --formula /^automake/
+END
     check "verify" "$ferro" verify
     check "Homebrew reinstalls over it" brew reinstall tree
     check "FERRO reinstalls over that" "$ferro" brew reinstall tree
@@ -443,6 +460,25 @@ services() {
     sleep 3
     check "it answers Homebrew too" says
     check "FERRO stops what Homebrew started" "$ferro" brew services stop $name
+    # For now alone: nothing is left that would start it at login.
+    local agents="$HOME/Library/LaunchAgents"
+    check "run" "$ferro" brew services run $name
+    sleep 3
+    check "it answers, run for now" says
+    check "nothing starts it at login" not ls "$agents/sh.brew.$name.plist"
+    check "info" grep -q "not started" <("$ferro" brew services info $name)
+    check "stop it" "$ferro" brew services stop $name
+    check "start it again" "$ferro" brew services start $name
+    sleep 3
+    check "kill" "$ferro" brew services kill $name
+    sleep 1
+    check "it answers no longer, for now" not says
+    check "it is still started at login" test -f "$agents/sh.brew.$name.plist"
+    check "run what is started at login" "$ferro" brew services run $name
+    sleep 3
+    check "it answers once more" says
+    check "stop all" "$ferro" brew services stop --all
+    check "nothing is left" not ls "$agents/sh.brew.$name.plist"
     check "uninstall" "$ferro" brew uninstall $name
 }
 

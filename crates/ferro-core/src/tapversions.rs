@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ferro_brew::cask::{self, CaskEntry};
+use ferro_brew::cask::{self, CaskEntry, Greedy};
 use ferro_brew::survey::Cask;
 use ferro_brew::tapfiles::{self, NoRepository, Repository};
 use ferro_brew::tapversion::{self, Found, LARGEST, Sort};
@@ -78,7 +78,7 @@ impl Elsewhere {
 pub fn look_at_all(ask: bool) -> Look<'static> {
     Look {
         wanted: &|_, _| true,
-        greedy: false,
+        greedy: Greedy::default(),
         ask,
     }
 }
@@ -96,7 +96,7 @@ pub enum HomebrewItself {
 pub struct Look<'a> {
     pub wanted: &'a dyn Fn(Kind, &str) -> bool,
     /// Also the applications that update themselves.
-    pub greedy: bool,
+    pub greedy: Greedy,
     /// Asks the taps; else only what is known of them already serves.
     pub ask: bool,
 }
@@ -327,7 +327,7 @@ impl Ferro {
     }
 
     /// Whether the tap has a newer version than the one that is here, as for Homebrew's own.
-    fn is_behind(&self, one: &One, found: &Found, greedy: bool) -> Result<bool, Error> {
+    fn is_behind(&self, one: &One, found: &Found, greedy: Greedy) -> Result<bool, Error> {
         let here = match one {
             One::Package(here) => {
                 return Ok(plan::is_behind(

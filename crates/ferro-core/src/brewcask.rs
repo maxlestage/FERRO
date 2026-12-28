@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferro_brew::cask::{self, CaskEntry, CaskSystem};
+use ferro_brew::cask::{self, CaskEntry, CaskSystem, Greedy};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
@@ -37,7 +37,11 @@ pub struct CaskOptions {
     /// Take over an application that is there already, when it is the same.
     pub adopt: bool,
     /// Also those that update themselves, or have no version.
-    pub greedy: bool,
+    pub greedy: Greedy,
+    /// Something needs them, and they go with it: nobody asks for them by name.
+    pub needed: bool,
+    /// Refuse those whose vendor gives no digest to check them by.
+    pub require_digest: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
     /// What the user accepted, by application, when they were asked about it: any other
@@ -605,15 +609,15 @@ impl Ferro {
 
     /// The installed casks that have a newer version. `greedy`: also those that update
     /// themselves, and those whose vendor gives no version.
-    pub fn cask_outdated(&self, greedy: bool) -> Result<Vec<CaskOutdated>, Error> {
-        self.cask_outdated_in(&self.brew_index()?, greedy)
+    pub fn cask_outdated(&self, greedy: impl Into<Greedy>) -> Result<Vec<CaskOutdated>, Error> {
+        self.cask_outdated_in(&self.brew_index()?, greedy.into())
     }
 
     /// The same with this catalog, without any network.
     pub(crate) fn cask_outdated_in(
         &self,
         index: &Index,
-        greedy: bool,
+        greedy: Greedy,
     ) -> Result<Vec<CaskOutdated>, Error> {
         let today = today();
         let ground = self.cask_ground(CaskOptions::default())?;
@@ -940,12 +944,17 @@ impl Ferro {
                 ));
             }
             if !has_digest(&cask) {
-                if self.config.security.require_signatures {
+                let by = match ground.options.require_digest {
+                    true => Some("--require-sha asks for one"),
+                    false if self.config.security.require_signatures => {
+                        Some("security.require_signatures is on")
+                    }
+                    false => None,
+                };
+                if let Some(by) = by {
                     return Err(refused(BrewError::Unavailable {
                         name: cask.token,
-                        reason: "its vendor gives no digest to check it by, and \
-                                 security.require_signatures is on"
-                            .to_owned(),
+                        reason: format!("its vendor gives no digest to check it by, and {by}"),
                     }));
                 }
                 plan.warnings.push(format!(
@@ -959,7 +968,7 @@ impl Ferro {
                     (Some(cask), true) => cask.version.clone(),
                     _ => None,
                 },
-                on_request: asked,
+                on_request: asked && !ground.options.needed,
                 kept: kept.clone().filter(|_| asked),
                 consent: None,
                 cask,

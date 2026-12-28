@@ -1027,3 +1027,53 @@ fn a_brewfile_is_followed() {
 mod back;
 mod lastintel;
 mod stopping;
+
+/// What another one needs is brought up to date for it, and stays what its user asked for: they
+/// would lose it when nothing needs it any more.
+#[test]
+fn what_was_asked_for_stays_so_when_another_one_needs_it() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("base", "1.0", &[]);
+    install(&mut world.ferro(), &["base"], Mode::Install).unwrap();
+    world.publish("base", "2.0", &[]);
+    world.publish("lib", "1.0", &["base"]);
+    font(&mut world, "1.0", true);
+    let needs = serde_json::json!({ "formulas": ["lib"] });
+    world.catalog.casks[0].depends_on = serde_json::from_value(needs).unwrap();
+    let mut ferro = world.ferro();
+    let options = CaskOptions {
+        needed: true,
+        places: vec![(
+            "fontdir".to_owned(),
+            world.dir.path().join("fonts").display().to_string(),
+        )],
+        ..CaskOptions::default()
+    };
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let asked = |ferro: &Ferro, name: &str| {
+        let here = ferro.brew_installed(name).unwrap().unwrap();
+        (here.keg.version, here.receipt.on_request())
+    };
+    assert_eq!(asked(&ferro, "base"), ("2.0".to_owned(), true));
+    assert_eq!(asked(&ferro, "lib"), ("1.0".to_owned(), false));
+    // The application itself came for another one.
+    assert!(!ferro.cask_list().unwrap()[0].on_request);
+
+    drop(ferro);
+
+    // The same of a package that is said to be needed.
+    world.publish("base", "3.0", &[]);
+    world.publish("lib", "2.0", &["base"]);
+    world.publish("new", "1.0", &[]);
+    let mut ferro = world.ferro();
+    let names = ["base", "lib", "new"].map(str::to_owned);
+    let plan = ferro.brew_plan_as_needed(&names).unwrap();
+    ferro.brew_install(&plan, false, &mut Silent).unwrap();
+    assert_eq!(asked(&ferro, "base"), ("3.0".to_owned(), true));
+    assert_eq!(asked(&ferro, "lib"), ("2.0".to_owned(), false));
+    assert_eq!(asked(&ferro, "new"), ("1.0".to_owned(), false));
+    assert!(ferro.brew_plan_as_needed(&[]).unwrap().steps.is_empty());
+}

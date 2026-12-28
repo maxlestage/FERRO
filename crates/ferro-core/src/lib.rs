@@ -12,6 +12,7 @@ mod brewcask;
 mod brewfetch;
 mod brewkept;
 mod brewlast;
+mod brewneeds;
 mod brewproof;
 mod bump;
 mod bumphealth;
@@ -83,6 +84,7 @@ pub use brewcask::{
 };
 pub use brewfetch::BrewFetched;
 pub use brewlast::{LastIntel, last_intel_told, lasts};
+pub use brewneeds::{Among, BrewNeeds};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{

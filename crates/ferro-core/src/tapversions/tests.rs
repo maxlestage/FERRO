@@ -13,7 +13,10 @@ struct World {
 
 const ALL: Look<'static> = Look {
     wanted: &|_, _| true,
-    greedy: false,
+    greedy: Greedy {
+        latest: false,
+        auto_updates: false,
+    },
     ask: true,
 };
 
@@ -169,7 +172,7 @@ fn versions_compare_as_those_of_homebrew_do() {
     );
     assert!(found.rest.is_empty() && found.notes.is_empty(), "{found:?}");
     let greedy = Look {
-        greedy: true,
+        greedy: true.into(),
         wanted: &|kind, _| kind == Kind::Cask,
         ..ALL
     };

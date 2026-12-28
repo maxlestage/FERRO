@@ -101,7 +101,8 @@ check "nothing was made elsewhere" not test -e "$default"
 
 part "The place where Homebrew puts them"
 # On a terminal, as a person: the question is answered, and the installation goes on.
-accepted() { (sleep 10; echo y) | new script -q /dev/null "$HOME/.ferro/bin/ferro" install wget; }
+# `script` may pass on the end of its input before the answer when both come at once.
+accepted() { (sleep 10; echo y; sleep 3) | new script -q /dev/null "$HOME/.ferro/bin/ferro" install wget; }
 check "asked for, and accepted" accepted
 check "it is the user's" test -O "$default"
 check "tree came there" new "$default/bin/tree" --version

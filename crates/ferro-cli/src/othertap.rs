@@ -3,6 +3,7 @@
 //! nobody can compare.
 
 use ferro_core::homebrew::Installed;
+use ferro_core::homebrew::cask::Greedy;
 use ferro_core::homebrew::plan::other_tap;
 use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared, TapOutdated};
 use serde_json::{Value, json};
@@ -27,7 +28,7 @@ pub fn not_compared(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<NotCompared>, 
 pub fn compared(
     ferro: &Ferro,
     kind: &BrewKind,
-    greedy: bool,
+    greedy: Greedy,
     named: Option<Wanted<'_>>,
 ) -> Result<Elsewhere, Error> {
     ferro.brew_elsewhere(&Look {
@@ -49,7 +50,7 @@ pub fn of_named(
     ferro: &Ferro,
     packages: &[String],
     casks: &[String],
-    greedy: bool,
+    greedy: Greedy,
     out: &Output,
 ) -> Result<Elsewhere, Error> {
     // Nobody would read it.
@@ -69,10 +70,10 @@ pub fn of_named(
     }
     let is_named = |of, name: &str| named.iter().any(|(kind, n)| *kind == of && n == name);
     // As one of Homebrew's, one that updates itself too.
-    let mut elsewhere = compared(ferro, &BrewKind::default(), true, Some(&is_named))?;
+    let mut elsewhere = compared(ferro, &BrewKind::default(), true.into(), Some(&is_named))?;
     elsewhere
         .newer
-        .retain(|one| greedy || one.available != "latest");
+        .retain(|one| greedy.latest || one.available != "latest");
     // Why they stay as they are is said already.
     elsewhere.rest.retain(|one| one.looked_for);
     Ok(elsewhere)
@@ -119,7 +120,7 @@ pub fn say_all(ferro: &Ferro, kind: &BrewKind, out: &Output) -> Result<(), Error
     if out.quiet || out.json {
         return Ok(());
     }
-    let elsewhere = compared(ferro, kind, false, None)?;
+    let elsewhere = compared(ferro, kind, Greedy::default(), None)?;
     if !elsewhere.newer.is_empty() {
         let newer = elsewhere.newer.iter();
         let newer = newer.map(|one| format!("{} {}", one.full_name(), one.available));

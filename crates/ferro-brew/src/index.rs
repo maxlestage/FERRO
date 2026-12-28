@@ -72,7 +72,7 @@ pub struct Hit {
 
 #[derive(Debug)]
 pub struct Index {
-    db: Connection,
+    pub(crate) db: Connection,
     generated_at: i64,
     homebrew_version: String,
     last: Option<Last>,
@@ -89,7 +89,7 @@ struct Last {
     installs: RefCell<HashMap<String, bool>>,
 }
 
-fn failed(error: &rusqlite::Error) -> BrewError {
+pub(crate) fn failed(error: &rusqlite::Error) -> BrewError {
     BrewError::Index(error.to_string())
 }
 
@@ -102,7 +102,7 @@ fn escaped(query: &str) -> String {
 }
 
 /// A formula or a cask found, and all that is known about it.
-fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
+pub(crate) fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
     let hit = Hit {
         name: row.get(0)?,
         version: row.get(1)?,
@@ -116,7 +116,7 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<(Hit, String)> {
 
 /// What was found, each with what `retired` says of it. What cannot be read again is
 /// found all the same: it is only not said to be on its way out.
-fn marked<T: DeserializeOwned>(
+pub(crate) fn marked<T: DeserializeOwned>(
     found: Vec<(Hit, String)>,
     retired: impl Fn(T) -> Option<Retirement>,
 ) -> Vec<Hit> {

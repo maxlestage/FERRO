@@ -1454,6 +1454,25 @@ fn is_installed(cask: &CaskEntry, prefix: &Prefix) -> bool {
     })
 }
 
+/// The applications that are upgraded only when it is asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Greedy {
+    /// Those whose vendor gives no version.
+    pub latest: bool,
+    /// Those that update themselves.
+    pub auto_updates: bool,
+}
+
+/// All of them, or none.
+impl From<bool> for Greedy {
+    fn from(all: bool) -> Greedy {
+        Greedy {
+            latest: all,
+            auto_updates: all,
+        }
+    }
+}
+
 /// Whether Homebrew has another version than the one installed: they are not numbers one
 /// can compare, another one is a newer one. An application that updates itself, and one
 /// without a version, are left alone unless `greedy`; then what is installed (the
@@ -1462,12 +1481,13 @@ fn is_installed(cask: &CaskEntry, prefix: &Prefix) -> bool {
 ///
 /// What comes from another tap, or a file, is not compared. What Homebrew disabled is
 /// never upgraded either, which depends on the day: see [`CaskEntry::is_disabled`].
-pub fn is_outdated(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
+pub fn is_outdated(installed: &survey::Cask, entry: &CaskEntry, greedy: impl Into<Greedy>) -> bool {
     installed.is_published() && has_another(installed, entry, greedy)
 }
 
 /// The same, whatever the source it comes from, of which `entry` is.
-pub fn has_another(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) -> bool {
+pub fn has_another(installed: &survey::Cask, entry: &CaskEntry, greedy: impl Into<Greedy>) -> bool {
+    let greedy = greedy.into();
     if entry.version.is_empty() {
         return false;
     }
@@ -1475,9 +1495,9 @@ pub fn has_another(installed: &survey::Cask, entry: &CaskEntry, greedy: bool) ->
         return false;
     };
     if entry.version == "latest" {
-        return greedy;
+        return greedy.latest;
     }
-    *version != entry.version && (greedy || !entry.auto_updates)
+    *version != entry.version && (greedy.auto_updates || !entry.auto_updates)
 }
 
 #[cfg(test)]

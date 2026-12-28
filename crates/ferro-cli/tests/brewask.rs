@@ -1,0 +1,452 @@
+//! What scripts ask of `brew`, with its options: what is installed, what needs what, and what
+//! the catalog has. Nothing is installed here: the packages are only as a receipt says it.
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
+use ferro_testkit::{TempDir, TestServer};
+use serde_json::{Value, json};
+
+struct World {
+    dir: TempDir,
+}
+
+impl World {
+    /// In the catalog, `app` needs `lib`, which needs `base`; `viewer` is an application that
+    /// needs `app`, and `suite` one that needs `viewer`. `app` is installed with all it needs,
+    /// `old` came for another one, `theirs` is of another tap, and so is `viewer`.
+    fn new() -> World {
+        let world = World {
+            dir: TempDir::new("cli-brewask"),
+        };
+        std::fs::create_dir_all(world.home()).unwrap();
+        let server = TestServer::start();
+        let config = format!(
+            "[homebrew]\nprefix = \"{}\"\napi = \"{}\"\ntaps = \"off\"\n[download]\nretries = 0\n",
+            world.prefix().display(),
+            server.url("")
+        );
+        std::fs::write(world.home().join("config.toml"), config).unwrap();
+        world.catalog();
+        world.keg(
+            "base",
+            "1",
+            json!({ "installed_on_request": false, "time": 30 }),
+        );
+        let lib = json!([{ "full_name": "base", "declared_directly": true }]);
+        world.keg(
+            "lib",
+            "1",
+            json!({ "installed_on_request": false, "time": 20, "runtime_dependencies": lib }),
+        );
+        let app = json!([
+            { "full_name": "lib", "declared_directly": true },
+            { "full_name": "base", "declared_directly": false },
+        ]);
+        world.keg(
+            "app",
+            "1",
+            json!({ "installed_on_request": true, "time": 10, "runtime_dependencies": app }),
+        );
+        world.keg(
+            "old",
+            "1",
+            json!({ "installed_on_request": false, "time": 1 }),
+        );
+        world.keg(
+            "old",
+            "2",
+            json!({ "installed_on_request": false, "time": 2 }),
+        );
+        let theirs = json!({ "tap": "acme/tools", "spec": "stable" });
+        world.keg(
+            "theirs",
+            "1",
+            json!({ "poured_from_bottle": false, "source": theirs, "time": 40 }),
+        );
+        world.cask("viewer", &["app"]);
+        world
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("ferro")
+    }
+
+    fn prefix(&self) -> PathBuf {
+        self.dir.path().join("prefix")
+    }
+
+    fn keg(&self, name: &str, version: &str, said: Value) {
+        let keg = self.prefix().join("Cellar").join(name).join(version);
+        std::fs::create_dir_all(keg.join("bin")).unwrap();
+        let mut receipt = json!({
+            "homebrew_version": "7.0.0",
+            "installed_on_request": true,
+            "poured_from_bottle": true,
+            "runtime_dependencies": [],
+            "source": { "tap": "homebrew/core", "spec": "stable" },
+        });
+        let receipt = receipt.as_object_mut().unwrap();
+        receipt.extend(said.as_object().unwrap().clone());
+        let text = serde_json::to_string(receipt).unwrap();
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), text).unwrap();
+        let opt = self.prefix().join("opt");
+        std::fs::create_dir_all(&opt).unwrap();
+        let _ = std::fs::remove_file(opt.join(name));
+        std::os::unix::fs::symlink(keg, opt.join(name)).unwrap();
+    }
+
+    fn cask(&self, token: &str, needs: &[&str]) {
+        let room = self.prefix().join("Caskroom").join(token);
+        std::fs::create_dir_all(room.join("3")).unwrap();
+        let casks = room.join(".metadata/3/20260101000000.000/Casks");
+        std::fs::create_dir_all(&casks).unwrap();
+        let entry = json!({ "token": token, "version": "3" });
+        std::fs::write(casks.join(format!("{token}.json")), entry.to_string()).unwrap();
+        let needs = needs.iter();
+        let needs = needs.map(|name| json!({ "full_name": name, "declared_directly": true }));
+        let receipt = json!({
+            "source": { "version": "3", "tap": "homebrew/cask" },
+            "installed_on_request": true,
+            "runtime_dependencies": { "formula": needs.collect::<Vec<_>>() },
+            "uninstall_artifacts": [],
+        });
+        let file = room.join(".metadata/INSTALL_RECEIPT.json");
+        std::fs::write(file, receipt.to_string()).unwrap();
+    }
+
+    fn catalog(&self) {
+        let formula = |name: &str, description: &str, needs: &[&str]| BrewFormula {
+            name: name.into(),
+            version: "1".into(),
+            description: description.into(),
+            dependencies: needs.iter().map(|&need| need.into()).collect(),
+            bottle: Some(Bottle {
+                sha256: "0".repeat(64),
+                cellar: ":any".into(),
+                tag: None,
+            }),
+            ..BrewFormula::default()
+        };
+        let cask = |token: &str, version: &str, needs: Value| CaskEntry {
+            token: token.into(),
+            version: version.into(),
+            names: vec!["The Look".into()],
+            description: "Shows documents".into(),
+            urls: vec!["https://example.com/font.zip".into()],
+            artifacts: vec![json!({ "font": ["Test.ttf"] })],
+            depends_on: serde_json::from_value(needs).unwrap(),
+            ..CaskEntry::default()
+        };
+        let catalog = Catalog {
+            generated_at: 1_798_070_400,
+            homebrew_version: "7.0.0".into(),
+            formulas: vec![
+                BrewFormula {
+                    service: Some(
+                        json!({ "service_run_args": ["$HOMEBREW_PREFIX/opt/old/bin/old"] }),
+                    ),
+                    ..formula("old", "Not used any more", &[])
+                },
+                formula("base", "Compression library", &[]),
+                formula("lib", "Reads documents", &["base"]),
+                formula("app", "Writes documents", &["lib"]),
+                formula("other", "Compression program", &["lib"]),
+            ],
+            casks: vec![
+                cask("viewer", "latest", json!({ "formulas": ["app"] })),
+                cask("suite", "3", json!({ "casks": ["viewer"] })),
+            ],
+            ..Catalog::default()
+        };
+        let ferro = ferro_core::Ferro::open(ferro_config::Paths::at(self.home())).unwrap();
+        let macos = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        let tag = Tag::of(ferro.platform(), macos.ok().as_deref()).unwrap();
+        let store = Store::new(&self.home().join("homebrew"), &tag);
+        std::fs::create_dir_all(store.index_file().parent().unwrap()).unwrap();
+        Index::write(&store.index_file(), &catalog, &tag).unwrap();
+        // On an Intel Mac, FERRO knows what Homebrew last compiled for them: not here.
+        Index::write(&store.last_file(), &Catalog::default(), &tag).unwrap();
+        std::fs::write(store.index_file().with_extension("etag"), "\"one\"").unwrap();
+    }
+
+    /// What it answered, and what it said beside, when it ended with `code`.
+    fn said(&self, args: &str, code: i32) -> [String; 2] {
+        self.called(None, args, code)
+    }
+
+    /// The same, called under the name `brew` when it is `as_brew`.
+    fn called(&self, as_brew: Option<&str>, args: &str, code: i32) -> [String; 2] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .envs(as_brew.map(|one| ("FERRO_AS_BREW", one)))
+            .arg("brew")
+            .args(args.split_whitespace())
+            .env("FERRO_HOME", self.home())
+            .env("HOME", self.dir.path())
+            .env("NO_COLOR", "1")
+            .env_remove("FERRO_HOMEBREW")
+            .env_remove("HOMEBREW_PREFIX")
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        assert_eq!(output.status.code(), Some(code), "{args}: {said:?}");
+        said
+    }
+
+    /// The lines of its answer, on one.
+    fn brew(&self, args: &str) -> String {
+        let [out, _] = self.said(args, 0);
+        out.trim_end().replace('\n', ", ")
+    }
+}
+
+#[test]
+fn what_packages_need_is_answered_as_homebrew_does() {
+    let world = World::new();
+    for (asked, answer) in [
+        ("deps app", "base, lib"),
+        ("deps --topological app", "base, lib"),
+        ("deps -n suite", "base, lib, app, viewer"),
+        ("deps viewer", "app, base, lib"),
+        ("deps --direct app", "lib"),
+        ("deps -1 suite", "viewer"),
+        // Of several: what they share, unless it is said otherwise.
+        ("deps app lib", "base"),
+        ("deps --union app lib", "base, lib"),
+        (
+            "deps --for-each lib app base",
+            "lib: base, app: base lib, base:",
+        ),
+        ("deps --installed suite", "app, base, lib, viewer"),
+        ("deps --missing other", ""),
+        (
+            "deps --tree suite",
+            "suite, └── viewer,     └── app,         └── lib,             └── base",
+        ),
+        ("deps --tree lib base", "lib, └── base, , base"),
+        // Those that are installed, through others too when it is asked.
+        ("uses lib", "app"),
+        ("uses base", "lib"),
+        ("uses --installed base", "lib"),
+        ("uses --recursive base", "app, lib, viewer"),
+        ("uses --recursive --cask base", "viewer"),
+        ("uses --recursive --formula base", "app, lib"),
+        ("uses lib base", ""),
+        ("uses --recursive lib base", "app, viewer"),
+        ("uses --all lib", "app, other"),
+        ("uses --eval-all viewer", "suite"),
+        ("uses --missing --recursive base", "other, suite"),
+        ("uses old", ""),
+    ] {
+        assert_eq!(world.brew(asked), answer, "{asked}");
+    }
+    let [out, _] = world.said("deps --json --for-each app base", 0);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said, json!({ "app": ["base", "lib"], "base": [] }));
+    let [_, err] = world.said("uses --all nope", 1);
+    assert!(err.contains("nope"), "{err}");
+}
+
+#[test]
+fn what_is_installed_is_listed_as_it_is_asked() {
+    let world = World::new();
+    for (asked, answer) in [
+        ("list --formula", "app, base, lib, old, theirs"),
+        (
+            "list -1 --formula --full-name",
+            "acme/tools/theirs, app, base, lib, old",
+        ),
+        ("list --installed-on-request", "app, theirs"),
+        ("list --no-installed-on-request", "base, lib, old"),
+        ("list --installed-as-dependency --multiple", "old 2 1"),
+        ("list --multiple", "old 2 1"),
+        ("list --built-from-source", "theirs"),
+        ("list --poured-from-bottle", "app, base, lib, old"),
+        ("list -t --formula", "theirs, base, lib, app, old"),
+        ("list -r --formula", "theirs, old, lib, base, app"),
+        ("list --cask", "viewer"),
+        ("leaves", "acme/tools/theirs, old"),
+        ("leaves -r", "acme/tools/theirs"),
+        ("leaves --installed-as-dependency", "old"),
+    ] {
+        assert_eq!(sorted(asked, world.brew(asked)), answer, "{asked}");
+    }
+    world.said("pin app", 0);
+    assert_eq!(world.brew("list --pinned"), "app");
+    assert_eq!(world.brew("list --pinned --versions app lib"), "app 1");
+    assert_eq!(world.brew("list --pinned lib"), "");
+
+    assert_eq!(world.brew("missing"), "");
+    let [out, _] = world.said("missing --hide=base,app", 1);
+    assert_eq!(out, "app: base\nlib: base\nviewer: app\n");
+    let [out, _] = world.said("missing --hide app viewer", 1);
+    assert_eq!(out, "viewer: app\n");
+
+    // An application without a version is behind only for who asks for these.
+    assert_eq!(world.brew("outdated --greedy-auto-updates"), "");
+    for asked in ["outdated -g", "outdated --greedy-latest"] {
+        assert!(world.brew(asked).starts_with("viewer"), "{asked}");
+    }
+}
+
+/// `leaves` and `--full-name` are in the order of the short names.
+fn sorted(asked: &str, answer: String) -> String {
+    if !asked.contains("full-name") && !asked.starts_with("leaves") {
+        return answer;
+    }
+    let mut all: Vec<&str> = answer.split(", ").collect();
+    all.sort_unstable();
+    all.join(", ")
+}
+
+#[test]
+fn the_catalog_is_searched_as_homebrew_does() {
+    let world = World::new();
+    for (asked, answer) in [
+        (
+            "desc --search compression",
+            "base: Compression library, other: Compression program",
+        ),
+        ("desc -s app", "app: Writes documents"),
+        (
+            "desc -n /^.{3}$/",
+            "app: Writes documents, lib: Reads documents, old: Not used any more",
+        ),
+        ("desc -d /^Reads/", "lib: Reads documents"),
+        // The name an application has for people.
+        (
+            "desc -d the look",
+            "suite: Shows documents, viewer: Shows documents",
+        ),
+        (
+            "desc --cask -d documents",
+            "suite: Shows documents, viewer: Shows documents",
+        ),
+        ("desc app", "app: Writes documents"),
+        ("desc -s nothing-of-it", ""),
+    ] {
+        assert_eq!(world.brew(asked), answer, "{asked}");
+    }
+    let names = |asked: &str| {
+        let [out, _] = world.said(asked, 0);
+        let first = |line: &str| line.split_whitespace().next().unwrap().to_owned();
+        out.lines().map(first).collect::<Vec<_>>()
+    };
+    assert_eq!(names("search /^o/"), ["old", "other"]);
+    assert_eq!(names("search --desc documents --formula"), ["app", "lib"]);
+    assert_eq!(names("search compression program"), ["other"]);
+    let [_, err] = world.said("search /(/", 1);
+    assert!(err.contains("/(/ is not a regular expression"), "{err}");
+}
+
+#[test]
+fn an_option_that_ferro_does_not_have_is_answered() {
+    let world = World::new();
+    for (asked, why) in [
+        ("install --HEAD other", "compiles none"),
+        ("install -s other", "compiles none"),
+        ("reinstall --build-from-source app", "compiles none"),
+        ("install --cc=gcc-9 other", "compiles none"),
+        (
+            "deps --include-build app",
+            "nothing of what it takes to compile",
+        ),
+        ("search --debian app", "no other place"),
+        ("upgrade --vulnerable", "ferro audit --vulnerabilities"),
+    ] {
+        let [_, err] = world.said(asked, 1);
+        let words: Vec<&str> = asked.split([' ', '=']).collect();
+        let named = format!(
+            "`brew {} {}` is not something FERRO does; ",
+            words[0], words[1]
+        );
+        assert!(err.contains(&named) && err.contains(why), "{asked}: {err}");
+    }
+    // What says nothing more than what FERRO does goes on.
+    let [out, _] = world.said("install -n --force-bottle --no-ask --display-times app", 0);
+    assert!(!out.contains("unexpected"), "{out}");
+    world.said("cleanup -n -s --prune=all", 0);
+    world.said("cleanup -n --prune 30", 0);
+    assert_eq!(world.brew("cleanup -n"), "old 1  would go");
+    assert_eq!(world.brew("cleanup -n old app"), "old 1  would go");
+    assert_eq!(world.brew("cleanup -n app"), "");
+    assert_eq!(world.brew("cleanup -n viewer"), "");
+    world.said("cleanup -n nope", 1);
+
+    let plan = |asked: &str| {
+        let [out, _] = world.said(asked, 0);
+        let said: Value = serde_json::from_str(&out).unwrap();
+        let steps = said["plan"].as_array().unwrap().iter();
+        let steps = steps.map(|step| step["name"].as_str().unwrap().to_owned());
+        steps.collect::<Vec<_>>()
+    };
+    assert_eq!(plan("install --json -n other"), ["other"]);
+    assert!(plan("install --json -n --only-dependencies other").is_empty());
+    let [_, err] = world.said("install -n --only-dependencies suite", 1);
+    assert!(err.contains("suite is an application"), "{err}");
+    let [_, err] = world.said("install -n --require-sha suite", 1);
+    assert!(err.contains("--require-sha asks for one"), "{err}");
+}
+
+#[test]
+fn services_are_told_as_homebrew_does() {
+    let world = World::new();
+    let (directory, file) = match cfg!(target_os = "macos") {
+        true => ("Library/LaunchAgents", "sh.brew.old.plist"),
+        false => (".config/systemd/user", "sh.brew.old.service"),
+    };
+    let json = |asked: &str| {
+        let [out, _] = world.said(asked, 0);
+        serde_json::from_str::<Value>(&out).unwrap()
+    };
+    let service = &json("services info --json old")[0];
+    assert_eq!([&service["name"], &service["status"]], ["old", "none"]);
+    assert_eq!([&service["user"], &service["file"]], [&Value::Null; 2]);
+
+    let file = world.dir.path().join(directory).join(file);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "").unwrap();
+    let service = &json("services --json")[0];
+    assert_eq!(service["file"], json!(file));
+    assert!(
+        world
+            .brew("services info --all")
+            .contains("At login      started")
+    );
+    // The columns that scripts cut, under the name of `brew` alone.
+    let [out, _] = world.called(Some("1"), "services list", 0);
+    let lines: Vec<Vec<&str>> = out
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(lines[0], ["Name", "Status", "User", "File"]);
+    assert_eq!(lines[1][0], "old");
+    assert_eq!(lines[1].last().unwrap(), &file.to_str().unwrap());
+    assert!(!world.brew("services list").contains("Status"));
+
+    let [_, err] = world.said("services info app", 1);
+    assert!(err.contains("app does not run in the background"), "{err}");
+    let [_, err] = world.said("services run app", 1);
+    assert!(err.contains("app does not run in the background"), "{err}");
+    world.said("services kill app --all", 2);
+}
+
+/// Without `--installed`, Homebrew answers for its whole catalog.
+#[test]
+fn under_the_name_of_brew_the_catalog_answers() {
+    let world = World::new();
+    let uses = |args: &str| world.called(Some("1"), args, 0)[0].replace('\n', " ");
+    assert_eq!(uses("uses lib"), "app other ");
+    assert_eq!(uses("uses --installed lib"), "app ");
+    // Through others, but for the applications.
+    assert_eq!(uses("uses --installed base"), "app lib ");
+    assert_eq!(uses("uses --installed --recursive base"), "app lib viewer ");
+    assert_eq!(uses("search documents"), "app lib suite viewer ");
+}
