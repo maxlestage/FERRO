@@ -841,11 +841,24 @@ fn a_shell_says_which_package_has_a_command_that_is_not_there() {
 
     let handler = world.said("command-not-found-init bash", 0)[0].clone();
     // In a pipe, as here, it only says what the shell would, and asks nobody.
-    let text = format!("ferro() {{ echo asked; }}\n{handler}\nnone-such -x; echo $?\n");
-    let said = Command::new("bash").args(["-c", &text]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&said.stdout), "127\n");
-    let err = String::from_utf8_lossy(&said.stderr).into_owned();
-    assert_eq!(err, "none-such: command not found\n");
+    let shell = |command: &str| {
+        let text = format!("ferro() {{ echo asked; }}\n{handler}\n{command} -x; echo $?\n");
+        let said = Command::new("bash").args(["-c", &text]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout), "127\n");
+        String::from_utf8_lossy(&said.stderr).into_owned()
+    };
+    let expected = "none-such: command not found\n";
+    assert_eq!(shell("command_not_found_handle none-such"), expected);
+    // The bash of macOS, 3.2, does not know this function: it says it itself, with the line.
+    let mut version = Command::new("bash");
+    let version = version.args(["-c", "echo $BASH_VERSINFO"]).output();
+    let version = version.unwrap().stdout;
+    let version: u32 = String::from_utf8_lossy(&version).trim().parse().unwrap();
+    let said = shell("none-such");
+    match version {
+        4.. => assert_eq!(said, expected),
+        _ => assert!(said.ends_with(expected), "{said}"),
+    }
 }
 
 #[test]

@@ -278,7 +278,7 @@ ferro brew command-not-found-init                   # the line that has your she
 - `exec` (or `x`) finds the packages before anything else on the `PATH`, with all that they need,
   linked or not. What it installs stays installed. Its own messages are on the standard error.
 - With `command-not-found-init`, bash, zsh and fish name the package to install (`ferro
-  install htop`). A file of your shell that loads the one of Homebrew
+  install htop`); not the bash 3.2 that macOS comes with, which cannot be asked to. A file of your shell that loads the one of Homebrew
   (`Library/Homebrew/command-not-found/handler.sh`) no longer finds it once Homebrew is aside:
   `ferro brew retire` names these files before it does anything.
 - `ferro brew pyenv-sync`, `nodenv-sync` and `rbenv-sync` have these tools find the versions of
