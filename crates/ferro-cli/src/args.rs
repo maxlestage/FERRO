@@ -515,6 +515,24 @@ pub enum Command {
     },
 }
 
+/// The kind of what is trusted.
+#[derive(Clone, Copy, Debug, clap::Args)]
+#[group(multiple = false)]
+pub struct TrustKind {
+    /// Sources alone
+    #[arg(long, alias = "taps")]
+    pub tap: bool,
+    /// Packages alone
+    #[arg(long, alias = "formulae")]
+    pub formula: bool,
+    /// Applications alone
+    #[arg(long, alias = "casks")]
+    pub cask: bool,
+    /// Commands alone
+    #[arg(long, alias = "commands")]
+    pub command: bool,
+}
+
 #[derive(Debug, clap::Args)]
 pub struct GraphArgs {
     /// Only these packages and what they need
@@ -1482,13 +1500,30 @@ pub enum BrewCommand {
         #[arg(value_parser = ["on", "off", "state"])]
         state: Option<String>,
     },
-    /// Where Homebrew's own code is (also `--repository`)
-    Repository,
+    /// Where Homebrew's own code is, or a source added to it (also `--repository`)
+    Repository { tap: Option<String> },
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
     Version,
     /// The sources of packages a Homebrew has here. FERRO installs those of Homebrew
     /// itself: the others are programs in Ruby, which only Homebrew runs
-    Tap { name: Option<String> },
+    Tap {
+        name: Option<String>,
+        /// Where it is: Homebrew takes one
+        address: Option<String>,
+    },
+    /// What is known of the sources a Homebrew has here, or of some
+    TapInfo {
+        names: Vec<String>,
+        /// Those that are here: what it does without any name
+        #[arg(long, conflicts_with = "names")]
+        installed: bool,
+    },
+    /// What is trusted among these sources: nothing, FERRO takes nothing from them
+    Trust {
+        names: Vec<String>,
+        #[command(flatten)]
+        kind: TrustKind,
+    },
     /// What to evaluate to have the packages on the PATH
     Shellenv { shell: Option<String> },
     /// Prepare the place where every package of Homebrew works, once, as root

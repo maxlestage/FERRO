@@ -129,11 +129,21 @@ fn list(services: &[BrewService], out: &Output) {
 
 fn info(ferro: &Ferro, which: &BrewServicesNamed, out: &Output) -> Result<(), Error> {
     let mut services = ferro.brew_services()?;
+    // As Homebrew, for the programs that ask before they start anything.
+    let mut without = Vec::new();
     if !which.all {
         let mut found = Vec::new();
         for name in &which.packages {
             let name = ferro.brew_name(name)?;
             let service = services.iter().find(|service| service.name == name);
+            if service.is_none() && out.json && as_brew() {
+                without.push(json!({
+                    "name": name, "service_name": null, "running": false, "loaded": false,
+                    "schedulable": false, "pid": null, "exit_code": null, "user": null,
+                    "status": "none", "file": null, "registered": false,
+                }));
+                continue;
+            }
             found.push(service.cloned().ok_or_else(|| {
                 BrewError::Service(match ferro.brew_installed(&name) {
                     Ok(None) => format!("{name} is not installed"),
@@ -144,7 +154,8 @@ fn info(ferro: &Ferro, which: &BrewServicesNamed, out: &Output) -> Result<(), Er
         services = found;
     }
     if out.json {
-        out.json(&services.iter().map(json_of).collect::<Vec<_>>());
+        let services = services.iter().map(json_of);
+        out.json(&services.chain(without).collect::<Vec<_>>());
         return Ok(());
     }
     for (at, service) in services.iter().enumerate() {
@@ -233,6 +244,9 @@ pub fn json_of(service: &BrewService) -> Value {
         "user": user,
         "running": matches!(service.state, State::Running { .. }),
         "schedulable": service.timed,
+        "service_name": service.registered.as_ref().map(|r| &r.label),
+        "loaded": !matches!(service.state, State::NotRegistered | State::Stopped),
+        "registered": service.registered.is_some(),
         "pid": match service.state {
             State::Running { pid } => Some(pid),
             _ => None,

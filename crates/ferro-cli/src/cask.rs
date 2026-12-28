@@ -515,7 +515,7 @@ fn show_plan(
 ) -> Result<(), Error> {
     for (name, version) in &plan.already {
         if !plan.over.contains(name) {
-            out.note(&format!("  {name} {version} is already installed"));
+            brew::unchanged(out, &format!("  {name} {version} is already installed"));
         }
     }
     if !plan.packages.steps.is_empty() {

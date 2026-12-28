@@ -266,6 +266,23 @@ ferro brew unalias up2 big
 - A command that `brew` has cannot be replaced. Those that come from another source, in Ruby
   (`brew cu`), are not run.
 
+### Programs that call `brew`
+
+Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `homebrew_tap`,
+`homebrew_services`), Salt, topgrade, oh-my-zsh, ruby-build and python-build go on. They read what
+`brew` prints:
+
+- when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
+  `install` print nothing on the standard output: they say it on the standard error;
+- `brew --repository <user>/<name>` is where a source would be, also when it is not here;
+- `brew tap-info` (with `--json=v1`, `--installed`) says which sources are here. `brew tap <name>`
+  is done when this one is, and refused otherwise: FERRO runs nothing of the
+  [other sources](#what-comes-from-another-source), so `brew trust` lists none;
+- `brew services info <package> --json` answers also for a package that never runs in the
+  background, and errors are plain text, even with `--json`.
+
+Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; the others were read.
+
 ### A command that is not there, or not installed
 
 ```sh

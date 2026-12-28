@@ -913,3 +913,49 @@ fn tab_proposes_the_packages_that_can_come_there() {
     assert_eq!(world.brew("complete-words upgrade --formula ap"), "app");
     assert_eq!(world.brew("complete-words min"), "mine");
 }
+
+/// What Ansible, Salt and topgrade ask before they do anything, and what they look for.
+#[test]
+fn programs_that_call_brew_have_the_answers_they_wait_for() {
+    let world = World::new();
+    let brew = |args: &str, code: i32| world.called(Some("1"), args, code);
+    let read = |args: &str| -> Value { serde_json::from_str(&brew(args, 0)[0]).unwrap() };
+    brew("update", 0);
+    assert_eq!(brew("update", 0)[0], "Already up-to-date.\n");
+    // Whatever is printed is a change.
+    world.keg("base", "1.0", json!({}));
+    let [out, err] = brew("upgrade base", 0);
+    assert_eq!(out, "", "{err}");
+    assert!(world.brew("upgrade base").contains("up to date"));
+
+    // A source that is not here has a place too, where there is nothing.
+    let place = brew("--repository Buo/homebrew-cask-upgrade", 0)[0].clone();
+    assert!(place.ends_with("/Library/Taps/buo/homebrew-cask-upgrade\n"));
+    assert!(!std::path::Path::new(place.trim()).exists());
+    for wrong in ["buo", "buo/", "a/b/c", "a/.."] {
+        brew(&format!("--repository {wrong}"), 1);
+    }
+    let tap = &read("tap-info --json=v1 acme/tools")[0];
+    assert_eq!(
+        [&tap["name"], &tap["user"], &tap["repo"]],
+        ["acme/tools", "acme", "tools"]
+    );
+    assert_eq!([&tap["installed"], &tap["official"]], [false, false]);
+    assert_eq!(read("tap-info --json=v1 --installed"), json!([]));
+    assert_eq!(read("tap-info --json homebrew/core")[0]["official"], true);
+    brew("tap homebrew/cask", 0);
+    let [_, err] = brew("tap acme/tools https://example.com/tools", 1);
+    assert!(err.contains("acme/tools is not added"), "{err}");
+
+    assert_eq!(read("trust --json=v1 --tap"), json!([]));
+    assert_eq!(read("trust --json=v1")["formulae"], json!([]));
+    let [_, err] = brew("trust acme/tools", 1);
+    assert!(err.contains("acme/tools is not trusted"), "{err}");
+
+    // One that never runs in the background is not an error for whoever asks if it does.
+    let service = &read("services info app --json")[0];
+    assert_eq!([&service["running"], &service["loaded"]], [false, false]);
+    // An error is read by a person.
+    let [_, err] = brew("info --json=v2 no-such", 1);
+    assert!(err.starts_with("error: "), "{err}");
+}

@@ -588,6 +588,12 @@ retire() {
     check "brew install still works" "$prefix/bin/brew" install tree
     check "and uninstall" "$prefix/bin/brew" uninstall tree
     # The bash of macOS, which is 3.2, and its zsh.
+    # What Ansible, Salt and topgrade look for, once nothing is left to do.
+    "$prefix/bin/brew" update > /dev/null
+    check "nothing new is said as Homebrew does" grep -qx "Already up-to-date." <("$prefix/bin/brew" update)
+    check "and a package that stays" diff /dev/null <("$prefix/bin/brew" upgrade jq)
+    check "a source that is not here" test ! -e "$("$prefix/bin/brew" --repository buo/cask-upgrade)"
+    check "the others are told" jq -e 'type == "array"' <("$prefix/bin/brew" tap-info --json=v1 --installed)
     typed() {
         PATH="$prefix/bin:/usr/bin:/bin" /bin/bash -c '. "$1/etc/bash_completion.d/brew"
             COMP_LINE="$2" COMP_POINT=${#2}; _brew; echo "${COMPREPLY[*]}"' - "$prefix" "$1"

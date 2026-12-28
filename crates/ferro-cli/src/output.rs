@@ -388,7 +388,8 @@ impl Output {
 
     /// An error with its causes, on standard error.
     pub fn error(&self, error: &dyn std::error::Error) {
-        if self.json {
+        // Programs that call `brew` show it to a person.
+        if self.json && !crate::brew::as_brew() {
             let mut causes = Vec::new();
             let mut source = error.source();
             while let Some(cause) = source {

@@ -14,6 +14,7 @@ mod brewjson;
 mod brewonly;
 mod brewservices;
 mod brewsync;
+mod brewtaps;
 mod cask;
 mod complete;
 mod formula;

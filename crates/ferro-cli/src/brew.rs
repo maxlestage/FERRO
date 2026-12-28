@@ -29,6 +29,7 @@ use crate::brewjson;
 use crate::brewonly;
 use crate::brewservices;
 use crate::brewsync;
+use crate::brewtaps;
 use crate::cask;
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
@@ -141,6 +142,11 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             arguments.splice(at..=at, ["--json", "--as", &format].map(OsString::from));
         }
         let command = command.to_owned();
+        if matches!(&*command, "tap-info" | "trust") {
+            for option in arguments.iter_mut().filter(|a| *a == "--json=v1") {
+                *option = "--json".into();
+            }
+        }
         if command == "which-formula" {
             // FERRO has an option of this name, about what it would do.
             for option in arguments.iter_mut().filter(|a| *a == "--explain") {
@@ -227,14 +233,12 @@ fn is_command(word: &str) -> bool {
 /// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
-        "--taps" | "tap-info" => "`ferro brew tap` lists the sources a Homebrew has here",
+        "--taps" => "`ferro brew tap` lists the sources a Homebrew has here",
         "untap" => {
             "the sources added to Homebrew are its own: FERRO takes nothing from them, and \
              removes none"
         }
-        "trust" | "untrust" => {
-            "it is about the sources added to Homebrew: FERRO takes nothing from them"
-        }
+        "untrust" => "it is about the sources added to Homebrew: FERRO takes nothing from them",
         "options" => {
             "FERRO installs compiled packages, which have no options: `ferro brew info` says \
              what is known of one"
@@ -575,6 +579,12 @@ pub fn run(
             };
             if out.json {
                 out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
+            } else if as_brew() && !new {
+                // The words that programs look for, to know that nothing changed.
+                out.note("Already up-to-date.");
+                if refreshed != Refreshed::Same {
+                    out.hint(&format!("{count} packages{state}"));
+                }
             } else {
                 out.done("homebrew", &format!("{count} packages{state}"));
             }
@@ -1021,10 +1031,14 @@ pub fn run(
             }
             _ => out.note("FERRO sends nothing to anyone."),
         },
-        BrewCommand::Repository => {
+        BrewCommand::Repository { tap } => {
             let status = ferro.brew_status()?;
             let root = status.place.prefix.root().to_path_buf();
-            path(&status.survey.repository.unwrap_or(root), out);
+            let repository = status.survey.repository.unwrap_or(root);
+            match tap {
+                Some(tap) => path(&brewtaps::place(&repository, tap)?, out),
+                None => path(&repository, out),
+            }
         }
         BrewCommand::Version => {
             let index = ferro.brew_index()?;
@@ -1038,18 +1052,15 @@ pub fn run(
                 ));
             }
         }
-        BrewCommand::Tap { name: Some(name) } if !name.starts_with("homebrew/") => {
-            return Err(BrewError::Refused(format!(
-                "{name} is not added: its packages are programs in Ruby that only Homebrew \
-                 runs. FERRO installs those Homebrew publishes itself, and has registries of \
-                 its own (`ferro tap add`)"
-            ))
-            .into());
-        }
+        BrewCommand::Tap {
+            name: Some(name), ..
+        } => brewtaps::tap(ferro, name)?,
         BrewCommand::Tap { .. } => {
             let taps = ferro.brew_status()?.survey.taps;
             names(&taps.into_iter().map(|t| t.name).collect::<Vec<_>>(), out);
         }
+        BrewCommand::TapInfo { names, .. } => brewtaps::info(ferro, names, out)?,
+        BrewCommand::Trust { names, kind } => brewtaps::trust(*kind, names, out)?,
         BrewCommand::Shellenv { shell } => {
             let shell = shell.clone().or_else(|| {
                 let shell = std::env::var("SHELL").ok()?;
@@ -1609,10 +1620,19 @@ pub fn step_names(plan: &Plan) -> Vec<String> {
         .collect()
 }
 
+/// Says that something stays as it is. Under the name of `brew`, not where the programs that
+/// call it look: they take whatever is printed there for a change.
+pub fn unchanged(out: &Output, text: &str) {
+    match as_brew() {
+        true => out.hint(text),
+        false => out.note(text),
+    }
+}
+
 pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {
     for (name, version) in &plan.already {
         if !plan.over.contains(name) {
-            out.note(&format!("  {name} {version} is already installed"));
+            unchanged(out, &format!("  {name} {version} is already installed"));
         }
     }
     for warning in &plan.warnings {
@@ -1671,7 +1691,7 @@ fn show_done(done: &[BrewDone], mode: Mode, nothing: &str, out: &Output) {
         }
     }
     match (done.len(), mode) {
-        (0, Mode::Upgrade) => out.note(nothing),
+        (0, Mode::Upgrade) => unchanged(out, nothing),
         (0, _) => {}
         (n, Mode::Upgrade) => out.summary(n, "upgraded or installed"),
         (n, _) => out.summary(n, "installed"),
