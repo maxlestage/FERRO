@@ -21,7 +21,9 @@ use ferro_core::{
 use serde_json::{Value, json};
 
 use crate::administrator;
-use crate::args::{BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewListed, CaskArgs};
+use crate::args::{
+    BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewListed, BrewOnly, CaskArgs,
+};
 use crate::brewalias;
 use crate::brewask;
 use crate::brewbundle;
@@ -29,6 +31,7 @@ use crate::brewexec;
 use crate::brewjson;
 use crate::brewlinkage;
 use crate::brewonly;
+use crate::brewpages;
 use crate::brewsay;
 use crate::brewservices;
 use crate::brewsync;
@@ -57,6 +60,12 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("--version" | "-v") => "version",
             Some("-S") => "search",
             Some("up" | "update-if-needed") => "update",
+            // There is no repository to put back: the catalog is taken again.
+            Some("update-reset") => {
+                *first = "update".into();
+                arguments.truncate(at + 1);
+                return arguments;
+            }
             Some("config" | "--config") => "status",
             Some("ln") => "link",
             Some("instal") => "install",
@@ -319,6 +328,7 @@ fn is_command(word: &str) -> bool {
     let turned = [
         "up",
         "update-if-needed",
+        "update-reset",
         "config",
         "ln",
         "instal",
@@ -341,19 +351,9 @@ fn not_here(command: &str) -> Option<&'static str> {
             "the sources added to Homebrew are its own: FERRO takes nothing from them, and \
              removes none"
         }
-        "options" => {
-            "FERRO installs compiled packages, which have no options: `ferro brew info` says \
-             what is known of one"
-        }
-        "update-reset" => {
-            "FERRO has a catalog, signed by Homebrew, and no repository to put back: `ferro \
-             brew update` takes it again"
-        }
-        "migrate" => "a package that changed its name takes the new one when it is upgraded",
         "verify" => "`ferro verify --deep` compares what is installed with what was signed",
         "completions" => "`ferro completions` prints those of a shell",
-        "docs" => "Homebrew's are at https://docs.brew.sh",
-        "cat" | "formula" | "log" | "source" => {
+        "cat" | "formula" | "log" => {
             "it reads the formulas of Homebrew, programs in Ruby that FERRO does not have: \
              `ferro brew info` says what is known of a package"
         }
@@ -369,7 +369,6 @@ fn not_here(command: &str) -> Option<&'static str> {
         | "bump-formula-pr"
         | "bump-revision"
         | "bump-unversioned-casks"
-        | "command"
         | "contributions"
         | "create"
         | "debugger"
@@ -849,7 +848,7 @@ pub fn run(
             name: false,
             description: false,
         } => {
-            say_of_each(ferro, packages, kind, "description", out)?;
+            descriptions(ferro, packages, kind, out)?;
         }
         BrewCommand::Desc {
             packages,
@@ -864,8 +863,55 @@ pub fn run(
             };
             brewask::described(ferro, &packages.join(" "), at, kind, out)?;
         }
-        BrewCommand::Home { packages } => {
-            say_of_each(ferro, packages, kind, "homepage", out)?;
+        BrewCommand::Home { packages } => brewpages::home(ferro, packages, kind, out)?,
+        BrewCommand::Source { packages } => brewpages::source(ferro, packages, out)?,
+        BrewCommand::Docs => brewpages::docs(ferro, out),
+        BrewCommand::Options { packages, .. } => {
+            for name in packages {
+                ferro.brew_info(name)?;
+            }
+            out.json_only(&json!([]));
+            if !as_brew() {
+                out.hint("The packages of Homebrew are compiled already: they have no options.");
+            }
+        }
+        BrewCommand::Command { commands } => {
+            for word in commands {
+                let program = match brewalias::program(word) {
+                    Some(program) if !is_command(word) => Some(program),
+                    _ if is_command(word) && not_here(word).is_none() => {
+                        std::env::current_exe().ok()
+                    }
+                    _ => None,
+                };
+                let Some(program) = program else {
+                    let unknown = format!("Unknown command: brew {word}");
+                    return Err(BrewError::Refused(unknown).into());
+                };
+                out.line(&program.display().to_string());
+            }
+        }
+        BrewCommand::Migrate {
+            packages, dry_run, ..
+        } => {
+            let mut renamed = Vec::new();
+            for name in packages {
+                renamed.extend(ferro.brew_new_name(name)?.map(|_| name.clone()));
+            }
+            if renamed.is_empty() {
+                out.hint("They have the names that Homebrew gives them.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let upgrade = BrewCommand::Upgrade {
+                packages: renamed,
+                dry_run: *dry_run,
+                force: false,
+                greedy: BrewGreedy::default(),
+                only: BrewOnly::default(),
+                no_quit: false,
+                casks: CaskArgs::default(),
+            };
+            return run(ferro, &upgrade, kind, out);
         }
         BrewCommand::Search { query, desc } => {
             let query = &query.join(" ");
@@ -2146,33 +2192,25 @@ pub fn installed_names(ferro: &Ferro, kind: &BrewKind) -> Result<Vec<String>, Er
 }
 
 /// The `description` or the `homepage` of packages and applications.
-fn say_of_each(
+fn descriptions(
     ferro: &Ferro,
     names: &[String],
     kind: &BrewKind,
-    key: &str,
     out: &Output,
 ) -> Result<(), Error> {
     let (packages, casks) = cask::split(ferro, names, kind)?;
-    let text = |description: String, homepage: String| match key {
-        "homepage" => homepage,
-        _ => description,
-    };
     let mut said = Vec::new();
     for name in &packages {
         let info = ferro.brew_info(name)?;
-        let formula = info.formula;
-        let text = text(formula.description, formula.homepage);
-        said.push((formula.name, text, info.from));
+        said.push((info.formula.name, info.formula.description, info.from));
     }
     for name in &casks {
         let info = ferro.cask_info(name)?;
-        let text = text(info.cask.description, info.cask.homepage);
-        said.push((info.cask.token, text, info.from));
+        said.push((info.cask.token, info.cask.description, info.from));
     }
     let json = said
         .iter()
-        .map(|(name, text, _)| json!({ "name": name, key: text }));
+        .map(|(name, text, _)| json!({ "name": name, "description": text }));
     out.json_only(&json.collect::<Vec<_>>());
     for (name, text, from) in &said {
         out.line(&match from {

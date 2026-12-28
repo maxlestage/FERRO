@@ -144,10 +144,18 @@ impl World {
     }
 
     fn write(&self, day: i64, formulas: Vec<BrewFormula>) {
+        self.write_renamed(day, formulas, &[]);
+    }
+
+    /// The same, where some have another name than before.
+    fn write_renamed(&self, day: i64, formulas: Vec<BrewFormula>, renames: &[(&str, &str)]) {
+        let renames = renames.iter().copied();
+        let renames = renames.map(|(old, new)| (old.to_owned(), new.to_owned()));
         let catalog = Catalog {
             generated_at: 1_796_083_200 + (day - 1) * 24 * 3600,
             homebrew_version: "7.0.0".into(),
             formulas,
+            renames: renames.collect(),
             ..Catalog::default()
         };
         let (file, tag) = self.index();
@@ -962,4 +970,31 @@ fn the_doctor_looks_at_what_that_of_homebrew_does() {
     assert!(!out.contains("database"), "{out}");
     world.ok("brew install lib");
     assert_eq!(world.brew(&format!("doctor {checks}")).1, ready);
+}
+
+#[test]
+fn a_package_takes_its_new_name_when_it_is_asked() {
+    let Some(world) = World::new() else { return };
+    let [app, other] = ["app", "other"].map(|name| world.formula(name, "1", &[]));
+    world.write(2, vec![app, other]);
+    world.ok("brew install app other");
+    let next = vec![
+        world.formula("player", "1", &[]),
+        world.formula("other", "2", &[]),
+    ];
+    world.write_renamed(3, next, &[("app", "player")]);
+
+    assert!(world.ok("brew migrate -n app other").contains("player"));
+    assert_eq!(
+        world.brew("list --versions").1,
+        "app 1\nlibrary 1\nother 1\nserver 1\n"
+    );
+    world.ok("brew migrate app other");
+    // The other one, which only has a newer version, is left as it is.
+    assert_eq!(
+        world.brew("list --versions").1,
+        "library 1\nother 1\nplayer 1\nserver 1\n"
+    );
+    let (good, _, _) = world.brew("migrate player");
+    assert!(good);
 }

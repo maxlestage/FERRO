@@ -1339,9 +1339,38 @@ pub enum BrewCommand {
         #[arg(short, long)]
         description: bool,
     },
-    /// Show the web page of packages
-    #[command(arg_required_else_help = true, visible_alias = "homepage")]
+    /// Show the web page of packages (of Homebrew, without any)
+    #[command(visible_alias = "homepage")]
     Home { packages: Vec<String> },
+    /// Show where the sources of packages are (those of Homebrew, without any)
+    Source { packages: Vec<String> },
+    /// Show where the documentation of Homebrew is
+    Docs,
+    /// The options that packages can be compiled with: none, they are compiled already
+    Options {
+        packages: Vec<String>,
+        /// Those of all that is installed
+        #[arg(long)]
+        installed: bool,
+        /// All on one line
+        #[arg(long)]
+        compact: bool,
+    },
+    /// The program that does a command (exit code 1 when there is no such command)
+    #[command(arg_required_else_help = true)]
+    Command { commands: Vec<String> },
+    /// Give the packages that changed their name in Homebrew the new one, with the version
+    /// that is published under it
+    #[command(arg_required_else_help = true)]
+    Migrate {
+        packages: Vec<String>,
+        /// Show what would be done, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+        /// Accepted as with Homebrew: only what comes from it has a new name here
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Search the catalog of Homebrew: words, or `/a regular expression/` for the names
     Search {
         #[arg(required = true)]

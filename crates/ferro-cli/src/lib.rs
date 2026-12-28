@@ -13,6 +13,7 @@ mod brewexec;
 mod brewjson;
 mod brewlinkage;
 mod brewonly;
+mod brewpages;
 mod brewsay;
 mod brewservices;
 mod brewsync;

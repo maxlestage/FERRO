@@ -282,6 +282,11 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   command that `brew` does not have is an `Unknown command`;
 - `cleanup` says what it frees, `autoremove` what goes, `services` the label of what it starts or
   stops, and `doctor` only what is to be looked at, or `Your system is ready to brew.`;
+- `brew home`, `brew source` and `brew docs` open the page (with `HOMEBREW_BROWSER`, else
+  `BROWSER`, else the browser of the system), where `ferro brew` only writes its address. `brew
+  command <name>` answers with the program, or `Unknown command`, for the scripts that ask before
+  they use one. `brew migrate` gives a renamed package its new name, `brew update-reset` takes the
+  catalog again, and `brew options` has nothing to say of packages that are compiled already;
 - `brew doctor` fails as soon as there is something to look at, `--json` has the form of Homebrew's
   (`{"tier", "findings"}`), and `--list-checks` gives the checks of FERRO, which can be named. The
   names of Homebrew are understood for those that look at the same thing (`check_missing_deps`,

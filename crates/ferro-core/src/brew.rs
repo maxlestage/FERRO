@@ -670,6 +670,29 @@ impl Ferro {
         Ok(self.brew_place()?.prefix.dependencies(package))
     }
 
+    /// The name that Homebrew gives now to an installed package or application, when it is
+    /// another one than here.
+    pub fn brew_new_name(&self, name: &str) -> Result<Option<String>, Error> {
+        if let Some(package) = self.brew_installed(name)? {
+            let here = package.keg.name.clone();
+            if ferro_brew::plan::is_another(&package) {
+                return Ok(None);
+            }
+            return Ok(match self.brew_index()?.resolve(&here)? {
+                Lookup::Renamed { formula, .. } => Some(formula.name),
+                _ => None,
+            });
+        }
+        if !self.cask_list()?.iter().any(|cask| cask.token == name) {
+            let name = name.to_owned();
+            return Err(BrewError::NotInstalled { name }.into());
+        }
+        Ok(match self.brew_index()?.resolve_cask(name)? {
+            ferro_brew::CaskLookup::Renamed { cask, .. } => Some(cask.token),
+            _ => None,
+        })
+    }
+
     /// All that an installed package needs; as its receipt says when it is not the version
     /// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
     pub fn brew_needs_now(

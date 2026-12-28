@@ -1182,3 +1182,47 @@ fn the_colors_are_those_that_homebrew_was_told() {
     assert!(!colored(true, &[color, ("HOMEBREW_NO_COLOR", "1")]));
     assert!(!colored(true, &[color, ("NO_COLOR", "1")]));
 }
+
+#[test]
+fn pages_are_shown_or_opened_and_commands_are_known() {
+    let world = World::new();
+    // `ferro brew` writes the addresses, and opens nothing.
+    assert_eq!(world.brew("docs"), "https://docs.brew.sh");
+    assert_eq!(world.brew("home"), "https://brew.sh");
+    assert_eq!(world.brew("source"), "https://github.com/Homebrew/brew");
+    assert_eq!(world.brew("options app"), "");
+    world.said("options nope", 1);
+    let opened = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(["brew", args])
+            .env("FERRO_AS_BREW", "1")
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path())
+            .env("HOMEBREW_BROWSER", "echo")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(opened("docs"), "https://docs.brew.sh\n");
+    assert_eq!(opened("home"), "https://brew.sh\n");
+
+    let program = std::fs::canonicalize(env!("CARGO_BIN_EXE_ferro")).unwrap();
+    for known in ["services", "command-not-found-init", "dr", "update-reset"] {
+        let [out, _] = world.said(&format!("command {known}"), 0);
+        assert_eq!(
+            std::fs::canonicalize(out.trim_end()).unwrap(),
+            program,
+            "{known}"
+        );
+    }
+    for unknown in ["nothere", "livecheck"] {
+        let [_, err] = world.said(&format!("command {unknown}"), 1);
+        assert!(
+            err.contains(&format!("Unknown command: brew {unknown}")),
+            "{err}"
+        );
+    }
+    let [out, _] = world.said("migrate -n app viewer", 0);
+    assert!(!out.contains("would"), "{out}");
+    world.said("migrate nope", 1);
+}
