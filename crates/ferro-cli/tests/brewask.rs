@@ -628,6 +628,28 @@ fn a_command_runs_with_what_a_brewfile_lists() {
 }
 
 #[test]
+fn after_an_unknown_name_comes_what_was_meant() {
+    let world = World::new();
+    let after = |args: &str, code: i32| {
+        let [_, said] = world.said(args, code);
+        let (error, advice) = said.trim_end().split_once('\n').unwrap_or((&said, ""));
+        assert!(error.contains("does not have"), "{said}");
+        advice.to_owned()
+    };
+    assert_eq!(after("info othre", 1), "Did you mean other?");
+    assert_eq!(
+        after("deps oo", 1),
+        "`oo` is a command of other, in Homebrew."
+    );
+    assert_eq!(after("deps base@3", 1), "Homebrew has base.");
+    assert_eq!(after("info nowhere-near", 1), "");
+    // A script reads the error alone.
+    let [_, said] = world.said("--json info othre", 1);
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert!(said["error"].as_str().unwrap().contains("othre"));
+}
+
+#[test]
 fn links_and_sizes_are_shown_before_anything_is_changed() {
     let world = World::new();
     let bin = world.prefix().join("bin");
@@ -644,6 +666,9 @@ fn links_and_sizes_are_shown_before_anything_is_changed() {
     assert_eq!(world.brew("link --dry-run app"), way);
     let replaced = format!("Would remove:, {place}");
     assert_eq!(world.brew("link --dry-run --overwrite app"), replaced);
+    // The command that settles it is told.
+    let [_, said] = world.said("link app", 1);
+    assert!(said.contains("`ferro brew link --overwrite app`"), "{said}");
     assert_eq!(std::fs::read(bin.join("app")).unwrap(), b"mine");
     std::fs::remove_file(bin.join("app")).unwrap();
 

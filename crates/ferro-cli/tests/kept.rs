@@ -998,3 +998,57 @@ fn a_package_takes_its_new_name_when_it_is_asked() {
     let (good, _, _) = world.brew("migrate player");
     assert!(good);
 }
+
+/// The commands of a tool are those of one version at a time, which `link` chooses.
+#[test]
+fn a_version_that_is_linked_takes_the_place_of_the_other() {
+    let Some(world) = World::new() else {
+        return;
+    };
+    // Another version of `server`, with the same command.
+    let command = Entry::bin("server@0/1/bin/server", "#!/bin/sh\necho 0\n");
+    let bottle = tar_gz(&[command]);
+    let digest = sha256(&bottle);
+    let old = BrewFormula {
+        keg_only: Some("it is an alternate version of another formula".into()),
+        ..world.formula("server@0", "1", &[])
+    };
+    let old = BrewFormula {
+        bottle: Some(Bottle {
+            sha256: digest.clone(),
+            ..old.bottle.clone().unwrap()
+        }),
+        ..old
+    };
+    for place in ["server@0", "server/0"] {
+        let place = format!("/{place}/blobs/sha256:{digest}");
+        world.server.serve(&place, bottle.clone());
+    }
+    let server = world.formula("server", "1", &["library"]);
+    world.write(2, vec![server, world.formula("library", "1", &[]), old]);
+    let linked = || {
+        let link = world.dir.path().join("prefix/bin/server");
+        let place = std::fs::read_link(link).unwrap().display().to_string();
+        place.contains("server@0")
+    };
+    world.ok("brew install --yes server@0");
+    assert!(!linked());
+
+    let shown = world.ok("brew link --dry-run server@0");
+    assert!(
+        shown.starts_with("Would link:") && !shown.contains("way"),
+        "{shown}"
+    );
+    let said = world.ok("brew link server@0");
+    assert!(said.contains("unlinked") && linked(), "{said}");
+    world.ok("brew link server");
+    assert!(!linked());
+    // What is of no package stays where it is, and the version that was linked too.
+    world.ok("brew unlink server");
+    std::fs::write(world.dir.path().join("prefix/bin/server"), "mine").unwrap();
+    let (good, _, said) = world.ferro("brew link server@0");
+    let advice = "`ferro brew link --overwrite server@0`";
+    assert!(!good && said.contains(advice), "{said}");
+    world.ok("brew link --overwrite server@0");
+    assert!(linked());
+}

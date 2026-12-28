@@ -1804,7 +1804,10 @@ impl Ferro {
                 conflict.path.display(),
                 match &conflict.owner {
                     Some(owner) => format!("belongs to {}", owner.name),
-                    None => "is not from Homebrew (`--force` replaces it)".to_owned(),
+                    None => format!(
+                        "is not from Homebrew (`ferro brew link --overwrite {}` replaces it)",
+                        formula.name
+                    ),
                 }
             ));
         }
@@ -2345,16 +2348,39 @@ impl Ferro {
     }
 
     /// Links the commands and libraries of a package in the prefix, or takes them
-    /// away (`opt/<name>` stays: other packages use it).
+    /// away (`opt/<name>` stays: other packages use it). Those that [`Self::brew_unlinked_for`]
+    /// names give it their place.
     pub fn brew_link(&mut self, name: &str, link: bool, force: bool) -> Result<Installed, Error> {
         self.lock()?;
         let place = self.brew_place()?;
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
-        let names = std::slice::from_ref(&installed.keg.name);
-        let _locks = survey::locked(&place.prefix, names)?;
-        pour::relink(&place.prefix, &installed.keg, link, force)?;
+        let unlink = match link {
+            true => self.brew_unlinked_for(&installed.keg.name)?,
+            false => Vec::new(),
+        };
+        let mut names = unlink.clone();
+        names.push(installed.keg.name.clone());
+        let _locks = survey::locked(&place.prefix, &names)?;
+        pour::relink(&place.prefix, &installed.keg, link, &unlink, force)?;
         self.brew_need(&installed.keg.name)
+    }
+
+    /// The other versions of an installed package whose links go when it is linked, as
+    /// `node` for `node@22`.
+    pub fn brew_unlinked_for(&self, name: &str) -> Result<Vec<String>, Error> {
+        let installed = self.brew_need(name)?;
+        // Without a catalog, what there is to know of it is not known: it links all the same.
+        let Ok(index) = self.brew_index() else {
+            return Ok(Vec::new());
+        };
+        if installed.linked {
+            return Ok(Vec::new());
+        }
+        let prefix = self.brew_place()?.prefix;
+        let is_linked = |name: &str| prefix.installed(name).is_some_and(|other| other.linked);
+        let unlinked = plan::unlinked_for(&index, &installed.keg.name, &is_linked)?;
+        Ok(unlinked)
     }
 
     /// What [`Self::brew_link`] would link, or take out of the prefix, and what is in the way:
@@ -2374,9 +2400,18 @@ impl Ferro {
         let mut links = ferro_brew::link::missing(&prefix, &keg)?;
         links.retain(|link| !records.iter().any(|record| link.starts_with(record)));
         let conflicts = ferro_brew::link::conflicts(&prefix, &keg)?;
+        // What gives it its place is not in the way.
+        let unlink = self.brew_unlinked_for(&keg.name)?;
+        let (free, occupied): (Vec<_>, Vec<_>) = conflicts
+            .into_iter()
+            .partition(|c| c.owner.as_ref().is_some_and(|o| unlink.contains(&o.name)));
+        if !free.is_empty() {
+            links.extend(free.into_iter().map(|c| c.path));
+            links.sort();
+        }
         Ok(LinkPreview {
             links,
-            occupied: conflicts.into_iter().map(|c| c.path).collect(),
+            occupied: occupied.into_iter().map(|c| c.path).collect(),
         })
     }
 

@@ -1219,7 +1219,24 @@ pub fn run(
         BrewCommand::Link {
             packages, force, ..
         } => {
-            let link = |name: &str| ferro.brew_link(name, true, *force);
+            let link = |name: &str| {
+                let others = ferro.brew_unlinked_for(name)?;
+                let linked = ferro.brew_link(name, true, *force);
+                if linked.is_ok() {
+                    for other in &others {
+                        out.done(other, "unlinked");
+                    }
+                }
+                if let Err(Error::Homebrew(error)) = &linked
+                    && let (BrewError::Occupied { name, .. }, false) = (&**error, *force)
+                {
+                    out.advise(&format!(
+                        "`ferro brew link --overwrite {name}` replaces what is in the way; \
+                         `--dry-run` with it shows what."
+                    ));
+                }
+                linked
+            };
             each(packages, link, "linked", out)?;
         }
         BrewCommand::Unlink { packages, .. } => {

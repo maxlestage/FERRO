@@ -53,6 +53,16 @@ installed here, or is refused by the policy. An application whose vendor's file 
 in the catalog cannot be checked: it is refused. `ferro cleanup` removes what was fetched and
 not installed.
 
+A name that the catalog does not have is answered with what you may have meant: the versions
+there are (`node@18`: `node`, `node@24`…), the package that has a command of this name
+(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`).
+
+Several versions of one tool may be installed together (`ferro brew install llvm@21 llvm`): the
+commands are those of the one without a number, and `ferro brew link llvm@21` gives them to
+another, as `brew link` does. When files that are of no package keep the commands of one out of
+the prefix, FERRO leaves them and says so: `ferro brew link --overwrite <package>` replaces
+them.
+
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
 `audit`, `bump`…), and `untap`, for the sources added to it, are not here.
 Each says so, with what to use instead when there is something.

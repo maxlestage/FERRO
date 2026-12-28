@@ -1896,7 +1896,7 @@ impl Ferro {
             let mut switched = pour::switch(prefix, name, &wanted.version);
             if let Err(BrewError::Occupied { .. }) = switched {
                 // One that goes away further on may be in its place: it is linked at the end.
-                switched = pour::relink(prefix, &here.keg, false, false)
+                switched = pour::relink(prefix, &here.keg, false, &[], false)
                     .and_then(|()| pour::switch(prefix, name, &wanted.version));
             }
             if let Err(error) = switched {
@@ -2151,7 +2151,7 @@ fn brew_mark(prefix: &Prefix, mut here: Installed, wanted: &BrewState) -> Result
         pour::pin(prefix, &here.keg, true)?;
     }
     if here.linked != wanted.linked {
-        pour::relink(prefix, &here.keg, wanted.linked, false)?;
+        pour::relink(prefix, &here.keg, wanted.linked, &[], false)?;
     }
     Ok(())
 }

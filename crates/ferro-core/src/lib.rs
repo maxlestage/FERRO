@@ -13,6 +13,7 @@ mod brewfetch;
 mod brewkept;
 mod brewlast;
 mod brewlinkage;
+mod brewnear;
 mod brewneeds;
 mod brewnews;
 mod brewproof;
@@ -87,6 +88,7 @@ pub use brewcask::{
 };
 pub use brewfetch::BrewFetched;
 pub use brewlast::{LastIntel, last_intel_told, lasts};
+pub use brewnear::Near;
 pub use brewneeds::{Among, BrewNeeds};
 pub use brewnews::{Newcomer, News};
 pub use bump::{Bump, BumpOptions, tag_version};
