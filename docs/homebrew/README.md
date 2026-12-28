@@ -508,9 +508,8 @@ of 27 August 2026 had it, and FERRO can install it. Only if you ask, at each ins
 
 ```console
 $ ferro install wget
-error: wget cannot be installed, because of libunistring, which it needs: libunistring cannot be
-installed: Homebrew publishes no compiled package of it for Intel Macs, for which it no longer compiles
-new versions. The last one it compiled for Intel Macs, 1.25.0 of 2026-08-27, is still there: neither it
+error: wget cannot be installed, because of libunistring, which it needs: Homebrew publishes no
+compiled package of it for Intel Macs, for which it no longer compiles new versions. The last one it compiled for Intel Macs, 1.25.0 of 2026-08-27, is still there: neither it
 nor the 5 other packages needed get corrections any more. To have it all the same: `ferro brew install
 --last-intel wget`
 
