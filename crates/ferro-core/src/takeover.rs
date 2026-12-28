@@ -106,6 +106,27 @@ pub struct BrewWhy {
     pub chains: Vec<Vec<String>>,
 }
 
+/// The files of the shells of the user that name something in Homebrew's own code.
+fn of_its_code(home: &Path) -> Vec<PathBuf> {
+    let files = [
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".profile",
+        ".bash_profile",
+        ".bashrc",
+        ".config/fish/config.fish",
+    ];
+    let files = files.iter().map(|file| home.join(file));
+    let names_it = |file: &PathBuf| {
+        let text = std::fs::read(file).unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        let mut lines = text.lines().map(str::trim_start);
+        lines.any(|line| !line.starts_with('#') && line.contains("Library/Homebrew/"))
+    };
+    files.filter(names_it).collect()
+}
+
 impl Ferro {
     pub fn brew_status(&self) -> Result<BrewStatus, Error> {
         let place = self.brew_place()?;
@@ -781,7 +802,20 @@ impl Ferro {
 
     /// What is worth knowing before [`Ferro::brew_retire`].
     pub fn brew_check_retire(&self) -> Result<Vec<Finding>, Error> {
-        Ok(retire::check(&self.brew_place()?.as_homebrew())?)
+        let mut findings = retire::check(&self.brew_place()?.as_homebrew())?;
+        let files = of_its_code(&crate::brew::home());
+        if !files.is_empty() {
+            let what = "these files of your shell load something of Homebrew's own code, which \
+                        they will not find any more. When it is what says which package has a \
+                        command, put in its place: eval \"$(brew command-not-found-init)\" \
+                        (fish: brew command-not-found-init fish | source)";
+            findings.push(Finding {
+                blocking: false,
+                message: what.to_owned(),
+                paths: files,
+            });
+        }
+        Ok(findings)
     }
 
     /// What nobody updates once Homebrew is aside.

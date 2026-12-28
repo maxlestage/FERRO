@@ -2202,6 +2202,23 @@ impl Ferro {
         self.brew_need(&installed.keg.name)
     }
 
+    /// Writes down that the user wants a package for itself, or that it is only there for what
+    /// needs it. Returns whether that is new.
+    pub fn brew_ask_for(&mut self, name: &str, asked: bool) -> Result<bool, Error> {
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle_for(&place, [name])?;
+        let mut installed = self.brew_need(name)?;
+        let names = std::slice::from_ref(&installed.keg.name);
+        let _locks = survey::locked(&place.prefix, names)?;
+        if installed.receipt.on_request() == asked {
+            return Ok(false);
+        }
+        installed.receipt.set_on_request(asked);
+        installed.receipt.write(&installed.keg.path)?;
+        Ok(true)
+    }
+
     /// Links the commands and libraries of a package in the prefix, or takes them
     /// away (`opt/<name>` stays: other packages use it).
     pub fn brew_link(&mut self, name: &str, link: bool, force: bool) -> Result<Installed, Error> {

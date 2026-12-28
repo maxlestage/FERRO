@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 66],
+    pub history_list: [(&'static str, &'static str); 67],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.68 · ",
+        "Version 0.69 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.68: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.69: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1234,11 +1234,15 @@ pub const EN: Texts = Texts {
             "0.68",
             "Only what is dangerous, if you like. ferro brew upgrade --vulnerable upgrades the packages with a known vulnerability and leaves the others alone; those of which nothing can be told are named. With --no-quit, an application is upgraded without closing it.",
         ),
+        (
+            "0.69",
+            "Run a tool without thinking about installing it: ferro brew exec jq installs it if it is not here, then runs it. Your shell can name the package that has a command it does not find, in bash, zsh and fish. And pyenv, nodenv and rbenv find the versions that FERRO installed, as with Homebrew.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.68.",
+        lead: "Short answers, true to FERRO 0.69.",
     },
     faq_list: [
         (
@@ -1376,7 +1380,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.68 · ",
+        "Version 0.69 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2308,7 +2312,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.68 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.69 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2749,11 +2753,15 @@ pub const FR: Texts = Texts {
             "0.68",
             "Seulement ce qui est dangereux, si vous voulez. ferro brew upgrade --vulnerable met à jour les paquets qui ont une faille connue et laisse les autres tranquilles ; ceux dont on ne peut rien dire sont nommés. Avec --no-quit, une application est mise à jour sans être fermée.",
         ),
+        (
+            "0.69",
+            "Lancez un outil sans penser à l'installer : ferro brew exec jq l'installe s'il n'est pas là, puis le lance. Votre terminal peut nommer le paquet qui apporte une commande introuvable, en bash, zsh et fish. Et pyenv, nodenv et rbenv trouvent les versions que FERRO a installées, comme avec Homebrew.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.68.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.69.",
     },
     faq_list: [
         (
@@ -2899,7 +2907,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.68 · ",
+        "Versión 0.69 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3819,7 +3827,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.68: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.69: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4257,11 +4265,15 @@ pub const ES: Texts = Texts {
             "0.68",
             "Solo lo peligroso, si usted quiere. ferro brew upgrade --vulnerable actualiza los paquetes que tienen una vulnerabilidad conocida y deja los demás en paz; nombra aquellos de los que no se puede decir nada. Con --no-quit, una aplicación se actualiza sin cerrarla.",
         ),
+        (
+            "0.69",
+            "Use una herramienta sin pensar en instalarla: ferro brew exec jq la instala si no está y luego la ejecuta. Su terminal puede nombrar el paquete que trae una orden que no encuentra, en bash, zsh y fish. Y pyenv, nodenv y rbenv encuentran las versiones que FERRO instaló, como con Homebrew.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.68.",
+        lead: "Respuestas breves, fieles a FERRO 0.69.",
     },
     faq_list: [
         (

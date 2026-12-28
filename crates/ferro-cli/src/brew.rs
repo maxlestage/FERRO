@@ -24,9 +24,11 @@ use crate::args::{BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewList
 use crate::brewalias;
 use crate::brewask;
 use crate::brewbundle;
+use crate::brewexec;
 use crate::brewjson;
 use crate::brewonly;
 use crate::brewservices;
+use crate::brewsync;
 use crate::cask;
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
@@ -56,6 +58,7 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("instal") => "install",
             Some("uninstal") => "uninstall",
             Some("post_install") => "postinstall",
+            Some("exec" | "x") => return exec_words(arguments, at),
             Some("doctor" | "dr") => {
                 let list = arguments.iter().skip(at + 1).any(|a| a == "--list-checks");
                 if list {
@@ -138,6 +141,12 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             arguments.splice(at..=at, ["--json", "--as", &format].map(OsString::from));
         }
         let command = command.to_owned();
+        if command == "which-formula" {
+            // FERRO has an option of this name, about what it would do.
+            for option in arguments.iter_mut().filter(|a| *a == "--explain") {
+                *option = "--how".into();
+            }
+        }
         if command == "services" {
             // Their list is always whole.
             let whole = ["list", "ls", "--all"];
@@ -169,6 +178,28 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             arguments.retain(|a| !a.to_str().is_some_and(|a| a.starts_with("--prune=")));
         }
         arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
+    }
+    arguments
+}
+
+/// `exec --formulae=jq,yq -- ./script.sh`: its options are before the command, which has its own.
+fn exec_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
+    let mut next = at + 1;
+    while let Some(option) = arguments.get(next).and_then(|a| a.to_str()) {
+        if !option.starts_with('-') || option == "--" {
+            break;
+        }
+        let name = option.split('=').next().unwrap_or_default();
+        if option_not_here("exec", name).is_some() {
+            let asked = format!("exec {name}");
+            arguments.splice(at.., ["not-here", "--", &asked].map(OsString::from));
+            break;
+        }
+        let of_two = option == "--formulae" || option == "--with";
+        if let Some(list) = option.strip_prefix("--formulae") {
+            arguments[next] = format!("--with{list}").into();
+        }
+        next += 1 + usize::from(of_two);
     }
     arguments
 }
@@ -217,16 +248,13 @@ fn not_here(command: &str) -> Option<&'static str> {
         "linkage" => "`ferro brew missing` names what installed packages lack",
         "completions" => "`ferro completions` prints those of a shell",
         "docs" => "Homebrew's are at https://docs.brew.sh",
-        "command-not-found-init" => "`ferro brew which-formula` names what brings a command",
         "cat" | "formula" | "log" | "source" => {
             "it reads the formulas of Homebrew, programs in Ruby that FERRO does not have: \
              `ferro brew info` says what is known of a package"
         }
-        "--env" | "sh" | "exec" => "it gives a command the environment Homebrew makes for it",
-        "as-brew-user" | "as-console-user" | "gist-logs" | "mcp-server" | "nodenv-sync"
-        | "pyenv-sync" | "rbenv-sync" | "setup-ruby" | "version-install" | "which-update" => {
-            "it is about Homebrew itself"
-        }
+        "--env" | "sh" => "it gives a command the environment Homebrew makes for it",
+        "as-brew-user" | "as-console-user" | "gist-logs" | "mcp-server" | "setup-ruby"
+        | "version-install" | "which-update" => "it is about Homebrew itself",
         "audit"
         | "benchmark"
         | "bottle"
@@ -258,7 +286,6 @@ fn not_here(command: &str) -> Option<&'static str> {
         | "rubydoc"
         | "sandbox-exec"
         | "style"
-        | "tab"
         | "tap-new"
         | "test"
         | "test-bot"
@@ -334,6 +361,9 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
         ("install" | "reinstall", "--zap") => {
             "`ferro brew uninstall --zap` removes all the files of an application, and `ferro \
              brew install` puts it back"
+        }
+        ("exec", "--sandbox" | "--deny-network") => {
+            "it runs a command as your shell would, with other packages"
         }
         ("doctor", "--list-checks") => "`ferro doctor` checks the whole installation at once",
         (
@@ -767,7 +797,44 @@ pub fn run(
         }
         BrewCommand::Formulae => names(&ferro.brew_index()?.names()?, out),
         BrewCommand::Casks => names(&ferro.brew_index()?.tokens()?, out),
-        BrewCommand::WhichFormula { commands } => {
+        BrewCommand::WhichFormula {
+            commands,
+            how: true,
+        } => {
+            for command in commands {
+                match brewexec::explain(ferro, command)? {
+                    Some(text) => out.line(&text),
+                    None => return Ok(ExitCode::FAILURE),
+                }
+            }
+        }
+        BrewCommand::CommandNotFoundInit { shell } => {
+            return brewexec::not_found_init(shell.as_deref(), out);
+        }
+        BrewCommand::Exec { with, command } => return brewexec::exec(ferro, with, command, out),
+        BrewCommand::Tab {
+            packages,
+            installed_on_request: asked,
+            ..
+        } => {
+            let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
+            let said = match asked {
+                true => "installed on request",
+                false => "installed for what needs it",
+            };
+            for name in &packages {
+                out.done(name, said_of(ferro.brew_ask_for(name, *asked)?, said));
+            }
+            for name in &casks {
+                out.done(name, said_of(ferro.cask_ask_for(name, *asked)?, said));
+            }
+            let all: Vec<_> = packages.iter().chain(&casks).collect();
+            out.json_only(&json!({ "packages": all, "installed_on_request": asked }));
+        }
+        BrewCommand::PyenvSync => brewsync::sync(ferro, &brewsync::PYENV, out)?,
+        BrewCommand::NodenvSync => brewsync::sync(ferro, &brewsync::NODENV, out)?,
+        BrewCommand::RbenvSync => brewsync::sync(ferro, &brewsync::RBENV, out)?,
+        BrewCommand::WhichFormula { commands, .. } => {
             let index = ferro.brew_index()?;
             let mut found = Vec::new();
             let mut none = false;
@@ -1955,6 +2022,15 @@ fn told(package: &Installed, what: &str, out: &Output) {
 
 /// Does the same to each package. With `--json`, one answer: the package, or a list
 /// when several are named.
+/// What to say of what may have been so already.
+fn said_of(changed: bool, said: &'static str) -> &'static str {
+    match (changed, said) {
+        (true, said) => said,
+        (false, "installed on request") => "installed on request already",
+        _ => "installed for what needs it already",
+    }
+}
+
 fn each(
     names: &[String],
     mut act: impl FnMut(&str) -> Result<Installed, Error>,

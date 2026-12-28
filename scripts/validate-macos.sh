@@ -504,7 +504,32 @@ told() {
     check "FERRO removes theirs" "$ferro" brew unalias theirs
     check "Homebrew removes ours" brew unalias ours
     check "none is left" diff /dev/null <("$ferro" brew alias)
+    words
 }
+
+# What else the two answer in the same way.
+words() {
+    local tool
+    check "FERRO runs a command of a package" "$ferro" brew exec hello
+    check "Homebrew runs it" brew exec hello
+    check "FERRO says it is not wanted for itself" "$ferro" brew tab --no-installed-on-request hello
+    check "Homebrew reads that" jq -e '.formulae[0].installed[0].installed_on_request == false' \
+        <(brew info --json=v2 hello)
+    check "Homebrew says that it is" brew tab --installed-on-request hello
+    check "FERRO reads that" grep -x hello <("$ferro" brew leaves --installed-on-request)
+    "$ferro" brew install python@3.13 > /dev/null 2>&1
+    for tool in pyenv nodenv; do
+        mkdir -p "$work/$tool-theirs" "$work/$tool-ours"
+        check "Homebrew tells $tool" env "$(name_of "$tool")=$work/$tool-theirs" brew "$tool-sync"
+        check "FERRO tells $tool" env "$(name_of "$tool")=$work/$tool-ours" "$ferro" brew "$tool-sync"
+        check "$tool finds the same" diff <(links "$work/$tool-theirs") <(links "$work/$tool-ours")
+    done
+    check "pyenv has some" test -e "$work/pyenv-ours/versions/3.13.0/bin/python3"
+    check "Homebrew removes hello" brew uninstall hello
+}
+
+name_of() { printf '%s_ROOT\n' "$(printf %s "$1" | tr '[:lower:]' '[:upper:]')"; }
+links() { (cd "$1/versions" && for link in *; do echo "$link $(readlink "$link")"; done); }
 
 services() {
     part "Services"
