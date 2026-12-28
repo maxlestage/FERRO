@@ -144,6 +144,14 @@ search --formula /^automake/
 unlink --dry-run tree
 unlink -n imagemagick
 END
+    # Under the name of brew, the words that applications look for: who needs a package.
+    local theirs ours
+    theirs=$(brew uninstall gettext 2>&1 | grep "required by")
+    ours=$(FERRO_AS_BREW=1 "$ferro" brew uninstall gettext 2>&1 | grep "required by")
+    echo "$theirs"
+    check "brew uninstall gettext: refused in the same words" test "$theirs" = "$ours"
+    check "brew nothere: unknown to both" diff <(brew nothere 2>&1 | grep -o "Unknown command: brew nothere") \
+        <(FERRO_AS_BREW=1 "$ferro" brew nothere 2>&1 | grep -o "Unknown command: brew nothere")
     brew unlink tree > /dev/null
     check "brew link --dry-run tree" diff <(brew link --dry-run tree | grep "^$prefix" | sort) \
         <("$ferro" brew link --dry-run tree | grep "^$prefix" | sort)

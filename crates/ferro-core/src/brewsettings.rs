@@ -13,7 +13,7 @@ use crate::Ferro;
 use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
-const FOLLOWED: [&str; 31] = [
+const FOLLOWED: [&str; 33] = [
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
     "ARTIFACT_DOMAIN_NO_FALLBACK",
@@ -31,9 +31,11 @@ const FOLLOWED: [&str; 31] = [
     "FORBIDDEN_OWNER_CONTACT",
     "FORBIDDEN_TAPS",
     "FORBID_CASKS",
+    "INSTALL_BADGE",
     "NO_AUTO_UPDATE",
     "NO_CLEANUP_FORMULAE",
     "NO_COLOR",
+    "NO_EMOJI",
     "NO_SUDO",
     "NO_UPGRADE_QUIT_CASKS",
     "PREFIX",

@@ -45,7 +45,15 @@ pub fn run(
     }
     let mut done = Vec::new();
     let mut failed = None;
+    let as_brew = as_brew() && !out.json;
     for name in &names {
+        let before = match as_brew {
+            true => label(ferro, name),
+            false => None,
+        };
+        if as_brew && matches!(action, ServiceAction::Stop | ServiceAction::Restart) {
+            out.note(&format!("Stopping `{name}`... (might take a while)"));
+        }
         let messages = match ferro.brew_service(name, action) {
             Ok(messages) => messages,
             // One that fails does not keep the others from it.
@@ -60,7 +68,20 @@ pub fn run(
         for message in messages {
             out.note(&message);
         }
-        if !out.json {
+        if as_brew {
+            // One that is stopped is no longer registered.
+            let label = label(ferro, name).or(before);
+            let label = label.unwrap_or_else(|| name.clone());
+            let what = match action {
+                ServiceAction::Start | ServiceAction::Restart => "started",
+                ServiceAction::Run => "ran",
+                ServiceAction::Stop => "stopped",
+                ServiceAction::Kill => "killed",
+            };
+            out.note(&format!(
+                "==> Successfully {what} `{name}` (label: {label})"
+            ));
+        } else if !out.json {
             out.done(name, what);
         }
         done.push(json!({ "name": name, "action": what }));
@@ -257,4 +278,11 @@ pub fn json_of(service: &BrewService) -> Value {
             _ => None,
         },
     })
+}
+
+/// What the system calls a service that is registered.
+fn label(ferro: &Ferro, name: &str) -> Option<String> {
+    let services = ferro.brew_services().ok()?;
+    let service = services.into_iter().find(|service| service.name == name)?;
+    Some(service.registered?.label)
 }

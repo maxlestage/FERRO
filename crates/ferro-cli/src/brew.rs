@@ -78,6 +78,7 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                 return arguments;
             }
             Some("vulns") => {
+                without_summary_width(&mut arguments, at + 1);
                 let more = arguments.iter().skip(at + 1).filter_map(|a| a.to_str());
                 let mut options = more.filter(|a| a.starts_with('-'));
                 let known = [
@@ -152,6 +153,10 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             arguments.splice(at..=at, ["--json", "--as", &format].map(OsString::from));
         }
         let command = command.to_owned();
+        if command == "upgrade" && as_brew() {
+            // An option that was not chosen, as Cork gives it: `brew upgrade ""`.
+            arguments.retain(|a| !a.is_empty());
+        }
         if matches!(&*command, "tap-info" | "trust") {
             for option in arguments.iter_mut().filter(|a| *a == "--json=v1") {
                 *option = "--json".into();
@@ -196,6 +201,19 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
     }
     arguments
+}
+
+/// `vulns --max-summary 60`: what is known is always said whole.
+fn without_summary_width(arguments: &mut Vec<OsString>, from: usize) {
+    let is_width = |a: &OsString| a == "--max-summary" || a == "-m";
+    while let Some(option) = arguments.iter().skip(from).position(is_width) {
+        let option = from + option;
+        arguments.drain(option..(option + 2).min(arguments.len()));
+    }
+    arguments.retain(|a| {
+        let a = a.to_str().unwrap_or_default();
+        !a.starts_with("--max-summary=")
+    });
 }
 
 /// `exec --formulae=jq,yq -- ./script.sh`: its options are before the command, which has its own.
@@ -248,7 +266,6 @@ fn not_here(command: &str) -> Option<&'static str> {
             "the sources added to Homebrew are its own: FERRO takes nothing from them, and \
              removes none"
         }
-        "untrust" => "it is about the sources added to Homebrew: FERRO takes nothing from them",
         "options" => {
             "FERRO installs compiled packages, which have no options: `ferro brew info` says \
              what is known of one"
@@ -431,6 +448,35 @@ pub fn as_brew() -> bool {
     std::env::var_os("FERRO_AS_BREW").is_some()
 }
 
+/// What `brew` answers to words it does not know: programs look for `Unknown command` to know
+/// whether it has one.
+pub fn not_understood(error: &clap::Error, words: &[OsString]) -> ExitCode {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if !error.use_stderr() {
+        error.exit();
+    }
+    let unknown = match error.get(ContextKind::InvalidSubcommand) {
+        Some(ContextValue::String(word)) if error.kind() == ErrorKind::InvalidSubcommand => {
+            // `brew services nothere` has another answer.
+            let first = words.iter().skip(1).find(|word| {
+                let word = word.to_string_lossy();
+                word != "brew" && !word.starts_with('-')
+            });
+            first.filter(|first| *first == word.as_str())
+        }
+        _ => None,
+    };
+    let text = match unknown {
+        Some(word) => format!("Error: Unknown command: brew {}\n", word.to_string_lossy()),
+        None => {
+            let text = error.render().to_string();
+            text.replacen("error:", "Error:", 1)
+        }
+    };
+    let _ = std::io::Write::write_all(&mut crate::output::Warnings, text.as_bytes());
+    ExitCode::FAILURE
+}
+
 pub fn run(
     ferro: &mut Ferro,
     command: &BrewCommand,
@@ -557,9 +603,13 @@ pub fn run(
                 show_removal(ferro, packages, kind, removal, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if let Some(accepted) = agree_removal(ferro, packages, kind, removal, out)? {
-                remove(ferro, packages, kind, removal, accepted, out)?;
-            }
+            let agreed = agree_removal(ferro, packages, kind, removal, out);
+            let removed = match agreed {
+                Ok(None) => Ok(()),
+                Ok(Some(accepted)) => remove(ferro, packages, kind, removal, accepted, out),
+                Err(error) => Err(error),
+            };
+            removed.map_err(|error| still_needed(ferro, packages, error))?;
         }
         BrewCommand::Update => {
             let refreshed = ferro.brew_update()?;
@@ -904,8 +954,14 @@ pub fn run(
         BrewCommand::Autoremove { dry_run } => {
             let orphans = ferro.brew_orphans()?;
             let orphans: Vec<String> = orphans.into_iter().map(|p| p.keg.name).collect();
+            let as_brew = as_brew() && !out.json;
+            if as_brew {
+                brewsay::autoremove(&orphans, *dry_run, out);
+            }
             if *dry_run || orphans.is_empty() {
-                names(&orphans, out);
+                if !as_brew {
+                    names(&orphans, out);
+                }
                 if orphans.is_empty() {
                     out.hint("No unused dependency.");
                 }
@@ -925,12 +981,29 @@ pub fn run(
         BrewCommand::Cleanup { packages, dry_run } => {
             // Nothing is kept of the applications that were there before.
             let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
-            let removed = match packages.is_empty() && !casks.is_empty() {
+            let nothing = packages.is_empty() && !casks.is_empty();
+            // `brew` says what it frees: it is weighed while it is there.
+            let weighed = match as_brew() && !out.json && !nothing {
+                true => {
+                    let old = ferro.brew_cleanup_of(&packages, true)?;
+                    let cellar = ferro.brew_place()?.prefix.cellar().to_path_buf();
+                    let weigh = |(name, version): &(String, String)| {
+                        let keg = cellar.join(name).join(version);
+                        let (files, bytes) = brewsay::weight(&keg);
+                        (keg, files, bytes)
+                    };
+                    old.iter().map(weigh).collect()
+                }
+                false => Vec::new(),
+            };
+            let removed = match nothing {
                 true => Vec::new(),
                 false => ferro.brew_cleanup_of(&packages, *dry_run)?,
             };
             if out.json {
                 out.json(&json!({ "removed": removed, "dry_run": dry_run }));
+            } else if !weighed.is_empty() {
+                brewsay::cleanup(&weighed, *dry_run, out);
             } else {
                 for (name, version) in &removed {
                     let verb = if *dry_run { "would go" } else { "removed" };
@@ -1063,6 +1136,7 @@ pub fn run(
         }
         BrewCommand::TapInfo { names, .. } => brewtaps::info(ferro, names, out)?,
         BrewCommand::Trust { names, kind } => brewtaps::trust(*kind, names, out)?,
+        BrewCommand::Untrust { names, kind } => brewtaps::untrust(ferro, *kind, names, out)?,
         BrewCommand::Shellenv { shell } => {
             let shell = shell.clone().or_else(|| {
                 let shell = std::env::var("SHELL").ok()?;
@@ -1177,6 +1251,21 @@ fn to_remove(
         });
     }
     Ok((packages, casks))
+}
+
+/// Why something is not removed, in the words of `brew` under its name: programs that call it
+/// read there who needs it.
+fn still_needed(ferro: &Ferro, named: &[String], error: Error) -> Error {
+    let Error::BrewNeeded { name, needed_by } = &error else {
+        return error;
+    };
+    if !as_brew() {
+        return error;
+    }
+    let keg = ferro.brew_place().ok();
+    let keg = keg.and_then(|place| place.prefix.installed(name));
+    let what = keg.map_or_else(|| name.clone(), |p| p.keg.path.display().to_string());
+    BrewError::Refused(brewsay::needed(&what, named, needed_by)).into()
 }
 
 /// Removes packages and applications, of which `accepted` was.
@@ -1653,6 +1742,13 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry: Option<Mode>, out: &Output) ->
         let asked = brewsay::rows(plan, true);
         brewsay::would(mode, ("formula", "formulae"), &asked, out);
         brewsay::would_for_others(&asked, &brewsay::rows(plan, false), out);
+        return Ok(());
+    }
+    if as_brew() {
+        let asked = brewsay::rows(plan, true);
+        brewsay::would_for_others(&asked, &brewsay::rows(plan, false), out);
+        let names: Vec<&str> = plan.steps.iter().map(|s| &*s.formula.name).collect();
+        brewsay::fetching(&names, out);
         return Ok(());
     }
     for step in &plan.steps {

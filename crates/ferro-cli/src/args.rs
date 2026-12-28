@@ -1528,6 +1528,12 @@ pub enum BrewCommand {
         #[command(flatten)]
         kind: TrustKind,
     },
+    /// No longer trust one of these sources: none ever is
+    Untrust {
+        names: Vec<String>,
+        #[command(flatten)]
+        kind: TrustKind,
+    },
     /// What to evaluate to have the packages on the PATH
     Shellenv { shell: Option<String> },
     /// Prepare the place where every package of Homebrew works, once, as root

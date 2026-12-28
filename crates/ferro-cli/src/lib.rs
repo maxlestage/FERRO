@@ -70,7 +70,12 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
         complete::answer(&words);
         return ExitCode::SUCCESS;
     }
-    let mut cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
+    let words = brew::as_ferro(arguments.into_iter());
+    let mut cli = match Cli::try_parse_from(&words) {
+        Ok(cli) => cli,
+        Err(error) if brew::as_brew() => return brew::not_understood(&error, &words),
+        Err(error) => error.exit(),
+    };
     let mut out = Output::new(cli.quiet, cli.json);
     let code = match answer(&mut cli, machine_policy, &mut out) {
         Ok(code) => code,
@@ -1457,7 +1462,11 @@ fn own(
             report: Some(file), ..
         } => write_report(&ferro.report()?, file, out)?,
         Command::Doctor { fix, yes, .. } => {
-            let checks = ferro.doctor();
+            let mut checks = ferro.doctor();
+            // Those who only have packages of Homebrew need no other directory on the PATH.
+            if brew::as_brew() && ferro.list().is_ok_and(|own| own.is_empty()) {
+                checks.retain(|check| check.name != "PATH");
+            }
             if !*fix {
                 let broken = checks.iter().any(|c| c.status == Status::Failure);
                 if out.json {

@@ -54,7 +54,7 @@ in the catalog cannot be checked: it is refused. `ferro cleanup` removes what wa
 not installed.
 
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
-`audit`, `bump`…), and those about the sources added to it (`untap`, `tap-info`), are not here.
+`audit`, `bump`…), and `untap`, for the sources added to it, are not here.
 Each says so, with what to use instead when there is something.
 
 ## Where they go
@@ -271,15 +271,25 @@ ferro brew unalias up2 big
 
 Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `homebrew_tap`,
 `homebrew_services`), Salt, topgrade, Raycast, nix-darwin, oh-my-zsh,
-ruby-build and python-build go on. They read what
-`brew` prints:
+ruby-build and python-build go on, and so do Cork, Applite and WailBrew, which show Homebrew in
+windows. They read what `brew` prints, so that FERRO has its words under this name:
+
+- an installation is told by `==> Fetching downloads for: …`, `==> Downloading …`, `==> Pouring …`
+  (`==> Installing Cask …` or `==> Upgrading …` for an application), and `… was successfully
+  installed!`. On a terminal, `Downloading 12.3MB/45MB` says where it is;
+- errors begin with `Error:` and warnings with `Warning:`. A package that others need is refused
+  with who needs it (`because it is required by glib, which is currently installed`), and a
+  command that `brew` does not have is an `Unknown command`;
+- `cleanup` says what it frees, `autoremove` what goes, `services` the label of what it starts or
+  stops, and `doctor` only what is to be looked at, or `Your system is ready to brew.`;
 
 - when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
   `install` print nothing on the standard output: they say it on the standard error;
 - `brew --repository <user>/<name>` is where a source would be, also when it is not here;
 - `brew tap-info` (with `--json=v1`, `--installed`) says which sources are here. `brew tap <name>`
   is done when this one is, and refused otherwise: FERRO runs nothing of the
-  [other sources](#what-comes-from-another-source), so `brew trust` lists none;
+  [other sources](#what-comes-from-another-source), so `brew trust` lists none, and `brew
+  untrust` has nothing to take back;
 - `brew services info <package> --json` answers also for a package that never runs in the
   background, and errors are plain text, even with `--json`;
 - `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
@@ -289,7 +299,8 @@ ruby-build and python-build go on. They read what
   is `true` only when nothing is unknown, which is
   [rare](../commands/README.md#ferro-audit---vulnerabilities-package).
 
-Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; the others were read.
+Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; for the others, their
+code was read, and each command they give was run.
 
 ### A command that is not there, or not installed
 
@@ -329,6 +340,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
 | `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
 | `HOMEBREW_CASK_OPTS` | Uses its directories, its language, `--require-sha` and `--no-binaries` |
+| `HOMEBREW_NO_EMOJI`, `HOMEBREW_INSTALL_BADGE` | Under the name of `brew`: nothing, or this, before what was installed |
 | `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |

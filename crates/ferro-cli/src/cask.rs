@@ -14,7 +14,7 @@ use crate::args::BrewKind;
 use crate::brew::{self, Accepted, Agreed, Asked, Removal};
 use crate::brewsay;
 use crate::othertap;
-use crate::output::{NOTHING_NEWER, Output};
+use crate::output::{Coming, NOTHING_NEWER, Output};
 
 /// The names of packages, and those of casks. A name both have is the package, as for
 /// Homebrew, unless `--cask` says otherwise.
@@ -373,6 +373,7 @@ pub fn bundle(
             continue;
         }
         let options = only(options, plan, yes, out);
+        out.coming(coming(plan));
         let installed = out.stoppable(installs(plan), |out| {
             ferro.cask_install(plan, &options, out)
         })?;
@@ -438,6 +439,7 @@ pub fn install(
             return Ok(json!({ "plan": steps_json(&plan), "installed": [] }));
         }
         let options = only(&options, &plan, yes, out);
+        out.coming(coming(&plan));
         done = out
             .stoppable(installs(&plan), |out| {
                 ferro.cask_install(&plan, &options, out)
@@ -456,13 +458,14 @@ pub fn install(
                     };
                     let rest = othertap::not_compared(ferro, &kind).unwrap_or_default();
                     let known = rest.is_empty() && !ferro.brew_is_void();
-                    out.note(match (known, alone) {
+                    let nothing = match (known, alone) {
                         (true, _) => "The applications are up to date.",
                         (false, true) => NOTHING_NEWER,
                         (false, false) => "No application to upgrade.",
-                    });
+                    };
+                    brew::unchanged(out, nothing);
                 }
-                (true, true) => out.note(NOTHING_NEWER),
+                (true, true) => brew::unchanged(out, NOTHING_NEWER),
                 (true, false) => {}
             }
         }
@@ -524,18 +527,20 @@ fn show_plan(
     if !plan.packages.steps.is_empty() {
         brew::show_plan(ferro, &plan.packages, dry, out)?;
     }
-    let said = dry.filter(|_| brew::as_brew());
-    if let Some(mode) = said {
+    let as_brew = brew::as_brew();
+    if as_brew {
         let rows = |asked: bool| -> Vec<brewsay::Row> {
             let steps = plan.steps.iter().filter(|s| s.on_request == asked);
             steps
                 .map(|s| (&*s.cask.token, s.replaces.as_deref(), &*s.cask.version))
                 .collect()
         };
-        brewsay::would(mode, ("cask", "casks"), &rows(true), out);
+        if let Some(mode) = dry {
+            brewsay::would(mode, ("cask", "casks"), &rows(true), out);
+        }
         brewsay::would_for_others(&rows(true), &rows(false), out);
     }
-    for step in plan.steps.iter().filter(|_| said.is_none()) {
+    for step in plan.steps.iter().filter(|_| !as_brew) {
         let mut line = format!(
             "  {} {} (homebrew cask)",
             step.cask.token, step.cask.version
@@ -554,7 +559,11 @@ fn show_plan(
     if let Runs::Told(allowed) = runs {
         show_runs(plan, &Accepted::new(), allowed, |line| out.note(line));
     }
-    if dry.is_some() && said.is_none() && !plan.is_empty() {
+    if as_brew && dry.is_none() {
+        let names: Vec<&str> = plan.steps.iter().map(|s| &*s.cask.token).collect();
+        brewsay::fetching(&names, out);
+    }
+    if dry.is_some() && !as_brew && !plan.is_empty() {
         out.note(&format!(
             "Dry run: {} application(s) would be installed, nothing was changed.",
             plan.steps.len()
@@ -563,13 +572,31 @@ fn show_plan(
     Ok(())
 }
 
+/// What `brew` says of applications while they are installed.
+fn coming(plan: &CaskPlan) -> Vec<Coming> {
+    let steps = plan.steps.iter().map(|step| Coming {
+        token: step.cask.token.clone(),
+        version: step.cask.version.clone(),
+        newer: is_newer(step.replaces.as_ref(), &step.cask.version),
+    });
+    steps.collect()
+}
+
+fn is_newer(replaces: Option<&String>, version: &str) -> bool {
+    replaces.is_some_and(|old| old != version)
+}
+
 pub fn show_done(done: &[CaskDone], verb: &str, out: &Output) {
+    let as_brew = brew::as_brew() && verb == "installed";
     for cask in done {
         let detail = match &cask.replaces {
             Some(old) if *old != cask.version => format!("{old} → {}", cask.version),
             _ => format!("{} {verb}", cask.version),
         };
-        out.done(&cask.name, &detail);
+        match as_brew {
+            true => out.cask_done(&cask.name, is_newer(cask.replaces.as_ref(), &cask.version)),
+            false => out.done(&cask.name, &detail),
+        }
         for note in &cask.notes {
             out.note(&format!("    {note}"));
         }

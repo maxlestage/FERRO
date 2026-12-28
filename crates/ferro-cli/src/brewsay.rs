@@ -1,5 +1,7 @@
-//! What `brew` prints that other programs read line by line: what `--dry-run` would do, and
-//! `brew config`.
+//! What `brew` prints that other programs read line by line: what an installation does or would
+//! do, `brew cleanup`, `brew config`.
+
+use std::path::{Path, PathBuf};
 
 use ferro_core::Ferro;
 use ferro_core::homebrew::plan::{Mode, Plan};
@@ -102,4 +104,128 @@ pub fn config(ferro: &Ferro, out: &Output) {
         out.line(&format!("{name}: {value}"));
     }
     out.line("");
+}
+
+/// A size, as Homebrew writes it: `12.3MB`, `4KB`.
+pub fn size(bytes: u64) -> String {
+    let mut size = bytes as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB"] {
+        if (size * 10.0).round() / 10.0 < 1000.0 {
+            break;
+        }
+        size /= 1000.0;
+        unit = next;
+    }
+    let size = format!("{size:.1}");
+    format!("{}{unit}", size.strip_suffix(".0").unwrap_or(&size))
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn sentence(names: &[&str]) -> String {
+    match names {
+        [before @ .., last] if !before.is_empty() => {
+            format!("{} and {last}", before.join(", "))
+        }
+        names => names.concat(),
+    }
+}
+
+/// What begins an installation, once it is known what comes.
+pub fn fetching(names: &[&str], out: &Output) {
+    if !names.is_empty() {
+        out.note(&format!("==> Fetching downloads for: {}", sentence(names)));
+    }
+}
+
+/// What others need is not removed, and by whom.
+pub fn needed(what: &str, named: &[String], needed_by: &[String]) -> String {
+    let mut by: Vec<&str> = needed_by.iter().map(String::as_str).collect();
+    by.sort_unstable();
+    by.dedup();
+    let are = if by.len() == 1 { "is" } else { "are" };
+    format!(
+        "Refusing to uninstall {what}\nbecause it is required by {}, which {are} currently \
+         installed.\nYou can override this and force removal with:\n  brew uninstall \
+         --ignore-dependencies {}",
+        sentence(&by),
+        named.join(" ")
+    )
+}
+
+/// The packages that nothing needs any more.
+pub fn autoremove(names: &[String], dry_run: bool, out: &Output) {
+    if names.is_empty() {
+        return;
+    }
+    let verb = if dry_run {
+        "Would autoremove"
+    } else {
+        "Autoremoving"
+    };
+    let what = if names.len() == 1 {
+        "formula"
+    } else {
+        "formulae"
+    };
+    out.line(&format!("==> {verb} {} unneeded {what}:", names.len()));
+    for name in names {
+        out.line(name);
+    }
+}
+
+/// The files under a directory, and their bytes.
+pub fn weight(directory: &Path) -> (u64, u64) {
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    entries.fold((0, 0), |(files, bytes), entry| {
+        let path = entry.path();
+        let (more, heavier) = match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => weight(&path),
+            Ok(meta) => (1, meta.len()),
+            Err(_) => (0, 0),
+        };
+        (files + more, bytes + heavier)
+    })
+}
+
+/// The versions `brew cleanup` takes away, with their files and their bytes.
+pub fn cleanup(kegs: &[(PathBuf, u64, u64)], dry_run: bool, out: &Output) {
+    for (path, files, bytes) in kegs {
+        let path = path.display();
+        let files = counted(
+            usize::try_from(*files).unwrap_or(usize::MAX),
+            "file",
+            "files",
+        );
+        let size = size(*bytes);
+        out.line(&match dry_run {
+            true => format!("Would remove: {path} ({files}, {size})"),
+            false => format!("Removing: {path}... ({files}, {size})"),
+        });
+    }
+    let all: u64 = kegs.iter().map(|(.., bytes)| bytes).sum();
+    if all > 0 {
+        let verb = if dry_run { "would free" } else { "has freed" };
+        out.line(&format!(
+            "==> This operation {verb} approximately {} of disk space.",
+            size(all)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_and_lists_are_written_as_homebrew_does() {
+        let sizes = [0, 999, 1000, 12_340_000, 999_960, 3_000_000_000];
+        assert_eq!(
+            sizes.map(size),
+            ["0B", "999B", "1KB", "12.3MB", "1MB", "3GB"]
+        );
+        assert_eq!(sentence(&["a"]), "a");
+        assert_eq!(sentence(&["a", "b"]), "a and b");
+        assert_eq!(sentence(&["a", "b", "c"]), "a, b and c");
+    }
 }

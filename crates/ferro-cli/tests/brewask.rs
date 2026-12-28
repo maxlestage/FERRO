@@ -662,7 +662,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let file = world.prefix().join("etc/homebrew/brew.env");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     world.said("install -n --yes suite", 0);
-    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_EMOJI=1\n\
+    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_ENV_HINTS=1\n\
                 HOMEBREW_BOTTLE_DOMAIN=https://me:secret@example.com/b\n";
     std::fs::write(&file, text).unwrap();
     let [_, err] = world.said("install -n --yes suite", 1);
@@ -673,7 +673,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let said = world.brew("status");
     assert!(said.contains("HOMEBREW_FORBIDDEN_CASKS=suite,"), "{said}");
     assert!(
-        said.contains("HOMEBREW_NO_EMOJI=1  (for Homebrew only)"),
+        said.contains("HOMEBREW_NO_ENV_HINTS=1  (for Homebrew only)"),
         "{said}"
     );
     assert!(!said.contains("secret"), "{said}");
@@ -957,7 +957,7 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     assert_eq!([&service["running"], &service["loaded"]], [false, false]);
     // An error is read by a person.
     let [_, err] = brew("info --json=v2 no-such", 1);
-    assert!(err.starts_with("error: "), "{err}");
+    assert!(err.starts_with("Error: "), "{err}");
 }
 
 #[test]
@@ -1019,6 +1019,89 @@ fn what_would_be_done_is_said_as_homebrew_does() {
     for line in ["HOMEBREW_VERSION: 7.0.0", &prefix, opts] {
         assert!(config.lines().any(|one| one == line), "{line}: {config}");
     }
+}
+
+/// Cork, Applite and WailBrew look for these words.
+#[test]
+fn applications_that_call_brew_find_the_words_they_look_for() {
+    let world = World::new();
+    let brew = |args: &str, code: i32| world.called(Some("1"), args, code);
+    let [_, err] = brew("nothere", 1);
+    assert_eq!(err, "Error: Unknown command: brew nothere\n");
+    let [_, err] = brew("services nothere", 1);
+    assert!(err.starts_with("Error: unrecognized subcommand"), "{err}");
+    brew("--help", 0);
+
+    // Who needs it is between `required by` and `, which`.
+    let lib = world.prefix().join("Cellar/lib/1");
+    let [_, err] = brew("uninstall lib", 1);
+    let expected = format!(
+        "Error: Refusing to uninstall {}\nbecause it is required by app, which is currently \
+         installed.\nYou can override this and force removal with:\n  brew uninstall \
+         --ignore-dependencies lib\n",
+        lib.display()
+    );
+    assert_eq!(err, expected);
+    let [_, err] = world.said("uninstall lib", 1);
+    assert!(err.starts_with("error: lib is needed by app"), "{err}");
+
+    let [out, _] = brew("autoremove --dry-run", 0);
+    assert_eq!(out, "==> Would autoremove 1 unneeded formula:\nold\n");
+    let [out, _] = brew("autoremove", 0);
+    assert!(out.starts_with("==> Autoremoving 1 unneeded formula:\nold\n"));
+    assert_eq!(brew("autoremove", 0)[0], "");
+
+    // What it would free, then what it has.
+    let old = world.prefix().join("Cellar/base/0.9");
+    world.keg("base", "0.9", json!({}));
+    std::fs::write(old.join("bin/base"), "x".repeat(1_500_000)).unwrap();
+    world.keg("base", "1", json!({}));
+    let [out, _] = brew("cleanup --dry-run", 0);
+    let line = format!("Would remove: {} (2 files, 1.5MB)\n", old.display());
+    let sum = "==> This operation would free approximately 1.5MB of disk space.\n";
+    assert_eq!(out, line + sum);
+    assert!(old.exists());
+    let [out, _] = brew("cleanup --prune=all", 0);
+    assert!(
+        out.contains("has freed approximately 1.5MB of disk space"),
+        "{out}"
+    );
+    assert!(!old.exists());
+
+    let [out, _] = brew("untrust --tap acme/tools", 0);
+    assert_eq!(out, "Not trusted tap: acme/tools\n");
+    let [out, _] = brew("untrust homebrew/cask", 0);
+    assert_eq!(out, "Official tap homebrew/cask is always trusted.\n");
+    let [out, _] = brew("untrust", 0);
+    assert!(out.starts_with("No untrusted taps"), "{out}");
+    let [out, _] = brew("tap-info --json=v1 homebrew/core acme/tools", 0);
+    let taps: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!([&taps[0]["trusted"], &taps[1]["trusted"]], [true, false]);
+
+    // Only what is to be looked at, on the standard error.
+    let [out, err] = brew("doctor", 0);
+    match err.is_empty() {
+        true => assert_eq!(out, "Your system is ready to brew.\n"),
+        false => assert!(out.is_empty() && err.starts_with("Warning: "), "{out}{err}"),
+    }
+}
+
+/// An option that was not chosen, as Cork gives it.
+#[test]
+fn brew_upgrades_all_for_an_empty_name() {
+    let world = World::new();
+    let upgrade = |brew: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "upgrade", "--dry-run", ""])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        command.output().unwrap().status.success()
+    };
+    assert!(upgrade(true) && !upgrade(false));
 }
 
 /// `HOMEBREW_NO_COLOR` is followed by both names, `HOMEBREW_COLOR` for those who call `brew`:

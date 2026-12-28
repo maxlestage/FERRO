@@ -66,6 +66,7 @@ fn described(name: &str, tap: Option<&Tap>, at: &Path) -> Result<Value, Error> {
         "installed": path.is_some(),
         "path": path.map_or_else(|| place(at, name), Ok)?,
         "official": user == "homebrew",
+        "trusted": user == "homebrew",
         "remote": tap.and_then(|tap| tap.remote.as_ref()),
         "packages_installed": tap.map_or(0, |tap| tap.installed),
     }))
@@ -108,6 +109,46 @@ pub fn info(ferro: &Ferro, names: &[String], out: &Output) -> Result<(), Error> 
         }
         if tap["packages_installed"] != 0 {
             out.line(&format!("  Installed     {}", tap["packages_installed"]));
+        }
+    }
+    Ok(())
+}
+
+/// `brew untrust`: none of them ever is, so that there is nothing to take back.
+pub fn untrust(
+    ferro: &Ferro,
+    kind: TrustKind,
+    names: &[String],
+    out: &Output,
+) -> Result<(), Error> {
+    if names.is_empty() {
+        let survey = ferro.brew_status()?.survey;
+        let here = survey.taps.iter().filter(|tap| tap.path.is_some());
+        let taps: Vec<&str> = here.map(|tap| &*tap.name).collect();
+        if out.json {
+            out.json(&json!({ "taps": taps }));
+        } else if taps.is_empty() {
+            out.line("No untrusted taps, formulae, casks or commands.");
+        } else {
+            out.line("Untrusted taps:");
+            for tap in taps {
+                out.line(&format!("  {tap}"));
+            }
+        }
+        return Ok(());
+    }
+    for name in names {
+        let what = match kind {
+            TrustKind { formula: true, .. } => "formula",
+            TrustKind { cask: true, .. } => "cask",
+            TrustKind { command: true, .. } => "command",
+            TrustKind { tap: false, .. } if name.matches('/').count() != 1 => "formula",
+            _ => "tap",
+        };
+        if what == "tap" && parts(name)?.0 == "homebrew" {
+            out.line(&format!("Official tap {name} is always trusted."));
+        } else {
+            out.line(&format!("Not trusted {what}: {name}"));
         }
     }
     Ok(())

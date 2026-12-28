@@ -16,6 +16,7 @@ use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format
 use serde_json::{Value, json};
 
 use crate::brew::as_brew;
+use crate::brewsay;
 use crate::interrupt::{self, Interrupt};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
@@ -165,6 +166,19 @@ pub struct Output {
     not_done: Vec<String>,
     next: Vec<String>,
     last: Vec<String>,
+    /// The applications being installed, under the name of `brew`.
+    casks: Vec<Coming>,
+    /// What Homebrew puts before what it installed.
+    badge: String,
+}
+
+/// An application that is being installed, as `brew` says it.
+#[derive(Debug, Clone)]
+pub struct Coming {
+    pub token: String,
+    pub version: String,
+    /// It takes the place of an older one.
+    pub newer: bool,
 }
 
 fn joined(own: Value, homebrew: Value) -> Value {
@@ -217,7 +231,33 @@ impl Output {
             not_done: Vec::new(),
             next: Vec::new(),
             last: Vec::new(),
+            casks: Vec::new(),
+            badge: String::new(),
         }
+    }
+
+    /// The applications that come now: `brew` says more of them than of packages.
+    pub fn coming(&mut self, casks: Vec<Coming>) {
+        self.casks = casks;
+    }
+
+    /// What `brew` says of an application that is installed, or upgraded.
+    pub fn cask_done(&self, token: &str, newer: bool) {
+        let what = if newer { "upgraded" } else { "installed" };
+        self.note(&format!("{}{token} was successfully {what}!", self.badge));
+    }
+
+    /// What `brew` says of a step: programs that call it follow an installation by these lines.
+    fn step_of_brew(&self, package: &str, step: Step) -> Option<String> {
+        let cask = self.casks.iter().find(|cask| cask.token == package);
+        Some(match (step, cask) {
+            (Step::Download, _) => format!("==> Downloading {package}"),
+            (Step::Cached, _) => format!("Already downloaded: {package}"),
+            (Step::Install, Some(cask)) if cask.newer => format!("==> Upgrading {package}"),
+            (Step::Install, Some(_)) => format!("==> Installing Cask {package}"),
+            (Step::Install, None) => format!("==> Pouring {package}"),
+            (Step::Verify | Step::Extract | Step::Build, _) => return None,
+        })
     }
 
     /// What asks the engine to stop: the first Ctrl+C of [`stoppable`](Self::stoppable).
@@ -333,6 +373,10 @@ impl Output {
             () => None,
         };
         self.color = colors_wanted(ferro.config().ui.color, homebrew);
+        self.badge = match told.is_set("NO_EMOJI") {
+            true => String::new(),
+            false => format!("{}  ", told.get("INSTALL_BADGE").unwrap_or("🍺")),
+        };
     }
 
     /// Whether the user wants colors, and the terminal has them.
@@ -372,7 +416,8 @@ impl Output {
     /// Something to know, on standard error.
     pub fn warning(&self, text: &str) {
         if !self.json {
-            complain!("{} {text}", self.paint(YELLOW, "warning:"));
+            let word = if as_brew() { "Warning:" } else { "warning:" };
+            complain!("{} {text}", self.paint(YELLOW, word));
         }
     }
 
@@ -410,7 +455,8 @@ impl Output {
             );
             return;
         }
-        complain!("{} {error}", self.paint(RED, "error:"));
+        let word = if as_brew() { "Error:" } else { "error:" };
+        complain!("{} {error}", self.paint(RED, word));
         let mut source = error.source();
         while let Some(cause) = source {
             complain!("  {} {cause}", self.paint(DIM, "caused by:"));
@@ -1530,6 +1576,9 @@ impl Output {
     }
 
     pub fn doctor(&self, checks: &[Check]) {
+        if as_brew() {
+            return self.doctor_of_brew(checks);
+        }
         for check in checks {
             let mark = match check.status {
                 Status::Ok => self.paint(GREEN, "✓"),
@@ -1569,6 +1618,22 @@ impl Output {
                 DIM,
                 "`ferro doctor --fix` applies the fixes above, after asking.",
             ));
+        }
+    }
+
+    /// What `brew doctor` prints: what is to be looked at on the standard error, or that there
+    /// is nothing.
+    fn doctor_of_brew(&self, checks: &[Check]) {
+        let mut ready = true;
+        for check in checks.iter().filter(|c| c.status != Status::Ok) {
+            ready = false;
+            self.warning(&format!("{}: {}", check.name, check.detail));
+            if let Some(fix) = &check.fix {
+                complain!("  {fix}");
+            }
+        }
+        if ready {
+            self.line("Your system is ready to brew.");
         }
     }
 
@@ -1892,6 +1957,13 @@ impl Progress for Output {
         self.downloading = None;
         self.receiving.clear();
         line().erase();
+        if as_brew() {
+            let already = step == Step::Cached && self.prefetched.iter().any(|p| p == package);
+            if let Some(text) = self.step_of_brew(package, step).filter(|_| !already) {
+                self.note(&text);
+            }
+            return;
+        }
         let text = match step {
             Step::Download => format!("Downloading {package}..."),
             Step::Cached if self.prefetched.iter().any(|p| p == package) => return,
@@ -1906,6 +1978,9 @@ impl Progress for Output {
 
     fn prefetching(&mut self, count: usize, parallel: usize) {
         self.downloading = None;
+        if as_brew() {
+            return;
+        }
         Output::step(
             self,
             &format!("Downloading {count} artifacts, {parallel} at a time..."),
@@ -1929,7 +2004,10 @@ impl Progress for Output {
         self.receiving.retain(|(name, ..)| name != package);
         if verified {
             self.prefetched.push(package.to_owned());
-            Output::step(self, &format!("Downloaded and verified {package}"));
+            match as_brew() {
+                true => self.note(&format!("✔︎ Bottle {package}")),
+                false => Output::step(self, &format!("Downloaded and verified {package}")),
+            }
         }
         self.show_receiving();
     }
@@ -1948,11 +2026,20 @@ impl Progress for Output {
             return;
         }
         self.downloading = Some((package.to_owned(), tenth));
-        let text = format!(
-            "  {:>5.1} / {:.1} MB",
-            received as f64 / 1_048_576.0,
-            total as f64 / 1_048_576.0
-        );
+        let text = if as_brew() {
+            let what = match self.casks.iter().find(|cask| cask.token == package) {
+                Some(cask) => format!("Cask {package} ({})", cask.version),
+                None => format!("Bottle {package}"),
+            };
+            let [received, total] = [received, total].map(brewsay::size);
+            format!("{what} Downloading {received}/{total}")
+        } else {
+            format!(
+                "  {:>5.1} / {:.1} MB",
+                received as f64 / 1_048_576.0,
+                total as f64 / 1_048_576.0
+            )
+        };
         let mut line = line();
         line.show(&text);
         if received >= total {

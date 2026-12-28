@@ -743,6 +743,46 @@ fn as_brew_a_package_is_installed_again_as_homebrew_does() {
     );
 }
 
+/// The lines by which programs follow an installation, and a service.
+#[test]
+fn as_brew_what_is_done_is_said_as_homebrew_does() {
+    let Some(world) = World::new() else { return };
+    let (good, out, err) = world.brew("services start server");
+    let label = out.split("(label: ").nth(1).unwrap_or_default();
+    let label = label.trim_end().trim_end_matches(')');
+    assert!(good && label.ends_with("server"), "{out}{err}");
+    let started = format!("==> Successfully started `server` (label: {label})\n");
+    assert!(out.ends_with(&started), "{out}");
+    let (good, out, err) = world.brew("services stop server");
+    let stopped = format!(
+        "Stopping `server`... (might take a while)\n==> Successfully stopped `server` \
+         (label: {label})\n"
+    );
+    assert!(good && out == stopped, "{out}{err}");
+
+    world.ok("brew uninstall server library");
+    // What was downloaded serves again.
+    let (good, out, err) = world.brew("install server");
+    assert!(good, "{out}{err}");
+    let expected = "==> Would install 1 dependency for server:\nlibrary 1\n\
+                    ==> Fetching downloads for: library and server\n";
+    assert!(out.starts_with(expected), "{out}");
+    for line in [
+        "Already downloaded: server",
+        "==> Pouring library",
+        "==> Pouring server",
+    ] {
+        assert!(out.lines().any(|one| one == line), "{line}: {out}");
+    }
+    // Under its own name, FERRO has its own words.
+    world.ok("brew uninstall server");
+    let said = world.ok("brew install server");
+    assert!(
+        said.contains("Installing server...") && !said.contains("==>"),
+        "{said}"
+    );
+}
+
 #[test]
 fn the_full_name_of_a_package_that_homebrew_dropped_is_known() {
     let Some(world) = World::new() else { return };
