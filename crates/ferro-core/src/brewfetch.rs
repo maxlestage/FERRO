@@ -81,8 +81,11 @@ impl Ferro {
         let digest = match is_cask {
             true => {
                 let cask = Self::cask_entry(&index, name)?;
-                let cask =
-                    cask.localised(&wanted_languages(self.platform.os == Os::Linux, None))?;
+                let cask = cask.localised(&wanted_languages(
+                    self.brew_settings(),
+                    self.platform.os == Os::Linux,
+                    None,
+                ))?;
                 cask.sha256
             }
             false => self
@@ -169,8 +172,11 @@ impl Ferro {
             })?;
             found.retain(|cask| needs || cask.token == token);
             for cask in found {
-                let cask =
-                    cask.localised(&wanted_languages(self.platform.os == Os::Linux, None))?;
+                let cask = cask.localised(&wanted_languages(
+                    self.brew_settings(),
+                    self.platform.os == Os::Linux,
+                    None,
+                ))?;
                 self.cask_allowed(&cask, cask.token != token)?;
                 if cask.sha256.is_none() || cask.url_specs.branch.is_some() {
                     return Err(BrewError::Unavailable {
@@ -200,7 +206,8 @@ impl Ferro {
             downloader: &self.downloader()?,
             cache: Some(&cache),
             downloads: &self.paths.downloads(),
-            address: &self.config.homebrew.bottles,
+            addresses: self.brew_addresses(),
+            tag: &self.brew_tag()?,
         };
         // Both the steps and the bytes are told to the same one.
         let progress = std::cell::RefCell::new(progress);

@@ -326,7 +326,7 @@ pub fn run(
             with,
         } => {
             let asked = brewbundle::Asked {
-                path: &Ferro::brewfile_path(file.as_deref(), *global),
+                path: &ferro.brewfile_path(file.as_deref(), *global),
                 kind,
                 with,
                 yes: *yes,
@@ -2130,16 +2130,56 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
     Ok(())
 }
 
+/// What Homebrew was told, and whether FERRO follows it.
+fn show_settings(ferro: &Ferro, out: &Output) {
+    let told = ferro.brew_settings().all();
+    // Those of the shell are for Homebrew's own use most of the time (`HOMEBREW_CELLAR`).
+    let told: Vec<_> = told
+        .filter(|(name, _, file)| file.is_some() || Ferro::brew_follows(name))
+        .collect();
+    if told.is_empty() {
+        return;
+    }
+    let mut files: Vec<Option<&std::path::Path>> = told.iter().map(|(_, _, file)| *file).collect();
+    files.sort_unstable();
+    files.dedup();
+    for file in files {
+        let place = file.map_or_else(
+            || "by this shell".to_owned(),
+            |f| format!("in {}", f.display()),
+        );
+        out.line(&format!("\nWhat Homebrew was told {place}:"));
+        for (name, value, _) in told.iter().filter(|(_, _, of)| *of == file) {
+            // An address can hold a password.
+            let value = match value.contains('@') || name.ends_with("_TOKEN") {
+                true => "(not shown)",
+                false => value,
+            };
+            let followed = match Ferro::brew_follows(name) {
+                true => "",
+                false => "  (for Homebrew only)",
+            };
+            out.line(&format!("  {name}={value}{followed}"));
+        }
+    }
+}
+
 fn show_status(ferro: &Ferro, status: &BrewStatus, out: &Output) {
     let survey = &status.survey;
     let place = &status.place;
     if out.json {
+        let told = ferro
+            .brew_settings()
+            .all()
+            .filter(|(name, _, _)| Ferro::brew_follows(name));
+        let told: Vec<String> = told.map(|(name, _, _)| name).collect();
         out.json(&json!({
             "prefix": place.prefix.root(),
             "homebrew": status.homebrew,
             "retired": status.retired,
             "passed_over": place.passed_over,
             "survey": survey,
+            "told": told,
         }));
         return;
     }
@@ -2172,6 +2212,7 @@ fn show_status(ferro: &Ferro, status: &BrewStatus, out: &Output) {
             .filter(|t| !t.name.starts_with("homebrew/"))
             .count(),
     ));
+    show_settings(ferro, out);
     let mut said = false;
     for formula in &survey.formulas {
         let fate = match &formula.fate {

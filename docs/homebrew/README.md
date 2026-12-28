@@ -247,6 +247,34 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
   `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
 
+### What Homebrew was told
+
+The settings you, or the administrator of the machine, gave to Homebrew go on counting: the
+variables of the shell, then `/etc/homebrew/brew.env`, `<prefix>/etc/homebrew/brew.env` and
+`~/.homebrew/brew.env` (or `$XDG_CONFIG_HOME/homebrew/brew.env`), each before the ones that come
+earlier. With `HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY`, the first file has the last word. `ferro brew
+config` shows what they say, and what is `for Homebrew only`.
+
+| Variable | What FERRO does |
+| --- | --- |
+| `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
+| `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
+| `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
+| `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
+| `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
+| `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
+| `HOMEBREW_CASK_OPTS` | Uses its directories, its language and `--require-sha` |
+| `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
+| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
+
+- What a mirror sends is checked as ever: the catalog is signed by Homebrew and has the digest
+  of each package. One that is wrong is not used. Its address must be in `https` (or on this
+  machine) and hold no password.
+- `homebrew.api` and `homebrew.bottles` in the settings of FERRO go before these mirrors.
+- These prohibitions are about the packages of Homebrew. For those of FERRO's registries too, and
+  for a whole team, see [the policy](../policies/README.md).
+
 ### What FERRO never does
 
 - It does not upgrade a database across versions that cannot read its files

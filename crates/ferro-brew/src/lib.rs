@@ -25,6 +25,7 @@ pub mod relocate;
 pub mod retire;
 pub mod runtime;
 pub mod service;
+pub mod settings;
 pub mod shellenv;
 pub mod steps;
 pub mod store;

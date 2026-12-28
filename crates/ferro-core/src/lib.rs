@@ -14,6 +14,7 @@ mod brewkept;
 mod brewlast;
 mod brewneeds;
 mod brewproof;
+mod brewsettings;
 mod bump;
 mod bumphealth;
 mod bundle;
@@ -254,6 +255,8 @@ pub struct Ferro {
     mirror_state: MirrorState,
     /// Who signs the catalog of Homebrew; `None`: Homebrew.
     brew_key: Option<ferro_brew::jws::Key>,
+    /// What Homebrew was told, once read.
+    brew_told: std::cell::OnceCell<ferro_brew::settings::Settings>,
     /// What this system lacks to run the packages of Homebrew; `None`: it is looked at.
     brew_runtime: Option<ferro_brew::runtime::Needs>,
 }
@@ -409,6 +412,7 @@ impl Ferro {
             runner: std::sync::Arc::new(ferro_brew::caskroom::System),
             mirror_state: MirrorState::default(),
             brew_key: None,
+            brew_told: std::cell::OnceCell::new(),
             brew_runtime: None,
         }
     }
@@ -689,9 +693,9 @@ impl Ferro {
 
     /// The same, as patient as `options` say.
     fn downloader_with(&self, options: DownloadOptions) -> Result<Downloader, Error> {
-        Ok(Downloader::new(options)?
-            .with_stop(self.stop.clone())
-            .with_mirror(self.mirror()))
+        let ours = Downloader::through(options, self.brew_proxies())?;
+        let ours = self.brew_known_to(ours);
+        Ok(ours.with_stop(self.stop.clone()).with_mirror(self.mirror()))
     }
 
     /// Who to ask for what FERRO publishes, one after the other: the network, where each of

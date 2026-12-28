@@ -344,6 +344,7 @@ impl Ferro {
             auto_updates: found.auto_updates,
             ..CaskEntry::default()
         };
+        let greedy = self.brew_greedy(greedy, &entry.token);
         Ok(cask::has_another(here, &entry, greedy)
             && !(entry.auto_updates && self.cask_is_ahead(here, &entry.version)?))
     }

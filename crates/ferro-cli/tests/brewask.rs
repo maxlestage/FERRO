@@ -650,3 +650,33 @@ fn the_places_of_an_application_are_chosen() {
     );
     assert!(!world.brew("commands").split(", ").any(|line| line == "rm"));
 }
+
+#[test]
+fn the_files_of_the_settings_of_homebrew_are_read() {
+    let world = World::new();
+    let file = world.prefix().join("etc/homebrew/brew.env");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    world.said("install -n --yes suite", 0);
+    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_EMOJI=1\n\
+                HOMEBREW_BOTTLE_DOMAIN=https://me:secret@example.com/b\n";
+    std::fs::write(&file, text).unwrap();
+    let [_, err] = world.said("install -n --yes suite", 1);
+    assert!(
+        err.contains("HOMEBREW_FORBIDDEN_CASKS") && err.contains("brew.env"),
+        "{err}"
+    );
+    let said = world.brew("status");
+    assert!(said.contains("HOMEBREW_FORBIDDEN_CASKS=suite,"), "{said}");
+    assert!(
+        said.contains("HOMEBREW_NO_EMOJI=1  (for Homebrew only)"),
+        "{said}"
+    );
+    assert!(!said.contains("secret"), "{said}");
+    let [said, _] = world.said("status --json", 0);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let told = said["told"].as_array().unwrap();
+    assert!(
+        told.contains(&json!("HOMEBREW_FORBIDDEN_CASKS")),
+        "{told:?}"
+    );
+}

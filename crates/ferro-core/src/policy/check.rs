@@ -253,7 +253,8 @@ impl Ferro {
         if let Some(reason) = policy.no_vendor_checksum() {
             let index = self.brew_known()?;
             for cask in &casks {
-                let languages = wanted_languages(!cfg!(target_os = "macos"), Some(cask));
+                let languages =
+                    wanted_languages(self.brew_settings(), !cfg!(target_os = "macos"), Some(cask));
                 let version = cask.version.as_deref().unwrap_or("?");
                 // Homebrew does not write down whether there was one: its catalog knows, for
                 // the version it has now.

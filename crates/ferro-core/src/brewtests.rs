@@ -1163,3 +1163,110 @@ fn the_language_of_an_application_is_the_one_that_was_chosen() {
     cask(&mut ferro, Mode::Reinstall, &CaskOptions::default()).unwrap();
     assert_eq!(read(), "fr 1.1");
 }
+
+/// What an administrator, or the user, told Homebrew holds for who takes its place.
+#[test]
+fn what_homebrew_was_told_is_followed() {
+    use ferro_brew::settings::{Settings, Sources};
+    if !ready() {
+        return;
+    }
+    fn told(ferro: &mut Ferro, said: &[(&str, &str)]) {
+        let nowhere = Path::new("/nowhere");
+        let environment = said.iter();
+        let environment = environment
+            .map(|(name, value)| (format!("HOMEBREW_{name}"), (*value).to_owned()))
+            .collect();
+        ferro.brew_told = Settings::read(&Sources {
+            system: nowhere,
+            prefix: nowhere,
+            home: nowhere,
+            config: None,
+            environment,
+        })
+        .into();
+    }
+    let mut world = World::new();
+    world.publish("lib", "1.0", &[]);
+    world.publish("app", "1.0", &["lib"]);
+    let at = world.catalog.formulas.iter().position(|f| f.name == "lib");
+    world.catalog.formulas[at.unwrap()].license = Some("GPL-3.0-or-later".to_owned());
+    font(&mut world, "1.0", true);
+    let mut ferro = world.ferro();
+    let refused = |ferro: &mut Ferro, said: &[(&str, &str)]| {
+        told(ferro, said);
+        let error = install(ferro, &["app"], Mode::Install).unwrap_err();
+        error.to_string()
+    };
+    let owner = ("FORBIDDEN_OWNER", "the team");
+    let why = refused(&mut ferro, &[("FORBIDDEN_FORMULAE", "x lib"), owner]);
+    assert!(
+        why.contains("lib") && why.contains("forbidden by the team"),
+        "{why}"
+    );
+    let why = refused(&mut ferro, &[("FORBIDDEN_LICENSES", "GPL-3.0-or-later")]);
+    assert!(why.contains("licence"), "{why}");
+    refused(&mut ferro, &[("FORBIDDEN_TAPS", "homebrew/core")]);
+
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        ..CaskOptions::default()
+    };
+    for said in [
+        ("FORBIDDEN_CASKS", "font-test"),
+        ("FORBID_CASKS", "1"),
+        ("FORBIDDEN_CASK_ARTIFACTS", "font"),
+    ] {
+        told(&mut ferro, &[said]);
+        let error = cask(&mut ferro, Mode::Install, &options).unwrap_err();
+        assert!(error.to_string().contains("forbidden"), "{error}");
+    }
+    // A mirror that does not have a package leaves it to the one that does.
+    told(&mut ferro, &[("ARTIFACT_DOMAIN", "http://127.0.0.1:9")]);
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    install(&mut ferro, &["app"], Mode::Install).unwrap();
+
+    // What is not to be cleaned up stays, with what it needs.
+    ferro.brew_uninstall(&["app".to_owned()], false).unwrap();
+    let orphans = |ferro: &Ferro| ferro.brew_orphans().unwrap().len();
+    assert_eq!(orphans(&ferro), 1);
+    told(&mut ferro, &[("NO_CLEANUP_FORMULAE", "other,lib")]);
+    assert_eq!(orphans(&ferro), 0);
+
+    // An old catalog is renewed, unless only `update` is to do it.
+    let store = ferro.brew_store(&ferro.brew_tag().unwrap());
+    let etag = store.index_file().with_extension("etag");
+    let etag = std::fs::File::options().write(true).open(etag).unwrap();
+    let old = std::time::Duration::from_secs(30 * 24 * 3600);
+    etag.set_modified(std::time::SystemTime::now() - old)
+        .unwrap();
+    assert!(!ferro.brew_is_fresh(&store));
+    told(&mut ferro, &[("NO_AUTO_UPDATE", "1")]);
+    assert!(ferro.brew_is_fresh(&store));
+}
+
+/// `HOMEBREW_NO_SUDO`: nothing that takes the administrator is begun, even accepted.
+#[test]
+fn the_administrator_is_not_asked_when_homebrew_was_told_not_to() {
+    let mut world = World::new();
+    font(&mut world, "1.0", true);
+    let run = serde_json::json!({"type": "run", "command": {"path": "/bin/x"}, "sudo": true});
+    let steps = serde_json::json!({"postflight_steps": [{"steps": [run]}]});
+    world.catalog.casks[0].artifacts.push(steps);
+    let place = world.dir.path().join("fonts");
+    let options = CaskOptions {
+        places: vec![("fontdir".to_owned(), place.display().to_string())],
+        administrator: true,
+        vendor_programs: true,
+        no_sudo: true,
+        ..CaskOptions::default()
+    };
+    let mut ferro = world.ferro();
+    let refused = cask(&mut ferro, Mode::Install, &options).unwrap_err();
+    assert!(
+        refused.to_string().contains("HOMEBREW_NO_SUDO"),
+        "{refused}"
+    );
+    assert!(!place.exists());
+}

@@ -291,7 +291,7 @@ fn is_github(address: &str) -> bool {
 
 /// Whether files can be downloaded from there. On this machine, a mirror may do without https
 /// (the downloader has the same rule).
-fn is_address(text: &str) -> bool {
+pub fn is_address(text: &str) -> bool {
     ["https://", "http://127.0.0.1:", "http://localhost:"]
         .iter()
         .any(|start| text.len() > start.len() && text.starts_with(start))
