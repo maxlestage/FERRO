@@ -587,7 +587,19 @@ retire() {
     check "the packages are still there" "$prefix/bin/brew" list --versions
     check "brew install still works" "$prefix/bin/brew" install tree
     check "and uninstall" "$prefix/bin/brew" uninstall tree
+    # The bash of macOS, which is 3.2, and its zsh.
+    typed() {
+        PATH="$prefix/bin:/usr/bin:/bin" /bin/bash -c '. "$1/etc/bash_completion.d/brew"
+            COMP_LINE="$2" COMP_POINT=${#2}; _brew; echo "${COMPREPLY[*]}"' - "$prefix" "$1"
+    }
+    check "Tab completes a command" grep -qx uninstall <(typed "brew uninst")
+    check "and a package" grep -qw ripgrep <(typed "brew install ripgr")
+    check "and one with a version" grep -qw 3.13 <(typed "brew install python@3.1")
+    check "zsh has it" grep -qx _brew <(FPATH="$prefix/share/zsh/site-functions:$(/bin/zsh -fc 'echo $FPATH')" \
+        /bin/zsh -fc 'autoload -Uz compinit; compinit -u -D; echo $_comps[brew]')
     check "restore" "$ferro" brew restore
+    check "Homebrew's own completion is back" grep -q __brewcomp \
+        "$prefix/etc/bash_completion.d/brew"
     check "brew is Homebrew" grep -q '^Homebrew [0-9]' <(brew --version)
     check "with the same packages" diff "$work/theirs" <(versions)
     check "in order for itself" git -C "$(brew --repository)" status --porcelain

@@ -2899,7 +2899,10 @@ bundle export` and `ferro snapshot create` fail.
 ## `ferro completions <shell>`
 
 Prints the completion script of `bash`, `zsh`, `fish`, `elvish` or `powershell`:
-commands, options and their values. It needs no installation of FERRO.
+commands, options and their values, and in bash, zsh and fish the names of packages too: those of
+the catalogs for `ferro install`, those installed for `ferro uninstall`. Nothing is asked of the
+network. `--brew`: the script for the words of `brew`, which `ferro brew retire` puts by itself in
+the place of the one of Homebrew.
 
 ```sh
 ferro completions bash > ~/.local/share/bash-completion/completions/ferro

@@ -94,7 +94,7 @@ enum Step {
         from: PathBuf,
         to: PathBuf,
     },
-    /// The program put at `bin/brew`.
+    /// The program put at `bin/brew`, or what completes its words.
     Shim {
         at: PathBuf,
     },
@@ -594,18 +594,28 @@ fn put_aside(
         fs::rename(from, to).map_err(failed("move", from))?;
         at_each_step()?;
     }
+    let mut made_here = Vec::new();
     if let Some(text) = shim {
+        made_here.push((command, text.to_owned(), 0o755));
+        // Only in the place of those of Homebrew: its user has them.
+        for (place, shell) in shellenv::COMPLETIONS {
+            let place = root.join(place);
+            let was_there = moves.iter().any(|(from, _)| *from == place);
+            if let (true, Some(text)) = (was_there, shellenv::completion("brew", shell)) {
+                made_here.push((place, text, 0o644));
+            }
+        }
+    }
+    for (at, text, mode) in made_here {
         // Made aside, then put in place whole, and able to run.
         let made = aside.join(SHIM);
         fs::write(&made, text)
-            .and_then(|()| fs::set_permissions(&made, fs::Permissions::from_mode(0o755)))
+            .and_then(|()| fs::set_permissions(&made, fs::Permissions::from_mode(mode)))
             .map_err(failed("write", &made))?;
         at_each_step()?;
-        write(&Step::Shim {
-            at: command.clone(),
-        })?;
+        write(&Step::Shim { at: at.clone() })?;
         at_each_step()?;
-        fs::rename(&made, &command).map_err(failed("write", &command))?;
+        fs::rename(&made, &at).map_err(failed("write", &at))?;
         at_each_step()?;
     }
     write(&Step::Done {})?;
@@ -1019,11 +1029,14 @@ mod tests {
                 "Homebrew",
                 "share/doc/homebrew",
                 "share/man/man1/brew.1",
-                "etc/bash_completion.d/brew",
             ] {
                 assert!(!present(&root.join(gone)), "{gone}");
             }
             assert!(shellenv::is_shim(&root.join("bin/brew")));
+            // Tab completes the words of `brew` where it did, and nowhere else.
+            let completes = root.join("etc/bash_completion.d/brew");
+            assert!(shellenv::is_shim(&completes));
+            assert!(!present(&root.join("share/fish")));
             for kept in [
                 "Cellar/jq/1.8.2/bin/jq",
                 "opt/jq",

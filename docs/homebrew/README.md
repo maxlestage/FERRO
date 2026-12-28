@@ -189,7 +189,8 @@ they are, with the reason. From the first `ferro brew install` or `upgrade`, `fe
 list` and `ferro upgrade` include them.
 
 `ferro brew retire` puts Homebrew's own code aside, in one directory of the prefix. The
-packages do not move. The `brew` command stays and calls FERRO, so that scripts go on.
+packages do not move. The `brew` command stays and calls FERRO, so that scripts go on, and Tab
+still completes its words in bash, zsh and fish, where Homebrew had put its own completions.
 Before that, FERRO says what it knows would stop working, and names each package and each
 application that nobody will update any more, with its version and the reason: what comes
 from another source than Homebrew's own, what was compiled here or installed from a file,

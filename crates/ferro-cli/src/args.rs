@@ -509,6 +509,9 @@ pub enum Command {
     Completions {
         /// The shell
         shell: clap_complete::Shell,
+        /// For the words of `brew` (bash, zsh, fish)
+        #[arg(long)]
+        brew: bool,
     },
 }
 

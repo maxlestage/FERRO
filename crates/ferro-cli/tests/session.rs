@@ -555,7 +555,7 @@ fn when_what_it_tells_is_read_no_more_it_leaves() {
     let mut line = String::new();
     while !line.contains("\"install\"") {
         line.clear();
-        told.read_line(&mut line).unwrap();
+        assert!(told.read_line(&mut line).unwrap() > 0, "it left already");
     }
     drop(told);
     // It may have told all it has to before that, and be waiting for what is held.

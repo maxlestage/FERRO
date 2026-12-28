@@ -15,6 +15,7 @@ mod brewonly;
 mod brewservices;
 mod brewsync;
 mod cask;
+mod complete;
 mod formula;
 mod general;
 mod graph;
@@ -63,6 +64,10 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
         shell::hook_env(shell);
         return ExitCode::SUCCESS;
     }
+    if let Some(words) = complete::asked(&arguments) {
+        complete::answer(&words);
+        return ExitCode::SUCCESS;
+    }
     let mut cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
     let mut out = Output::new(cli.quiet, cli.json);
     let code = match answer(&mut cli, machine_policy, &mut out) {
@@ -91,7 +96,7 @@ fn answer(
 ) -> Result<ExitCode, ferro_core::Error> {
     // `ferro version` answers even when the installation cannot be opened.
     // Completions need no installation either: they describe the command line.
-    if let Command::Completions { shell } = &cli.command {
+    if let Command::Completions { shell, brew } = &cli.command {
         use clap::CommandFactory;
         // Those that are not for people are offered to nobody.
         let whole = Cli::command();
@@ -100,8 +105,12 @@ fn answer(
             .version(args::VERSION.as_str())
             .args(whole.get_arguments().cloned())
             .subcommands(shown.cloned());
-        let mut script = Vec::new();
-        clap_complete::generate(*shell, &mut command, "ferro", &mut script);
+        let program = if *brew { "brew" } else { "ferro" };
+        let own = ferro_core::homebrew::shellenv::completion(program, &shell.to_string());
+        let mut script = own.unwrap_or_default().into_bytes();
+        if script.is_empty() {
+            clap_complete::generate(*shell, &mut command, "ferro", &mut script);
+        }
         // A closed pipe (`| head`) is not an error.
         let _ = std::io::Write::write_all(&mut std::io::stdout(), &script);
         return Ok(ExitCode::SUCCESS);

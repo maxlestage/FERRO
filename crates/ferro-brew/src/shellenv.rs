@@ -107,7 +107,76 @@ esac
     )
 }
 
-/// Whether the program at `path` is the one of [`shim`], and not Homebrew's.
+/// Where a prefix has the completions of `brew`, and the shell each is for.
+pub const COMPLETIONS: [(&str, &str); 3] = [
+    ("etc/bash_completion.d/brew", "bash"),
+    ("share/zsh/site-functions/_brew", "zsh"),
+    ("share/fish/vendor_completions.d/brew.fish", "fish"),
+];
+
+/// What has a shell complete the words of `program` (`ferro` or `brew`), which is asked for
+/// them each time: the names of packages are among them.
+pub fn completion(program: &str, shell: &str) -> Option<String> {
+    let (first, script) = match shell {
+        "bash" => ("# Completion of PROGRAM", BASH),
+        "zsh" => ("#compdef PROGRAM", ZSH),
+        "fish" => ("# Completion of PROGRAM", FISH),
+        _ => return None,
+    };
+    let text = format!("{first}\n# {MARK}: written by FERRO.\n{script}");
+    Some(text.replace("PROGRAM", program))
+}
+
+/// Of the bash of macOS too, which is 3.2. It takes `python@3` for three words, so the line is
+/// read again, and it only wants what comes after the last of these signs.
+const BASH: &str = r#"_PROGRAM() {
+  local line="${COMP_LINE:0:COMP_POINT}" IFS=$' \t' now start said
+  local words
+  read -r -a words <<< "$line"
+  case "$line" in *[[:space:]]) words[${#words[@]}]="" ;; esac
+  now="${words[${#words[@]}-1]}"
+  start="${now%"${now##*[@:=]}"}"
+  COMPREPLY=()
+  while IFS=$'\t' read -r said _; do
+    case "$said" in
+      :files | "") ;;
+      "$now"*) COMPREPLY[${#COMPREPLY[@]}]="${said#"$start"}" ;;
+    esac
+  done < <(PROGRAM complete-words "${words[@]:1}" 2>/dev/null)
+}
+complete -o default -F _PROGRAM PROGRAM
+"#;
+
+const ZSH: &str = r#"_PROGRAM() {
+  local line value about
+  local -a found
+  while IFS= read -r line; do
+    [[ $line == :files ]] && { _files; return }
+    value="${line%%$'\t'*}"
+    about="${line#"$value"}"
+    found+=("${value//:/\\:}${about:+:${about#$'\t'}}")
+  done < <(PROGRAM complete-words "${(@Q)words[2,CURRENT]}" 2>/dev/null)
+  _describe PROGRAM found
+}
+if [ "$funcstack[1]" = "_PROGRAM" ]; then _PROGRAM "$@"; else compdef _PROGRAM PROGRAM; fi
+"#;
+
+const FISH: &str = r#"function __PROGRAM_words
+    set -l words (commandline -opc)
+    set -l now (commandline -ct)
+    test -n "$now"; or set now ''
+    set -l found (PROGRAM complete-words $words[2..-1] $now 2>/dev/null)
+    if test "$found[1]" = ':files'
+        __fish_complete_path $now
+    else
+        printf '%s\n' $found
+    end
+end
+complete -c PROGRAM -f -a '(__PROGRAM_words)'
+"#;
+
+/// Whether the program at `path` is the one of [`shim`], and not Homebrew's, or what
+/// [`completion`] gave.
 pub fn is_shim(path: &Path) -> bool {
     let mut start = Vec::new();
     std::fs::File::open(path)

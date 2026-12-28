@@ -2065,8 +2065,11 @@ fn completions_are_printed_for_each_shell() {
             "{shell}: {}",
             &script[..script.len().min(200)]
         );
+        // The others ask FERRO for the words, each time.
+        let asks = script.contains("ferro complete-words");
+        assert_eq!(asks, ["bash", "zsh", "fish"].contains(&shell), "{shell}");
         assert!(
-            script.contains("bundle") && script.contains("rollback"),
+            asks || script.contains("bundle") && script.contains("rollback"),
             "{shell}"
         );
         // Those that people do not type.
@@ -2076,6 +2079,38 @@ fn completions_are_printed_for_each_shell() {
     }
     let output = world.ferro(&["completions", "tcsh"]);
     assert_eq!(output.status.code(), Some(2));
+    assert!(
+        world
+            .ok(&["completions", "zsh", "--brew"])
+            .starts_with("#compdef brew\n")
+    );
+
+    // In a shell, the line being typed.
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_ferro"))
+        .parent()
+        .unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let typed = |line: &str| {
+        let script = format!(
+            "{}\nCOMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; _ferro; echo \"${{COMPREPLY[*]}}\"",
+            world.ok(&["completions", "bash"])
+        );
+        let output = Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", &path)
+            .env("HOME", world.dir.path())
+            .env("FERRO_HOME", world.home())
+            .output()
+            .unwrap();
+        text(&output.stdout).trim().to_owned()
+    };
+    assert_eq!(typed("ferro uninst"), "uninstall");
+    assert_eq!(typed("ferro brew services sta"), "start");
+    assert_eq!(
+        typed("ferro brew upgrade --severity "),
+        "low medium high critical"
+    );
+    assert_eq!(typed("ferro install --no-such"), "");
     // No installation is needed.
     assert!(!world.home().exists());
 }

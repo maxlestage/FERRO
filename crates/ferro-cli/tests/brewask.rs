@@ -887,3 +887,16 @@ fn the_tools_of_versions_find_those_of_homebrew() {
     let [_, err] = world.said("nodenv-sync", 0);
     assert!(err.contains("No version of node is installed."), "{err}");
 }
+
+#[test]
+fn tab_proposes_the_packages_that_can_come_there() {
+    let world = World::new();
+    world.keg("app", "1.0", json!({}));
+    world.brew("alias mine=list");
+    assert_eq!(world.brew("complete-words install su"), "suite");
+    assert_eq!(world.brew("complete-words uninstall su"), "");
+    assert_eq!(world.brew("complete-words uninstall ap"), "app");
+    assert_eq!(world.brew("complete-words uninstall --cask ap"), "");
+    assert_eq!(world.brew("complete-words upgrade --formula ap"), "app");
+    assert_eq!(world.brew("complete-words min"), "mine");
+}
