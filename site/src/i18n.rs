@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 64],
+    pub history_list: [(&'static str, &'static str); 65],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.66 · ",
+        "Version 0.67 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.66: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.67: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1226,11 +1226,15 @@ pub const EN: Texts = Texts {
             "0.66",
             "What you, or the administrator of the machine, told Homebrew goes on counting. FERRO reads the same brew.env files, in the same order: the packages, applications and licences that are forbidden are refused, with who forbids them and in which file; the mirrors and the proxies of a company serve; and HOMEBREW_NO_SUDO refuses what needs the administrator. ferro brew bundle also knows what other sources installed, and ferro brew config shows all these settings.",
         ),
+        (
+            "0.67",
+            "The words you added to brew go on working. The shortcuts made with brew alias stay in the same files, that Homebrew finds again if it comes back; ferro brew alias and unalias add and remove them. Your own brew-name programs answer to brew name as before.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.66.",
+        lead: "Short answers, true to FERRO 0.67.",
     },
     faq_list: [
         (
@@ -1368,7 +1372,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.66 · ",
+        "Version 0.67 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2300,7 +2304,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.66 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.67 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2733,11 +2737,15 @@ pub const FR: Texts = Texts {
             "0.66",
             "Ce que vous, ou l'administrateur de la machine, avez dit à Homebrew continue de compter. FERRO lit les mêmes fichiers brew.env, dans le même ordre : les paquets, les applications et les licences interdits sont refusés, avec qui les interdit et dans quel fichier ; les miroirs et les proxys d'une entreprise servent ; et HOMEBREW_NO_SUDO refuse ce qui demande l'administrateur. ferro brew bundle connaît aussi ce que d'autres sources ont installé, et ferro brew config montre tous ces réglages.",
         ),
+        (
+            "0.67",
+            "Les mots que vous avez ajoutés à brew continuent de marcher. Les raccourcis faits avec brew alias restent dans les mêmes fichiers, que Homebrew retrouve s'il revient ; ferro brew alias et unalias en ajoutent et en retirent. Vos propres programmes brew-nom répondent à brew nom comme avant.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.66.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.67.",
     },
     faq_list: [
         (
@@ -2883,7 +2891,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.66 · ",
+        "Versión 0.67 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3803,7 +3811,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.66: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.67: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4233,11 +4241,15 @@ pub const ES: Texts = Texts {
             "0.66",
             "Lo que usted, o el administrador de la máquina, dijo a Homebrew sigue contando. FERRO lee los mismos archivos brew.env, en el mismo orden: los paquetes, las aplicaciones y las licencias prohibidos se rechazan, con quién los prohíbe y en qué archivo; sirven los espejos y los proxies de una empresa; y HOMEBREW_NO_SUDO rechaza lo que necesita al administrador. ferro brew bundle conoce también lo que instalaron otras fuentes, y ferro brew config muestra todos estos ajustes.",
         ),
+        (
+            "0.67",
+            "Las palabras que usted añadió a brew siguen funcionando. Los atajos hechos con brew alias quedan en los mismos archivos, que Homebrew vuelve a encontrar si regresa; ferro brew alias y unalias los añaden y los quitan. Sus propios programas brew-nombre responden a brew nombre como antes.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.66.",
+        lead: "Respuestas breves, fieles a FERRO 0.67.",
     },
     faq_list: [
         (

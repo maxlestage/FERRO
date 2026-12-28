@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewListed, CaskArgs};
+use crate::brewalias;
 use crate::brewask;
 use crate::brewbundle;
 use crate::brewjson;
@@ -55,7 +56,17 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("uninstal") => "uninstall",
             Some("post_install") => "postinstall",
             Some("doctor" | "dr") => {
+                let list = arguments.iter().skip(at + 1).any(|a| a == "--list-checks");
+                if list {
+                    let asked = "doctor --list-checks";
+                    arguments.splice(at.., ["not-here", "--", asked].map(OsString::from));
+                    return arguments;
+                }
                 // The whole installation is checked at once.
+                arguments.retain(|a| {
+                    let a = a.to_str().unwrap_or_default();
+                    !a.starts_with("check_") && !matches!(a, "-D" | "--audit-debug")
+                });
                 arguments.remove(at - 1);
                 arguments[at - 1] = "doctor".into();
                 return arguments;
@@ -64,6 +75,10 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         };
         if not_here(command).is_some() {
             arguments.splice(at..at, ["not-here", "--"].map(OsString::from));
+            return arguments;
+        }
+        if brewalias::program(command).is_some() && !is_command(command) {
+            arguments.splice(at..at, ["own", "--"].map(OsString::from));
             return arguments;
         }
         if !command.is_empty() {
@@ -120,6 +135,25 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
     arguments
 }
 
+/// Whether a word is a command of `brew` already, here or in Homebrew.
+fn is_command(word: &str) -> bool {
+    // Those that `as_ferro` turns into others.
+    let turned = [
+        "up",
+        "update-if-needed",
+        "config",
+        "ln",
+        "instal",
+        "uninstal",
+        "post_install",
+        "doctor",
+        "dr",
+    ];
+    turned.contains(&word)
+        || not_here(word).is_some()
+        || commands(true).iter().any(|command| command == word)
+}
+
 /// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
@@ -151,7 +185,6 @@ fn not_here(command: &str) -> Option<&'static str> {
              `ferro brew info` says what is known of a package"
         }
         "--env" | "sh" | "exec" => "it gives a command the environment Homebrew makes for it",
-        "alias" | "unalias" => "it is about the words added to Homebrew's own command",
         "as-brew-user" | "as-console-user" | "gist-logs" | "mcp-server" | "nodenv-sync"
         | "pyenv-sync" | "rbenv-sync" | "setup-ruby" | "version-install" | "which-update" => {
             "it is about Homebrew itself"
@@ -247,6 +280,7 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
     let runs = "the catalog says what a package needs to run, and nothing of what it takes to \
                 compile or to test it";
     Some(match (command, option) {
+        ("doctor", "--list-checks") => "`ferro doctor` checks the whole installation at once",
         (
             "install" | "reinstall" | "upgrade" | "fetch",
             "-s"
@@ -671,7 +705,16 @@ pub fn run(
                 return Ok(ExitCode::FAILURE);
             }
         }
-        BrewCommand::Commands { include_aliases } => names(&commands(*include_aliases), out),
+        BrewCommand::Commands { include_aliases } => {
+            let mut all = commands(*include_aliases);
+            all.extend(brewalias::names());
+            names(&all, out);
+        }
+        BrewCommand::Alias { name, edit } => {
+            return brewalias::alias(ferro, name.as_deref(), *edit, is_command, out);
+        }
+        BrewCommand::Unalias { names } => brewalias::unalias(ferro, names)?,
+        BrewCommand::Own { command, rest } => return brewalias::run(ferro, command, rest, out),
         BrewCommand::NotHere { command, .. } => {
             let why = match command.split_once(' ') {
                 Some((command, option)) => option_not_here(command, option),
@@ -2723,6 +2766,11 @@ mod tests {
         assert_eq!(read("ferro brew --prefix jq"), "ferro brew prefix jq");
         assert_eq!(read("ferro brew --repo"), "ferro brew repository");
         assert_eq!(read("ferro brew doctor"), "ferro doctor");
+        assert_eq!(read("ferro brew doctor -D check_for_x"), "ferro doctor");
+        assert_eq!(
+            read("ferro brew doctor --list-checks"),
+            "ferro brew not-here -- doctor --list-checks"
+        );
         assert_eq!(read("ferro brew list -1"), "ferro brew list");
         assert_eq!(
             read("ferro brew cleanup -s --prune=all"),

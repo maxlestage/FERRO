@@ -466,7 +466,7 @@ fn would_go(packages: &[String], casks: &[String], out: &Output) {
     }
 }
 
-fn edit(ferro: &Ferro, path: &Path) -> Result<ExitCode, Error> {
+pub fn edit(ferro: &Ferro, path: &Path) -> Result<ExitCode, Error> {
     if path == Path::new("-") {
         return refused("the standard input is not a file to edit");
     }

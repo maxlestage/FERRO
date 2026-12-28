@@ -6,6 +6,7 @@ mod administrator;
 mod args;
 mod back;
 mod brew;
+mod brewalias;
 mod brewask;
 mod brewbundle;
 mod brewjson;

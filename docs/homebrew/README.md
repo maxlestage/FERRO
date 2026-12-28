@@ -40,7 +40,7 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
 `desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
-`which-formula`, `formulae`, `casks`, `commands`, `autoremove`,
+`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
@@ -246,6 +246,24 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),
   `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
   `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
+
+### Your own words for `brew`
+
+```sh
+ferro brew alias up2='upgrade --greedy'   # then `brew up2`, or `ferro brew up2`
+ferro brew alias big='!du -sh'            # `!`: another program than `brew`
+ferro brew alias                          # those there are (`--edit`: in your editor)
+ferro brew unalias up2 big
+```
+
+- Those you have already go on working. They are kept where Homebrew keeps them
+  (`~/.config/brew-aliases` or `~/.brew-aliases`), in the same form: Homebrew finds yours again
+  if it comes back.
+- A program `brew-<name>` of your `PATH` is run by `brew <name>` too, told where the packages are
+  (`HOMEBREW_PREFIX`, `HOMEBREW_CELLAR`, `HOMEBREW_REPOSITORY`, `HOMEBREW_CACHE`).
+  `ferro brew commands` lists them.
+- A command that `brew` has cannot be replaced. Those that come from another source, in Ruby
+  (`brew cu`), are not run.
 
 ### What Homebrew was told
 

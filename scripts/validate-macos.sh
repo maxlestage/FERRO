@@ -495,6 +495,15 @@ told() {
     check "Homebrew removes it" brew uninstall sl
     rm "$file"
     [ ! -f "$work/brew.env" ] || cp "$work/brew.env" "$file"
+    # The aliases of the one are those of the other.
+    check "Homebrew adds an alias" brew alias "theirs=!echo said"
+    check "FERRO runs it" grep -x "said twice" <("$ferro" brew theirs twice)
+    check "FERRO adds one" "$ferro" brew alias "ours=!echo said"
+    check "Homebrew runs it" grep -x "said twice" <(brew ours twice)
+    check "both tell the same" diff <(brew alias | sort) <("$ferro" brew alias | sort)
+    check "FERRO removes theirs" "$ferro" brew unalias theirs
+    check "Homebrew removes ours" brew unalias ours
+    check "none is left" diff /dev/null <("$ferro" brew alias)
 }
 
 services() {

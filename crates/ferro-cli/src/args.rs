@@ -1337,6 +1337,26 @@ pub enum BrewCommand {
         #[arg(long)]
         include_aliases: bool,
     },
+    /// Your own words for `brew` (`brew alias up2='upgrade --greedy'`, then `brew up2`), kept
+    /// where Homebrew keeps them
+    Alias {
+        /// The name to show, or `<name>=<command>` to add one: a `!` before the command runs
+        /// another program than `brew`
+        name: Option<String>,
+        /// Open it, or all of them, in your editor
+        #[arg(long)]
+        edit: bool,
+    },
+    /// Remove some of these words
+    #[command(arg_required_else_help = true)]
+    Unalias { names: Vec<String> },
+    /// One the user added
+    #[command(hide = true)]
+    Own {
+        command: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<std::ffi::OsString>,
+    },
     /// One Homebrew has, and FERRO does not
     #[command(hide = true)]
     NotHere {
