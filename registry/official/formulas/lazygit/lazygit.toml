@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "lazygit"
-version = "0.68.0"
+version = "0.69.0"
 description = "A simple terminal interface for git"
 homepage = "https://github.com/jesseduffield/lazygit"
 repository = "https://github.com/jesseduffield/lazygit"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_darwin_arm64.tar.gz"
-sha256 = "fe9fec74347dd42eb82d89c85ad0cfc8182b127d64ab1abc10168ae5c810862e"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.69.0/lazygit_0.69.0_darwin_arm64.tar.gz"
+sha256 = "244401b25c72483ca2dba9d82d0f1bcc966d8a9447416248e40fcfda02afd71c"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_darwin_x86_64.tar.gz"
-sha256 = "c1959acf74a07087eb5892a7064981a16b8438973723950a2936d6e76a3b1901"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.69.0/lazygit_0.69.0_darwin_x86_64.tar.gz"
+sha256 = "13aa1d55df4105924720168ffcde5ea59d819361854c5189d74806f9221953da"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_linux_x86_64.tar.gz"
-sha256 = "a6d8b2b1e193f5a51cd69d7f33009d38842e57740a38099deb0a2865cd7c58a4"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.69.0/lazygit_0.69.0_linux_x86_64.tar.gz"
+sha256 = "d4455e225c3bf0647175fec5469ba0bd0e356f165d6606c0ea7691d7d1f08108"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_linux_arm64.tar.gz"
-sha256 = "13b33efd07da18bb72728c794aafbcd5a5f6dd21ad427a235e4edf161660ccce"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.69.0/lazygit_0.69.0_linux_arm64.tar.gz"
+sha256 = "ab0770a6fc15f30642f0840b7fa36c50f718b153c4c1d5f81516249b8b3f6f93"
 
 [install]
 bin = ["lazygit"]

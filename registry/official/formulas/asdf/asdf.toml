@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "asdf"
-version = "0.20.2"
+version = "0.20.3"
 description = "Manage the versions of many tools and languages with plugins"
 homepage = "https://asdf-vm.com"
 repository = "https://github.com/asdf-vm/asdf"
@@ -17,26 +17,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-darwin-arm64.tar.gz"
-sha256 = "81638f812ec0e6bf8fe6f446f92a270f5682d001d1b15aa93e87fe6805e4ab3c"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.3/asdf-v0.20.3-darwin-arm64.tar.gz"
+sha256 = "240c412e2d7ffa72da0f87a598c91de22abf6c0a9640c6427530653f55474a0c"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-darwin-amd64.tar.gz"
-sha256 = "fc5574d5dba4a324337952e0f023fe91a2fefa8a7c86af012eb7cb62094e9900"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.3/asdf-v0.20.3-darwin-amd64.tar.gz"
+sha256 = "a9bfb613735e9f08fe046b82355de53342ee52d0505d29eef2d575809eb28444"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-linux-amd64.tar.gz"
-sha256 = "6d45e6fab12f50a259b5643adf06a2e77af30a87300b4402440eda09af467a6d"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.3/asdf-v0.20.3-linux-amd64.tar.gz"
+sha256 = "25b1521a800d1f6b4428666e17bea39e6f6775823b0713695a884b0589ccab13"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.2/asdf-v0.20.2-linux-arm64.tar.gz"
-sha256 = "356e135a608bdfba34038c1f18c4b82434d7b6d546e30dbf372c61baaa2f442c"
+url = "https://github.com/asdf-vm/asdf/releases/download/v0.20.3/asdf-v0.20.3-linux-arm64.tar.gz"
+sha256 = "afb98cf77bdf44742f8b59690b01e60c41111d58176e67eb683c9ed87dcd95ca"
 
 [install]
 bin = ["asdf"]

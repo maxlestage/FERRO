@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "flyctl"
-version = "0.5.41"
+version = "0.5.42"
 description = "The command-line tool of Fly.io"
 homepage = "https://fly.io/docs/flyctl/"
 repository = "https://github.com/superfly/flyctl"
@@ -16,26 +16,26 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/superfly/flyctl/releases/download/v0.5.41/flyctl_0.5.41_macOS_arm64.tar.gz"
-sha256 = "e2ffde8fec43034f2b0b15721bf29e2a3a8a5c152f87b6f34ceb9f77719c7312"
+url = "https://github.com/superfly/flyctl/releases/download/v0.5.42/flyctl_0.5.42_macOS_arm64.tar.gz"
+sha256 = "ba3534b08c9479bb2f543f391e9cc5b35f8a73eefc634585146b5b63d938b87a"
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/superfly/flyctl/releases/download/v0.5.41/flyctl_0.5.41_macOS_x86_64.tar.gz"
-sha256 = "e5f8e7c42dba58b1b2cd6894c3c28c43f085ba9df42cfbc10efc570bd121ccf9"
+url = "https://github.com/superfly/flyctl/releases/download/v0.5.42/flyctl_0.5.42_macOS_x86_64.tar.gz"
+sha256 = "65bd7faa3f14ad390e0bb6291fc4865cf5b76ff98bb20c800e0410163af41212"
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/superfly/flyctl/releases/download/v0.5.41/flyctl_0.5.41_Linux_x86_64.tar.gz"
-sha256 = "dc28468e4c998e3c2f40dbd20cb76ab78a00e79300617706eb4f5bbd25abd303"
+url = "https://github.com/superfly/flyctl/releases/download/v0.5.42/flyctl_0.5.42_Linux_x86_64.tar.gz"
+sha256 = "d6f84b79fc986403c0f569b55164e59348d80d2a6645ca618a507b7e3c658493"
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/superfly/flyctl/releases/download/v0.5.41/flyctl_0.5.41_Linux_arm64.tar.gz"
-sha256 = "77c9b1c8e19fecb04d59cad74dfa7d3a2be8a94a430f9d940cda6c1f603ca813"
+url = "https://github.com/superfly/flyctl/releases/download/v0.5.42/flyctl_0.5.42_Linux_arm64.tar.gz"
+sha256 = "5051072d31c00eca513ede9fb9ec78b5de8c2c1e8ffba0755e19d5abe8a67e27"
 
 [install]
 bin = ["flyctl"]

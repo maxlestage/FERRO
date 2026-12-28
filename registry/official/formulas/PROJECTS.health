@@ -1,18 +1,18 @@
 # What the projects of these packages say of themselves. Written by `ferro formula bump --health`;
 # `instead` is written by hand, and kept.
 schema = 1
-checked = "2026-12-24"
+checked = "2026-12-28"
 
 [packages]
 "actionlint" = { repository = "https://github.com/rhysd/actionlint", latest = "1.7.12", released = "2026-03-30" }
 "age" = { repository = "https://github.com/FiloSottile/age", latest = "1.4.0", released = "2026-12-01" }
-"asdf" = { repository = "https://github.com/asdf-vm/asdf", latest = "0.20.2", released = "2026-09-22" }
+"asdf" = { repository = "https://github.com/asdf-vm/asdf", latest = "0.20.3", released = "2026-12-24" }
 "ast-grep" = { repository = "https://github.com/ast-grep/ast-grep", latest = "0.51.4", released = "2026-12-12" }
 "atuin" = { repository = "https://github.com/atuinsh/atuin", latest = "18.29.0", released = "2026-12-18" }
 "azcopy" = { repository = "https://github.com/Azure/azure-storage-azcopy", latest = "10.34.4", released = "2026-12-18" }
 "bat" = { repository = "https://github.com/sharkdp/bat", latest = "0.27.0", released = "2026-11-28" }
 "biome" = { repository = "https://github.com/biomejs/biome", latest = "2.6.12", released = "2026-12-22" }
-"bottom" = { repository = "https://github.com/ClementTsang/bottom", latest = "0.15.0", released = "2026-11-01" }
+"bottom" = { repository = "https://github.com/ClementTsang/bottom", latest = "0.16.1", released = "2026-12-25" }
 "buf" = { repository = "https://github.com/bufbuild/buf", latest = "1.76.0", released = "2026-12-03" }
 "bun" = { repository = "https://github.com/oven-sh/bun", latest = "1.5.0", released = "2026-12-18" }
 "caddy" = { repository = "https://github.com/caddyserver/caddy", latest = "2.11.9", released = "2026-11-05" }
@@ -32,15 +32,16 @@ checked = "2026-12-24"
 "docker-buildx" = { repository = "https://github.com/docker/buildx", latest = "0.39.1", released = "2026-11-19" }
 "docker-compose" = { repository = "https://github.com/docker/compose", latest = "5.8.1", released = "2026-11-27" }
 "doctl" = { repository = "https://github.com/digitalocean/doctl", latest = "2.20.0", released = "2026-12-21" }
+"dotnet" = { repository = "https://github.com/dotnet/dotnet", latest = "10.0.405", released = "2026-12-08" }
 "dprint" = { repository = "https://github.com/dprint/dprint", latest = "0.67.2", released = "2026-12-21" }
 "dua-cli" = { repository = "https://github.com/Byron/dua-cli", latest = "3.2.0", released = "2026-12-13" }
 "duf" = { repository = "https://github.com/muesli/duf", latest = "0.9.1", released = "2025-09-08" }
 "dust" = { repository = "https://github.com/bootandy/dust", latest = "1.2.8", released = "2026-11-25" }
 "eza" = { repository = "https://github.com/eza-community/eza", latest = "0.23.5", released = "2026-07-09" }
 "fd" = { repository = "https://github.com/sharkdp/fd", latest = "10.5.2", released = "2026-11-07" }
-"flyctl" = { repository = "https://github.com/superfly/flyctl", latest = "0.5.41", released = "2026-12-23" }
+"flyctl" = { repository = "https://github.com/superfly/flyctl", latest = "0.5.42", released = "2026-12-24" }
 "fnm" = { repository = "https://github.com/Schniz/fnm", latest = "1.39.0", released = "2026-03-06" }
-"fzf" = { repository = "https://github.com/junegunn/fzf", latest = "0.76.0", released = "2026-12-14" }
+"fzf" = { repository = "https://github.com/junegunn/fzf", latest = "0.77.0", released = "2026-12-26" }
 "gh" = { repository = "https://github.com/cli/cli", latest = "2.108.0", released = "2026-12-16" }
 "git-cliff" = { repository = "https://github.com/orhun/git-cliff", latest = "2.14.2", released = "2026-09-18" }
 "git-lfs" = { repository = "https://github.com/git-lfs/git-lfs", latest = "3.8.1", released = "2026-10-22" }
@@ -67,14 +68,14 @@ checked = "2026-12-24"
 "kubectl" = { repository = "https://github.com/kubernetes/kubernetes", latest = "1.38.0", released = "2026-12-16", by = "file" }
 "kustomize" = { repository = "https://github.com/kubernetes-sigs/kustomize", latest = "5.8.3", released = "2026-10-08" }
 "lazydocker" = { repository = "https://github.com/jesseduffield/lazydocker", latest = "0.25.2", released = "2026-04-19" }
-"lazygit" = { repository = "https://github.com/jesseduffield/lazygit", latest = "0.68.0", released = "2026-12-12" }
+"lazygit" = { repository = "https://github.com/jesseduffield/lazygit", latest = "0.69.0", released = "2026-12-25" }
 "lf" = { repository = "https://github.com/gokcehan/lf", latest = "42", released = "2026-07-31" }
-"lima" = { repository = "https://github.com/lima-vm/lima", latest = "2.3.1", released = "2026-12-07" }
+"lima" = { repository = "https://github.com/lima-vm/lima", latest = "2.3.2", released = "2026-12-24" }
 "lsd" = { repository = "https://github.com/lsd-rs/lsd", latest = "1.2.0", released = "2025-10-12" }
 "mdbook" = { repository = "https://github.com/rust-lang/mdBook", latest = "0.5.4", released = "2026-07-06" }
 "micro" = { repository = "https://github.com/micro-editor/micro", latest = "2.0.15", released = "2025-12-31" }
 "miller" = { repository = "https://github.com/johnkerl/miller", latest = "6.25.0", released = "2026-12-21" }
-"mise" = { repository = "https://github.com/jdx/mise", latest = "2026.12.16", released = "2026-12-23" }
+"mise" = { repository = "https://github.com/jdx/mise", latest = "2026.12.21", released = "2026-12-28" }
 "mkcert" = { repository = "https://github.com/FiloSottile/mkcert", latest = "1.4.4", released = "2022-04-26" }
 "moor" = { repository = "https://github.com/walles/moor", latest = "2.20.0", released = "2026-12-19" }
 "neovim" = { repository = "https://github.com/neovim/neovim", latest = "0.13.0", released = "2026-12-09" }
@@ -82,20 +83,28 @@ checked = "2026-12-24"
 "node" = { repository = "https://github.com/nodejs/node", latest = "26.15.1", released = "2026-12-17" }
 "nushell" = { repository = "https://github.com/nushell/nushell", latest = "0.118.0", released = "2026-12-19" }
 "oha" = { repository = "https://github.com/hatoo/oha", latest = "1.17.0", released = "2026-11-14" }
+"openjdk" = { repository = "https://github.com/adoptium/temurin25-binaries", newest = "25.0.5.1+2", released = "2026-11-18", by = "file" }
 "opentofu" = { repository = "https://github.com/opentofu/opentofu", latest = "1.13.13", released = "2026-12-22" }
 "oras" = { repository = "https://github.com/oras-project/oras", latest = "1.5.0", released = "2026-12-16" }
 "ouch" = { repository = "https://github.com/ouch-org/ouch", latest = "0.8.3", released = "2026-09-13" }
 "ov" = { repository = "https://github.com/noborus/ov", latest = "0.55.0", released = "2026-09-29" }
 "pandoc" = { repository = "https://github.com/jgm/pandoc", latest = "3.15", released = "2026-12-17" }
 "pastel" = { repository = "https://github.com/sharkdp/pastel", latest = "0.12.0", released = "2026-02-14" }
-"pnpm" = { repository = "https://github.com/pnpm/pnpm", latest = "12.30.1", released = "2026-12-17" }
+"pnpm" = { repository = "https://github.com/pnpm/pnpm", latest = "12.31.0", released = "2026-12-25" }
 "powershell" = { repository = "https://github.com/PowerShell/PowerShell", latest = "7.7.1", released = "2026-12-08" }
 "procs" = { repository = "https://github.com/dalance/procs", latest = "0.14.12", released = "2026-06-25" }
 "protoc" = { repository = "https://github.com/protocolbuffers/protobuf", latest = "37.1", released = "2026-12-18" }
+"python" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.15.3+20261215", released = "2026-12-15" }
+"python3.12" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.12.16+20261215", released = "2026-12-15" }
+"python3.13" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.13.18+20261215", released = "2026-12-15" }
+"python3.14" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.14.11+20261215", released = "2026-12-15" }
+"python3.15" = { repository = "https://github.com/astral-sh/python-build-standalone", latest = "3.15.3+20261215", released = "2026-12-15" }
 "rclone" = { repository = "https://github.com/rclone/rclone", latest = "1.76.1", released = "2026-12-09" }
 "ripgrep" = { repository = "https://github.com/BurntSushi/ripgrep", latest = "16.0.0", released = "2026-11-22" }
 "rtk" = { repository = "https://github.com/rtk-ai/rtk", latest = "1.4.0", released = "2026-12-16" }
 "ruff" = { repository = "https://github.com/astral-sh/ruff", latest = "0.17.8", released = "2026-12-17" }
+"rustup" = { repository = "https://github.com/rust-lang/rustup", latest = "1.29.4", released = "2026-12-17", by = "file" }
+"rythme" = { repository = "https://github.com/maxlestage/Rythme" }
 "sccache" = { repository = "https://github.com/mozilla/sccache", latest = "0.23.0", released = "2026-12-23" }
 "sd" = { repository = "https://github.com/chmln/sd", latest = "1.1.0", released = "2026-02-25" }
 "shellcheck" = { repository = "https://github.com/koalaman/shellcheck", latest = "0.12.0", released = "2026-12-03" }
@@ -117,9 +126,9 @@ checked = "2026-12-24"
 "typos" = { repository = "https://github.com/crate-ci/typos", latest = "1.53.0", released = "2026-12-01" }
 "typst" = { repository = "https://github.com/typst/typst", latest = "0.15.1", released = "2026-07-17" }
 "uv" = { repository = "https://github.com/astral-sh/uv", latest = "0.14.0", released = "2026-12-17" }
-"vale" = { repository = "https://github.com/vale-cli/vale", latest = "3.33.1", released = "2026-12-22" }
+"vale" = { repository = "https://github.com/vale-cli/vale", latest = "3.33.2", released = "2026-12-26" }
 "wasmtime" = { repository = "https://github.com/bytecodealliance/wasmtime", latest = "52.0.1", released = "2026-12-22" }
-"watchexec" = { repository = "https://github.com/watchexec/watchexec", latest = "2.9.1", released = "2026-12-12" }
+"watchexec" = { repository = "https://github.com/watchexec/watchexec", latest = "2.10.0", released = "2026-12-28" }
 "xh" = { repository = "https://github.com/ducaale/xh", latest = "0.26.3", released = "2026-10-21" }
 "yazi" = { repository = "https://github.com/sxyazi/yazi", latest = "26.9.1", released = "2026-09-01" }
 "yq" = { repository = "https://github.com/mikefarah/yq", latest = "4.55.1", released = "2026-12-13" }

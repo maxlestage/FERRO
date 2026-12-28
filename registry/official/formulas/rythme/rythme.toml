@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "rythme"
-version = "4.0.2"
+version = "5.3.0"
 description = "A simple programming language with help everywhere"
 homepage = "https://maxlestage.github.io/Rythme/"
 repository = "https://github.com/maxlestage/Rythme"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-macos-arm64.tar.gz"
-sha256 = "4bc42fa80d54b5df3b17f8b2fd21aed05678f893150b9e3f1c52672dcc72e159"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v5.3.0/rythme-macos-arm64.tar.gz"
+sha256 = "45f5e3f56cf94af94ae31dab23e4c173760e0bd9956682a43005f64135db2e24"
 strip_components = 0
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-macos-x86_64.tar.gz"
-sha256 = "b52117a9893246f3daab0784d91523e4c5c0b11341c2902b3911e54e63cc71fa"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v5.3.0/rythme-macos-x86_64.tar.gz"
+sha256 = "6bc3946d4d46efbbb192c60de81e22757cdd3dbfb94d8135a4280e4f60836f74"
 strip_components = 0
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-linux-x86_64.tar.gz"
-sha256 = "9806e185a4b5e9a9bb6867fe5ce649ae28c764c5d7121bc977f4760e498b1c3c"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v5.3.0/rythme-linux-x86_64.tar.gz"
+sha256 = "63b352ea190977f1103d21754939bbfe99f0575d4bbcbae17b4b2b9c191195b2"
 strip_components = 0
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v4.0.2/rythme-linux-arm64.tar.gz"
-sha256 = "06578cf8ae6b17b0d785c2d674307f5eb2df849ccf0df98dad41e26ba1be2f0d"
+url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/releases/v5.3.0/rythme-linux-arm64.tar.gz"
+sha256 = "9bc31cd90bdc8948051e0ff94dc8ce1357aad0d713c3e545ebf25405c0322608"
 strip_components = 0
 
 [install]
