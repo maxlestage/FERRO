@@ -117,6 +117,7 @@ struct World {
     library: PathBuf,
     administrator: bool,
     leave_open: bool,
+    no_commands: bool,
     vendor_programs: bool,
 }
 
@@ -146,6 +147,7 @@ impl World {
             library,
             administrator: false,
             leave_open: false,
+            no_commands: false,
             vendor_programs: false,
         }
     }
@@ -162,6 +164,7 @@ impl World {
             administrator: self.administrator,
             vendor_programs: self.vendor_programs,
             leave_open: self.leave_open,
+            no_commands: self.no_commands,
             host: Some("com.example.terminal"),
         }
     }
@@ -1513,6 +1516,37 @@ fn completions_come_from_the_program() {
     assert_eq!(fs::read_to_string(&zsh).unwrap(), "gen completion zsh");
     world.uninstall("tool").unwrap();
     assert!(!bash.exists() && !zsh.exists());
+}
+
+/// `--no-binaries`: the application is there, its command is not, and nothing of the user's
+/// that has its name is touched.
+#[test]
+fn an_application_can_come_without_its_commands() {
+    let artifacts = tool_artifacts();
+    let mut world = World::new(true);
+    world.no_commands = true;
+    let command = world.path("brew/bin/tool");
+    fs::write(&command, "mine").unwrap();
+    world
+        .install(&order("tool", "1", &artifacts), &tool("1"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(&command).unwrap(), "mine");
+    assert!(is_link(&world.path("brew/share/man/man1/tool.1")));
+    // The next version brings it, when it is wanted again.
+    fs::remove_file(&command).unwrap();
+    world.no_commands = false;
+    world
+        .upgrade(&order("tool", "2", &artifacts), &tool("2"))
+        .unwrap();
+    assert!(is_link(&command));
+    world.no_commands = true;
+    world
+        .upgrade(&order("tool", "3", &artifacts), &tool("3"))
+        .unwrap();
+    assert!(command.symlink_metadata().is_err());
+    fs::write(&command, "mine").unwrap();
+    world.uninstall("tool").unwrap();
+    assert_eq!(fs::read_to_string(&command).unwrap(), "mine");
 }
 
 #[test]

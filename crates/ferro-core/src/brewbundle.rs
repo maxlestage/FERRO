@@ -411,7 +411,7 @@ impl Ferro {
                 match self.brew_service(&name, action) {
                     Ok(messages) => {
                         said.push(format!("the service of {name} is started"));
-                        said.extend(messages);
+                        said.extend(messages.unwrap_or_default());
                     }
                     Err(error) => said.push(format!("the service of {name}: {error}")),
                 }

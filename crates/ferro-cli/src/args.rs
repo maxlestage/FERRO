@@ -396,6 +396,12 @@ pub enum Command {
     /// Check the installation and its environment (PATH, duplicates, dependencies,
     /// permissions, disk, leftovers, architecture), and propose corrections
     Doctor {
+        /// Only these checks (see `--list-checks`)
+        #[arg(value_name = "CHECK")]
+        checks: Vec<String>,
+        /// The names of the checks, and nothing else
+        #[arg(long, conflicts_with_all = ["checks", "fix", "report"])]
+        list_checks: bool,
         /// Apply the corrections FERRO proposes, after showing them
         #[arg(long)]
         fix: bool,
@@ -409,7 +415,7 @@ pub enum Command {
             value_name = "FILE",
             num_args = 0..=1,
             default_missing_value = "ferro-report.md",
-            conflicts_with = "fix"
+            conflicts_with_all = ["fix", "checks"]
         )]
         report: Option<std::path::PathBuf>,
     },
@@ -443,6 +449,25 @@ pub enum Command {
         /// when there are some
         #[arg(long, conflicts_with = "deep")]
         vulnerabilities: bool,
+        /// With `--vulnerabilities --json`: the packages of Homebrew alone, in the form of
+        /// `brew vulns --json`; exits with 1 when there are some
+        #[arg(long, requires = "vulnerabilities")]
+        as_homebrew: bool,
+        /// With `--vulnerabilities`: only those rated so, or worse, and those nobody rated
+        #[arg(long, value_name = "LEVEL", requires = "vulnerabilities", ignore_case = true,
+              value_parser = ["low", "medium", "high", "critical"])]
+        severity: Option<String>,
+        /// With `--vulnerabilities`: only those that a published version corrects, or is
+        /// said to
+        #[arg(
+            long,
+            requires = "vulnerabilities",
+            conflicts_with = "no_fix_available"
+        )]
+        fix_available: bool,
+        /// With `--vulnerabilities`: only those that no published version is said to correct
+        #[arg(long, requires = "vulnerabilities")]
+        no_fix_available: bool,
     },
     /// Write what is installed as a bill of materials (SBOM) that others read: every
     /// package, version, licence, address, SHA-256 and dependency
@@ -513,6 +538,24 @@ pub enum Command {
         #[arg(long)]
         brew: bool,
     },
+}
+
+/// The kind of what is trusted.
+#[derive(Clone, Copy, Debug, clap::Args)]
+#[group(multiple = false)]
+pub struct TrustKind {
+    /// Sources alone
+    #[arg(long, alias = "taps")]
+    pub tap: bool,
+    /// Packages alone
+    #[arg(long, alias = "formulae")]
+    pub formula: bool,
+    /// Applications alone
+    #[arg(long, alias = "casks")]
+    pub cask: bool,
+    /// Commands alone
+    #[arg(long, alias = "commands")]
+    pub command: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1296,9 +1339,38 @@ pub enum BrewCommand {
         #[arg(short, long)]
         description: bool,
     },
-    /// Show the web page of packages
-    #[command(arg_required_else_help = true, visible_alias = "homepage")]
+    /// Show the web page of packages (of Homebrew, without any)
+    #[command(visible_alias = "homepage")]
     Home { packages: Vec<String> },
+    /// Show where the sources of packages are (those of Homebrew, without any)
+    Source { packages: Vec<String> },
+    /// Show where the documentation of Homebrew is
+    Docs,
+    /// The options that packages can be compiled with: none, they are compiled already
+    Options {
+        packages: Vec<String>,
+        /// Those of all that is installed
+        #[arg(long)]
+        installed: bool,
+        /// All on one line
+        #[arg(long)]
+        compact: bool,
+    },
+    /// The program that does a command (exit code 1 when there is no such command)
+    #[command(arg_required_else_help = true)]
+    Command { commands: Vec<String> },
+    /// Give the packages that changed their name in Homebrew the new one, with the version
+    /// that is published under it
+    #[command(arg_required_else_help = true)]
+    Migrate {
+        packages: Vec<String>,
+        /// Show what would be done, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+        /// Accepted as with Homebrew: only what comes from it has a new name here
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Search the catalog of Homebrew: words, or `/a regular expression/` for the names
     Search {
         #[arg(required = true)]
@@ -1418,6 +1490,9 @@ pub enum BrewCommand {
         #[arg(long, value_name = "NAMES", value_delimiter = ',')]
         hide: Vec<String>,
     },
+    /// The libraries that the programs of the installed packages load, and those that are not
+    /// there
+    Linkage(BrewLinkage),
     /// The installed packages and applications that need this one; of several, those that need
     /// them all
     #[command(arg_required_else_help = true)]
@@ -1427,9 +1502,13 @@ pub enum BrewCommand {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
-    /// Remove the versions kept to go back to, of all packages or of some
+    /// Remove the versions kept to go back to, of all packages or of some; and, of all, the
+    /// links that lead nowhere
     Cleanup {
         packages: Vec<String>,
+        /// Only the links that lead nowhere, and the empty directories
+        #[arg(long, conflicts_with = "packages")]
+        prune_prefix: bool,
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
@@ -1470,7 +1549,15 @@ pub enum BrewCommand {
         command: Option<BrewServicesCommand>,
     },
     /// Where the packages are, or where some are (also `--prefix`)
-    Prefix { packages: Vec<String> },
+    Prefix {
+        packages: Vec<String>,
+        /// Fail when one of them is not installed
+        #[arg(long, requires = "packages")]
+        installed: bool,
+        /// The files there that come from no package
+        #[arg(long, conflicts_with_all = ["packages", "installed"])]
+        unbrewed: bool,
+    },
     /// Where the versions of the packages are, or of some (also `--cellar`)
     Cellar { packages: Vec<String> },
     /// Where applications are kept (also `--caskroom`)
@@ -1482,13 +1569,36 @@ pub enum BrewCommand {
         #[arg(value_parser = ["on", "off", "state"])]
         state: Option<String>,
     },
-    /// Where Homebrew's own code is (also `--repository`)
-    Repository,
+    /// Where Homebrew's own code is, or a source added to it (also `--repository`)
+    Repository { tap: Option<String> },
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
     Version,
     /// The sources of packages a Homebrew has here. FERRO installs those of Homebrew
     /// itself: the others are programs in Ruby, which only Homebrew runs
-    Tap { name: Option<String> },
+    Tap {
+        name: Option<String>,
+        /// Where it is: Homebrew takes one
+        address: Option<String>,
+    },
+    /// What is known of the sources a Homebrew has here, or of some
+    TapInfo {
+        names: Vec<String>,
+        /// Those that are here: what it does without any name
+        #[arg(long, conflicts_with = "names")]
+        installed: bool,
+    },
+    /// What is trusted among these sources: nothing, FERRO takes nothing from them
+    Trust {
+        names: Vec<String>,
+        #[command(flatten)]
+        kind: TrustKind,
+    },
+    /// No longer trust one of these sources: none ever is
+    Untrust {
+        names: Vec<String>,
+        #[command(flatten)]
+        kind: TrustKind,
+    },
     /// What to evaluate to have the packages on the PATH
     Shellenv { shell: Option<String> },
     /// Prepare the place where every package of Homebrew works, once, as root
@@ -1548,6 +1658,9 @@ pub struct BrewListed {
     /// Only those of which several versions are there, with these versions
     #[arg(long)]
     pub multiple: bool,
+    /// With the day, the owner and the rights of each, as `ls -l`
+    #[arg(short = 'l')]
+    pub long: bool,
     /// The last installed first
     #[arg(short = 't')]
     pub by_time: bool,
@@ -1599,14 +1712,26 @@ pub struct BrewOnly {
 
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct BrewDeps {
-    #[arg(required_unless_present = "installed")]
+    #[arg(required_unless_present_any = ["installed", "brewfile"])]
     pub packages: Vec<String>,
+    /// Those that a Brewfile lists too (`./Brewfile` by default)
+    #[arg(
+        long,
+        value_name = "FILE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "Brewfile"
+    )]
+    pub brewfile: Option<std::path::PathBuf>,
     /// What needs what, as a tree
     #[arg(
         long,
         conflicts_with_all = ["installed", "missing", "union", "direct", "for_each", "topological"]
     )]
     pub tree: bool,
+    /// Each part of the tree once
+    #[arg(long, requires = "tree")]
+    pub prune: bool,
     /// Those that are installed alone; with no package, what each installed one needs
     #[arg(long, conflicts_with = "missing")]
     pub installed: bool,
@@ -1628,6 +1753,24 @@ pub struct BrewDeps {
     /// Those of other sources with their source (`acme/tools/app`)
     #[arg(long)]
     pub full_name: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct BrewLinkage {
+    /// All of them by default
+    pub packages: Vec<String>,
+    /// Only what is wrong, with the exit code 1 when there is something
+    #[arg(long)]
+    pub test: bool,
+    /// With `--test`: also the libraries whose place depends on the program that loads them
+    #[arg(long, requires = "test")]
+    pub strict: bool,
+    /// Each library, with the files that load it
+    #[arg(long, conflicts_with = "test")]
+    pub reverse: bool,
+    /// Accepted for Homebrew's sake: FERRO always reads the files
+    #[arg(long)]
+    pub cached: bool,
 }
 
 #[derive(Clone, Debug, Default, clap::Args)]
@@ -1663,6 +1806,12 @@ pub struct CaskArgs {
     /// Refuse an application whose vendor gives no digest to check it by
     #[arg(long)]
     pub require_sha: bool,
+    /// Install an application without the commands it has for the terminal
+    #[arg(long, conflicts_with = "binaries")]
+    pub no_binaries: bool,
+    /// Install these commands, whatever `HOMEBREW_CASK_OPTS` says
+    #[arg(long)]
+    pub binaries: bool,
     /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,

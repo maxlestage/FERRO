@@ -39,8 +39,8 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
-`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
-`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `linkage`,
+`fetch` (`--deps`), `which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
@@ -54,7 +54,7 @@ in the catalog cannot be checked: it is refused. `ferro cleanup` removes what wa
 not installed.
 
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
-`audit`, `bump`…), and those about the sources added to it (`untap`, `tap-info`), are not here.
+`audit`, `bump`…), and `untap`, for the sources added to it, are not here.
 Each says so, with what to use instead when there is something.
 
 ## Where they go
@@ -108,6 +108,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
+| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
@@ -266,6 +267,62 @@ ferro brew unalias up2 big
 - A command that `brew` has cannot be replaced. Those that come from another source, in Ruby
   (`brew cu`), are not run.
 
+### Programs that call `brew`
+
+Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `homebrew_tap`,
+`homebrew_services`), Salt, Chef, Puppet, pyinfra, topgrade, Raycast, nix-darwin, oh-my-zsh,
+ruby-build and python-build go on, and so do Cork, Applite and WailBrew, which show Homebrew in
+windows. They read what `brew` prints, so that FERRO has its words under this name:
+
+- an installation is told by `==> Fetching downloads for: …`, `==> Downloading …`, `==> Pouring …`
+  (`==> Installing Cask …` or `==> Upgrading …` for an application), and `… was successfully
+  installed!`. On a terminal, `Downloading 12.3MB/45MB` says where it is;
+- errors begin with `Error:` and warnings with `Warning:`. A package that others need is refused
+  with who needs it (`because it is required by glib, which is currently installed`), and a
+  command that `brew` does not have is an `Unknown command`;
+- `cleanup` says what it frees, `autoremove` what goes, `services` the label of what it starts or
+  stops, and `doctor` only what is to be looked at, or `Your system is ready to brew.`;
+- `brew home`, `brew source` and `brew docs` open the page (with `HOMEBREW_BROWSER`, else
+  `BROWSER`, else the browser of the system), where `ferro brew` only writes its address. `brew
+  command <name>` answers with the program, or `Unknown command`, for the scripts that ask before
+  they use one. `brew migrate` gives a renamed package its new name, `brew update-reset` takes the
+  catalog again, and `brew options` has nothing to say of packages that are compiled already;
+- `brew doctor` fails as soon as there is something to look at, `--json` has the form of Homebrew's
+  (`{"tier", "findings"}`), and `--list-checks` gives the checks of FERRO, which can be named. The
+  names of Homebrew are understood for those that look at the same thing (`check_missing_deps`,
+  `check_for_broken_symlinks`, `check_for_unlinked_but_not_keg_only`, `check_deprecated_disabled`);
+
+- when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
+  `install` print nothing on the standard output: they say it on the standard error;
+- `brew --repository <user>/<name>` is where a source would be, also when it is not here;
+- `brew tap-info` (with `--json=v1`, `--installed`) says which sources are here. `brew tap <name>`
+  is done when this one is, and refused otherwise: FERRO runs nothing of the
+  [other sources](#what-comes-from-another-source), so `brew trust` lists none, and `brew
+  untrust` has nothing to take back;
+- `brew services info <package> --json` answers also for a package that never runs in the
+  background, and errors are plain text, even with `--json`;
+- `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
+  of Homebrew (`==> Would install 2 formulae:`), which Raycast shows, and `brew config` begins
+  with the lines of its own (`HOMEBREW_PREFIX: …`);
+- `brew update` lists the packages that are new since the last one (`==> New Formulae`), the
+  applications for those who have some (`==> New Casks`), then what is behind here, as WailBrew
+  reads it. `ferro brew update` lists the first 20 of each, and `--json` all of them
+  (`new_formulae`, `new_casks`);
+- the options of its manual are all answered: they do what they do there, or the reason why FERRO
+  does not is said. `--debug` (`-d`) shows the details of `ferro --verbose`. Those about what is
+  always so here are accepted (`--force-bottle`, `--retry`, `--no-wait`), and those about
+  compiling, or about another system than this one, are refused. `list -l`, `deps --tree --prune`,
+  `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
+- `brew vulns` takes `--severity`, `--fix-available`, `--no-fix-available` and
+  `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
+  sources, which FERRO does not read. One that nobody rated is never left out;
+- `brew vulns --json` has the form of Homebrew's, and exits with 1 when there are some. `complete`
+  is `true` only when nothing is unknown, which is
+  [rare](../commands/README.md#ferro-audit---vulnerabilities-package).
+
+Ansible, Salt, pyinfra and topgrade were run for this, on Linux, with FERRO as `brew`; for the
+others, their code was read, and each command they give was run.
+
 ### A command that is not there, or not installed
 
 ```sh
@@ -286,6 +343,33 @@ ferro brew command-not-found-init                   # the line that has your she
 - `ferro brew tab --installed-on-request jq` (or `--no-installed-on-request`) says whether a
   package is there for itself: `autoremove` never takes one that is.
 
+### The libraries that programs load
+
+```sh
+ferro brew linkage git          # the libraries its programs load, and the packages they are of
+ferro brew linkage --test       # of all that is installed: only what is wrong
+ferro brew linkage --reverse jq # each library, with the files that load it
+```
+
+`ferro brew linkage` reads the programs themselves, of macOS as of Linux, and tells which libraries
+are not here (`Missing libraries`, `Broken dependencies`). With `--test`, the exit code is 1 when
+something is wrong, and `--strict` looks at more; the lines are those of `brew linkage`, and
+`--json` has them for a script. An installation does the same for what it brings, and says so when
+a program would not start. The packages that use a library are upgraded with it; those that stay as
+they are, pinned or of another source, are named when they do not find it any more. `ferro doctor`
+names all of them.
+
+- Loading a library of a package that is needed only by another one, or by none
+  (`Indirect dependencies`, `Undeclared dependencies`), is for those who write the formulas:
+  the program starts.
+- macOS keeps its own libraries in one file, that FERRO does not read: what is under `/usr/lib` or
+  `/System` is taken to be there.
+- What a program loads once it runs (its plug-ins) is not known.
+
+Before 0.76, some programs installed by FERRO on Linux had a wrong path to their libraries, and did
+not start: Neovim 0.13.0 was one. `ferro doctor` and `ferro brew linkage --test` name them, and
+`ferro brew reinstall` corrects them.
+
 ### What Homebrew was told
 
 The settings you, or the administrator of the machine, gave to Homebrew go on counting: the
@@ -303,7 +387,10 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
 | `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
-| `HOMEBREW_CASK_OPTS` | Uses its directories, its language and `--require-sha` |
+| `HOMEBREW_NO_UPDATE_REPORT_NEW` | Leaves out of `brew update` the packages and applications that are new |
+| `HOMEBREW_CASK_OPTS` | Uses its directories, its language, `--require-sha` and `--no-binaries` |
+| `HOMEBREW_NO_EMOJI`, `HOMEBREW_INSTALL_BADGE` | Under the name of `brew`: nothing, or this, before what was installed |
+| `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
@@ -351,7 +438,9 @@ working on that package, FERRO leaves it as it is, for the next command, as it d
 a change that cannot be undone; the other packages can still be changed.
 
 After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
-back to it, `ferro brew cleanup` removes it.
+back to it, `ferro brew cleanup` removes it. Without the name of a package, it also removes the
+links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
+does (`--prune-prefix`: only these; `-n` shows them).
 
 ## When the catalog has moved on
 

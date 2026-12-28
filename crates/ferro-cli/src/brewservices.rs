@@ -45,7 +45,19 @@ pub fn run(
     }
     let mut done = Vec::new();
     let mut failed = None;
+    let as_brew = as_brew() && !out.json;
     for name in &names {
+        let before = match as_brew {
+            true => label(ferro, name),
+            false => None,
+        };
+        let stops = match action {
+            ServiceAction::Stop => before.is_some(),
+            action => action == ServiceAction::Restart,
+        };
+        if as_brew && stops {
+            out.note(&format!("Stopping `{name}`... (might take a while)"));
+        }
         let messages = match ferro.brew_service(name, action) {
             Ok(messages) => messages,
             // One that fails does not keep the others from it.
@@ -57,10 +69,31 @@ pub fn run(
             }
             Err(error) => return Err(error),
         };
+        let Some(messages) = messages else {
+            out.warning(&match as_brew {
+                true => format!("Service `{name}` is not started."),
+                false => format!("{name} is not started: there is nothing to stop"),
+            });
+            done.push(json!({ "name": name, "action": "not started" }));
+            continue;
+        };
         for message in messages {
             out.note(&message);
         }
-        if !out.json {
+        if as_brew {
+            // One that is stopped is no longer registered.
+            let label = label(ferro, name).or(before);
+            let label = label.unwrap_or_else(|| name.clone());
+            let what = match action {
+                ServiceAction::Start | ServiceAction::Restart => "started",
+                ServiceAction::Run => "ran",
+                ServiceAction::Stop => "stopped",
+                ServiceAction::Kill => "killed",
+            };
+            out.note(&format!(
+                "==> Successfully {what} `{name}` (label: {label})"
+            ));
+        } else if !out.json {
             out.done(name, what);
         }
         done.push(json!({ "name": name, "action": what }));
@@ -129,11 +162,21 @@ fn list(services: &[BrewService], out: &Output) {
 
 fn info(ferro: &Ferro, which: &BrewServicesNamed, out: &Output) -> Result<(), Error> {
     let mut services = ferro.brew_services()?;
+    // As Homebrew, for the programs that ask before they start anything.
+    let mut without = Vec::new();
     if !which.all {
         let mut found = Vec::new();
         for name in &which.packages {
             let name = ferro.brew_name(name)?;
             let service = services.iter().find(|service| service.name == name);
+            if service.is_none() && out.json && as_brew() {
+                without.push(json!({
+                    "name": name, "service_name": null, "running": false, "loaded": false,
+                    "schedulable": false, "pid": null, "exit_code": null, "user": null,
+                    "status": "none", "file": null, "registered": false,
+                }));
+                continue;
+            }
             found.push(service.cloned().ok_or_else(|| {
                 BrewError::Service(match ferro.brew_installed(&name) {
                     Ok(None) => format!("{name} is not installed"),
@@ -144,7 +187,8 @@ fn info(ferro: &Ferro, which: &BrewServicesNamed, out: &Output) -> Result<(), Er
         services = found;
     }
     if out.json {
-        out.json(&services.iter().map(json_of).collect::<Vec<_>>());
+        let services = services.iter().map(json_of);
+        out.json(&services.chain(without).collect::<Vec<_>>());
         return Ok(());
     }
     for (at, service) in services.iter().enumerate() {
@@ -233,6 +277,9 @@ pub fn json_of(service: &BrewService) -> Value {
         "user": user,
         "running": matches!(service.state, State::Running { .. }),
         "schedulable": service.timed,
+        "service_name": service.registered.as_ref().map(|r| &r.label),
+        "loaded": !matches!(service.state, State::NotRegistered | State::Stopped),
+        "registered": service.registered.is_some(),
         "pid": match service.state {
             State::Running { pid } => Some(pid),
             _ => None,
@@ -243,4 +290,11 @@ pub fn json_of(service: &BrewService) -> Value {
             _ => None,
         },
     })
+}
+
+/// What the system calls a service that is registered.
+fn label(ferro: &Ferro, name: &str) -> Option<String> {
+    let services = ferro.brew_services().ok()?;
+    let service = services.into_iter().find(|service| service.name == name)?;
+    Some(service.registered?.label)
 }

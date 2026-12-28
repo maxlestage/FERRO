@@ -395,6 +395,10 @@ get nothing newer from Homebrew any more are [named too](#when-a-package-is-on-i
 the installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
 package releases its pin.
 
+An application is held in the same way (`ferro pin visual-studio-code`, or `ferro brew pin
+--cask`), for Homebrew too, and what Homebrew holds, FERRO does. It has to be released before it
+is uninstalled. One that updates itself may still do so: FERRO says it.
+
 ## `ferro autoremove`
 
 Removes the packages that were installed as dependencies and that no installed
@@ -1893,12 +1897,24 @@ version, about 9 in 10 are unknown. 64 of these packages are checked, 54 of them
 and 35 of the 123 of FERRO's own registry.
 
 **The totals of `--json`** count each package once: `checked` is the sum of `vulnerable`,
-`checked_in_part` and `nothing_known`, and `not_checked` has the others.
+`checked_in_part`, `nothing_known` and `left_out.packages`, and `not_checked` has the others.
 `with_entries_not_compared` counts the packages checked of which something is unknown,
 those that are vulnerable included, and `with_notices` those that have a notice. For a
 package, `known` is the number of
 vulnerabilities of its project, `not_compared` how many are unknown, and `unreadable` how
 many answers were no entries.
+
+**Only some of them**: `--severity high` leaves out those rated lower, and never one that nobody
+rated; `--fix-available` leaves only those that a published version corrects, or is said to, and
+`--no-fix-available` the others. What was left out is counted (`left_out` in `--json`, where
+`packages` has those that have no other one), and does not change the exit code:
+
+```sh
+ferro audit --vulnerabilities --severity high --fix-available
+```
+
+`--json --as-homebrew` gives the packages of Homebrew alone, in the form of `brew vulns --json`,
+for the programs that read it. It exits with 1, and not 3, when there are some.
 
 What the answer is worth depends on the entries, which are not all precise:
 
@@ -2209,10 +2225,11 @@ Without packages, the installed ones of FERRO's own registries are checked; with
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
-## `ferro doctor [--fix [--yes] | --report [<file>]]`
+## `ferro doctor [<check>]... [--fix [--yes] | --report [<file>] | --list-checks]`
 
 Checks FERRO and its environment, and says what to do about each problem. Exits with
-`1` when something is broken; warnings do not fail it.
+`1` when something is broken; warnings do not fail it. With the names of some checks
+(`ferro doctor PATH links`), only these are told; `--list-checks` gives the names.
 
 | Check | What it looks at | Correction |
 |---|---|---|
@@ -2223,6 +2240,10 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
 | leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
+| missing | what installed packages and applications of Homebrew need, and is not here (only when there are some) | advice: `ferro brew install` |
+| links | links in the prefix of Homebrew that lead nowhere (only when there are some) | advice: `ferro brew cleanup` |
+| unlinked | packages of Homebrew whose commands are not in the prefix, though nothing keeps them out of it (only when there are some) | advice: `ferro brew link` |
+| libraries | programs of Homebrew's packages that may not start, a library they load not being here: see [`ferro brew linkage`](../homebrew/README.md#the-libraries-that-programs-load) (only when there are some) | advice: `ferro brew upgrade`, or `ferro brew reinstall` |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |
 | dependencies | installed packages, and versions kept beside them, whose dependencies are not installed (a warning when only the kept ones miss them) | the missing ones installed |
@@ -2451,6 +2472,8 @@ ferro brew deps --tree wget        # what needs what
 ferro brew missing                 # installed packages that lack something (exit code 1)
 ferro brew desc wget jq            # one line each
 ferro brew home wget               # the web page
+ferro brew source wget             # where its sources are
+ferro brew migrate <old name>      # the new name of a package that Homebrew renamed
 ferro brew fetch --deps wget       # downloaded and checked, to install it without a network
 ferro brew which-formula rg        # the packages that bring a command (exit code 1: none)
 ferro brew reinstall wget          # the version that is there, put back
@@ -2562,7 +2585,7 @@ ferro config path
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
-| `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
+| `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` and `HOMEBREW_NO_COLOR` are honored) |
 
 ## `ferro services`
 

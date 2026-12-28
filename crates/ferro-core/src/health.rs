@@ -5,8 +5,11 @@
 use std::collections::BTreeSet;
 
 use ferro_brew::cask::CaskEntry;
+use ferro_brew::plan::is_another;
 use ferro_brew::survey::Cask;
-use ferro_brew::{BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, caskroom, leaving};
+use ferro_brew::{
+    BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, caskroom, leaving, link,
+};
 use ferro_model::{ReplacementState, RetiredState, Retirement};
 
 use crate::brew::{made_on, today};
@@ -144,6 +147,48 @@ pub(crate) fn retirement(
 /// Whether `name` only leads to a package that has another one.
 fn is_alias(index: &Index, name: &str) -> bool {
     matches!(index.resolve(name), Ok(Lookup::Formula(f)) if f.name != name)
+}
+
+fn broken_links(prefix: &Prefix) -> Option<Check> {
+    let links = link::broken_links(prefix);
+    let mut told: Vec<String> = links
+        .iter()
+        .take(5)
+        .map(|l| l.display().to_string())
+        .collect();
+    if links.len() > told.len() {
+        told.push(format!("and {} more", links.len() - told.len()));
+    }
+    let detail = format!("links that lead nowhere: {}", told.join(", "));
+    let mut check = Check::new("links", Status::Warning, detail);
+    check.fix = Some("`ferro brew cleanup` removes them".to_owned());
+    (!links.is_empty()).then_some(check)
+}
+
+/// Those that are linked when they are installed, and are not; except where another one, which
+/// has the same commands, is linked.
+fn not_linked(index: Option<&Index>, packages: &[Installed]) -> Result<Option<Check>, Error> {
+    let Some(index) = index else {
+        return Ok(None);
+    };
+    let is_linked = |name: &str| packages.iter().any(|p| p.linked && p.keg.name == name);
+    let mut names = Vec::new();
+    for package in packages.iter().filter(|p| !p.linked && !is_another(p)) {
+        let name = &package.keg.name;
+        let Some(formula) = index.get(name)?.filter(|f| f.keg_only.is_none()) else {
+            continue;
+        };
+        if !formula.conflicts.iter().any(|(other, _)| is_linked(other)) {
+            names.push(name.as_str());
+        }
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let detail = format!("their commands are not in the prefix: {}", names.join(", "));
+    let mut check = Check::new("unlinked", Status::Warning, detail);
+    check.fix = Some(format!("`ferro brew link {}`", names.join(" ")));
+    Ok(Some(check))
 }
 
 impl Ferro {
@@ -287,6 +332,88 @@ impl Ferro {
         }
         let told = without_catalog(&store.open().ok()??).ok()?;
         Some(Check::new("homebrew-catalog", Status::Warning, told))
+    }
+
+    /// The programs of Homebrew that would not start: a library they load is not here.
+    pub(crate) fn check_libraries(&self) -> Option<Check> {
+        if !self.brew_adopted().ok()? {
+            return None;
+        }
+        let all = self.brew_linkage(&[]).ok()?;
+        let lacking = all.iter().filter_map(|(package, linkage)| {
+            let library = linkage.absent().first().map(|l| (*l).to_owned())?;
+            Some((package.keg.name.as_str(), library))
+        });
+        let lacking: Vec<(&str, String)> = lacking.collect();
+        if lacking.is_empty() {
+            return None;
+        }
+        let told = lacking
+            .iter()
+            .map(|(name, library)| format!("{name} ({library})"));
+        let told = told.collect::<Vec<_>>().join(", ");
+        let names: Vec<&str> = lacking.iter().map(|(name, _)| *name).collect();
+        let detail = format!("programs without a library they load may not start: {told}");
+        let mut check = Check::new("libraries", Status::Warning, detail);
+        check.fix = Some(format!(
+            "`ferro brew upgrade`, then `ferro brew reinstall {}` if it is still so",
+            names.join(" ")
+        ));
+        Some(check)
+    }
+
+    /// What Homebrew's own doctor looks at among its packages: what they need and is not
+    /// here, the links that lead nowhere, and those whose commands are not in the prefix.
+    pub(crate) fn check_brew_kegs(&self) -> Vec<Check> {
+        let look = || -> Result<Vec<Check>, Error> {
+            if !self.brew_adopted()? {
+                return Ok(Vec::new());
+            }
+            let prefix = self.brew_place()?.prefix;
+            let index = self.brew_known().ok().flatten();
+            let packages = self.brew_list()?;
+            let mut checks = Vec::new();
+            checks.extend(self.lacking_needs(index.as_ref(), &packages)?);
+            checks.extend(broken_links(&prefix));
+            checks.extend(not_linked(index.as_ref(), &packages)?);
+            Ok(checks)
+        };
+        look().unwrap_or_else(|error| {
+            let told = format!("the packages of Homebrew cannot be read: {error}");
+            vec![Check::new("missing", Status::Warning, told)]
+        })
+    }
+
+    fn lacking_needs(
+        &self,
+        index: Option<&Index>,
+        packages: &[Installed],
+    ) -> Result<Option<Check>, Error> {
+        let casks = self.cask_list()?;
+        let here: BTreeSet<&str> = (packages.iter().map(|p| p.keg.name.as_str()))
+            .chain(casks.iter().map(|cask| cask.token.as_str()))
+            .collect();
+        let mut needs = Vec::new();
+        for package in packages {
+            needs.push((&package.keg.name, self.brew_needs_now(index, package)?));
+        }
+        needs.extend(casks.iter().map(|c| (&c.token, c.dependencies.clone())));
+        let (mut told, mut absent) = (Vec::new(), BTreeSet::new());
+        for (name, mut needed) in needs {
+            needed.retain(|need| !here.contains(need.as_str()));
+            if !needed.is_empty() {
+                told.push(format!("{name} ({})", needed.join(", ")));
+                absent.extend(needed);
+            }
+        }
+        if told.is_empty() {
+            return Ok(None);
+        }
+        let absent: Vec<String> = absent.into_iter().collect();
+        let detail = format!("what these need is not installed: {}", told.join(", "));
+        let mut check = Check::new("missing", Status::Warning, detail);
+        check.fix = Some(format!("`ferro brew install {}`", absent.join(" ")));
+        Ok(Some(check))
     }
 
     /// What gets nothing newer any more, being what was last compiled for Intel Macs.

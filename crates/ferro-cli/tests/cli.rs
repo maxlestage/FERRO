@@ -3590,6 +3590,49 @@ fn audit_lists_the_known_vulnerabilities() {
     }
     let hint = text(&output.stderr);
 
+    // As `brew vulns --json` says it.
+    let output = vulnerabilities(&world, &["library", "other", "--json", "--as-homebrew"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let finding = &report["findings"][0];
+    assert_eq!(finding["formula"], "library");
+    assert_eq!(finding["tag"], "5.6.0");
+    assert_eq!(finding["repo_url"], "https://github.com/tukaani-project/xz");
+    let first = &finding["vulnerabilities"][0];
+    assert_eq!(
+        [&first["id"], &first["severity"]],
+        ["CVE-2024-3094", "CRITICAL"]
+    );
+    let fixed = &finding["vulnerabilities"][1]["fixed_versions"];
+    assert_eq!(fixed, &serde_json::json!(["5.8.1"]));
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["skipped_formulae"], serde_json::json!(["other"]));
+    assert_eq!(report["complete"], false);
+
+    // Only those that are asked for count, and it is told that there are others.
+    for (asked, code, left, shown) in [
+        (&["--severity", "low"][..], 3, 0, "2 vulnerabilities known"),
+        (&["--fix-available"], 3, 1, "1 vulnerability known"),
+        (&["--no-fix-available"], 3, 1, "1 vulnerability left out"),
+        (
+            &["--severity", "critical", "--fix-available"],
+            0,
+            2,
+            "none known of those asked for. 2 vulnerabilities left out",
+        ),
+    ] {
+        let asked = [&["library"], asked].concat();
+        let output = vulnerabilities(&world, &asked);
+        let printed = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(code), "{asked:?} {printed}");
+        assert!(printed.contains(shown), "{asked:?} {printed}");
+        let output = vulnerabilities(&world, &[&asked[..], &["--json"]].concat());
+        let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+        assert_eq!(report["left_out"]["vulnerabilities"], left, "{asked:?}");
+        assert_eq!(report["checked"], 1);
+        assert_eq!(report["vulnerable"], u8::from(code == 3));
+    }
+
     let output = vulnerabilities(&world, &["library", "--json"]);
     assert_eq!(output.status.code(), Some(3));
     let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();

@@ -49,9 +49,75 @@ impl Check {
     }
 }
 
+/// What [`Ferro::doctor`] looks at. Some are only told when there is something to say.
+pub const CHECKS: [&str; 35] = [
+    "system",
+    "directories",
+    "profile",
+    "configuration",
+    "database",
+    "PATH",
+    "registries",
+    "taps",
+    "signatures",
+    "policy",
+    "withdrawn",
+    "packages",
+    "followed",
+    "leaving",
+    "missing",
+    "links",
+    "unlinked",
+    "libraries",
+    "last-intel",
+    "official-catalog",
+    "homebrew-catalog",
+    "conflicts",
+    "unmanaged",
+    "dependencies",
+    "architecture",
+    "permissions",
+    "leftovers",
+    "disk",
+    "transactions",
+    "recovered",
+    "quarantine",
+    "cache",
+    "build-tools",
+    "build-isolation",
+    "services",
+];
+
+/// The check called `name`: as FERRO calls it, or as Homebrew calls the one that looks at the
+/// same thing.
+pub fn check_named(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase().replace(['_', ' '], "-");
+    let name = name.strip_prefix("check-").unwrap_or(&name);
+    let name = match name {
+        "missing-deps" => "missing",
+        "for-broken-symlinks" => "links",
+        "for-unlinked-but-not-keg-only" => "unlinked",
+        "deprecated-disabled" | "cask-deprecated-disabled" | "deleted-formula" => "leaving",
+        "user-path-1" | "user-path-2" | "user-path-3" => "path",
+        "exist-directories" | "access-directories" => "directories",
+        name => name,
+    };
+    CHECKS
+        .into_iter()
+        .find(|check| check.eq_ignore_ascii_case(name))
+}
+
 impl Ferro {
     /// Every check, in the order they are shown.
     pub fn doctor(&self) -> Vec<Check> {
+        let checks = self.every_check();
+        for check in &checks {
+            debug_assert!(check_named(check.name).is_some(), "{}", check.name);
+        }
+        checks
+    }
+
+    fn every_check(&self) -> Vec<Check> {
         let mut checks = vec![Check::new(
             "system",
             Status::Ok,
@@ -245,6 +311,8 @@ impl Ferro {
         checks.push(self.check_packages());
         checks.extend(self.check_followed());
         checks.extend(self.check_leaving());
+        checks.extend(self.check_brew_kegs());
+        checks.extend(self.check_libraries());
         checks.extend(self.check_last_intel());
         checks.extend(self.check_brew_gone());
         checks.extend(self.diagnose());

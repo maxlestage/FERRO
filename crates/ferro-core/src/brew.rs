@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use ferro_brew::discover::{self, Env, Homebrew};
+use ferro_brew::linkage::Linkage;
 use ferro_brew::plan::{self, Mode, Plan, Planner, System, is_outdated};
 use ferro_brew::pour::{self, Alone, Placement, Staged};
 use ferro_brew::runtime::{Needs, missing_runtime};
@@ -34,6 +35,7 @@ use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
+use crate::brewnews::News;
 use crate::brewsettings::Addresses;
 use crate::graph::{Kind, Names};
 use crate::health;
@@ -143,6 +145,49 @@ enum Said {
     Step(usize, Step),
     Bytes(usize, u64, Option<u64>),
     Ready(usize, Result<Staged, Error>),
+}
+
+/// What to say when a program of this package would not start: a library it loads is not here.
+fn lacking(prefix: &Prefix, package: &Installed) -> Option<String> {
+    let linkage = Linkage::of(prefix, package);
+    let libraries = linkage.absent();
+    let first = libraries.first()?;
+    let more = match libraries.len() {
+        1 => String::new(),
+        count => format!(" and {} more", count - 1),
+    };
+    Some(format!(
+        "a library that its programs load is not here: {first}{more} (`ferro brew linkage \
+         --reverse {}` says which programs)",
+        package.keg.name
+    ))
+}
+
+/// Says of the packages that did not follow the new version of a library (pinned, or of another
+/// source) that they do not find it.
+fn left_without(prefix: &Prefix, placed: &mut [Placed]) {
+    let replaced = |p: &Placed| p.package.replaces.is_some();
+    if !placed.iter().any(replaced) {
+        return;
+    }
+    for package in prefix.all() {
+        let name = &package.keg.name;
+        if placed.iter().any(|p| p.package.name == *name) {
+            continue;
+        }
+        let needs = prefix.dependencies(&package);
+        let is_of = |p: &&mut Placed| replaced(p) && needs.contains(&p.package.name);
+        let Some(library) = placed.iter_mut().find(is_of) else {
+            continue;
+        };
+        if let Some(first) = Linkage::of(prefix, &package).absent().first() {
+            library.package.notes.push(format!(
+                "{name} {} stays, and does not find {first}: it may not start \
+                 (`ferro brew linkage {name}`)",
+                package.keg.version
+            ));
+        }
+    }
 }
 
 impl Ferro {
@@ -341,16 +386,26 @@ impl Ferro {
 
     /// Downloads the catalog of Homebrew if a newer one is published.
     pub fn brew_update(&self) -> Result<Refreshed, Error> {
+        Ok(self.brew_update_with_news()?.0)
+    }
+
+    /// The same, with what the new catalog has that the one before it had not.
+    pub fn brew_update_with_news(&self) -> Result<(Refreshed, News), Error> {
         let store = self.brew_store(&self.brew_tag()?);
-        if let Ok(Some(current)) = store.open() {
-            self.brew_keep_all(&current);
+        let before = store.open().ok().flatten();
+        if let Some(current) = &before {
+            self.brew_keep_all(current);
         }
         let refreshed = self.brew_refresh(&store, &self.downloader()?)?;
+        let mut news = News::default();
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
             self.brew_from_mirror(refreshed, &index);
+            if let (Some(before), Refreshed::New | Refreshed::Mirrored) = (&before, refreshed) {
+                news = News::between(before, &index)?;
+            }
         }
-        Ok(refreshed)
+        Ok((refreshed, news))
     }
 
     /// From the first address that answers.
@@ -613,6 +668,56 @@ impl Ferro {
     /// here.
     pub fn brew_needs(&self, package: &Installed) -> Result<Vec<String>, Error> {
         Ok(self.brew_place()?.prefix.dependencies(package))
+    }
+
+    /// The name that Homebrew gives now to an installed package or application, when it is
+    /// another one than here.
+    pub fn brew_new_name(&self, name: &str) -> Result<Option<String>, Error> {
+        if let Some(package) = self.brew_installed(name)? {
+            let here = package.keg.name.clone();
+            if ferro_brew::plan::is_another(&package) {
+                return Ok(None);
+            }
+            return Ok(match self.brew_index()?.resolve(&here)? {
+                Lookup::Renamed { formula, .. } => Some(formula.name),
+                _ => None,
+            });
+        }
+        if !self.cask_list()?.iter().any(|cask| cask.token == name) {
+            let name = name.to_owned();
+            return Err(BrewError::NotInstalled { name }.into());
+        }
+        Ok(match self.brew_index()?.resolve_cask(name)? {
+            ferro_brew::CaskLookup::Renamed { cask, .. } => Some(cask.token),
+            _ => None,
+        })
+    }
+
+    /// All that an installed package needs; as its receipt says when it is not the version
+    /// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
+    pub fn brew_needs_now(
+        &self,
+        index: Option<&Index>,
+        installed: &Installed,
+    ) -> Result<Vec<String>, Error> {
+        let name = &installed.keg.name;
+        let Some(index) = index.filter(|_| !ferro_brew::plan::is_another(installed)) else {
+            return self.brew_needs(installed);
+        };
+        let current = index.get(name)?;
+        if current.is_none_or(|f| f.version != installed.keg.version)
+            && installed.receipt.needed().is_some()
+        {
+            return self.brew_needs(installed);
+        }
+        match index.closure(std::slice::from_ref(name)) {
+            Ok(all) => {
+                let all = all.into_iter().map(|f| f.name);
+                Ok(all.filter(|n| n != name).collect())
+            }
+            Err(BrewError::Missing { .. }) => self.brew_needs(installed),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The name of a package given by any of its names, installed or not.
@@ -1128,6 +1233,7 @@ impl Ferro {
             );
         }
         self.brew_share(place, &mut placed, &tasks, after);
+        left_without(&place.prefix, &mut placed);
         done.extend(placed.into_iter().map(|p| p.package));
         let Some(error) = failure else {
             return Ok(());
@@ -1769,6 +1875,8 @@ impl Ferro {
             Ok(messages) => notes.extend(messages),
             Err(error) => notes.push(step_note(&formula.name, &error)),
         }
+        let installed = prefix.installed(&formula.name);
+        notes.extend(installed.and_then(|installed| lacking(prefix, &installed)));
         // A service goes on with the new version.
         if step.replaces.is_some()
             && let Some(service) = Service::read(formula, prefix, &home, linux)
@@ -2102,6 +2210,23 @@ impl Ferro {
     /// Removes the versions kept to go back to; returns what they were.
     pub fn brew_cleanup(&mut self, dry_run: bool) -> Result<Vec<(String, String)>, Error> {
         self.brew_cleanup_of(&[], dry_run)
+    }
+
+    /// Removes the links of the prefix that lead nowhere and its empty directories, and says
+    /// which; or which it would, with `dry_run`.
+    pub fn brew_prune(&mut self, dry_run: bool) -> Result<Vec<PathBuf>, Error> {
+        if dry_run {
+            self.hold_to_look()?;
+            return Ok(ferro_brew::link::prunable(&self.brew_place()?.prefix));
+        }
+        self.lock_to_clean()?;
+        let place = self.brew_place()?;
+        // No package at all: the prefix may not even be possible to write in.
+        if !place.prefix.cellar().is_dir() {
+            return Ok(Vec::new());
+        }
+        let _alone = self.brew_settle(&place)?;
+        Ok(ferro_brew::link::prune(&place.prefix)?)
     }
 
     /// The same of these packages alone; of none, of all.

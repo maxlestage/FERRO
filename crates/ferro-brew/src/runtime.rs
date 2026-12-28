@@ -8,6 +8,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use crate::fs::{failed, is_executable, is_link, start, write_atomically};
 use crate::{BrewError, BrewFormula, Index, Prefix, version};
@@ -184,23 +185,32 @@ pub fn missing_runtime() -> Needs {
     if !cfg!(target_os = "linux") {
         return Needs::default();
     }
-    let output = |program: &Path, argument: &str| -> String {
-        Command::new(program)
-            .arg(argument)
-            .stdin(Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
-    };
     let glibc = output(Path::new("/usr/bin/ldd"), "--version");
-    let mut directories = library_paths(Path::new("/etc/ld.so.conf"), 0);
-    if let Some(linker) = LINKERS.iter().map(Path::new).find(|p| is_executable(p)) {
-        directories.extend(system_directories(&output(linker, "--list-diagnostics")));
-    }
     Needs::of(
         glibc_version(&glibc).as_deref(),
-        libstdcxx_version(&directories).as_deref(),
+        libstdcxx_version(library_directories()).as_deref(),
     )
+}
+
+/// Where the dynamic linker of a Linux system looks for libraries, for all programs.
+pub(crate) fn library_directories() -> &'static [PathBuf] {
+    static DIRECTORIES: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    DIRECTORIES.get_or_init(|| {
+        let mut directories = library_paths(Path::new("/etc/ld.so.conf"), 0);
+        if let Some(linker) = LINKERS.iter().map(Path::new).find(|p| is_executable(p)) {
+            directories.extend(system_directories(&output(linker, "--list-diagnostics")));
+        }
+        directories
+    })
+}
+
+fn output(program: &Path, argument: &str) -> String {
+    Command::new(program)
+        .arg(argument)
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// `2.39` in `ldd (Ubuntu GLIBC 2.39-0ubuntu8.6) 2.39`.
@@ -264,7 +274,7 @@ fn libstdcxx_version(directories: &[PathBuf]) -> Option<String> {
 }
 
 /// Whether it is a library for 64-bit programs: some systems have others too.
-fn is_elf64(path: &Path) -> bool {
+pub(crate) fn is_elf64(path: &Path) -> bool {
     use io::Read;
     let mut start = [0; 5];
     fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut start).is_ok())

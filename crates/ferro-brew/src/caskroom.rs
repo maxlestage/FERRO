@@ -96,6 +96,8 @@ pub struct Context<'a> {
     pub vendor_programs: bool,
     /// An upgrade does not close the applications that are open.
     pub leave_open: bool,
+    /// The commands of an application are not linked in the prefix.
+    pub no_commands: bool,
     /// The application this runs in (`__CFBundleIdentifier`): never closed.
     pub host: Option<&'a str>,
 }
@@ -357,10 +359,11 @@ fn read<'a>(context: &Context<'_>, order: &Order<'a>) -> Result<Vec<Artifact<'a>
         only_path: order.only_path,
     };
     let artifacts = order.artifacts.iter();
-    let artifacts: Vec<Artifact<'a>> = artifacts
+    let mut artifacts: Vec<Artifact<'a>> = artifacts
         .map(|artifact| Artifact::read(context, site, artifact))
         .collect::<Result<_, _>>()
         .map_err(refused)?;
+    artifacts.retain(|artifact| artifact::is_wanted(context, artifact));
     for artifact in &artifacts {
         if let Artifact::Steps { phase, steps } = artifact {
             steps::check(context, site, *phase, steps).map_err(refused)?;

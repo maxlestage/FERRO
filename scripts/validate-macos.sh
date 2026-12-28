@@ -107,6 +107,12 @@ packages() {
     for name in $list; do
         check "$name: Homebrew sees it" brew list --versions "$name"
         check "$name: no library is missing (brew linkage)" brew linkage --test "$name"
+        # Up to what only a formula says: which packages are needed for their files alone.
+        check "$name: the same libraries" diff <(brew linkage "$name" | sed '/ no linkage:$/,$d; / not requiring linkage:$/,$d') \
+            <(FERRO_AS_BREW=1 "$ferro" brew linkage "$name" | sed '/ no linkage:$/,$d')
+        check "$name: loaded by the same programs" diff <(brew linkage --reverse "$name" | sort) \
+            <(FERRO_AS_BREW=1 "$ferro" brew linkage --reverse "$name" | sort)
+        check "$name: no library is missing (ferro)" env FERRO_AS_BREW=1 "$ferro" brew linkage --test "$name"
         check "$name: signatures" signed "$prefix/opt/$name"
     done
     check "tree runs" "$prefix/bin/tree" --version
@@ -144,6 +150,18 @@ search --formula /^automake/
 unlink --dry-run tree
 unlink -n imagemagick
 END
+    # Under the name of brew, the words that applications look for: who needs a package.
+    # In a workflow of GitHub, Homebrew writes its errors as annotations (`::error::…`).
+    local theirs ours
+    theirs=$(env -u GITHUB_ACTIONS brew uninstall gettext 2>&1 | grep "required by")
+    ours=$(FERRO_AS_BREW=1 "$ferro" brew uninstall gettext 2>&1 | grep "required by")
+    echo "$theirs"
+    check "brew uninstall gettext: refused in the same words" test "$theirs" = "$ours"
+    check "brew nothere: unknown to both" diff <(brew nothere 2>&1 | grep -o "Unknown command: brew nothere") \
+        <(FERRO_AS_BREW=1 "$ferro" brew nothere 2>&1 | grep -o "Unknown command: brew nothere")
+    # 1 when there are some, as with the real one.
+    ours=$(FERRO_AS_BREW=1 "$ferro" brew vulns --severity critical --fix-type=released --json | grep -c '"skipped_formulae"')
+    check "brew vulns --severity critical: in the form of Homebrew" test "$ours" = 1
     brew unlink tree > /dev/null
     check "brew link --dry-run tree" diff <(brew link --dry-run tree | grep "^$prefix" | sort) \
         <("$ferro" brew link --dry-run tree | grep "^$prefix" | sort)
@@ -341,6 +359,13 @@ casks() {
     check "Homebrew installs one" brew install --cask hiddenbar
     check "FERRO removes what Homebrew installed" "$ferro" brew uninstall --cask hiddenbar
     check "it is gone too" not test -e "/Applications/Hidden Bar.app"
+    check "FERRO holds an application" "$ferro" brew pin --cask font-hack
+    check "Homebrew sees it" grep -qw font-hack <(brew list --pinned)
+    check "Homebrew releases it" brew unpin --cask font-hack
+    check "and holds it" brew pin --cask font-hack
+    check "FERRO sees it" grep -qw font-hack <("$ferro" pins)
+    check "FERRO releases it" "$ferro" brew unpin --cask font-hack
+    check "none is held" not grep -qw font-hack <(brew list --pinned)
     check "the font goes" "$ferro" brew uninstall --cask font-hack
     check "it is gone as well" not test -e "$HOME/Library/Fonts/Hack-Regular.ttf"
 }
@@ -588,6 +613,12 @@ retire() {
     check "brew install still works" "$prefix/bin/brew" install tree
     check "and uninstall" "$prefix/bin/brew" uninstall tree
     # The bash of macOS, which is 3.2, and its zsh.
+    # What Ansible, Salt and topgrade look for, once nothing is left to do.
+    "$prefix/bin/brew" update > /dev/null
+    check "nothing new is said as Homebrew does" grep -qx "Already up-to-date." <("$prefix/bin/brew" update)
+    check "and a package that stays" diff /dev/null <("$prefix/bin/brew" upgrade jq)
+    check "a source that is not here" test ! -e "$("$prefix/bin/brew" --repository buo/cask-upgrade)"
+    check "the others are told" jq -e 'type == "array"' <("$prefix/bin/brew" tap-info --json=v1 --installed)
     typed() {
         PATH="$prefix/bin:/usr/bin:/bin" /bin/bash -c '. "$1/etc/bash_completion.d/brew"
             COMP_LINE="$2" COMP_POINT=${#2}; _brew; echo "${COMPREPLY[*]}"' - "$prefix" "$1"

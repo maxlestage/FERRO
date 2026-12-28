@@ -53,15 +53,20 @@ impl Drop for TempDir {
 /// may be starting one of its own at that moment: for an instant it holds the files that were
 /// being written, and Linux refuses to run them ("Text file busy").
 pub fn output(program: &std::path::Path) -> std::process::Output {
+    output_of(&mut std::process::Command::new(program))
+}
+
+/// The same, with its arguments, its environment, its user.
+pub fn output_of(command: &mut std::process::Command) -> std::process::Output {
     for _ in 0..500 {
-        match std::process::Command::new(program).output() {
+        match command.output() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            result => return result.unwrap_or_else(|e| panic!("{}: {e}", program.display())),
+            result => return result.unwrap_or_else(|e| panic!("{command:?}: {e}")),
         }
     }
-    panic!("{} is still being written", program.display())
+    panic!("{command:?}: still being written")
 }
 
 /// Makes Ctrl+C end the programs this process starts from now on, as it does by itself. A

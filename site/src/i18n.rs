@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 68],
+    pub history_list: [(&'static str, &'static str); 78],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.70 · ",
+        "Version 0.80 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.70: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.80: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1242,11 +1242,51 @@ pub const EN: Texts = Texts {
             "0.70",
             "Press Tab and FERRO completes package names too: those of the catalogs to install, those of your machine to uninstall, in bash, zsh and fish. And once Homebrew is put aside, Tab still completes the words of brew.",
         ),
+        (
+            "0.71",
+            "Your other tools go on with FERRO: Ansible, Salt, topgrade and oh-my-zsh call brew, and FERRO now gives the answers they wait for. They no longer report a change when nothing changed, and topgrade updates applications again.",
+        ),
+        (
+            "0.72",
+            "Hold an application at its version: ferro pin visual-studio-code. Homebrew holds it too, and what you held with Homebrew, FERRO already does. And with FERRO as brew, Raycast can show what an installation would do.",
+        ),
+        (
+            "0.73",
+            "An application without the commands it adds to the terminal: ferro brew install --cask --no-binaries. The colors you chose for Homebrew are followed, and brew vulns --json answers as Homebrew does.",
+        ),
+        (
+            "0.74",
+            "Cork, Applite and WailBrew, the applications that show Homebrew in windows, go on with FERRO as brew: under this name, it says what it does in the words they follow.",
+        ),
+        (
+            "0.75",
+            "brew update tells which packages and applications are new, and brew vulns, like ferro audit --vulnerabilities, keeps only the severe ones or those that a version corrects. pyinfra, Chef and Puppet go on with FERRO as brew.",
+        ),
+        (
+            "0.76",
+            "ferro brew linkage tells whether every library that the installed programs load is there, as brew linkage does, and an installation says so when a program would not start. On Linux, some programs of Homebrew, such as Neovim, start again: FERRO wrote one of their paths wrong.",
+        ),
+        (
+            "0.77",
+            "ferro doctor names the programs of Homebrew that may not start, for want of a library, and says how to put them right. Upgrading a library names the packages that stay as they are and do not find it any more.",
+        ),
+        (
+            "0.78",
+            "Every option of brew's manual has its answer: it does what it does there, or FERRO says why it does not. brew install --debug, brew list -l, brew deps --tree --prune and others no longer stop a script.",
+        ),
+        (
+            "0.79",
+            "brew doctor also names what an installed package needs and is missing, the links that lead nowhere and the packages that are not linked. A check can be asked for by its name, and brew cleanup removes the broken links.",
+        ),
+        (
+            "0.80",
+            "brew home, brew source and brew docs open the right page in your browser. brew command says whether a command is there, as scripts ask, and brew migrate gives a renamed package its new name.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.70.",
+        lead: "Short answers, true to FERRO 0.80.",
     },
     faq_list: [
         (
@@ -1384,7 +1424,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.70 · ",
+        "Version 0.80 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2316,7 +2356,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.70 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.80 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2765,11 +2805,51 @@ pub const FR: Texts = Texts {
             "0.70",
             "Appuyez sur Tab et FERRO complète aussi les noms de paquets : ceux des catalogues pour installer, ceux de votre machine pour désinstaller, en bash, zsh et fish. Et une fois Homebrew mis de côté, Tab complète toujours les mots de brew.",
         ),
+        (
+            "0.71",
+            "Vos autres outils continuent avec FERRO : Ansible, Salt, topgrade et oh-my-zsh appellent brew, et FERRO leur donne maintenant les réponses qu'ils attendent. Ils n'annoncent plus de changement quand rien n'a changé, et topgrade met de nouveau les applications à jour.",
+        ),
+        (
+            "0.72",
+            "Gardez une application à sa version : ferro pin visual-studio-code. Homebrew la garde aussi, et ce que vous gardiez avec Homebrew, FERRO le garde déjà. Et avec FERRO à la place de brew, Raycast peut montrer ce que ferait une installation.",
+        ),
+        (
+            "0.73",
+            "Une application sans les commandes qu'elle ajoute au terminal : ferro brew install --cask --no-binaries. Les couleurs que vous aviez choisies pour Homebrew sont suivies, et brew vulns --json répond comme Homebrew.",
+        ),
+        (
+            "0.74",
+            "Cork, Applite et WailBrew, les applications qui montrent Homebrew dans des fenêtres, continuent avec FERRO à la place de brew : sous ce nom, il dit ce qu'il fait avec les mots qu'elles suivent.",
+        ),
+        (
+            "0.75",
+            "brew update annonce les paquets et les applications qui sont nouveaux ; brew vulns, comme ferro audit --vulnerabilities, peut ne garder que les failles graves ou celles qu'une version corrige. pyinfra, Chef et Puppet continuent avec FERRO à la place de brew.",
+        ),
+        (
+            "0.76",
+            "ferro brew linkage dit si toutes les bibliothèques que chargent les programmes installés sont là, comme brew linkage, et une installation prévient quand un programme ne démarrerait pas. Sous Linux, certains programmes de Homebrew, comme Neovim, démarrent à nouveau : FERRO écrivait mal l'un de leurs chemins.",
+        ),
+        (
+            "0.77",
+            "ferro doctor nomme les programmes de Homebrew qui risquent de ne pas démarrer, faute d'une bibliothèque, et dit comment les réparer. La mise à jour d'une bibliothèque nomme les paquets qui restent tels quels et ne la trouvent plus.",
+        ),
+        (
+            "0.78",
+            "Chaque option du manuel de brew a sa réponse : elle fait ce qu'elle fait là-bas, ou FERRO dit pourquoi il ne la fait pas. brew install --debug, brew list -l, brew deps --tree --prune et d'autres n'arrêtent plus un script.",
+        ),
+        (
+            "0.79",
+            "brew doctor nomme aussi ce qui manque à un paquet installé, les liens qui ne mènent nulle part et les paquets non reliés. Un contrôle peut être demandé par son nom, et brew cleanup retire les liens cassés.",
+        ),
+        (
+            "0.80",
+            "brew home, brew source et brew docs ouvrent la bonne page dans votre navigateur. brew command dit si une commande existe, comme le demandent des scripts, et brew migrate donne son nouveau nom à un paquet renommé.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.70.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.80.",
     },
     faq_list: [
         (
@@ -2915,7 +2995,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.70 · ",
+        "Versión 0.80 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3835,7 +3915,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.70: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.80: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4281,11 +4361,51 @@ pub const ES: Texts = Texts {
             "0.70",
             "Pulse Tab y FERRO completa también los nombres de paquetes: los de los catálogos para instalar, los de su máquina para desinstalar, en bash, zsh y fish. Y con Homebrew ya apartado, Tab sigue completando las palabras de brew.",
         ),
+        (
+            "0.71",
+            "Sus otras herramientas siguen con FERRO: Ansible, Salt, topgrade y oh-my-zsh llaman a brew, y FERRO les da ahora las respuestas que esperan. Ya no anuncian un cambio cuando nada ha cambiado, y topgrade vuelve a actualizar las aplicaciones.",
+        ),
+        (
+            "0.72",
+            "Mantenga una aplicación en su versión: ferro pin visual-studio-code. Homebrew también la mantiene, y lo que mantenía con Homebrew, FERRO ya lo mantiene. Y con FERRO en lugar de brew, Raycast puede mostrar lo que haría una instalación.",
+        ),
+        (
+            "0.73",
+            "Una aplicación sin los comandos que añade al terminal: ferro brew install --cask --no-binaries. Se siguen los colores que eligió para Homebrew, y brew vulns --json responde como Homebrew.",
+        ),
+        (
+            "0.74",
+            "Cork, Applite y WailBrew, las aplicaciones que muestran Homebrew en ventanas, siguen con FERRO en lugar de brew: con ese nombre, dice lo que hace con las palabras que ellas siguen.",
+        ),
+        (
+            "0.75",
+            "brew update anuncia los paquetes y las aplicaciones nuevos; brew vulns, como ferro audit --vulnerabilities, puede quedarse solo con las vulnerabilidades graves o con las que una versión corrige. pyinfra, Chef y Puppet siguen con FERRO en lugar de brew.",
+        ),
+        (
+            "0.76",
+            "ferro brew linkage dice si están todas las bibliotecas que cargan los programas instalados, como brew linkage, y una instalación avisa cuando un programa no arrancaría. En Linux, algunos programas de Homebrew, como Neovim, vuelven a arrancar: FERRO escribía mal una de sus rutas.",
+        ),
+        (
+            "0.77",
+            "ferro doctor nombra los programas de Homebrew que pueden no arrancar por falta de una biblioteca, y dice cómo repararlos. La actualización de una biblioteca nombra los paquetes que se quedan como están y ya no la encuentran.",
+        ),
+        (
+            "0.78",
+            "Cada opción del manual de brew tiene su respuesta: hace lo que hace allí, o FERRO dice por qué no la hace. brew install --debug, brew list -l, brew deps --tree --prune y otras ya no detienen un script.",
+        ),
+        (
+            "0.79",
+            "brew doctor nombra también lo que le falta a un paquete instalado, los enlaces que no llevan a ninguna parte y los paquetes sin enlazar. Se puede pedir una comprobación por su nombre, y brew cleanup quita los enlaces rotos.",
+        ),
+        (
+            "0.80",
+            "brew home, brew source y brew docs abren la página correcta en su navegador. brew command dice si una orden existe, como preguntan algunos scripts, y brew migrate da su nuevo nombre a un paquete renombrado.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.70.",
+        lead: "Respuestas breves, fieles a FERRO 0.80.",
     },
     faq_list: [
         (

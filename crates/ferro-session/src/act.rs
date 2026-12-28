@@ -361,14 +361,15 @@ fn caveats(name: &str, text: &str) -> String {
 
 fn service(ferro: &mut Ferro, id: &Id, start: bool) -> Result<Vec<String>, Error> {
     let name = &id.name;
-    match (id.source, start) {
+    let messages = match (id.source, start) {
         (Source::Ferro, true) => ferro
             .service_start(name)
-            .map(|service| vec![format!("{name}: {}", service.state)]),
-        (Source::Ferro, false) => ferro.service_stop(name).map(|_| Vec::new()),
+            .map(|service| Some(vec![format!("{name}: {}", service.state)])),
+        (Source::Ferro, false) => ferro.service_stop(name).map(|_| None),
         (_, true) => ferro.brew_service(name, ServiceAction::Start),
         (_, false) => ferro.brew_service(name, ServiceAction::Stop),
-    }
+    };
+    Ok(messages?.unwrap_or_default())
 }
 
 /// Tells how it goes.

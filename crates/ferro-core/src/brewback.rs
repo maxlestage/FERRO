@@ -2166,7 +2166,7 @@ fn brew_mark_application(
         caskroom::ask_for(prefix, &here.token, wanted.explicit)?;
     }
     if wanted.pinned && here.pinned.as_ref() != Some(&wanted.version) {
-        pour::pin_cask(prefix, &here.token, &wanted.version)?;
+        pour::pin_cask(prefix, &here.token, &wanted.version, true)?;
     }
     Ok(())
 }

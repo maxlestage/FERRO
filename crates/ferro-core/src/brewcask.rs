@@ -47,6 +47,10 @@ pub struct CaskOptions {
     pub no_sudo: bool,
     /// An upgrade does not close the applications that are open.
     pub leave_open: bool,
+    /// The commands of an application are not linked in the prefix.
+    pub no_commands: bool,
+    /// They are, whatever `HOMEBREW_CASK_OPTS` says.
+    pub commands: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
     /// What the user accepted, by application, when they were asked about it: any other
@@ -222,6 +226,7 @@ impl Ground {
             runner: &*self.runner,
             administrator: self.options.administrator && !self.options.no_sudo,
             leave_open: self.options.leave_open,
+            no_commands: self.options.no_commands,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
         }
@@ -460,6 +465,10 @@ impl Ferro {
         if let Some(set) = settings.get("CASK_OPTS") {
             places = places.options(set);
             options.require_digest |= set.split_whitespace().any(|word| word == "--require-sha");
+            // The first one has the last word, as for Homebrew.
+            let mut words = set.split_whitespace();
+            let said = words.find(|word| matches!(*word, "--binaries" | "--no-binaries"));
+            options.no_commands |= !options.commands && said == Some("--no-binaries");
         }
         options.no_sudo |= settings.is_set("NO_SUDO");
         options.leave_open |= settings.is_set("NO_UPGRADE_QUIT_CASKS");
@@ -522,6 +531,18 @@ impl Ferro {
         }
         caskroom::ask_for(&place.prefix, &here.token, asked)?;
         Ok(true)
+    }
+
+    /// Holds an application at its version, for FERRO and for Homebrew, or no longer.
+    pub fn cask_pin(&mut self, name: &str, held: bool) -> Result<Cask, Error> {
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let need = || Error::from(BrewError::NotInstalled { name: name.into() });
+        let here = self.cask_installed(name)?.ok_or_else(need)?;
+        let version = here.version.as_deref().ok_or_else(need)?;
+        pour::pin_cask(&place.prefix, &here.token, version, held)?;
+        self.cask_installed(&here.token)?.ok_or_else(need)
     }
 
     /// The casks installed here, by FERRO or by Homebrew.
@@ -1319,7 +1340,7 @@ impl Ferro {
                     self.cask_remember(cask, file.digest.as_deref());
                     if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
-                            pour::pin_cask(&place.prefix, &cask.token, &cask.version)
+                            pour::pin_cask(&place.prefix, &cask.token, &cask.version, true)
                     {
                         tracing::warn!("{} is not pinned: {error}", cask.token);
                     }

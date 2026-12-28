@@ -253,6 +253,12 @@ fn what_packages_need_is_answered_as_homebrew_does() {
     ] {
         assert_eq!(world.brew(asked), answer, "{asked}");
     }
+    let list = world.dir.path().join("list");
+    std::fs::write(&list, "brew \"lib\"\ncask \"viewer\"\n").unwrap();
+    let asked = format!("deps --union --brewfile={}", list.display());
+    assert_eq!(world.brew(&asked), "app, base, lib");
+    let asked = format!("deps --formula --brewfile={}", list.display());
+    assert_eq!(world.brew(&asked), "base");
     let [out, _] = world.said("deps --json --for-each app base", 0);
     let said: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(said, json!({ "app": ["base", "lib"], "base": [] }));
@@ -284,6 +290,27 @@ fn what_is_installed_is_listed_as_it_is_asked() {
     ] {
         assert_eq!(sorted(asked, world.brew(asked)), answer, "{asked}");
     }
+    let long = world.brew("list -l --formula");
+    assert!(
+        long.starts_with("total ") && long.contains(" theirs"),
+        "{long}"
+    );
+    let [out, _] = world.said("--prefix --installed app", 0);
+    assert!(out.ends_with("/opt/app\n"), "{out}");
+    let [out, err] = world.said("--prefix --installed app other", 1);
+    assert!(
+        out.is_empty() && err.contains("other is not installed"),
+        "{err}"
+    );
+    let share = world.dir.path().join("prefix/share");
+    std::fs::create_dir_all(share.join("mime")).unwrap();
+    for name in ["mine", "mime/types"] {
+        std::fs::write(share.join(name), "").unwrap();
+    }
+    let unbrewed = world.brew("--prefix --unbrewed");
+    assert!(unbrewed.contains("share/mine"), "{unbrewed}");
+    assert!(!unbrewed.contains("mime"), "{unbrewed}");
+
     world.said("pin app", 0);
     assert_eq!(world.brew("list --pinned"), "app");
     assert_eq!(world.brew("list --pinned --versions app lib"), "app 1");
@@ -365,7 +392,7 @@ fn an_option_that_ferro_does_not_have_is_answered() {
             "nothing of what it takes to compile",
         ),
         ("search --debian app", "no other place"),
-        ("vulns --severity high", "ferro audit --vulnerabilities"),
+        ("vulns --fix-type=patch", "only in the sources"),
         ("reinstall --zap viewer", "ferro brew uninstall --zap"),
     ] {
         let [_, err] = world.said(asked, 1);
@@ -382,6 +409,13 @@ fn an_option_that_ferro_does_not_have_is_answered() {
     world.said("cleanup -n -s --prune=all", 0);
     world.said("cleanup -n --prune 30", 0);
     assert_eq!(world.brew("cleanup -n"), "old 1  would go");
+    let bin = world.dir.path().join("prefix/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("nowhere", bin.join("lost")).unwrap();
+    let would = world.brew("cleanup -n --prune-prefix");
+    assert!(would.starts_with("Would remove (broken link): ") && would.ends_with("/bin/lost"));
+    assert!(world.brew("cleanup --prune-prefix").starts_with("Pruned "));
+    assert!(bin.join("lost").symlink_metadata().is_err());
     assert_eq!(world.brew("cleanup -n old app"), "old 1  would go");
     assert_eq!(world.brew("cleanup -n app"), "");
     assert_eq!(world.brew("cleanup -n viewer"), "");
@@ -662,7 +696,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let file = world.prefix().join("etc/homebrew/brew.env");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     world.said("install -n --yes suite", 0);
-    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_EMOJI=1\n\
+    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_ENV_HINTS=1\n\
                 HOMEBREW_BOTTLE_DOMAIN=https://me:secret@example.com/b\n";
     std::fs::write(&file, text).unwrap();
     let [_, err] = world.said("install -n --yes suite", 1);
@@ -673,7 +707,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let said = world.brew("status");
     assert!(said.contains("HOMEBREW_FORBIDDEN_CASKS=suite,"), "{said}");
     assert!(
-        said.contains("HOMEBREW_NO_EMOJI=1  (for Homebrew only)"),
+        said.contains("HOMEBREW_NO_ENV_HINTS=1  (for Homebrew only)"),
         "{said}"
     );
     assert!(!said.contains("secret"), "{said}");
@@ -912,4 +946,283 @@ fn tab_proposes_the_packages_that_can_come_there() {
     assert_eq!(world.brew("complete-words uninstall --cask ap"), "");
     assert_eq!(world.brew("complete-words upgrade --formula ap"), "app");
     assert_eq!(world.brew("complete-words min"), "mine");
+}
+
+/// What Ansible, Salt and topgrade ask before they do anything, and what they look for.
+#[test]
+fn programs_that_call_brew_have_the_answers_they_wait_for() {
+    let world = World::new();
+    let brew = |args: &str, code: i32| world.called(Some("1"), args, code);
+    let read = |args: &str| -> Value { serde_json::from_str(&brew(args, 0)[0]).unwrap() };
+    brew("update", 0);
+    assert_eq!(brew("update", 0)[0], "Already up-to-date.\n");
+    // Whatever is printed is a change.
+    world.keg("base", "1.0", json!({}));
+    let [out, err] = brew("upgrade base", 0);
+    assert_eq!(out, "", "{err}");
+    assert!(world.brew("upgrade base").contains("up to date"));
+
+    // A source that is not here has a place too, where there is nothing.
+    let place = brew("--repository Buo/homebrew-cask-upgrade", 0)[0].clone();
+    assert!(place.ends_with("/Library/Taps/buo/homebrew-cask-upgrade\n"));
+    assert!(!std::path::Path::new(place.trim()).exists());
+    for wrong in ["buo", "buo/", "a/b/c", "a/.."] {
+        brew(&format!("--repository {wrong}"), 1);
+    }
+    let tap = &read("tap-info --json=v1 acme/tools")[0];
+    assert_eq!(
+        [&tap["name"], &tap["user"], &tap["repo"]],
+        ["acme/tools", "acme", "tools"]
+    );
+    assert_eq!([&tap["installed"], &tap["official"]], [false, false]);
+    assert_eq!(read("tap-info --json=v1 --installed"), json!([]));
+    assert_eq!(read("tap-info --json homebrew/core")[0]["official"], true);
+    brew("tap homebrew/cask", 0);
+    let [_, err] = brew("tap acme/tools https://example.com/tools", 1);
+    assert!(err.contains("acme/tools is not added"), "{err}");
+
+    assert_eq!(read("trust --json=v1 --tap"), json!([]));
+    assert_eq!(read("trust --json=v1")["formulae"], json!([]));
+    let [_, err] = brew("trust acme/tools", 1);
+    assert!(err.contains("acme/tools is not trusted"), "{err}");
+
+    // One that never runs in the background is not an error for whoever asks if it does.
+    let service = &read("services info app --json")[0];
+    assert_eq!([&service["running"], &service["loaded"]], [false, false]);
+    // An error is read by a person.
+    let [_, err] = brew("info --json=v2 no-such", 1);
+    assert!(err.starts_with("Error: "), "{err}");
+}
+
+#[test]
+fn an_application_is_held_at_its_version() {
+    let world = World::new();
+    let record = world.prefix().join("var/homebrew/pinned_casks/viewer");
+    assert!(world.brew("pin --cask viewer").contains("3 pinned"));
+    // As Homebrew writes it, which holds it too.
+    let leads = std::fs::read_link(&record).unwrap();
+    assert_eq!(leads.to_str(), Some("../../../Caskroom/viewer/3"));
+    assert_eq!(world.brew("list --pinned"), "viewer");
+    let [_, err] = world.said("uninstall --cask viewer", 1);
+    assert!(err.contains("viewer is kept at version 3"), "{err}");
+    // With a package, in one answer.
+    let pinned = world.brew("pin app viewer --json").replace(", ", "");
+    let pinned: Value = serde_json::from_str(&pinned).unwrap();
+    assert_eq!([&pinned[0]["name"], &pinned[1]["name"]], ["app", "viewer"]);
+    world.brew("unpin app viewer");
+    assert!(!record.exists() && record.symlink_metadata().is_err());
+    assert_eq!(world.brew("list --pinned"), "");
+    let [_, err] = world.said("pin --cask suite", 1);
+    assert!(err.contains("suite is not installed"), "{err}");
+}
+
+/// Raycast shows what would be done from these lines.
+#[test]
+fn what_would_be_done_is_said_as_homebrew_does() {
+    let world = World::new();
+    let brew = |args: &str| world.called(Some("1"), args, 0)[0].clone();
+    let other = brew("install --dry-run other");
+    assert_eq!(other, "==> Would install 1 formula:\nother 1\n");
+    // Under its own name, FERRO has its own words.
+    assert!(
+        world
+            .brew("install --dry-run other")
+            .contains("Dry run: 1 package")
+    );
+    let gone = |name: &str| std::fs::remove_dir_all(world.prefix().join("Cellar").join(name));
+    gone("lib").unwrap();
+    gone("base").unwrap();
+    let other = brew("install --dry-run other");
+    let needs = "==> Would install 2 dependencies for other:\nbase  1\nlib   1\n";
+    assert_eq!(
+        other,
+        format!("==> Would install 1 formula:\nother 1\n{needs}")
+    );
+
+    let config = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["brew", "config"])
+        .env("FERRO_AS_BREW", "1")
+        .env("FERRO_HOME", world.home())
+        .env("HOME", world.dir.path())
+        .env("HOMEBREW_CASK_OPTS", "--appdir=~/Apps --fontdir=/x")
+        .output()
+        .unwrap();
+    let config = String::from_utf8_lossy(&config.stdout).into_owned();
+    let prefix = format!("HOMEBREW_PREFIX: {}", world.prefix().display());
+    let opts = r#"HOMEBREW_CASK_OPTS: ["--appdir=~/Apps", "--fontdir=/x"]"#;
+    for line in ["HOMEBREW_VERSION: 7.0.0", &prefix, opts] {
+        assert!(config.lines().any(|one| one == line), "{line}: {config}");
+    }
+}
+
+/// Cork, Applite and WailBrew look for these words.
+#[test]
+fn applications_that_call_brew_find_the_words_they_look_for() {
+    let world = World::new();
+    let brew = |args: &str, code: i32| world.called(Some("1"), args, code);
+    let [_, err] = brew("nothere", 1);
+    assert_eq!(err, "Error: Unknown command: brew nothere\n");
+    let [_, err] = brew("services nothere", 1);
+    assert!(err.starts_with("Error: unrecognized subcommand"), "{err}");
+    brew("--help", 0);
+
+    // Who needs it is between `required by` and `, which`.
+    let lib = world.prefix().join("Cellar/lib/1");
+    let [_, err] = brew("uninstall lib", 1);
+    let expected = format!(
+        "Error: Refusing to uninstall {}\nbecause it is required by app, which is currently \
+         installed.\nYou can override this and force removal with:\n  brew uninstall \
+         --ignore-dependencies lib\n",
+        lib.display()
+    );
+    assert_eq!(err, expected);
+    let [_, err] = world.said("uninstall lib", 1);
+    assert!(err.starts_with("error: lib is needed by app"), "{err}");
+
+    let [out, _] = brew("autoremove --dry-run", 0);
+    assert_eq!(out, "==> Would autoremove 1 unneeded formula:\nold\n");
+    let [out, _] = brew("autoremove", 0);
+    assert!(out.starts_with("==> Autoremoving 1 unneeded formula:\nold\n"));
+    assert_eq!(brew("autoremove", 0)[0], "");
+
+    // What it would free, then what it has.
+    let old = world.prefix().join("Cellar/base/0.9");
+    world.keg("base", "0.9", json!({}));
+    std::fs::write(old.join("bin/base"), "x".repeat(1_500_000)).unwrap();
+    world.keg("base", "1", json!({}));
+    let [out, _] = brew("cleanup --dry-run", 0);
+    let line = format!("Would remove: {} (2 files, 1.5MB)\n", old.display());
+    let sum = "==> This operation would free approximately 1.5MB of disk space.\n";
+    assert_eq!(out, line + sum);
+    assert!(old.exists());
+    let [out, _] = brew("cleanup --prune=all", 0);
+    assert!(
+        out.contains("has freed approximately 1.5MB of disk space"),
+        "{out}"
+    );
+    assert!(!old.exists());
+
+    let [out, _] = brew("untrust --tap acme/tools", 0);
+    assert_eq!(out, "Not trusted tap: acme/tools\n");
+    let [out, _] = brew("untrust homebrew/cask", 0);
+    assert_eq!(out, "Official tap homebrew/cask is always trusted.\n");
+    let [out, _] = brew("untrust", 0);
+    assert!(out.starts_with("No untrusted taps"), "{out}");
+    let [out, _] = brew("tap-info --json=v1 homebrew/core acme/tools", 0);
+    let taps: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!([&taps[0]["trusted"], &taps[1]["trusted"]], [true, false]);
+
+    // Only what is to be looked at, on the standard error, and it fails.
+    let [out, err] = brew("doctor", 1);
+    assert!(out.is_empty(), "{out}");
+    let unlinked = "Warning: unlinked: their commands are not in the prefix: app, base, lib\n";
+    assert!(err.starts_with(unlinked), "{err}");
+    let [out, _] = brew("doctor check_access_directories check_user_path_1", 0);
+    assert_eq!(out, "Your system is ready to brew.\n");
+    let [out, _] = brew("doctor --json check_for_unlinked_but_not_keg_only", 1);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    let (finding, tier) = (&said["findings"][0], &said["tier"]);
+    assert_eq!(
+        (said["findings"].as_array().unwrap().len(), tier),
+        (1, &json!(1))
+    );
+    let command = finding["remediation"]["commands"][0].as_str().unwrap();
+    assert_eq!(command, "ferro brew link app base lib");
+    let [out, _] = brew("doctor --json check_access_directories", 0);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said, json!({ "tier": 1, "findings": [] }));
+    let [out, _] = brew("doctor --list-checks", 0);
+    assert!(out.contains("check_links\n") && !out.contains(' '), "{out}");
+    let [_, err] = brew("doctor check_nothing", 1);
+    assert!(err.contains("Unknown check 'check_nothing'"), "{err}");
+}
+
+/// An option that was not chosen, as Cork gives it.
+#[test]
+fn brew_upgrades_all_for_an_empty_name() {
+    let world = World::new();
+    let upgrade = |brew: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "upgrade", "--dry-run", ""])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        command.output().unwrap().status.success()
+    };
+    assert!(upgrade(true) && !upgrade(false));
+}
+
+/// `HOMEBREW_NO_COLOR` is followed by both names, `HOMEBREW_COLOR` for those who call `brew`:
+/// it colors what goes to a pipe too.
+#[test]
+fn the_colors_are_those_that_homebrew_was_told() {
+    let world = World::new();
+    let colored = |brew: bool, told: &[(&str, &str)]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "config"])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path())
+            .env_remove("NO_COLOR")
+            .env_remove("HOMEBREW_NO_COLOR")
+            .envs(told.iter().copied());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).contains('\x1b')
+    };
+    let color = ("HOMEBREW_COLOR", "1");
+    assert!(colored(true, &[color]));
+    assert!(!colored(true, &[]) && !colored(false, &[color]));
+    assert!(!colored(true, &[color, ("HOMEBREW_NO_COLOR", "1")]));
+    assert!(!colored(true, &[color, ("NO_COLOR", "1")]));
+}
+
+#[test]
+fn pages_are_shown_or_opened_and_commands_are_known() {
+    let world = World::new();
+    // `ferro brew` writes the addresses, and opens nothing.
+    assert_eq!(world.brew("docs"), "https://docs.brew.sh");
+    assert_eq!(world.brew("home"), "https://brew.sh");
+    assert_eq!(world.brew("source"), "https://github.com/Homebrew/brew");
+    assert_eq!(world.brew("options app"), "");
+    world.said("options nope", 1);
+    let opened = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ferro"))
+            .args(["brew", args])
+            .env("FERRO_AS_BREW", "1")
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path())
+            .env("HOMEBREW_BROWSER", "echo")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(opened("docs"), "https://docs.brew.sh\n");
+    assert_eq!(opened("home"), "https://brew.sh\n");
+
+    let program = std::fs::canonicalize(env!("CARGO_BIN_EXE_ferro")).unwrap();
+    for known in ["services", "command-not-found-init", "dr", "update-reset"] {
+        let [out, _] = world.said(&format!("command {known}"), 0);
+        assert_eq!(
+            std::fs::canonicalize(out.trim_end()).unwrap(),
+            program,
+            "{known}"
+        );
+    }
+    for unknown in ["nothere", "livecheck"] {
+        let [_, err] = world.said(&format!("command {unknown}"), 1);
+        assert!(
+            err.contains(&format!("Unknown command: brew {unknown}")),
+            "{err}"
+        );
+    }
+    let [out, _] = world.said("migrate -n app viewer", 0);
+    assert!(!out.contains("would"), "{out}");
+    world.said("migrate nope", 1);
 }

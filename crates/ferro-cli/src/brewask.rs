@@ -2,6 +2,7 @@
 //! the catalog has. With the options scripts give to `brew`.
 
 use std::collections::HashSet;
+use std::process::{Command, Stdio};
 
 use ferro_core::homebrew::Installed;
 use ferro_core::homebrew::index::Hit;
@@ -11,9 +12,7 @@ use ferro_core::{Among, BrewNeeds, Error, Ferro, Kind};
 use serde_json::json;
 
 use crate::args::{BrewDeps, BrewKind, BrewListed, BrewUses};
-use crate::brew::{
-    as_brew, index_or_receipts, installed_names, names, needs, show_tree, tree_json,
-};
+use crate::brew::{as_brew, index_or_receipts, installed_names, names, show_tree, tree_json};
 use crate::cask;
 use crate::output::{Output, size};
 
@@ -61,21 +60,34 @@ pub fn leaves(
 
 /// What packages and applications need.
 pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) -> Result<(), Error> {
-    if options.packages.is_empty() {
+    let mut asked = options.packages.clone();
+    if let Some(file) = &options.brewfile {
+        let file = ferro.brewfile(&ferro.brewfile_path(Some(file), false))?;
+        if !kind.cask {
+            asked.extend(file.formulas.into_iter().map(|entry| entry.name));
+        }
+        if !kind.formula {
+            asked.extend(file.casks.into_iter().map(|entry| entry.token));
+        }
+        if asked.is_empty() {
+            return Ok(());
+        }
+    }
+    if asked.is_empty() {
         return deps_of_all(ferro, out);
     }
     if options.tree {
-        return trees(ferro, &options.packages, kind, out);
+        return trees(ferro, &asked, (kind, options.prune), out);
     }
-    let (packages, casks) = cask::split(ferro, &options.packages, kind)?;
+    let (packages, casks) = cask::split(ferro, &asked, kind)?;
     let needs_of = |name: &String| match casks.contains(name) {
         true => ferro.cask_needs_of(name),
         false => ferro.brew_needs_of(name),
     };
     // In the order they were named.
     let is_named = |name: &&String| packages.contains(name) || casks.contains(name);
-    let named: Vec<&String> = options.packages.iter().filter(is_named).collect();
-    let named = match named.len() == options.packages.len() {
+    let named: Vec<&String> = asked.iter().filter(is_named).collect();
+    let named = match named.len() == asked.len() {
         true => named,
         // Under another spelling (`homebrew/cask/…`).
         false => packages.iter().chain(&casks).collect(),
@@ -168,7 +180,7 @@ fn deps_of_all(ferro: &Ferro, out: &Output) -> Result<(), Error> {
     let mut all = serde_json::Map::new();
     let index = index_or_receipts(ferro, out);
     for installed in ferro.brew_list()? {
-        let needs = needs(ferro, index.as_ref(), &installed)?;
+        let needs = ferro.brew_needs_now(index.as_ref(), &installed)?;
         let name = installed.keg.name;
         out.line(&format!("{name}: {}", needs.join(" ")));
         all.insert(name, json!(needs));
@@ -178,7 +190,12 @@ fn deps_of_all(ferro: &Ferro, out: &Output) -> Result<(), Error> {
 }
 
 /// A tree for each of those that are named.
-fn trees(ferro: &Ferro, named: &[String], kind: &BrewKind, out: &Output) -> Result<(), Error> {
+fn trees(
+    ferro: &Ferro,
+    named: &[String],
+    (kind, prune): (&BrewKind, bool),
+    out: &Output,
+) -> Result<(), Error> {
     let index = ferro.brew_index().ok();
     let mut said = Vec::new();
     for (at, name) in named.iter().enumerate() {
@@ -213,7 +230,8 @@ fn trees(ferro: &Ferro, named: &[String], kind: &BrewKind, out: &Output) -> Resu
                 out.line("");
             }
             out.line(&name);
-            show_tree(&needs, &direct, "", out)?;
+            let mut seen = HashSet::from([name.clone()]);
+            show_tree(&needs, &direct, "", prune.then_some(&mut seen), out)?;
         }
     }
     match said.as_slice() {
@@ -340,7 +358,7 @@ pub fn missing(
         if is_named(&installed.keg.name) {
             say(
                 &installed.keg.name,
-                needs(ferro, index.as_ref(), installed)?,
+                ferro.brew_needs_now(index.as_ref(), installed)?,
             );
         }
     }
@@ -433,4 +451,100 @@ pub fn linking(
         out.json(&said);
     }
     Ok(())
+}
+
+/// `list -l`: the directories of the packages, then of the applications, as `ls -l` lists them.
+pub fn long(
+    ferro: &Ferro,
+    options: &BrewListed,
+    kind: &BrewKind,
+    out: &Output,
+) -> Result<(), Error> {
+    let prefix = ferro.brew_place()?.prefix;
+    let caskroom = prefix.root().join("Caskroom");
+    let mut order = "-l".to_owned();
+    order.extend(options.reversed.then_some('r'));
+    order.extend(options.by_time.then_some('t'));
+    let mut lines = Vec::new();
+    for (directory, asked) in [(prefix.cellar(), !kind.cask), (&*caskroom, !kind.formula)] {
+        if asked && directory.is_dir() {
+            let mut ls = Command::new("ls");
+            lines.extend(said(ls.arg(&order).arg(directory))?);
+        }
+    }
+    names(&lines, out);
+    Ok(())
+}
+
+/// `--prefix --unbrewed`: the files in the prefix that no package put there. What programs
+/// write in it themselves is left out, as Homebrew does.
+pub fn unbrewed(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+    const OF_PROGRAMS: [&str; 26] = [
+        "*/.keepme",
+        ".github/*",
+        "bin/brew",
+        "bin/ferro",
+        "completions/zsh/_brew",
+        "docs/*",
+        "lib/gdk-pixbuf-2.0/*",
+        "lib/gio/*",
+        "lib/node_modules/*",
+        "lib/python[23].[0-9]/*",
+        "lib/python3.[0-9][0-9]/*",
+        "lib/pypy/*",
+        "lib/pypy3/*",
+        "lib/ruby/gems/[12].*",
+        "lib/ruby/site_ruby/[12].*",
+        "lib/ruby/vendor_ruby/[12].*",
+        "manpages/brew.1",
+        "share/pypy/*",
+        "share/pypy3/*",
+        "share/info/dir",
+        "share/man/whatis",
+        "share/mime/*",
+        "texlive/*",
+        "Homebrew/*",
+        "*/.DS_Store",
+        ".DS_Store",
+    ];
+    let prefix = ferro.brew_place()?.prefix;
+    let mut directories = Vec::new();
+    for entry in std::fs::read_dir(prefix.root())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let others = ["Library", "Cellar", "Caskroom", ".git", "etc", "var"];
+        if entry.path().is_dir() && !others.contains(&name.as_str()) {
+            directories.push(name);
+        }
+    }
+    if directories.is_empty() {
+        return Ok(());
+    }
+    directories.sort();
+    let mut find = Command::new("find");
+    find.current_dir(prefix.root()).args(directories);
+    find.args(["-type", "f"]);
+    for path in OF_PROGRAMS {
+        find.args(["!", "-path", path]);
+    }
+    names(&said(&mut find)?, out);
+    Ok(())
+}
+
+/// The lines that a program of the system answers.
+fn said(command: &mut Command) -> Result<Vec<String>, Error> {
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output();
+    let output = output.map_err(|source| Error::Io {
+        action: "run",
+        path: command.get_program().to_string_lossy().into_owned(),
+        source,
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().map(str::to_owned).collect())
 }

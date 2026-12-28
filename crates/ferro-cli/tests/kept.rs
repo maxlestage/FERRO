@@ -144,10 +144,18 @@ impl World {
     }
 
     fn write(&self, day: i64, formulas: Vec<BrewFormula>) {
+        self.write_renamed(day, formulas, &[]);
+    }
+
+    /// The same, where some have another name than before.
+    fn write_renamed(&self, day: i64, formulas: Vec<BrewFormula>, renames: &[(&str, &str)]) {
+        let renames = renames.iter().copied();
+        let renames = renames.map(|(old, new)| (old.to_owned(), new.to_owned()));
         let catalog = Catalog {
             generated_at: 1_796_083_200 + (day - 1) * 24 * 3600,
             homebrew_version: "7.0.0".into(),
             formulas,
+            renames: renames.collect(),
             ..Catalog::default()
         };
         let (file, tag) = self.index();
@@ -743,6 +751,50 @@ fn as_brew_a_package_is_installed_again_as_homebrew_does() {
     );
 }
 
+/// The lines by which programs follow an installation, and a service.
+#[test]
+fn as_brew_what_is_done_is_said_as_homebrew_does() {
+    let Some(world) = World::new() else { return };
+    let (good, out, err) = world.brew("services start server");
+    let label = out.split("(label: ").nth(1).unwrap_or_default();
+    let label = label.trim_end().trim_end_matches(')');
+    assert!(good && label.ends_with("server"), "{out}{err}");
+    let started = format!("==> Successfully started `server` (label: {label})\n");
+    assert!(out.ends_with(&started), "{out}");
+    let (good, out, err) = world.brew("services stop server");
+    let stopped = format!(
+        "Stopping `server`... (might take a while)\n==> Successfully stopped `server` \
+         (label: {label})\n"
+    );
+    assert!(good && out == stopped, "{out}{err}");
+
+    let (good, out, err) = world.brew("services stop server");
+    let told = err.contains("Service `server` is not started.");
+    assert!(good && out.is_empty() && told, "{out}{err}");
+
+    world.ok("brew uninstall server library");
+    // What was downloaded serves again.
+    let (good, out, err) = world.brew("install server");
+    assert!(good, "{out}{err}");
+    let expected = "==> Would install 1 dependency for server:\nlibrary 1\n\
+                    ==> Fetching downloads for: library and server\n";
+    assert!(out.starts_with(expected), "{out}");
+    for line in [
+        "Already downloaded: server",
+        "==> Pouring library",
+        "==> Pouring server",
+    ] {
+        assert!(out.lines().any(|one| one == line), "{line}: {out}");
+    }
+    // Under its own name, FERRO has its own words.
+    world.ok("brew uninstall server");
+    let said = world.ok("brew install server");
+    assert!(
+        said.contains("Installing server...") && !said.contains("==>"),
+        "{said}"
+    );
+}
+
 #[test]
 fn the_full_name_of_a_package_that_homebrew_dropped_is_known() {
     let Some(world) = World::new() else { return };
@@ -794,4 +846,155 @@ fn what_cannot_be_kept_is_said_once() {
     let (good, out, err) = world.ferro("brew reinstall server library");
     assert!(good, "{out}{err}");
     assert_eq!(err.matches("is not kept").count(), 1, "{err}");
+}
+
+/// A program that would not start is told as soon as it is installed, or as the library it
+/// loads goes with an upgrade; `brew linkage` and the doctor say the same afterwards.
+#[test]
+fn a_program_without_one_of_its_libraries_is_told() {
+    let Some(world) = World::new() else { return };
+    let there = Command::new("cc").arg("--version").output();
+    if !there.is_ok_and(|output| output.status.success()) {
+        return;
+    }
+    let directory = world.dir.path().join("built");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = if cfg!(target_os = "macos") {
+        "libluv.1.dylib"
+    } else {
+        "libluv.so.1"
+    };
+    std::fs::write(directory.join("lib.c"), "int luv(void) { return 0; }").unwrap();
+    let main = "int luv(void);\nint main(void) { return luv(); }";
+    std::fs::write(directory.join("main.c"), main).unwrap();
+    let place = world.dir.path().join("prefix/opt/luv/lib");
+    let own = match cfg!(target_os = "macos") {
+        true => format!("-Wl,-install_name,{}", place.join(file).display()),
+        false => format!("-Wl,-soname,{file}"),
+    };
+    let paths = format!("-Wl,-rpath,{}", place.display());
+    for arguments in [
+        &["-shared", "-fPIC", "-o", file, "lib.c", &own][..],
+        &["main.c", "-o", "editor", file, &paths],
+    ] {
+        let mut cc = Command::new("cc");
+        let status = cc.current_dir(&directory).args(arguments).status();
+        assert!(status.unwrap().success(), "{arguments:?}");
+    }
+    let bottled = |name: &str, version: &str, built: &str, to: &str, needs: &[&str]| {
+        let archive = tar_gz(&[Entry::File {
+            path: format!("{name}/{version}/{to}/{built}"),
+            data: std::fs::read(directory.join(built)).unwrap(),
+            mode: 0o755,
+        }]);
+        let sha256 = sha256(&archive);
+        let place = format!("/{name}/blobs/sha256:{sha256}");
+        world.server.serve(&place, archive);
+        let bottle = Bottle {
+            sha256,
+            cellar: ":any".into(),
+            tag: None,
+        };
+        BrewFormula {
+            bottle: Some(bottle),
+            ..world.formula(name, version, needs)
+        }
+    };
+    let editor = || bottled("editor", "1", "editor", "bin", &["luv"]);
+
+    world.write(2, vec![editor(), world.formula("luv", "1", &[])]);
+    let (good, out, err) = world.ferro("brew install editor");
+    let told = "a library that its programs load is not here: ";
+    assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
+    let (good, out, err) = world.brew("linkage --test editor");
+    assert!(!good && out.contains(file), "{out}{err}");
+    let (_, out, _) = world.brew("linkage --reverse editor");
+    assert!(out.contains("\n  bin/editor\n"), "{out}");
+    let (_, out, _) = world.ferro("doctor");
+    let checked = "programs without a library they load may not start: editor (";
+    assert!(out.contains(checked), "{out}");
+
+    world.write(3, vec![editor(), bottled("luv", "2", file, "lib", &[])]);
+    let (good, out, err) = world.ferro("brew upgrade luv");
+    assert!(
+        good && !format!("{out}{err}").contains("start"),
+        "{out}{err}"
+    );
+    let (good, out, err) = world.brew("linkage --test editor");
+    assert!(good && out.is_empty(), "{out}{err}");
+    assert!(!world.ferro("doctor").1.contains(checked));
+
+    world.write(4, vec![editor(), world.formula("luv", "3", &[])]);
+    let (good, out, err) = world.ferro("brew upgrade luv");
+    let told = "editor 1 stays, and does not find ";
+    assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
+    let (good, out, err) = world.ferro("--json brew linkage editor");
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert!(good && said[0]["broken"] == true, "{out}{err}");
+}
+
+#[test]
+fn a_part_of_a_tree_is_shown_once_when_it_is_asked() {
+    let Some(world) = World::new() else { return };
+    let formulas = [
+        ("app", &["lib", "base"][..]),
+        ("lib", &["base"]),
+        ("base", &[]),
+    ];
+    let formulas = formulas.map(|(name, needs)| world.formula(name, "1", needs));
+    world.write(2, formulas.to_vec());
+    let whole = "app\n├── lib\n│   └── base\n└── base";
+    assert_eq!(world.ok("brew deps --tree app"), format!("{whole}\n"));
+    let once = world.ok("brew deps --tree --prune app");
+    assert_eq!(once, format!("{whole} (PRUNED)\n"));
+}
+
+#[test]
+fn the_doctor_looks_at_what_that_of_homebrew_does() {
+    let Some(world) = World::new() else { return };
+    let formulas = [("app", &["lib"][..]), ("lib", &[])];
+    let formulas = formulas.map(|(name, needs)| world.formula(name, "1", needs));
+    world.write(2, formulas.to_vec());
+    world.ok("brew install app");
+    let checks = "check_missing_deps check_for_broken_symlinks check_for_unlinked_but_not_keg_only";
+    let ready = "Your system is ready to brew.\n";
+    assert_eq!(world.brew(&format!("doctor {checks}")).1, ready);
+
+    world.ok("brew uninstall --ignore-dependencies lib");
+    let (good, _, err) = world.brew(&format!("doctor {checks}"));
+    let told = "missing: what these need is not installed: app (lib)\n  `ferro brew install lib`";
+    assert!(!good && err.contains(told), "{err}");
+    // `ferro doctor` says it, and does not fail for a warning.
+    let (good, out, _) = world.ferro("doctor missing links");
+    assert!(good && out.contains("app (lib)"), "{out}");
+    assert!(!out.contains("database"), "{out}");
+    world.ok("brew install lib");
+    assert_eq!(world.brew(&format!("doctor {checks}")).1, ready);
+}
+
+#[test]
+fn a_package_takes_its_new_name_when_it_is_asked() {
+    let Some(world) = World::new() else { return };
+    let [app, other] = ["app", "other"].map(|name| world.formula(name, "1", &[]));
+    world.write(2, vec![app, other]);
+    world.ok("brew install app other");
+    let next = vec![
+        world.formula("player", "1", &[]),
+        world.formula("other", "2", &[]),
+    ];
+    world.write_renamed(3, next, &[("app", "player")]);
+
+    assert!(world.ok("brew migrate -n app other").contains("player"));
+    assert_eq!(
+        world.brew("list --versions").1,
+        "app 1\nlibrary 1\nother 1\nserver 1\n"
+    );
+    world.ok("brew migrate app other");
+    // The other one, which only has a newer version, is left as it is.
+    assert_eq!(
+        world.brew("list --versions").1,
+        "library 1\nother 1\nplayer 1\nserver 1\n"
+    );
+    let (good, _, _) = world.brew("migrate player");
+    assert!(good);
 }

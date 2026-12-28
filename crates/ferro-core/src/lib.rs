@@ -12,7 +12,9 @@ mod brewcask;
 mod brewfetch;
 mod brewkept;
 mod brewlast;
+mod brewlinkage;
 mod brewneeds;
+mod brewnews;
 mod brewproof;
 mod brewsettings;
 mod bump;
@@ -86,6 +88,7 @@ pub use brewcask::{
 pub use brewfetch::BrewFetched;
 pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use brewneeds::{Among, BrewNeeds};
+pub use brewnews::{Newcomer, News};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{
@@ -100,7 +103,7 @@ pub use check::{ArtifactCheck, ArtifactOrigin, CheckOptions, FormulaCheck, Given
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
-pub use doctor::{Check, Status};
+pub use doctor::{CHECKS, Check, Status, check_named};
 pub use environ::{
     DirectoryVersion, EnvDifference, Environment, PathEntry, ServiceVariables, Variable,
 };

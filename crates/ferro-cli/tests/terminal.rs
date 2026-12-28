@@ -225,6 +225,54 @@ impl Shop {
     }
 }
 
+/// Applite and Cork follow an application by these lines, and count what is downloaded on a
+/// terminal.
+#[test]
+fn as_brew_an_application_is_followed_as_with_homebrew() {
+    let shop = Shop::open();
+    let brew = |args: &[&str], told: &[(&str, &str)]| {
+        let mut command = shop.ferro(&["brew"]);
+        command.args(args).env("FERRO_AS_BREW", "1");
+        command.envs(told.iter().copied());
+        ended_on_a_terminal(command, |_, _| {})
+    };
+    let (shown, good) = brew(&["install", "--cask", "link"], &[]);
+    assert!(good, "{shown}");
+    let shown = lines(&shown);
+    let expected = [
+        "==> Fetching downloads for: link",
+        "==> Downloading link",
+        "==> Installing Cask link",
+        "🍺  link was successfully installed!",
+    ];
+    let mut left = shown.iter();
+    for line in expected {
+        assert!(left.any(|one| one == line), "{line}: {shown:#?}");
+    }
+    let counted = shown
+        .iter()
+        .find(|line| line.starts_with("Cask link (1) Downloading "));
+    assert!(
+        counted.is_some_and(|line| line.contains("B/")),
+        "{shown:#?}"
+    );
+
+    shop.publish(1, "2");
+    let (shown, good) = brew(
+        &["upgrade", "--cask", "link"],
+        &[("HOMEBREW_NO_EMOJI", "1")],
+    );
+    assert!(good, "{shown}");
+    let shown = lines(&shown);
+    for line in [
+        "Already downloaded: link",
+        "==> Upgrading link",
+        "link was successfully upgraded!",
+    ] {
+        assert!(shown.iter().any(|one| one == line), "{line}: {shown:#?}");
+    }
+}
+
 /// What `app` runs, which is told before it is.
 const RUN: &str = "setup.sh app '$(id) b'";
 
