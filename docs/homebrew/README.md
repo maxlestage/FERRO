@@ -269,7 +269,8 @@ ferro brew unalias up2 big
 ### Programs that call `brew`
 
 Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `homebrew_tap`,
-`homebrew_services`), Salt, topgrade, oh-my-zsh, ruby-build and python-build go on. They read what
+`homebrew_services`), Salt, topgrade, Raycast, nix-darwin, oh-my-zsh,
+ruby-build and python-build go on. They read what
 `brew` prints:
 
 - when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
@@ -279,7 +280,10 @@ Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `h
   is done when this one is, and refused otherwise: FERRO runs nothing of the
   [other sources](#what-comes-from-another-source), so `brew trust` lists none;
 - `brew services info <package> --json` answers also for a package that never runs in the
-  background, and errors are plain text, even with `--json`.
+  background, and errors are plain text, even with `--json`;
+- `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
+  of Homebrew (`==> Would install 2 formulae:`), which Raycast shows, and `brew config` begins
+  with the lines of its own (`HOMEBREW_PREFIX: …`).
 
 Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; the others were read.
 

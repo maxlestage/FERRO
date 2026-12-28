@@ -351,7 +351,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             out.join();
             shown.map(|()| Some(ExitCode::SUCCESS))
         }
-        Command::Pin { package } => match only(ferro, package, "pin")? {
+        Command::Pin { package } => match pinned(ferro, package)? {
             Some(name) => run_brew(
                 ferro,
                 BrewCommand::Pin {
@@ -361,7 +361,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             ),
             None => Ok(None),
         },
-        Command::Unpin { package } => match only(ferro, package, "unpin")? {
+        Command::Unpin { package } => match pinned(ferro, package)? {
             Some(name) => run_brew(
                 ferro,
                 BrewCommand::Unpin {
@@ -374,25 +374,36 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         Command::Pins => {
             let mut packages = adopted(ferro)?;
             packages.retain(|p| p.pinned.is_some());
-            if packages.is_empty() {
+            let mut casks = match ferro.brew_adopted()? {
+                true => ferro.cask_list()?,
+                false => Vec::new(),
+            };
+            casks.retain(|cask| cask.pinned.is_some());
+            if packages.is_empty() && casks.is_empty() {
                 return Ok(None);
             }
             let own = (!ferro.pins()?.is_empty()).then_some(&cli.command);
             both(ferro, cli, own, out, |_, out| {
-                if out.json {
-                    let pins: Vec<Value> = packages
-                        .iter()
-                        .map(|p| json!({ "name": p.keg.name, "version": p.pinned, "source": "homebrew" }))
-                        .collect();
-                    out.json(&pins);
-                }
+                let mut pins = Vec::new();
                 for package in &packages {
                     let version = package.pinned.as_deref().unwrap_or_default();
+                    let name = &package.keg.name;
                     out.line(&format!(
-                        "{:<14} {version:<10} ({})",
-                        package.keg.name,
+                        "{name:<14} {version:<10} ({})",
                         othertap::origin(package)
                     ));
+                    pins.push(json!({ "name": name, "version": version, "source": "homebrew" }));
+                }
+                for cask in &casks {
+                    let version = cask.pinned.as_deref().unwrap_or_default();
+                    let name = &cask.token;
+                    out.line(&format!("{name:<14} {version:<10} (homebrew cask)"));
+                    pins.push(json!({
+                        "name": name, "version": version, "source": "homebrew", "cask": true,
+                    }));
+                }
+                if out.json {
+                    out.json(&pins);
                 }
                 Ok(())
             })
@@ -653,6 +664,19 @@ fn owns(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
 fn installed(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
     ferro.brew_not_theirs(text)?;
     ferro.brew_owns(text)
+}
+
+/// The same for a package or an application to hold at its version.
+fn pinned(ferro: &Ferro, text: &str) -> Result<Option<String>, Error> {
+    // `homebrew/cask/docker` is the application, whatever else has this name.
+    let said = text.starts_with("homebrew/cask/");
+    if said && ferro.brew_adopted()? && ferro.cask_installed(text)?.is_some() {
+        return Ok(Some(text.to_owned()));
+    }
+    let name = installed(ferro, text)?;
+    let own = name.is_some() || ferro.versions(text)?.0.is_some();
+    let is_cask = !own && cask::installed(ferro, text)?;
+    Ok(name.or_else(|| is_cask.then(|| text.to_owned())))
 }
 
 /// The same, for a command that applications do not have.

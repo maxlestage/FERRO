@@ -959,3 +959,64 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     let [_, err] = brew("info --json=v2 no-such", 1);
     assert!(err.starts_with("error: "), "{err}");
 }
+
+#[test]
+fn an_application_is_held_at_its_version() {
+    let world = World::new();
+    let record = world.prefix().join("var/homebrew/pinned_casks/viewer");
+    assert!(world.brew("pin --cask viewer").contains("3 pinned"));
+    // As Homebrew writes it, which holds it too.
+    let leads = std::fs::read_link(&record).unwrap();
+    assert_eq!(leads.to_str(), Some("../../../Caskroom/viewer/3"));
+    assert_eq!(world.brew("list --pinned"), "viewer");
+    let [_, err] = world.said("uninstall --cask viewer", 1);
+    assert!(err.contains("viewer is kept at version 3"), "{err}");
+    // With a package, in one answer.
+    let pinned = world.brew("pin app viewer --json").replace(", ", "");
+    let pinned: Value = serde_json::from_str(&pinned).unwrap();
+    assert_eq!([&pinned[0]["name"], &pinned[1]["name"]], ["app", "viewer"]);
+    world.brew("unpin app viewer");
+    assert!(!record.exists() && record.symlink_metadata().is_err());
+    assert_eq!(world.brew("list --pinned"), "");
+    let [_, err] = world.said("pin --cask suite", 1);
+    assert!(err.contains("suite is not installed"), "{err}");
+}
+
+/// Raycast shows what would be done from these lines.
+#[test]
+fn what_would_be_done_is_said_as_homebrew_does() {
+    let world = World::new();
+    let brew = |args: &str| world.called(Some("1"), args, 0)[0].clone();
+    let other = brew("install --dry-run other");
+    assert_eq!(other, "==> Would install 1 formula:\nother 1\n");
+    // Under its own name, FERRO has its own words.
+    assert!(
+        world
+            .brew("install --dry-run other")
+            .contains("Dry run: 1 package")
+    );
+    let gone = |name: &str| std::fs::remove_dir_all(world.prefix().join("Cellar").join(name));
+    gone("lib").unwrap();
+    gone("base").unwrap();
+    let other = brew("install --dry-run other");
+    let needs = "==> Would install 2 dependencies for other:\nbase  1\nlib   1\n";
+    assert_eq!(
+        other,
+        format!("==> Would install 1 formula:\nother 1\n{needs}")
+    );
+
+    let config = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["brew", "config"])
+        .env("FERRO_AS_BREW", "1")
+        .env("FERRO_HOME", world.home())
+        .env("HOME", world.dir.path())
+        .env("HOMEBREW_CASK_OPTS", "--appdir=~/Apps --fontdir=/x")
+        .output()
+        .unwrap();
+    let config = String::from_utf8_lossy(&config.stdout).into_owned();
+    let prefix = format!("HOMEBREW_PREFIX: {}", world.prefix().display());
+    let opts = r#"HOMEBREW_CASK_OPTS: ["--appdir=~/Apps", "--fontdir=/x"]"#;
+    for line in ["HOMEBREW_VERSION: 7.0.0", &prefix, opts] {
+        assert!(config.lines().any(|one| one == line), "{line}: {config}");
+    }
+}

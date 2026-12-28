@@ -341,6 +341,13 @@ casks() {
     check "Homebrew installs one" brew install --cask hiddenbar
     check "FERRO removes what Homebrew installed" "$ferro" brew uninstall --cask hiddenbar
     check "it is gone too" not test -e "/Applications/Hidden Bar.app"
+    check "FERRO holds an application" "$ferro" brew pin --cask font-hack
+    check "Homebrew sees it" grep -qw font-hack <(brew list --pinned)
+    check "Homebrew releases it" brew unpin --cask font-hack
+    check "and holds it" brew pin --cask font-hack
+    check "FERRO sees it" grep -qw font-hack <("$ferro" pins)
+    check "FERRO releases it" "$ferro" brew unpin --cask font-hack
+    check "none is held" not grep -qw font-hack <(brew list --pinned)
     check "the font goes" "$ferro" brew uninstall --cask font-hack
     check "it is gone as well" not test -e "$HOME/Library/Fonts/Hack-Regular.ttf"
 }

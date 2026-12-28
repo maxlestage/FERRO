@@ -756,10 +756,15 @@ pub fn pin(prefix: &Prefix, keg: &Keg, pinned: bool) -> Result<(), BrewError> {
 }
 
 /// The same for a cask, at the version that is installed.
-pub fn pin_cask(prefix: &Prefix, token: &str, version: &str) -> Result<(), BrewError> {
+pub fn pin_cask(
+    prefix: &Prefix,
+    token: &str,
+    version: &str,
+    pinned: bool,
+) -> Result<(), BrewError> {
     let record = prefix.root().join("var/homebrew/pinned_casks").join(token);
     let room = prefix.root().join("Caskroom").join(token);
-    hold(prefix, token, &record, &room.join(version), true)
+    hold(prefix, token, &record, &room.join(version), pinned)
 }
 
 /// Makes `record` say, or no longer, that `held` stays.

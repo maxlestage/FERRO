@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 69],
+    pub history_list: [(&'static str, &'static str); 70],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.71 · ",
+        "Version 0.72 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.71: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.72: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1246,11 +1246,15 @@ pub const EN: Texts = Texts {
             "0.71",
             "Your other tools go on with FERRO: Ansible, Salt, topgrade and oh-my-zsh call brew, and FERRO now gives the answers they wait for. They no longer report a change when nothing changed, and topgrade updates applications again.",
         ),
+        (
+            "0.72",
+            "Hold an application at its version: ferro pin visual-studio-code. Homebrew holds it too, and what you held with Homebrew, FERRO already does. And with FERRO as brew, Raycast can show what an installation would do.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.71.",
+        lead: "Short answers, true to FERRO 0.72.",
     },
     faq_list: [
         (
@@ -1388,7 +1392,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.71 · ",
+        "Version 0.72 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2320,7 +2324,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.71 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.72 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2773,11 +2777,15 @@ pub const FR: Texts = Texts {
             "0.71",
             "Vos autres outils continuent avec FERRO : Ansible, Salt, topgrade et oh-my-zsh appellent brew, et FERRO leur donne maintenant les réponses qu'ils attendent. Ils n'annoncent plus de changement quand rien n'a changé, et topgrade met de nouveau les applications à jour.",
         ),
+        (
+            "0.72",
+            "Gardez une application à sa version : ferro pin visual-studio-code. Homebrew la garde aussi, et ce que vous gardiez avec Homebrew, FERRO le garde déjà. Et avec FERRO à la place de brew, Raycast peut montrer ce que ferait une installation.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.71.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.72.",
     },
     faq_list: [
         (
@@ -2923,7 +2931,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.71 · ",
+        "Versión 0.72 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3843,7 +3851,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.71: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.72: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4293,11 +4301,15 @@ pub const ES: Texts = Texts {
             "0.71",
             "Sus otras herramientas siguen con FERRO: Ansible, Salt, topgrade y oh-my-zsh llaman a brew, y FERRO les da ahora las respuestas que esperan. Ya no anuncian un cambio cuando nada ha cambiado, y topgrade vuelve a actualizar las aplicaciones.",
         ),
+        (
+            "0.72",
+            "Mantenga una aplicación en su versión: ferro pin visual-studio-code. Homebrew también la mantiene, y lo que mantenía con Homebrew, FERRO ya lo mantiene. Y con FERRO en lugar de brew, Raycast puede mostrar lo que haría una instalación.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.71.",
+        lead: "Respuestas breves, fieles a FERRO 0.72.",
     },
     faq_list: [
         (

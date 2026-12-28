@@ -395,6 +395,10 @@ get nothing newer from Homebrew any more are [named too](#when-a-package-is-on-i
 the installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
 package releases its pin.
 
+An application is held in the same way (`ferro pin visual-studio-code`, or `ferro brew pin
+--cask`), for Homebrew too, and what Homebrew holds, FERRO does. It has to be released before it
+is uninstalled. One that updates itself may still do so: FERRO says it.
+
 ## `ferro autoremove`
 
 Removes the packages that were installed as dependencies and that no installed

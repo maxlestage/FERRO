@@ -524,6 +524,18 @@ impl Ferro {
         Ok(true)
     }
 
+    /// Holds an application at its version, for FERRO and for Homebrew, or no longer.
+    pub fn cask_pin(&mut self, name: &str, held: bool) -> Result<Cask, Error> {
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let need = || Error::from(BrewError::NotInstalled { name: name.into() });
+        let here = self.cask_installed(name)?.ok_or_else(need)?;
+        let version = here.version.as_deref().ok_or_else(need)?;
+        pour::pin_cask(&place.prefix, &here.token, version, held)?;
+        self.cask_installed(&here.token)?.ok_or_else(need)
+    }
+
     /// The casks installed here, by FERRO or by Homebrew.
     pub fn cask_list(&self) -> Result<Vec<Cask>, Error> {
         Ok(Self::casks_in(&self.brew_place()?.prefix))
@@ -1319,7 +1331,7 @@ impl Ferro {
                     self.cask_remember(cask, file.digest.as_deref());
                     if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
-                            pour::pin_cask(&place.prefix, &cask.token, &cask.version)
+                            pour::pin_cask(&place.prefix, &cask.token, &cask.version, true)
                     {
                         tracing::warn!("{} is not pinned: {error}", cask.token);
                     }

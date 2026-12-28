@@ -927,7 +927,7 @@ fn what_is_pinned_since_stays() {
         ferro.brew_pin(name, true).unwrap();
     }
     let prefix = ferro.brew_place().unwrap().prefix;
-    ferro_brew::pour::pin_cask(&prefix, "font-test", "2.0").unwrap();
+    ferro_brew::pour::pin_cask(&prefix, "font-test", "2.0", true).unwrap();
     let before = (held(&ferro), applications(&ferro));
     let part = taken.homebrew.unwrap();
     let back = ferro.brew_plan_restore(&part, false).unwrap();
@@ -959,7 +959,7 @@ fn an_application_is_held_as_it_was() {
     let mut ferro = world.ferro();
     cask(&mut ferro, Mode::Install, &options).unwrap();
     let prefix = ferro.brew_place().unwrap().prefix;
-    ferro_brew::pour::pin_cask(&prefix, "font-test", "1.0").unwrap();
+    ferro_brew::pour::pin_cask(&prefix, "font-test", "1.0", true).unwrap();
     assert_eq!(applications(&ferro), ["font-test 1.0 pinned asked"]);
     let (_, _, taken) = ferro.snapshot_create(None).unwrap();
     let part = taken.homebrew.unwrap();

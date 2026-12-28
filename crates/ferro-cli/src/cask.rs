@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::args::BrewKind;
 use crate::brew::{self, Accepted, Agreed, Asked, Removal};
+use crate::brewsay;
 use crate::othertap;
 use crate::output::{NOTHING_NEWER, Output};
 
@@ -76,7 +77,7 @@ fn in_catalog(ferro: &Ferro, name: &str) -> Result<bool, Error> {
 }
 
 /// Whether `name` is an installed application, and no installed package.
-fn installed(ferro: &Ferro, name: &str) -> Result<bool, Error> {
+pub fn installed(ferro: &Ferro, name: &str) -> Result<bool, Error> {
     let is_name = valid_name(name) || of_homebrew(name).is_some();
     Ok((is_name || ferro_core::full_name(name).is_some())
         && ferro.brew_installed(name)?.is_none()
@@ -208,7 +209,7 @@ pub fn agree(
     if agreed.vendors.is_empty() {
         return Ok(());
     }
-    show_plan(ferro, plan, false, Runs::Asked, out)?;
+    show_plan(ferro, plan, None, Runs::Asked, out)?;
     if accepts(plan, &Accepted::new(), out) {
         return Ok(());
     }
@@ -307,7 +308,7 @@ pub fn agree_bundle(
                 agreed.refused.push(name.clone());
                 continue;
             }
-            None => show_plan(ferro, plan, false, Runs::Asked, out)?,
+            None => show_plan(ferro, plan, None, Runs::Asked, out)?,
         }
         if accepts(plan, &agreed.vendors, out) {
             agreed.vendors.extend(asked);
@@ -364,7 +365,7 @@ pub fn bundle(
         // Shown when it was asked about.
         let answered = agreed.of(name, plan);
         if answered.is_none() {
-            show_plan(ferro, plan, false, Runs::unless(yes), out)?;
+            show_plan(ferro, plan, None, Runs::unless(yes), out)?;
         }
         if !yes && !answered.unwrap_or_else(|| accepts(plan, &agreed.vendors, out)) {
             out.line(&format!("{name} was not installed."));
@@ -426,7 +427,7 @@ pub fn install(
             true => Runs::Told(yes || out.can_ask()),
             false => Runs::unless(yes),
         };
-        show_plan(ferro, &plan, dry_run, runs, out)?;
+        show_plan(ferro, &plan, dry_run.then_some(mode), runs, out)?;
     }
     let mut done = Vec::new();
     if !dry_run {
@@ -509,7 +510,7 @@ impl Runs {
 fn show_plan(
     ferro: &Ferro,
     plan: &CaskPlan,
-    dry_run: bool,
+    dry: Option<Mode>,
     runs: Runs,
     out: &Output,
 ) -> Result<(), Error> {
@@ -519,9 +520,20 @@ fn show_plan(
         }
     }
     if !plan.packages.steps.is_empty() {
-        brew::show_plan(ferro, &plan.packages, false, out)?;
+        brew::show_plan(ferro, &plan.packages, dry, out)?;
     }
-    for step in &plan.steps {
+    let said = dry.filter(|_| brew::as_brew());
+    if let Some(mode) = said {
+        let rows = |asked: bool| -> Vec<brewsay::Row> {
+            let steps = plan.steps.iter().filter(|s| s.on_request == asked);
+            steps
+                .map(|s| (&*s.cask.token, s.replaces.as_deref(), &*s.cask.version))
+                .collect()
+        };
+        brewsay::would(mode, ("cask", "casks"), &rows(true), out);
+        brewsay::would_for_others(&rows(true), &rows(false), out);
+    }
+    for step in plan.steps.iter().filter(|_| said.is_none()) {
         let mut line = format!(
             "  {} {} (homebrew cask)",
             step.cask.token, step.cask.version
@@ -540,7 +552,7 @@ fn show_plan(
     if let Runs::Told(allowed) = runs {
         show_runs(plan, &Accepted::new(), allowed, |line| out.note(line));
     }
-    if dry_run && !plan.is_empty() {
+    if dry.is_some() && said.is_none() && !plan.is_empty() {
         out.note(&format!(
             "Dry run: {} application(s) would be installed, nothing was changed.",
             plan.steps.len()

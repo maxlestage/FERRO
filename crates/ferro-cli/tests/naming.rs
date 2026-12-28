@@ -207,7 +207,7 @@ fn what_cannot_be_done_of_an_application_is_said_before_anything_is() {
 #[test]
 fn what_is_only_for_packages_says_so_of_an_application() {
     let world = World::new();
-    for command in ["why", "pin", "unpin", "verify", "versions"] {
+    for command in ["why", "verify", "versions"] {
         for name in ["font-one", "homebrew/cask/font-one"] {
             let said = world.ferro(&format!("{command} {name}"), 1);
             let expected = format!(
@@ -222,6 +222,30 @@ fn what_is_only_for_packages_says_so_of_an_application() {
         said.contains("docker is an application of Homebrew"),
         "{said}"
     );
+}
+
+/// The package and the application of the same name are held each on its own.
+#[test]
+fn an_application_is_pinned_by_its_name() {
+    let world = World::new();
+    let pinned = |kind: &str, name: &str| {
+        let record = world.prefix().join("var/homebrew").join(kind).join(name);
+        record.symlink_metadata().is_ok()
+    };
+    let docker = || (pinned("pinned", "docker"), pinned("pinned_casks", "docker"));
+    for name in ["font-one", "homebrew/cask/font-one"] {
+        world.ferro(&format!("pin {name}"), 0);
+        assert!(pinned("pinned_casks", "font-one"));
+        assert!(world.ferro("pins", 0).contains("(homebrew cask)"));
+        world.ferro(&format!("unpin {name}"), 0);
+        assert!(!pinned("pinned_casks", "font-one"));
+    }
+    world.ferro("pin docker", 0);
+    assert_eq!(docker(), (true, false));
+    world.ferro("pin homebrew/cask/docker", 0);
+    assert_eq!(docker(), (true, true));
+    world.ferro("unpin docker", 0);
+    assert_eq!(docker(), (false, true));
 }
 
 /// `python@3.14` is the one of Homebrew when it is there, and FERRO's own `python3.14` when it

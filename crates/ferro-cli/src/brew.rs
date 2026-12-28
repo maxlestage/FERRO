@@ -27,6 +27,7 @@ use crate::brewbundle;
 use crate::brewexec;
 use crate::brewjson;
 use crate::brewonly;
+use crate::brewsay;
 use crate::brewservices;
 use crate::brewsync;
 use crate::brewtaps;
@@ -946,11 +947,10 @@ pub fn run(
             }
         }
         BrewCommand::Pin { packages } => {
-            each(packages, |name| ferro.brew_pin(name, true), "pinned", out)?;
+            pin(ferro, packages, kind, true, out)?;
         }
         BrewCommand::Unpin { packages } => {
-            let unpin = |name: &str| ferro.brew_pin(name, false);
-            each(packages, unpin, "no longer pinned", out)?;
+            pin(ferro, packages, kind, false, out)?;
         }
         BrewCommand::Link {
             packages,
@@ -1272,7 +1272,7 @@ pub fn agree(
         let lasts = ferro_core::lasts(&plan).into_iter();
         agreed.lasts = lasts.map(|formula| formula.name.clone()).collect();
         if !asked.dry_run && !agreed.lasts.is_empty() {
-            show_plan(ferro, &plan, false, out)?;
+            show_plan(ferro, &plan, None, out)?;
             accept_lasts(&plan, asked, out)?;
         }
     }
@@ -1474,7 +1474,7 @@ pub fn install(
     if any {
         let plan = planned(ferro, &packages, mode, asked)?;
         if !asked.has_agreed(&plan) {
-            show_plan(ferro, &plan, asked.dry_run, out)?;
+            show_plan(ferro, &plan, asked.dry_run.then_some(mode), out)?;
             accept_lasts(&plan, asked, out)?;
         }
         let done = if asked.dry_run {
@@ -1629,7 +1629,8 @@ pub fn unchanged(out: &Output, text: &str) {
     }
 }
 
-pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Result<(), Error> {
+/// `dry`: nothing is done, and this is what would be.
+pub fn show_plan(ferro: &Ferro, plan: &Plan, dry: Option<Mode>, out: &Output) -> Result<(), Error> {
     for (name, version) in &plan.already {
         if !plan.over.contains(name) {
             unchanged(out, &format!("  {name} {version} is already installed"));
@@ -1639,6 +1640,12 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
         out.warning(warning);
     }
     if plan.steps.is_empty() {
+        return Ok(());
+    }
+    if let Some(mode) = dry.filter(|_| as_brew()) {
+        let asked = brewsay::rows(plan, true);
+        brewsay::would(mode, ("formula", "formulae"), &asked, out);
+        brewsay::would_for_others(&asked, &brewsay::rows(plan, false), out);
         return Ok(());
     }
     for step in &plan.steps {
@@ -1658,7 +1665,7 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry_run: bool, out: &Output) -> Res
     }
     let place = ferro.brew_place()?;
     out.step(&format!("In {}", place.prefix.root().display()));
-    if dry_run {
+    if dry.is_some() {
         out.note(&format!(
             "Dry run: {} package(s) would be installed, nothing was changed.",
             plan.steps.len()
@@ -2051,6 +2058,70 @@ fn said_of(changed: bool, said: &'static str) -> &'static str {
     }
 }
 
+/// Holds packages and applications at their version, or no longer.
+fn pin(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    held: bool,
+    out: &mut Output,
+) -> Result<(), Error> {
+    let what = if held { "pinned" } else { "no longer pinned" };
+    let (packages, casks) = cask::split_installed(ferro, names, kind)?;
+    let mut done = Vec::new();
+    let mut result = Ok(());
+    for (name, is_cask) in packages
+        .iter()
+        .map(|name| (name, false))
+        .chain(casks.iter().map(|name| (name, true)))
+    {
+        let one = match is_cask {
+            true => pin_cask(ferro, name, held, what, out),
+            false => ferro.brew_pin(name, held).map(|package| {
+                told(&package, what, out);
+                package_json(&package)
+            }),
+        };
+        match one {
+            Ok(one) => done.push(one),
+            Err(error) => {
+                result = Err(error);
+                break;
+            }
+        }
+    }
+    match done.as_slice() {
+        _ if !out.json => {}
+        [] => {}
+        [one] if names.len() == 1 => out.json(one),
+        all => out.json(&all),
+    }
+    result
+}
+
+fn pin_cask(
+    ferro: &mut Ferro,
+    name: &str,
+    held: bool,
+    what: &str,
+    out: &Output,
+) -> Result<Value, Error> {
+    let cask = ferro.cask_pin(name, held)?;
+    let version = cask.version.unwrap_or_default();
+    out.done(&cask.token, &format!("{version} {what}"));
+    let entry = match ferro.brew_known()? {
+        Some(index) if held => index.cask(&cask.token)?,
+        _ => None,
+    };
+    if entry.is_some_and(|entry| entry.auto_updates) {
+        out.warning(&format!(
+            "{} updates itself: FERRO leaves it alone, and it may still do so",
+            cask.token
+        ));
+    }
+    Ok(json!({ "name": cask.token, "version": version, "pinned": cask.pinned }))
+}
+
 fn each(
     names: &[String],
     mut act: impl FnMut(&str) -> Result<Installed, Error>,
@@ -2389,6 +2460,9 @@ fn show_settings(ferro: &Ferro, out: &Output) {
 fn show_status(ferro: &Ferro, status: &BrewStatus, out: &Output) {
     let survey = &status.survey;
     let place = &status.place;
+    if as_brew() && !out.json {
+        brewsay::config(ferro, out);
+    }
     if out.json {
         let told = ferro
             .brew_settings()
@@ -2717,7 +2791,7 @@ pub fn bundle_install(
         })
         .collect();
     let plan = ferro.brew_bundle_plan(file, &needs)?;
-    show_plan(ferro, &plan, false, out)?;
+    show_plan(ferro, &plan, None, out)?;
     out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
     out.last(after_a_bundle(file, &needs));
     let done = out.stoppable(step_names(&plan), |out| {
