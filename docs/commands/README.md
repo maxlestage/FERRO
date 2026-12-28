@@ -2481,7 +2481,7 @@ ferro brew services run redis                # for now: not at the next login
 | `list` | `--versions`, `--pinned`, `--multiple`, `--full-name`, `--installed-on-request`, `--no-installed-on-request`, `--poured-from-bottle`, `--built-from-source`, `-t` (the last installed first), `-r` (in the opposite order) |
 | `leaves` | `--installed-on-request`, `--installed-as-dependency` |
 | `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name` |
-| `uses` | Of several packages, what needs them all; `--recursive`, `--missing`, `--all`. Among what is installed, unless `--all` or `--missing` says otherwise; under the name `brew`, among the whole catalog unless `--installed` does, as Homebrew |
+| `uses` | Of several packages, what needs them all; `--recursive`, `--missing`, `--all`. Among what is installed, unless `--all` or `--missing` says otherwise; under the name `brew`, as Homebrew: among the whole catalog unless `--installed` does, and then through other packages even without `--recursive` |
 | `desc` | `--search`, `--name`, `--description`: words, or `/a regular expression/` |
 | `search` | Words, or `/a regular expression/` for the names; `--desc` |
 | `outdated`, `upgrade` | `--greedy`, `--greedy-latest`, `--greedy-auto-updates` |

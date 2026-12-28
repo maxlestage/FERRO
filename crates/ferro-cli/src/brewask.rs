@@ -237,7 +237,15 @@ pub fn uses(ferro: &Ferro, options: &BrewUses, kind: &BrewKind, out: &Output) ->
     let named = packages.chain(casks.iter().map(|name| (Kind::Cask, name.as_str())));
     let mut found: Option<Vec<(Kind, String)>> = None;
     for one in named {
-        let of_it = ferro.brew_dependents(one, options.recursive, among)?;
+        let mut of_it = ferro.brew_dependents(one, options.recursive, among)?;
+        if as_brew() && among == Among::Installed && !options.recursive {
+            // What Homebrew reads in its receipts has what each package needs through others
+            // too: only the applications are asked for what they name themselves.
+            let through = ferro.brew_dependents(one, true, among)?;
+            let through = through.into_iter().filter(|(of, _)| *of == Kind::Package);
+            of_it.retain(|(of, _)| *of == Kind::Cask);
+            of_it.splice(0..0, through);
+        }
         found = Some(match found {
             Some(mut found) => {
                 found.retain(|node| of_it.contains(node));

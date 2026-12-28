@@ -445,5 +445,8 @@ fn under_the_name_of_brew_the_catalog_answers() {
     let uses = |args: &str| world.called(Some("1"), args, 0)[0].replace('\n', " ");
     assert_eq!(uses("uses lib"), "app other ");
     assert_eq!(uses("uses --installed lib"), "app ");
+    // Through others, but for the applications.
+    assert_eq!(uses("uses --installed base"), "app lib ");
+    assert_eq!(uses("uses --installed --recursive base"), "app lib viewer ");
     assert_eq!(uses("search documents"), "app lib suite viewer ");
 }
