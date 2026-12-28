@@ -504,7 +504,32 @@ told() {
     check "FERRO removes theirs" "$ferro" brew unalias theirs
     check "Homebrew removes ours" brew unalias ours
     check "none is left" diff /dev/null <("$ferro" brew alias)
+    words
 }
+
+# What else the two answer in the same way.
+words() {
+    local tool
+    check "FERRO runs a command of a package" "$ferro" brew exec hello
+    check "Homebrew runs it" brew exec hello
+    check "FERRO says it is not wanted for itself" "$ferro" brew tab --no-installed-on-request hello
+    check "Homebrew reads that" jq -e '.formulae[0].installed[0].installed_on_request == false' \
+        <(brew info --json=v2 hello)
+    check "Homebrew says that it is" brew tab --installed-on-request hello
+    check "FERRO reads that" grep -x hello <("$ferro" brew leaves --installed-on-request)
+    "$ferro" brew install python@3.13 > /dev/null 2>&1
+    for tool in pyenv nodenv; do
+        mkdir -p "$work/$tool-theirs" "$work/$tool-ours"
+        check "Homebrew tells $tool" env "$(name_of "$tool")=$work/$tool-theirs" brew "$tool-sync"
+        check "FERRO tells $tool" env "$(name_of "$tool")=$work/$tool-ours" "$ferro" brew "$tool-sync"
+        check "$tool finds the same" diff <(links "$work/$tool-theirs") <(links "$work/$tool-ours")
+    done
+    check "pyenv has some" test -e "$work/pyenv-ours/versions/3.13.0/bin/python3"
+    check "Homebrew removes hello" brew uninstall hello
+}
+
+name_of() { printf '%s_ROOT\n' "$(printf %s "$1" | tr '[:lower:]' '[:upper:]')"; }
+links() { (cd "$1/versions" && for link in *; do echo "$link $(readlink "$link")"; done); }
 
 services() {
     part "Services"
@@ -562,7 +587,19 @@ retire() {
     check "the packages are still there" "$prefix/bin/brew" list --versions
     check "brew install still works" "$prefix/bin/brew" install tree
     check "and uninstall" "$prefix/bin/brew" uninstall tree
+    # The bash of macOS, which is 3.2, and its zsh.
+    typed() {
+        PATH="$prefix/bin:/usr/bin:/bin" /bin/bash -c '. "$1/etc/bash_completion.d/brew"
+            COMP_LINE="$2" COMP_POINT=${#2}; _brew; echo "${COMPREPLY[*]}"' - "$prefix" "$1"
+    }
+    check "Tab completes a command" grep -qx uninstall <(typed "brew uninst")
+    check "and a package" grep -qw ripgrep <(typed "brew install ripgr")
+    check "and one with a version" grep -qw 3.13 <(typed "brew install python@3.1")
+    check "zsh has it" grep -qx _brew <(FPATH="$prefix/share/zsh/site-functions:$(/bin/zsh -fc 'echo $FPATH')" \
+        /bin/zsh -fc 'autoload -Uz compinit; compinit -u -D; echo $_comps[brew]')
     check "restore" "$ferro" brew restore
+    check "Homebrew's own completion is back" grep -q __brewcomp \
+        "$prefix/etc/bash_completion.d/brew"
     check "brew is Homebrew" grep -q '^Homebrew [0-9]' <(brew --version)
     check "with the same packages" diff "$work/theirs" <(versions)
     check "in order for itself" git -C "$(brew --repository)" status --porcelain

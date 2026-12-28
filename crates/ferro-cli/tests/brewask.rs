@@ -150,12 +150,16 @@ impl World {
                     service: Some(
                         json!({ "service_run_args": ["$HOMEBREW_PREFIX/opt/old/bin/old"] }),
                     ),
+                    executables: vec!["old".into(), "both".into()],
                     ..formula("old", "Not used any more", &[])
                 },
                 formula("base", "Compression library", &[]),
                 formula("lib", "Reads documents", &["base"]),
                 formula("app", "Writes documents", &["lib"]),
-                formula("other", "Compression program", &["lib"]),
+                BrewFormula {
+                    executables: vec!["oo".into(), "both".into()],
+                    ..formula("other", "Compression program", &["lib"])
+                },
             ],
             casks: vec![
                 cask("viewer", "latest", json!({ "formulas": ["app"] })),
@@ -747,4 +751,165 @@ fn the_words_added_to_brew_go_on() {
     assert!(!link.exists() && !aliases.join("hey").exists());
     let [_, err] = world.said("hey", 2);
     assert!(err.contains("unrecognized subcommand 'hey'"), "{err}");
+}
+
+fn script(path: PathBuf, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn what_is_wanted_for_itself_can_be_changed() {
+    let world = World::new();
+    assert_eq!(world.brew("autoremove --dry-run").matches("old").count(), 1);
+    let done = world.brew("tab --installed-on-request old viewer");
+    assert!(
+        done.contains("old") && done.contains("installed on request"),
+        "{done}"
+    );
+    assert!(done.contains("installed on request already"), "{done}");
+    assert!(!world.brew("autoremove --dry-run").contains("old"));
+    world.brew("tab --no-installed-on-request old viewer");
+    assert!(world.brew("autoremove --dry-run").contains("old"));
+    let receipt = world
+        .prefix()
+        .join("Caskroom/viewer/.metadata/INSTALL_RECEIPT.json");
+    let receipt: Value = serde_json::from_slice(&std::fs::read(receipt).unwrap()).unwrap();
+    assert_eq!(receipt["installed_on_request"], false);
+    assert_eq!(receipt["source"]["tap"], "homebrew/cask");
+    world.said("tab old", 2);
+    world.said("tab --installed-on-request other", 1);
+}
+
+#[test]
+fn a_command_is_run_with_the_packages_it_takes() {
+    let world = World::new();
+    let bin = |name: &str| world.prefix().join("Cellar").join(name).join("1/bin");
+    // Neither is linked in the prefix.
+    script(bin("lib").join("tool"), "#!/bin/sh\necho lib $*\n");
+    script(bin("base").join("tool"), "#!/bin/sh\necho base $*\n");
+    script(
+        bin("app").join("app"),
+        "#!/bin/sh\ntool --in \"$@\"; exit 7\n",
+    );
+    // What the package needs is found too, the nearest first.
+    let [out, _] = world.said("exec app --json -- a", 7);
+    assert_eq!(out, "lib --in --json -- a\n");
+    let [out, _] = world.said("x --formulae=base,app -- app", 7);
+    assert_eq!(out, "base --in\n");
+    let [out, _] = world.said("exec --formulae app tool", 0);
+    assert_eq!(out, "lib\n");
+    for (asked, why) in [
+        (
+            "exec none-such",
+            "no package of Homebrew has the command none-such",
+        ),
+        ("exec ./app", "say which packages a script takes"),
+        ("exec --formulae=app, app", "the name of a package is empty"),
+        ("exec --formulae=base app", "`app` is not in base"),
+        ("exec --sandbox=. app", "with other packages"),
+    ] {
+        let [_, err] = world.said(asked, 1);
+        assert!(err.contains(why), "{asked}: {err}");
+    }
+    // Its download fails here: the command is not run, and its output has nothing of it.
+    let [out, err] = world.said("exec oo", 1);
+    assert_eq!(out, "");
+    assert!(err.contains("Installing other, for `oo`."), "{err}");
+    assert!(err.contains("other could not be installed"), "{err}");
+}
+
+#[test]
+fn a_shell_says_which_package_has_a_command_that_is_not_there() {
+    let world = World::new();
+    assert_eq!(
+        world.brew("which-formula --explain oo"),
+        "`oo` is not installed. To install it:,   ferro install other"
+    );
+    // The package that is here has it: it is only not found.
+    assert_eq!(world.said("which-formula --explain old", 1), ["", ""]);
+    assert_eq!(world.said("which-formula --explain nothing", 1)[0], "");
+    let [_, err] = world.said("command-not-found-init tcsh", 1);
+    assert!(err.contains("bash, zsh and fish"), "{err}");
+    let fish = world.said("command-not-found-init fish", 0)[0].clone();
+    assert!(
+        fish.contains("ferro brew which-formula --explain"),
+        "{fish}"
+    );
+
+    let handler = world.said("command-not-found-init bash", 0)[0].clone();
+    // In a pipe, as here, it only says what the shell would, and asks nobody.
+    let shell = |command: &str| {
+        let text = format!("ferro() {{ echo asked; }}\n{handler}\n{command} -x; echo $?\n");
+        let said = Command::new("bash").args(["-c", &text]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout), "127\n");
+        String::from_utf8_lossy(&said.stderr).into_owned()
+    };
+    let expected = "none-such: command not found\n";
+    assert_eq!(shell("command_not_found_handle none-such"), expected);
+    // The bash of macOS, 3.2, does not know this function: it says it itself, with the line.
+    let mut version = Command::new("bash");
+    let version = version.args(["-c", "echo $BASH_VERSINFO"]).output();
+    let version = version.unwrap().stdout;
+    let version: u32 = String::from_utf8_lossy(&version).trim().parse().unwrap();
+    let said = shell("none-such");
+    match version {
+        4.. => assert_eq!(said, expected),
+        _ => assert!(said.ends_with(expected), "{said}"),
+    }
+}
+
+#[test]
+fn the_tools_of_versions_find_those_of_homebrew() {
+    let world = World::new();
+    let set = |version: &str| {
+        world.keg("python@3.13", version, json!({}));
+        let bin = world
+            .prefix()
+            .join("Cellar/python@3.13")
+            .join(version)
+            .join("bin");
+        script(bin.join("python3.13"), "#!/bin/sh\necho 3.13\n");
+        bin
+    };
+    let old = set("3.13.1");
+    let bin = set("3.13.3_1");
+    let versions = world.dir.path().join(".pyenv/versions");
+    // One that pyenv installed stays.
+    std::fs::create_dir_all(versions.join("3.13.2")).unwrap();
+    let gone = world.prefix().join("Cellar/python@3.9/3.9.1");
+    std::os::unix::fs::symlink(gone, versions.join("3.9.1")).unwrap();
+    std::os::unix::fs::symlink("/nowhere", versions.join("mine")).unwrap();
+    world.brew("pyenv-sync");
+    let leads = |version: &str| std::fs::read_link(versions.join(version)).ok();
+    assert_eq!(leads("3.13.0").as_deref(), bin.parent());
+    assert_eq!(leads("3.13.1").as_deref(), old.parent());
+    assert_eq!(leads("3.13.2"), None);
+    assert_eq!(leads("3.13.3").as_deref(), bin.parent());
+    assert_eq!(leads("3.9.1"), None);
+    assert!(leads("mine").is_some());
+    let ran = Command::new(versions.join("3.13.3/bin/python3"))
+        .output()
+        .unwrap();
+    assert_eq!(ran.stdout, b"3.13\n");
+    // Twice is as once.
+    world.brew("pyenv-sync");
+    assert_eq!(leads("3.13.3").as_deref(), bin.parent());
+    let [_, err] = world.said("nodenv-sync", 0);
+    assert!(err.contains("No version of node is installed."), "{err}");
+}
+
+#[test]
+fn tab_proposes_the_packages_that_can_come_there() {
+    let world = World::new();
+    world.keg("app", "1.0", json!({}));
+    world.brew("alias mine=list");
+    assert_eq!(world.brew("complete-words install su"), "suite");
+    assert_eq!(world.brew("complete-words uninstall su"), "");
+    assert_eq!(world.brew("complete-words uninstall ap"), "app");
+    assert_eq!(world.brew("complete-words uninstall --cask ap"), "");
+    assert_eq!(world.brew("complete-words upgrade --formula ap"), "app");
+    assert_eq!(world.brew("complete-words min"), "mine");
 }

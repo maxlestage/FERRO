@@ -509,6 +509,21 @@ impl Ferro {
         })
     }
 
+    /// The same as [`Self::brew_ask_for`], of an application.
+    pub fn cask_ask_for(&mut self, name: &str, asked: bool) -> Result<bool, Error> {
+        self.lock()?;
+        let place = self.brew_place()?;
+        let _alone = self.brew_settle(&place)?;
+        let Some(here) = self.cask_installed(name)? else {
+            return Err(BrewError::NotInstalled { name: name.into() }.into());
+        };
+        if here.on_request == asked {
+            return Ok(false);
+        }
+        caskroom::ask_for(&place.prefix, &here.token, asked)?;
+        Ok(true)
+    }
+
     /// The casks installed here, by FERRO or by Homebrew.
     pub fn cask_list(&self) -> Result<Vec<Cask>, Error> {
         Ok(Self::casks_in(&self.brew_place()?.prefix))

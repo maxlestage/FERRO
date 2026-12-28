@@ -509,6 +509,9 @@ pub enum Command {
     Completions {
         /// The shell
         shell: clap_complete::Shell,
+        /// For the words of `brew` (bash, zsh, fish)
+        #[arg(long)]
+        brew: bool,
     },
 }
 
@@ -1338,7 +1341,43 @@ pub enum BrewCommand {
     Casks,
     /// The packages that bring a command (exit code 1 when there is none)
     #[command(arg_required_else_help = true)]
-    WhichFormula { commands: Vec<String> },
+    WhichFormula {
+        #[arg(required = true)]
+        commands: Vec<String>,
+        /// Say how to install it (also `--explain`); nothing, and exit code 1, when it is
+        /// installed or nothing has it
+        #[arg(long)]
+        how: bool,
+    },
+    /// Have your shell say which package has a command that is not there (`bash`, `zsh`, `fish`)
+    CommandNotFoundInit { shell: Option<String> },
+    /// Run a command with the packages it takes, installed if they are not: `ferro brew exec
+    /// jq .`, or `ferro brew exec --formulae=jq,yq -- ./script.sh`
+    #[command(visible_alias = "x", arg_required_else_help = true)]
+    Exec {
+        /// The packages (also `--formulae`); without any, the one that brings the command
+        #[arg(long, value_name = "PACKAGES", value_delimiter = ',')]
+        with: Vec<String>,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Say that installed packages and applications are wanted for themselves, or only for what
+    /// needs them: `autoremove` takes these away once nothing does
+    #[command(arg_required_else_help = true)]
+    Tab {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        #[arg(long, required_unless_present = "no_installed_on_request")]
+        installed_on_request: bool,
+        #[arg(long, conflicts_with = "installed_on_request")]
+        no_installed_on_request: bool,
+    },
+    /// Have pyenv find the versions of Python that are installed
+    PyenvSync,
+    /// The same for nodenv and Node.js
+    NodenvSync,
+    /// The same for rbenv and Ruby
+    RbenvSync,
     /// The commands `ferro brew` has
     Commands {
         /// Their other names too

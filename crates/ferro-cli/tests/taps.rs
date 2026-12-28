@@ -1090,3 +1090,26 @@ fn only_the_vulnerable_ones_are_upgraded() {
     let said = world.ferro("brew outdated --vulnerable --cask");
     assert_eq!(said.code, Some(1), "{said:?}");
 }
+
+/// What the shell takes of Homebrew's own code is told before it is no longer there.
+#[test]
+fn a_file_of_the_shell_that_loads_homebrew_is_named() {
+    let world = World::new();
+    std::fs::create_dir_all(world.prefix().join("bin")).unwrap();
+    std::fs::write(world.prefix().join("bin/brew"), "#!/bin/sh\n").unwrap();
+    let home = |file: &str| world.dir.path().join(file);
+    let handler = "$(brew --repository)/Library/Homebrew/command-not-found/handler.sh";
+    std::fs::write(
+        home(".zshrc"),
+        format!("H=\"{handler}\"\n[ -f $H ] && . $H\n"),
+    )
+    .unwrap();
+    std::fs::write(home(".bashrc"), format!("  # . {handler}\n")).unwrap();
+    // Nobody accepts: nothing moves.
+    let said = world.ferro("brew retire");
+    assert_eq!(said.code, Some(1), "{said:?}");
+    assert!(said.err.contains("command-not-found-init"), "{said:?}");
+    assert!(said.err.contains(".zshrc"), "{said:?}");
+    assert!(!said.err.contains(".bashrc"), "{said:?}");
+    assert!(world.prefix().join("Library").exists());
+}

@@ -40,7 +40,7 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
 `desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
-`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `autoremove`,
+`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
@@ -189,7 +189,8 @@ they are, with the reason. From the first `ferro brew install` or `upgrade`, `fe
 list` and `ferro upgrade` include them.
 
 `ferro brew retire` puts Homebrew's own code aside, in one directory of the prefix. The
-packages do not move. The `brew` command stays and calls FERRO, so that scripts go on.
+packages do not move. The `brew` command stays and calls FERRO, so that scripts go on, and Tab
+still completes its words in bash, zsh and fish, where Homebrew had put its own completions.
 Before that, FERRO says what it knows would stop working, and names each package and each
 application that nobody will update any more, with its version and the reason: what comes
 from another source than Homebrew's own, what was compiled here or installed from a file,
@@ -264,6 +265,26 @@ ferro brew unalias up2 big
   `ferro brew commands` lists them.
 - A command that `brew` has cannot be replaced. Those that come from another source, in Ruby
   (`brew cu`), are not run.
+
+### A command that is not there, or not installed
+
+```sh
+ferro brew exec jq . file.json                      # installs jq if it is not here, then runs it
+ferro brew exec --formulae=jq,yq -- ./script.sh     # a script, with the packages it takes
+ferro brew command-not-found-init                   # the line that has your shell say
+                                                    # which package has a command
+```
+
+- `exec` (or `x`) finds the packages before anything else on the `PATH`, with all that they need,
+  linked or not. What it installs stays installed. Its own messages are on the standard error.
+- With `command-not-found-init`, bash, zsh and fish name the package to install (`ferro
+  install htop`); not the bash 3.2 that macOS comes with, which cannot be asked to. A file of your shell that loads the one of Homebrew
+  (`Library/Homebrew/command-not-found/handler.sh`) no longer finds it once Homebrew is aside:
+  `ferro brew retire` names these files before it does anything.
+- `ferro brew pyenv-sync`, `nodenv-sync` and `rbenv-sync` have these tools find the versions of
+  Python, Node.js and Ruby that are installed, with the links that Homebrew makes.
+- `ferro brew tab --installed-on-request jq` (or `--no-installed-on-request`) says whether a
+  package is there for itself: `autoremove` never takes one that is.
 
 ### What Homebrew was told
 
