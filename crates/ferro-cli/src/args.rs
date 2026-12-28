@@ -1455,6 +1455,9 @@ pub enum BrewCommand {
         #[arg(long, value_name = "NAMES", value_delimiter = ',')]
         hide: Vec<String>,
     },
+    /// The libraries that the programs of the installed packages load, and those that are not
+    /// there
+    Linkage(BrewLinkage),
     /// The installed packages and applications that need this one; of several, those that need
     /// them all
     #[command(arg_required_else_help = true)]
@@ -1688,6 +1691,24 @@ pub struct BrewDeps {
     /// Those of other sources with their source (`acme/tools/app`)
     #[arg(long)]
     pub full_name: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct BrewLinkage {
+    /// All of them by default
+    pub packages: Vec<String>,
+    /// Only what is wrong, with the exit code 1 when there is something
+    #[arg(long)]
+    pub test: bool,
+    /// With `--test`: also the libraries whose place depends on the program that loads them
+    #[arg(long, requires = "test")]
+    pub strict: bool,
+    /// Each library, with the files that load it
+    #[arg(long, conflicts_with = "test")]
+    pub reverse: bool,
+    /// Accepted for Homebrew's sake: FERRO always reads the files
+    #[arg(long)]
+    pub cached: bool,
 }
 
 #[derive(Clone, Debug, Default, clap::Args)]

@@ -107,6 +107,12 @@ packages() {
     for name in $list; do
         check "$name: Homebrew sees it" brew list --versions "$name"
         check "$name: no library is missing (brew linkage)" brew linkage --test "$name"
+        # Up to what only a formula says: which packages are needed for their files alone.
+        check "$name: the same libraries" diff <(brew linkage "$name" | sed '/ no linkage:$/,$d; / not requiring linkage:$/,$d') \
+            <(FERRO_AS_BREW=1 "$ferro" brew linkage "$name" | sed '/ no linkage:$/,$d')
+        check "$name: loaded by the same programs" diff <(brew linkage --reverse "$name" | sort) \
+            <(FERRO_AS_BREW=1 "$ferro" brew linkage --reverse "$name" | sort)
+        check "$name: no library is missing (ferro)" env FERRO_AS_BREW=1 "$ferro" brew linkage --test "$name"
         check "$name: signatures" signed "$prefix/opt/$name"
     done
     check "tree runs" "$prefix/bin/tree" --version
@@ -145,8 +151,9 @@ unlink --dry-run tree
 unlink -n imagemagick
 END
     # Under the name of brew, the words that applications look for: who needs a package.
+    # In a workflow of GitHub, Homebrew writes its errors as annotations (`::error::…`).
     local theirs ours
-    theirs=$(brew uninstall gettext 2>&1 | grep "required by")
+    theirs=$(env -u GITHUB_ACTIONS brew uninstall gettext 2>&1 | grep "required by")
     ours=$(FERRO_AS_BREW=1 "$ferro" brew uninstall gettext 2>&1 | grep "required by")
     echo "$theirs"
     check "brew uninstall gettext: refused in the same words" test "$theirs" = "$ours"

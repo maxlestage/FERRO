@@ -8,6 +8,7 @@
 
 use super::Recipe;
 use super::bytes::{at, text, u16, u32, u64, up, write};
+use crate::linkage::Loads;
 
 const LOAD: u32 = 1;
 const DYNAMIC: u32 = 2;
@@ -87,6 +88,62 @@ struct Entry {
 /// The program `old` for the prefix of `recipe`; `None` if it holds no path of it.
 pub fn relocate(old: &[u8], recipe: &Recipe) -> Result<Option<Vec<u8>>, String> {
     relocate_with(old, recipe, false)
+}
+
+/// What it loads, on this kind of processor; `None` if it is not made for it, or loads
+/// nothing.
+pub fn loads(b: &[u8], arm: bool) -> Result<Option<Loads>, String> {
+    let machine = if arm { 183 } else { 62 };
+    if b.len() < 64 || b[4] != 2 || b[5] != 1 || !matches!(b[7], 0 | 3) {
+        return Ok(None);
+    }
+    let kind = u16(b, 16)?;
+    if !matches!(kind, 2 | 3) || u16(b, 18)? != machine || u16(b, 54)? != 56 {
+        return Ok(None);
+    }
+    let table = at(u64(b, 32)?)?;
+    let segments = (0..usize::from(u16(b, 56)?))
+        .map(|i| Segment::read(b, table + 56 * i))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(dynamic) = segments.iter().find(|s| s.kind == DYNAMIC) else {
+        return Ok(None);
+    };
+    let mut entries = Vec::new();
+    for i in 0..dynamic.in_file / 16 {
+        let position = dynamic.offset + 16 * i;
+        match u64(b, position)? {
+            0 => break,
+            tag => entries.push((tag, at(u64(b, position + 8)?)?)),
+        }
+    }
+    let first = |tag: u64| entries.iter().find(|(t, _)| *t == tag).map(|(_, v)| *v);
+    let Some(address) = first(STRINGS) else {
+        return Ok(None);
+    };
+    let strings = segments
+        .iter()
+        .filter(|s| s.kind == LOAD)
+        .find(|s| (s.address..s.address.saturating_add(s.in_file)).contains(&address))
+        .map(|s| address - s.address + s.offset)
+        .ok_or("the file is damaged (its strings are nowhere)")?;
+    let string = |value: usize| -> Result<String, String> {
+        let string = text(b, strings.saturating_add(value))?;
+        Ok(String::from_utf8_lossy(string).into_owned())
+    };
+    let needed = entries.iter().filter(|(tag, _)| *tag == NEEDED);
+    let directories = match first(RUNPATH).or(first(RPATH)) {
+        Some(value) => string(value)?,
+        None => String::new(),
+    };
+    Ok(Some(Loads {
+        libraries: needed.map(|(_, v)| string(*v)).collect::<Result<_, _>>()?,
+        directories: directories
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        runs: segments.iter().any(|s| s.kind == INTERPRETER),
+    }))
 }
 
 fn relocate_with(
@@ -182,11 +239,8 @@ fn relocate_with(
             end += 1;
         }
         let crossed = end > start + before.len() + 1 && old.get(end) == Some(&0);
-        let room = if crossed {
-            end - 1 - start
-        } else {
-            before.len()
-        };
+        // All of it: an `X` left at the end would be one more letter of the last directory.
+        let room = if crossed { end - start } else { before.len() };
         // Another entry may use the end of the same string.
         let shared = entries.iter().any(|e| {
             NAMING.contains(&e.tag) && at(e.value).is_ok_and(|v| v > value && v <= value + room)
@@ -485,9 +539,41 @@ mod tests {
                     assert_eq!(relocate(&done, &recipe), Ok(None));
                 }
             }
+            // What it loads is read, on this processor alone.
+            let arm = cfg!(target_arch = "aarch64");
+            let read = loads(&program, arm).unwrap().unwrap();
+            assert!(read.runs && read.libraries.contains(&"libanswer.so".to_owned()));
+            assert_eq!(
+                read.directories,
+                ["@@HOMEBREW_PREFIX@@/opt/answer/lib".to_owned()]
+            );
+            assert_eq!(loads(&program, !arm), Ok(None));
             // Cut anywhere: an error, never a panic.
             for cut in (0..program.len()).step_by(97) {
+                let _ = loads(&program[..cut], arm);
+            }
+            for cut in (0..program.len()).step_by(97) {
                 let _ = relocate(&program[..cut], &recipe("/p", BUILT, false));
+            }
+        }
+
+        // The list of the bottle, then what Homebrew crossed out: the new list takes this room,
+        // and has nothing after it, whatever its length.
+        let list = "@@HOMEBREW_PREFIX@@/opt/answer/lib";
+        for crossed in [60, 61] {
+            let paths = format!("-Wl,-rpath,{list}:{}", "X".repeat(crossed));
+            cc(&["main.c", "-o", "crossed", "-L.", "-lanswer", &paths]);
+            let mut program = fs::read(source.join("crossed")).unwrap();
+            let all = format!("{list}:X");
+            let found = program.windows(all.len()).position(|w| w == all.as_bytes());
+            program[found.unwrap() + list.len()] = 0;
+            for length in 1..80 {
+                let recipe = recipe(&format!("/{}", "p".repeat(length)), BUILT, false);
+                let done = relocate(&program, &recipe).unwrap().unwrap();
+                let read = loads(&done, cfg!(target_arch = "aarch64"));
+                let wanted = directories(list.as_bytes(), &recipe);
+                let read = read.unwrap().unwrap().directories.join(":");
+                assert_eq!(read.as_bytes(), wanted, "{crossed} {length}");
             }
         }
     }

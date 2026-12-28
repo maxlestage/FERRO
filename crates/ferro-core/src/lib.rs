@@ -12,6 +12,7 @@ mod brewcask;
 mod brewfetch;
 mod brewkept;
 mod brewlast;
+mod brewlinkage;
 mod brewneeds;
 mod brewnews;
 mod brewproof;

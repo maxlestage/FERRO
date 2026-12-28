@@ -883,6 +883,7 @@ const COMMANDS: &[(&str, Asks)] = &[
     ),
     ("brew not-here", Nothing),
     ("brew missing", Nothing),
+    ("brew linkage", Nothing),
     ("brew uses", Nothing),
     ("brew autoremove", Nothing),
     ("brew cleanup", Nothing),

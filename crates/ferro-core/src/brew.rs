@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use ferro_brew::discover::{self, Env, Homebrew};
+use ferro_brew::linkage::Linkage;
 use ferro_brew::plan::{self, Mode, Plan, Planner, System, is_outdated};
 use ferro_brew::pour::{self, Alone, Placement, Staged};
 use ferro_brew::runtime::{Needs, missing_runtime};
@@ -144,6 +145,23 @@ enum Said {
     Step(usize, Step),
     Bytes(usize, u64, Option<u64>),
     Ready(usize, Result<Staged, Error>),
+}
+
+/// What to say when a program of this package would not start: a library it loads is not here.
+fn lacking(prefix: &Prefix, package: &Installed) -> Option<String> {
+    let linkage = Linkage::of(prefix, package);
+    let broken = linkage.broken.values().flatten();
+    let libraries: Vec<&str> = linkage.missing.iter().chain(broken).map(|l| &**l).collect();
+    let first = libraries.first()?;
+    let more = match libraries.len() {
+        1 => String::new(),
+        count => format!(" and {} more", count - 1),
+    };
+    Some(format!(
+        "a library that its programs load is not here: {first}{more} (`ferro brew linkage \
+         --reverse {}` says which programs)",
+        package.keg.name
+    ))
 }
 
 impl Ferro {
@@ -1780,6 +1798,8 @@ impl Ferro {
             Ok(messages) => notes.extend(messages),
             Err(error) => notes.push(step_note(&formula.name, &error)),
         }
+        let installed = prefix.installed(&formula.name);
+        notes.extend(installed.and_then(|installed| lacking(prefix, &installed)));
         // A service goes on with the new version.
         if step.replaces.is_some()
             && let Some(service) = Service::read(formula, prefix, &home, linux)

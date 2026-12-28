@@ -10,6 +10,7 @@ use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, digest};
 
 use super::bytes::{at, read, text, u32, u64, up, write};
 use super::{Recipe, strings};
+use crate::linkage::Loads;
 
 /// The commands that name a library or a directory, and where their text starts.
 const NAMING: [(u32, usize); 7] = [
@@ -21,6 +22,10 @@ const NAMING: [(u32, usize); 7] = [
     (0x8000_0023, 24),
     (0x8000_001c, 12),
 ];
+/// Its own name, a library it starts without, a directory of libraries.
+const IDENTITY: u32 = 0xd;
+const WEAK: u32 = 0x8000_0018;
+const DIRECTORY: u32 = 0x8000_001c;
 const SEGMENT: u32 = 0x19;
 const UUID: u32 = 0x1b;
 const SIGNATURE: u32 = 0x1d;
@@ -30,6 +35,7 @@ const BUILD_VERSION: u32 = 0x32;
 const HEADER: usize = 32;
 const PAGE: usize = 4096;
 const ARM64: u32 = 0x0100_000c;
+const X86_64: u32 = 0x0100_0007;
 
 const EXECUTABLE: u32 = 2;
 
@@ -105,6 +111,60 @@ pub fn relocate(
         }
     }
     Ok(changed.then_some((new, codesign)))
+}
+
+/// What it loads, on this kind of processor; `None` if it is not made for it, or is no
+/// program and no library.
+pub fn loads(b: &[u8], arm: bool) -> Result<Option<Loads>, String> {
+    let wanted = if arm { ARM64 } else { X86_64 };
+    let mut part = b;
+    if b.first() == Some(&0xca) {
+        let wide = b.get(3) == Some(&0xbf);
+        let size = if wide { 32 } else { 20 };
+        let mut found = None;
+        for i in 0..big(b, 4)? as usize {
+            let entry = 8 + size * i;
+            if big(b, entry)? == wanted {
+                found = Some(match wide {
+                    true => at(u64::from_be_bytes(read(b, entry + 8)?))?,
+                    false => big(b, entry + 8)? as usize,
+                });
+            }
+        }
+        let Some(from) = found else { return Ok(None) };
+        part = b.get(from..).ok_or("the file is damaged (cut short)")?;
+    }
+    let kind = u32(part, 12)?;
+    if !part.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
+        || u32(part, 4)? != wanted
+        || !matches!(kind, EXECUTABLE | 6 | 8)
+    {
+        return Ok(None);
+    }
+    let mut loads = Loads {
+        runs: kind == EXECUTABLE,
+        ..Loads::default()
+    };
+    for (command, position, size) in Header::read(part)?.commands {
+        let bytes = &part[position..position + size];
+        let name = || -> Result<String, String> {
+            let name = text(bytes, u32(bytes, 8)? as usize)?;
+            Ok(String::from_utf8_lossy(name).into_owned())
+        };
+        match command {
+            DIRECTORY => loads.directories.push(name()?),
+            WEAK | IDENTITY => {}
+            // The newer way to say that it may not be there.
+            _ if NAMING.iter().any(|(c, _)| *c == command) => {
+                let weak = u32(bytes, 12)? == 0x1a74_1800 && u32(bytes, 24)? & 1 == 1;
+                if !weak {
+                    loads.libraries.push(name()?);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(Some(loads))
 }
 
 fn slice(

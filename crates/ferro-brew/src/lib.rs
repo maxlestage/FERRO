@@ -16,6 +16,7 @@ pub mod lastintel;
 pub mod leaving;
 pub mod left;
 pub mod link;
+pub mod linkage;
 pub mod look;
 pub mod plan;
 pub mod pour;

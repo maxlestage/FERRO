@@ -39,8 +39,8 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
-`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
-`which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `linkage`,
+`fetch` (`--deps`), `which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
@@ -328,6 +328,31 @@ ferro brew command-not-found-init                   # the line that has your she
   Python, Node.js and Ruby that are installed, with the links that Homebrew makes.
 - `ferro brew tab --installed-on-request jq` (or `--no-installed-on-request`) says whether a
   package is there for itself: `autoremove` never takes one that is.
+
+### The libraries that programs load
+
+```sh
+ferro brew linkage git          # the libraries its programs load, and the packages they are of
+ferro brew linkage --test       # of all that is installed: only what is wrong
+ferro brew linkage --reverse jq # each library, with the files that load it
+```
+
+`ferro brew linkage` reads the programs themselves, of macOS as of Linux, and tells which libraries
+are not here (`Missing libraries`, `Broken dependencies`). With `--test`, the exit code is 1 when
+something is wrong, and `--strict` looks at more; the lines are those of `brew linkage`, and
+`--json` has them for a script. An installation does the same for what it brings, and says so when
+a program would not start.
+
+- Loading a library of a package that is needed only by another one, or by none
+  (`Indirect dependencies`, `Undeclared dependencies`), is for those who write the formulas:
+  the program starts.
+- macOS keeps its own libraries in one file, that FERRO does not read: what is under `/usr/lib` or
+  `/System` is taken to be there.
+- What a program loads once it runs (its plug-ins) is not known.
+
+Before 0.76, some programs installed by FERRO on Linux had a wrong path to their libraries, and did
+not start: Neovim 0.13.0 was one. `ferro brew linkage --test` names them, and `ferro brew
+reinstall` corrects them.
 
 ### What Homebrew was told
 

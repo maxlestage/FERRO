@@ -26,6 +26,7 @@ use crate::brewask;
 use crate::brewbundle;
 use crate::brewexec;
 use crate::brewjson;
+use crate::brewlinkage;
 use crate::brewonly;
 use crate::brewsay;
 use crate::brewservices;
@@ -313,7 +314,6 @@ fn not_here(command: &str) -> Option<&'static str> {
         }
         "migrate" => "a package that changed its name takes the new one when it is upgraded",
         "verify" => "`ferro verify --deep` compares what is installed with what was signed",
-        "linkage" => "`ferro brew missing` names what installed packages lack",
         "completions" => "`ferro completions` prints those of a shell",
         "docs" => "Homebrew's are at https://docs.brew.sh",
         "cat" | "formula" | "log" | "source" => {
@@ -1010,6 +1010,11 @@ pub fn run(
         }
         BrewCommand::Missing { packages, hide } => {
             if brewask::missing(ferro, packages, hide, kind, out)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        BrewCommand::Linkage(options) => {
+            if brewlinkage::run(ferro, options, out)? {
                 return Ok(ExitCode::FAILURE);
             }
         }
