@@ -397,6 +397,8 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         accepted: None,
         no_sudo: false,
         leave_open: asked.leave_open,
+        no_commands: asked.no_binaries,
+        commands: asked.binaries,
     }
 }
 

@@ -1904,6 +1904,9 @@ package, `known` is the number of
 vulnerabilities of its project, `not_compared` how many are unknown, and `unreadable` how
 many answers were no entries.
 
+`--json --as-homebrew` gives the packages of Homebrew alone, in the form of `brew vulns --json`,
+for the programs that read it. It exits with 1, and not 3, when there are some.
+
 What the answer is worth depends on the entries, which are not all precise:
 
 - A vulnerability nobody described yet, or not in OSV, is not found; nor is one of a
@@ -2566,7 +2569,7 @@ ferro config path
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
-| `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` is honored) |
+| `ui.color` | `auto` | Colors in the terminal: `auto`, `always` or `never` (`NO_COLOR` and `HOMEBREW_NO_COLOR` are honored) |
 
 ## `ferro services`
 

@@ -1591,6 +1591,7 @@ mod tests {
             library: &library,
             administrator: false,
             leave_open: false,
+            no_commands: false,
             vendor_programs: false,
             host: None,
         };

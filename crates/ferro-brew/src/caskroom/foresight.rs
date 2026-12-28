@@ -101,6 +101,7 @@ pub fn foresee(context: &Context<'_>, order: &Order<'_>) -> (Foreseen, Foreseen)
     let artifacts = order.artifacts.iter();
     let artifacts: Vec<Artifact<'_>> = artifacts
         .filter_map(|artifact| Artifact::read(&new, site, artifact).ok())
+        .filter(|artifact| artifact::is_wanted(context, artifact))
         .collect();
     let (mut before, leaving) = match &old {
         Some(old) => foresee_leaving(context, old, &artifacts),

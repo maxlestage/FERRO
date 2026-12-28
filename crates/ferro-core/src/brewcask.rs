@@ -47,6 +47,10 @@ pub struct CaskOptions {
     pub no_sudo: bool,
     /// An upgrade does not close the applications that are open.
     pub leave_open: bool,
+    /// The commands of an application are not linked in the prefix.
+    pub no_commands: bool,
+    /// They are, whatever `HOMEBREW_CASK_OPTS` says.
+    pub commands: bool,
     /// Directories to use (`appdir`, `fontdir`).
     pub places: Vec<(String, String)>,
     /// What the user accepted, by application, when they were asked about it: any other
@@ -222,6 +226,7 @@ impl Ground {
             runner: &*self.runner,
             administrator: self.options.administrator && !self.options.no_sudo,
             leave_open: self.options.leave_open,
+            no_commands: self.options.no_commands,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
         }
@@ -460,6 +465,10 @@ impl Ferro {
         if let Some(set) = settings.get("CASK_OPTS") {
             places = places.options(set);
             options.require_digest |= set.split_whitespace().any(|word| word == "--require-sha");
+            // The first one has the last word, as for Homebrew.
+            let mut words = set.split_whitespace();
+            let said = words.find(|word| matches!(*word, "--binaries" | "--no-binaries"));
+            options.no_commands |= !options.commands && said == Some("--no-binaries");
         }
         options.no_sudo |= settings.is_set("NO_SUDO");
         options.leave_open |= settings.is_set("NO_UPGRADE_QUIT_CASKS");

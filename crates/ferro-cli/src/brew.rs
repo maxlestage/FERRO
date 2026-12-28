@@ -84,6 +84,8 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                     "-d",
                     "--deps",
                     "--list-skipped",
+                    "-j",
+                    "--json",
                     "-h",
                     "--help",
                     "-q",
@@ -97,10 +99,18 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                 }
                 // It always looks at what they need, and says what it did not check.
                 arguments.retain(|a| a != "-d" && a != "--deps" && a != "--list-skipped");
+                for option in arguments.iter_mut().skip(at + 1) {
+                    if *option == "-j" {
+                        *option = "--json".into();
+                    }
+                }
                 arguments.splice(
                     at - 1..=at,
                     ["audit", "--vulnerabilities"].map(OsString::from),
                 );
+                if arguments.iter().skip(at).any(|a| a == "--json") {
+                    arguments.insert(at + 1, "--as-homebrew".into());
+                }
                 return arguments;
             }
             _ => given.as_str(),
@@ -127,7 +137,6 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                 "--no-ask",
                 "--display-times",
                 "--keep-tmp",
-                "--binaries",
             ],
             // The whole catalog is asked for each time.
             "update" => &["--force", "-f", "--auto-update"],
@@ -350,10 +359,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
     let runs = "the catalog says what a package needs to run, and nothing of what it takes to \
                 compile or to test it";
     Some(match (command, option) {
-        ("vulns", "--json" | "-j") => {
-            "its form is that of Homebrew's own tool: `ferro audit --vulnerabilities --json` says \
-             it in FERRO's"
-        }
         ("vulns", _) => "`ferro audit --vulnerabilities` says all that it knows, and has no filter",
         ("info", "--analytics" | "--days" | "--category") => {
             "https://formulae.brew.sh/analytics/ has these figures"
@@ -407,9 +412,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             "`ferro brew unlink` takes the commands of a package out of the prefix"
         }
         ("install", "--skip-post-install") => "a package that is not finished may not work",
-        ("install" | "reinstall" | "upgrade", "--no-binaries") => {
-            "the commands of an application come with it"
-        }
         (
             "search",
             "--pull-request" | "--open" | "--closed" | "--alpine" | "--repology" | "--macports"
@@ -1221,6 +1223,9 @@ pub struct Asked {
     pub adopt: bool,
     /// Without closing the applications that are open.
     pub leave_open: bool,
+    /// With or without the commands of applications, whatever Homebrew was told.
+    pub binaries: bool,
+    pub no_binaries: bool,
     /// The directories and the languages chosen for applications.
     pub places: Vec<(String, String)>,
     /// What was accepted before anything was done, when there are several things to do.
@@ -1299,6 +1304,8 @@ impl Asked {
             yes: casks.yes,
             adopt: casks.adopt,
             require_sha: casks.require_sha,
+            binaries: casks.binaries,
+            no_binaries: casks.no_binaries,
             places: casks.chosen(),
             ..Asked::default()
         }
@@ -3027,6 +3034,10 @@ mod tests {
         assert_eq!(
             read("ferro brew vulns --deps jq"),
             "ferro audit --vulnerabilities jq"
+        );
+        assert_eq!(
+            read("ferro brew vulns -j jq"),
+            "ferro audit --vulnerabilities --as-homebrew --json jq"
         );
         assert_eq!(
             read("ferro brew vulns --fix-type=released jq"),

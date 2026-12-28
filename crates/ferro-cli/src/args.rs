@@ -443,6 +443,10 @@ pub enum Command {
         /// when there are some
         #[arg(long, conflicts_with = "deep")]
         vulnerabilities: bool,
+        /// With `--vulnerabilities --json`: the packages of Homebrew alone, in the form of
+        /// `brew vulns --json`; exits with 1 when there are some
+        #[arg(long, requires = "vulnerabilities")]
+        as_homebrew: bool,
     },
     /// Write what is installed as a bill of materials (SBOM) that others read: every
     /// package, version, licence, address, SHA-256 and dependency
@@ -1698,6 +1702,12 @@ pub struct CaskArgs {
     /// Refuse an application whose vendor gives no digest to check it by
     #[arg(long)]
     pub require_sha: bool,
+    /// Install an application without the commands it has for the terminal
+    #[arg(long, conflicts_with = "binaries")]
+    pub no_binaries: bool,
+    /// Install these commands, whatever `HOMEBREW_CASK_OPTS` says
+    #[arg(long)]
+    pub binaries: bool,
     /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,

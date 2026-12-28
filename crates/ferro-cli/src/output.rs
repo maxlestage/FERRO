@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ferro_config::{Color, Config};
+use ferro_config::Color;
 use ferro_core::{
     Attestation, Autoremove, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left, Official,
     Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
@@ -15,6 +15,7 @@ use ferro_core::{
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
 
+use crate::brew::as_brew;
 use crate::interrupt::{self, Interrupt};
 
 const ORANGE: &str = "\x1b[1;38;5;208m";
@@ -205,7 +206,7 @@ impl Output {
         Output {
             quiet,
             json,
-            color: colors_wanted(Color::Auto),
+            color: colors_wanted(Color::Auto, None),
             downloading: None,
             prefetched: Vec::new(),
             receiving: Vec::new(),
@@ -323,8 +324,15 @@ impl Output {
         self.json(&whole);
     }
 
-    pub fn configure(&mut self, config: &Config) {
-        self.color = colors_wanted(config.ui.color);
+    pub fn configure(&mut self, ferro: &ferro_core::Ferro) {
+        let told = ferro.brew_settings();
+        let homebrew = match () {
+            () if told.is_set("NO_COLOR") => Some(false),
+            // In a pipe too: only for those who call `brew`.
+            () if as_brew() && told.is_set("COLOR") => Some(true),
+            () => None,
+        };
+        self.color = colors_wanted(ferro.config().ui.color, homebrew);
     }
 
     /// Whether the user wants colors, and the terminal has them.
@@ -1862,16 +1870,19 @@ impl Output {
     }
 }
 
-/// Colors when they are forced, or when the output is a terminal that wants them.
 /// Whether a registry carries a policy that can be followed: its keys signed it.
 fn carries(info: &TapInfo) -> bool {
     matches!(&info.signature, Some(SignatureStatus::Valid(verified)) if verified.policy.is_some())
 }
 
-fn colors_wanted(setting: Color) -> bool {
+/// Colors when they are forced, or when the output is a terminal that wants them. `homebrew`:
+/// what Homebrew was told, which the settings of FERRO come before.
+fn colors_wanted(setting: Color, homebrew: Option<bool>) -> bool {
     match setting {
         Color::Always => true,
         Color::Never => false,
+        Color::Auto if homebrew == Some(false) => false,
+        Color::Auto if homebrew == Some(true) => std::env::var_os("NO_COLOR").is_none(),
         Color::Auto => std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
     }
 }

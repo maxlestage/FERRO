@@ -108,6 +108,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
+| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
@@ -283,7 +284,10 @@ ruby-build and python-build go on. They read what
   background, and errors are plain text, even with `--json`;
 - `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
   of Homebrew (`==> Would install 2 formulae:`), which Raycast shows, and `brew config` begins
-  with the lines of its own (`HOMEBREW_PREFIX: …`).
+  with the lines of its own (`HOMEBREW_PREFIX: …`);
+- `brew vulns --json` has the form of Homebrew's, and exits with 1 when there are some. `complete`
+  is `true` only when nothing is unknown, which is
+  [rare](../commands/README.md#ferro-audit---vulnerabilities-package).
 
 Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; the others were read.
 
@@ -324,7 +328,8 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
 | `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
-| `HOMEBREW_CASK_OPTS` | Uses its directories, its language and `--require-sha` |
+| `HOMEBREW_CASK_OPTS` | Uses its directories, its language, `--require-sha` and `--no-binaries` |
+| `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |

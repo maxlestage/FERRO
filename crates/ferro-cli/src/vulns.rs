@@ -5,10 +5,10 @@ use std::process::ExitCode;
 
 use ferro_core::{
     Because, Checked, Error, Ferro, Finding, HomebrewLooked, NotChecked, Owner, Unknown,
-    VulnerabilityStatus,
+    Vulnerabilities, VulnerabilityStatus,
 };
 use ferro_model::format_timestamp;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::output::Output;
 
@@ -16,8 +16,21 @@ use crate::output::Output;
 /// command that could not do its work.
 const FOUND: u8 = 3;
 
-pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode, Error> {
+pub fn run(
+    ferro: &Ferro,
+    packages: &[String],
+    as_homebrew: bool,
+    out: &Output,
+) -> Result<ExitCode, Error> {
     let report = ferro.vulnerabilities(packages)?;
+    if as_homebrew && out.json {
+        let (answer, found) = homebrew_json(&report);
+        out.json(&answer);
+        return Ok(match found {
+            true => ExitCode::FAILURE,
+            false => ExitCode::SUCCESS,
+        });
+    }
     let count = |status| report.with(status).count();
     let vulnerable = count(VulnerabilityStatus::Vulnerable);
     let clear = count(VulnerabilityStatus::NothingKnown);
@@ -55,6 +68,63 @@ pub fn run(ferro: &Ferro, packages: &[String], out: &Output) -> Result<ExitCode,
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// The answer of `brew vulns --json`, and whether there are some.
+fn homebrew_json(report: &Vulnerabilities) -> (Value, bool) {
+    let theirs = || report.packages.iter().filter(|p| p.source != Owner::Ferro);
+    let one = |finding: &Finding| {
+        let severity = finding.severity.map(|severity| severity.as_str());
+        let fixed: Vec<&String> = match &finding.fixed {
+            Some(fixed) => vec![fixed],
+            None => finding.said_fixed.iter().collect(),
+        };
+        json!({
+            "id": finding.id,
+            "severity": severity.unwrap_or("unknown").to_uppercase(),
+            "summary": finding.summary,
+            "aliases": finding.aliases,
+            "fixed_versions": fixed,
+        })
+    };
+    // Only their names are known.
+    let patched = |id: &String| {
+        json!({
+            "id": id, "severity": "UNKNOWN", "summary": null, "aliases": [], "fixed_versions": [],
+        })
+    };
+    let affected = theirs().filter(|p| !p.vulnerabilities.is_empty() || !p.patched.is_empty());
+    let findings: Vec<Value> = affected
+        .map(|p| {
+            // The revision is of Homebrew: the project knows nothing of it.
+            let tag = p.version.split('_').next().unwrap_or_default();
+            // `github.com/curl/curl`; the others are names in a registry: `crates.io ripgrep`.
+            let repository = p.projects.iter().find(|project| !project.contains(' '));
+            json!({
+                "formula": p.name,
+                "version": p.version,
+                "tag": tag,
+                "repo_url": repository.map(|place| format!("https://{place}")),
+                "vulnerabilities": p.vulnerabilities.iter().map(one).collect::<Vec<_>>(),
+                "patched": p.patched.iter().map(patched).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let is_skipped = |p: &&Checked| p.status == VulnerabilityStatus::NotChecked;
+    let skipped: Vec<&str> = theirs().filter(is_skipped).map(|p| &*p.name).collect();
+    let unread = report.other_homebrews.iter().any(|other| !other.read);
+    let answer = json!({
+        "findings": findings,
+        "checked": theirs().count() - skipped.len(),
+        "complete": report.homebrew == HomebrewLooked::LookedAt
+            && skipped.is_empty()
+            && !unread
+            && !theirs().any(is_partial),
+        "skipped_formulae": skipped,
+        "outdated_without_sbom": [],
+        "unscanned_formulae": {},
+    });
+    (answer, theirs().any(|p| !p.vulnerabilities.is_empty()))
 }
 
 fn title(package: &Checked) -> String {

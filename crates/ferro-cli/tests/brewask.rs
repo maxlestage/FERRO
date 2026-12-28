@@ -1020,3 +1020,31 @@ fn what_would_be_done_is_said_as_homebrew_does() {
         assert!(config.lines().any(|one| one == line), "{line}: {config}");
     }
 }
+
+/// `HOMEBREW_NO_COLOR` is followed by both names, `HOMEBREW_COLOR` for those who call `brew`:
+/// it colors what goes to a pipe too.
+#[test]
+fn the_colors_are_those_that_homebrew_was_told() {
+    let world = World::new();
+    let colored = |brew: bool, told: &[(&str, &str)]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "config"])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path())
+            .env_remove("NO_COLOR")
+            .env_remove("HOMEBREW_NO_COLOR")
+            .envs(told.iter().copied());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).contains('\x1b')
+    };
+    let color = ("HOMEBREW_COLOR", "1");
+    assert!(colored(true, &[color]));
+    assert!(!colored(true, &[]) && !colored(false, &[color]));
+    assert!(!colored(true, &[color, ("HOMEBREW_NO_COLOR", "1")]));
+    assert!(!colored(true, &[color, ("NO_COLOR", "1")]));
+}

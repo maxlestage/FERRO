@@ -94,6 +94,12 @@ const LINKED: [Kind; 6] = [
 
 const WRAPPER: Kind = kind("command_wrapper", "command", "bin");
 
+/// Whether an artifact is to be installed: the user may do without the commands.
+pub(super) fn is_wanted(context: &Context<'_>, artifact: &Artifact<'_>) -> bool {
+    !(context.no_commands
+        && matches!(artifact, Artifact::Linked { kind, .. } if kind.stanza == "binary"))
+}
+
 /// When the steps of a cask are done.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Phase {

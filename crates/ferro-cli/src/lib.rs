@@ -281,7 +281,7 @@ fn answer(
     ferro_logging::init(Some(&paths.log_file()), verbosity, || output::Warnings);
     if let Command::FerroSelf { command } = &cli.command {
         let ferro = Ferro::for_self_update(paths)?;
-        out.configure(ferro.config());
+        out.configure(&ferro);
         return ferro_self(&ferro, command, out);
     }
     // What cannot be opened is told in a message, by the session.
@@ -299,7 +299,7 @@ fn answer(
         to: administrator::on_standard_error,
     }));
     named::own(&ferro, &mut cli.command)?;
-    out.configure(ferro.config());
+    out.configure(&ferro);
     // The interface says them itself.
     if !matches!(cli.command, Command::Ui) {
         for warning in ferro.registries().warnings() {
@@ -1419,8 +1419,9 @@ fn own(
         Command::Audit {
             packages,
             vulnerabilities: true,
+            as_homebrew,
             ..
-        } => return vulns::run(ferro, packages, out),
+        } => return vulns::run(ferro, packages, *as_homebrew, out),
         Command::Audit { packages, deep, .. } => {
             let audits = if *deep {
                 ferro.audit_deep(packages, out)?
