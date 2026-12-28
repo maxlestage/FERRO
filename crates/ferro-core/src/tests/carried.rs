@@ -741,7 +741,7 @@ fn one_that_cannot_be_read_lets_nothing_in_until_it_is_put_right() {
     let (company, mut ferro) = followed_one(&world);
     let whole = std::fs::read(world.followed()).unwrap();
     let file = world.followed();
-    let spoil: [(&str, &dyn Fn()); 7] = [
+    let spoil: [(&str, &dyn Fn()); 8] = [
         ("cut short", &|| {
             std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
         }),
@@ -760,6 +760,10 @@ fn one_that_cannot_be_read_lets_nothing_in_until_it_is_put_right() {
         ("a link that leads nowhere", &|| {
             std::fs::remove_file(&file).unwrap();
             std::os::unix::fs::symlink("nowhere", &file).unwrap();
+        }),
+        ("an empty directory", &|| {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir(&file).unwrap();
         }),
     ];
     for (how, spoil) in spoil {
@@ -829,8 +833,8 @@ fn a_write_that_stops_midway_leaves_the_policy_of_before() {
     let (company, mut ferro) = followed_one(&world);
     let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode();
     let whole = mode(&world.followed());
-    // What an interruption leaves is no policy, and the next one takes its place.
-    let left = world.followed().with_file_name(".followed.tmp");
+    // What an interruption leaves is no policy, and goes with the next one.
+    let left = world.followed().with_file_name(".followed.json.1-0.tmp");
     std::fs::write(&left, "{\"schema\"").unwrap();
     std::fs::set_permissions(&left, PermissionsExt::from_mode(0o600)).unwrap();
     assert!(refused(&ferro, "tool").contains("the policy of company"));
@@ -839,12 +843,67 @@ fn a_write_that_stops_midway_leaves_the_policy_of_before() {
     assert!(!left.exists());
     assert_eq!(mode(&world.followed()), whole);
     // Nothing can be written: the one here holds, and it is said.
-    std::fs::create_dir(&left).unwrap();
+    let in_the_way = InTheWay::of(&world.followed());
     company.rules(NO_TOOL).sign().publish();
     let said = not_taken_other(&world, &mut ferro);
     assert!(said.contains("followed.json"), "{said}");
-    std::fs::remove_dir(&left).unwrap();
+    drop(in_the_way);
     assert_eq!(update(&mut ferro).version, Some(3));
+}
+
+/// All the names that this process could write the file under first.
+struct InTheWay(Vec<PathBuf>);
+
+impl InTheWay {
+    fn of(file: &Path) -> InTheWay {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let names = (0..3_000).map(|n| format!(".{name}.{}-{n}.tmp", std::process::id()));
+        let all: Vec<_> = names.map(|name| file.with_file_name(name)).collect();
+        for one in &all {
+            std::fs::create_dir(one).unwrap();
+        }
+        InTheWay(all)
+    }
+}
+
+impl Drop for InTheWay {
+    fn drop(&mut self) {
+        for one in &self.0 {
+            let _ = std::fs::remove_dir(one);
+        }
+    }
+}
+
+/// An empty directory in the place of the policy refuses all. Following again puts it right, or
+/// leaves it as it is: there is no moment when nothing is refused.
+#[test]
+fn a_directory_in_the_place_of_the_policy_stays_until_there_is_one() {
+    let world = World::new();
+    let (_company, mut ferro) = followed_one(&world);
+    let file = world.followed();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    ferro.policy_again();
+    let shown = ferro.policy_to_follow("company").unwrap();
+    let in_the_way = InTheWay::of(&file);
+    ferro.policy_follow(&shown).unwrap_err();
+    assert!(file.is_dir());
+    ferro.policy_again();
+    for name in ["tool", "other"] {
+        refused(&ferro, name);
+    }
+    drop(in_the_way);
+    // What is in it is that of whoever put it there.
+    std::fs::write(file.join("notes"), "ours").unwrap();
+    let error = ferro.policy_follow(&shown).unwrap_err().to_string();
+    assert!(error.contains("it is a directory"), "{error}");
+    assert!(file.join("notes").exists());
+    std::fs::remove_file(file.join("notes")).unwrap();
+    ferro.policy_follow(&shown).unwrap();
+    assert!(file.is_file() && planned_other(&ferro));
+    let beside = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+    let mut beside = beside.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    assert!(!beside.any(|name| name.ends_with(".tmp")));
 }
 
 fn not_taken_other(world: &World, ferro: &mut Ferro) -> String {
@@ -1132,4 +1191,108 @@ fn the_official_catalog_brings_no_policy() {
     let ferro = alone(&world);
     assert_eq!(*ferro.followed_policy().1, InForce::Absent);
     assert!(ferro.policies().is_empty());
+}
+
+/// A directory where the policy is written: an empty one goes, and what somebody put in another
+/// is theirs.
+#[test]
+fn a_directory_in_the_place_of_the_policy_that_is_followed_can_go() {
+    let world = World::new();
+    let (_company, ferro) = followed_one(&world);
+    drop(ferro);
+    let file = world.followed();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("notes")).unwrap();
+    let mut ferro = alone(&world);
+    assert!(refused(&ferro, "other").contains("Move away what is there"));
+    let shown = ferro.policy_to_follow("company").unwrap();
+    for error in [
+        ferro.policy_follow(&shown).unwrap_err(),
+        ferro.policy_unfollow().unwrap_err(),
+    ] {
+        let said = error.to_string();
+        assert!(said.contains("it is a directory, and not a file"), "{said}");
+        assert!(file.join("notes").is_dir());
+    }
+    std::fs::remove_dir(file.join("notes")).unwrap();
+    assert!(ferro.policy_unfollow().unwrap());
+    assert!(!file.exists());
+    assert!(planned_other(&ferro));
+}
+
+/// What is not a file, where FERRO has a lock or a copy, is told of: a pipe would be waited for.
+#[test]
+fn a_pipe_in_the_place_of_a_lock_is_not_waited_for() {
+    let world = World::new();
+    let (_company, mut ferro) = followed_one(&world);
+    let pipe = |path: &Path| {
+        let _ = std::fs::remove_file(path);
+        let made = std::process::Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+    };
+    let not_a_file = |error: Error, path: &Path| {
+        let said = error.to_string();
+        assert!(said.contains("it is not a file"), "{said}");
+        assert!(said.contains(&path.display().to_string()), "{said}");
+    };
+    let lock = world.followed().with_file_name("lock");
+    pipe(&lock);
+    not_a_file(ferro.policy_unfollow().unwrap_err(), &lock);
+    drop(ferro);
+
+    let lock = world.paths().lock_file();
+    pipe(&lock);
+    let mut ferro = Ferro::open(world.paths()).unwrap();
+    not_a_file(ferro.alone().unwrap_err(), &lock);
+    // A link leads to a file, or is told of: a device never ends.
+    let elsewhere = world.dir.path().join("elsewhere");
+    for (to, why) in [
+        (
+            Path::new("/dev/zero"),
+            "it is a link to something else than a file",
+        ),
+        (&*elsewhere, "it is a link to nothing"),
+    ] {
+        std::fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink(to, &lock).unwrap();
+        let said = ferro.alone().unwrap_err().to_string();
+        assert!(
+            said.contains(why) || said.contains("(Permission denied"),
+            "{said}"
+        );
+    }
+    assert!(!elsewhere.exists());
+    std::fs::write(&elsewhere, "kept").unwrap();
+    ferro.alone().unwrap();
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept");
+    assert!(matches!(
+        Ferro::open(world.paths()).unwrap().alone(),
+        Err(Error::Busy)
+    ));
+    // It is that of somebody else, which only root can make.
+    drop(ferro);
+    let mut ferro = Ferro::open(world.paths()).unwrap();
+    if std::os::unix::fs::chown(&elsewhere, Some(52_000), None).is_ok() {
+        let said = ferro.alone().unwrap_err().to_string();
+        assert!(said.contains("a file of another user"), "{said}");
+    }
+    std::fs::remove_file(&lock).unwrap();
+    ferro.alone().unwrap();
+    drop(ferro);
+
+    // The copy of the policy of the machine is written again.
+    let copy = world.paths().machine_policy_copy();
+    pipe(&copy);
+    let machine = world.paths().machine_policy.unwrap();
+    std::fs::create_dir_all(machine.parent().unwrap()).unwrap();
+    std::fs::write(&machine, "[future]\n").unwrap();
+    let ferro = Ferro::open(world.paths()).unwrap();
+    assert!(matches!(
+        ferro.machine_policy().unwrap().1,
+        InForce::Unusable(_)
+    ));
+    std::fs::write(&machine, NO_TOOL).unwrap();
+    drop(ferro);
+    let _ferro = Ferro::open(world.paths()).unwrap();
+    assert!(copy.symlink_metadata().unwrap().is_file());
 }

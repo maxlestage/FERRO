@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Read};
+use std::path::Path;
 
 use ferro_config::Paths;
 use ferro_model::{PackageName, Tap, TapKind, format_date, parse_date};
@@ -308,7 +308,7 @@ fn hold(file: &Path) -> Result<File, Error> {
     if let Some(directory) = path.parent() {
         ferro_config::create_private(directory).map_err(io)?;
     }
-    let lock = File::create(&path).map_err(io)?;
+    let lock = ferro_platform::open_lock(&path).map_err(io)?;
     for _ in 0..100 {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
@@ -329,21 +329,65 @@ fn is_none(file: &Path) -> bool {
 
 /// Where it is written before it takes the place of the other: always the same, since only one
 /// FERRO writes at a time, so that an interruption leaves one at most.
-fn unfinished(file: &Path) -> PathBuf {
-    file.with_file_name(".followed.tmp")
+/// Removes what an interruption left beside the file, whose lock is held.
+fn remove_unfinished(file: &Path) {
+    let beside = file
+        .parent()
+        .and_then(|directory| fs::read_dir(directory).ok());
+    for entry in beside.into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // The first is that of a FERRO of before.
+        if name == ".followed.tmp"
+            || (name.starts_with(".followed.json.") && name.ends_with(".tmp"))
+        {
+            let _ = fs::remove_file(entry.path()).or_else(|_| fs::remove_dir(entry.path()));
+        }
+    }
 }
 
 /// For all to read, as the database says the same: whoever else uses this home is asked by the
 /// policy too.
 fn write(file: &Path, followed: &Followed) -> Result<(), Error> {
     let written = serde_json::to_string_pretty(followed).map_err(std::io::Error::other);
-    let written = written.and_then(|text| put(file, &text, &unfinished(file), 0o644));
+    let written = written.and_then(|text| put(file, &text, 0o644, |new| take_place(new, file)));
     let written = written.and_then(|()| ferro_platform::flush_alone(file.parent()));
     written.map_err(|source| Error::Io {
         action: "write",
         path: file.display().to_string(),
         source,
-    })
+    })?;
+    remove_unfinished(file);
+    Ok(())
+}
+
+/// Puts a whole file where the policy is. An empty directory there, which is not of FERRO, trades
+/// places with it: at no moment is there nothing, which would be no policy.
+fn take_place(new: &Path, file: &Path) -> std::io::Result<()> {
+    if !super::is_directory(file) {
+        return fs::rename(new, file);
+    }
+    let stays = |_| std::io::Error::other(super::A_DIRECTORY);
+    if fs::read_dir(file)?.next().is_some() {
+        return Err(stays(ErrorKind::DirectoryNotEmpty.into()));
+    }
+    // Where a disk cannot, it stays.
+    ferro_platform::exchange(new, file).map_err(stays)?;
+    // Something was put in it since.
+    if let Err(error) = fs::remove_dir(new) {
+        ferro_platform::exchange(new, file)?;
+        return Err(stays(error));
+    }
+    Ok(())
+}
+
+/// Makes room where FERRO writes: a directory there is not its own. An empty one goes, and what
+/// is in another is left to whoever put it there.
+fn no_directory(file: &Path) -> Result<(), Error> {
+    if !super::is_directory(file) {
+        return Ok(());
+    }
+    fs::remove_dir(file).map_err(|_| super::a_directory(file))
 }
 
 fn unusable(origin: String, problem: impl Into<String>) -> Error {
@@ -369,6 +413,8 @@ impl Ferro {
         };
         let file = self.paths.followed_policy()?;
         let name = of.map(|followed| &*followed.name);
+        let blocked =
+            super::is_directory(&file) && fs::read_dir(&file).is_ok_and(|mut d| d.next().is_some());
         let way_out = match self.can_be_followed_here(name) {
             _ if belongs_to_another(&file).is_err() => {
                 "Only the owner of this home can put it right: `ferro policy follow`, or `ferro policy unfollow`".to_owned()
@@ -379,6 +425,10 @@ impl Ferro {
             ),
             // Nor can a registry be added while nobody knows what is allowed.
             false => "The registry it is of is not in this profile: `ferro policy unfollow` removes it, then `ferro tap add` and `ferro policy follow` put it back".to_owned(),
+        };
+        let way_out = match blocked {
+            true => format!("Move away what is there first. {way_out}"),
+            false => way_out,
         };
         Some(unusable(
             file.display().to_string(),
@@ -537,10 +587,11 @@ impl Ferro {
         };
         match fs::remove_file(&file) {
             Ok(()) => {}
+            _ if super::is_directory(&file) => no_directory(&file)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(io(error)),
         }
-        let _ = fs::remove_file(unfinished(&file));
+        remove_unfinished(&file);
         ferro_platform::flush_alone(file.parent()).map_err(io)?;
         self.policy_changed("policy-unfollow", name.as_deref());
         self.policy_again();

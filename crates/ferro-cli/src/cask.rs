@@ -141,9 +141,14 @@ fn show_consents<'a>(
             (&consent.commands, format!("install {name}")),
         ];
         for (commands, what) in parts.iter().filter(|(commands, _)| !commands.is_empty()) {
-            say(&match allowed {
-                true => format!("To {what}, FERRO runs:"),
-                false => format!("To {what}, nobody can be asked: this is left for you to type:"),
+            say(&match (allowed, consent.needed) {
+                (true, _) => format!("To {what}, FERRO runs:"),
+                (false, true) => {
+                    format!("To {what}, FERRO runs, once accepted (with `--yes` here):")
+                }
+                (false, false) => {
+                    format!("To {what}, nobody can be asked: this is left for you to type:")
+                }
             });
             for command in *commands {
                 say(&format!("    {command}"));
@@ -378,7 +383,8 @@ pub fn bundle(
 
 /// What was agreed to, to install or upgrade casks.
 pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
-    let consent = asked.yes || out.can_ask();
+    // To look at what would be done, nobody has to accept it.
+    let consent = asked.yes || asked.dry_run || out.can_ask();
     CaskOptions {
         adopt: asked.adopt,
         greedy: asked.greedy,
@@ -417,7 +423,7 @@ pub fn install(
         .is_some_and(|agreed| are_agreed(agreed, &plan));
     if !agreed {
         let runs = match dry_run {
-            true => Runs::Told(options.administrator),
+            true => Runs::Told(yes || out.can_ask()),
             false => Runs::unless(yes),
         };
         show_plan(ferro, &plan, dry_run, runs, out)?;
@@ -592,6 +598,45 @@ pub fn agree_removal(
         return Ok(None);
     }
     Ok(Some(runs))
+}
+
+/// Says what removing these applications takes away and runs, or why it would be refused, and
+/// changes nothing.
+pub fn show_removal(
+    ferro: &Ferro,
+    names: &[String],
+    removal: Removal,
+    out: &Output,
+) -> Result<Vec<Value>, Error> {
+    let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
+    // Nobody has to accept what is only looked at.
+    let options = CaskOptions {
+        administrator: true,
+        vendor_programs: true,
+        ..CaskOptions::default()
+    };
+    for cask in &casks {
+        ferro.cask_can_go(&cask.token, &options)?;
+    }
+    let runs = ferro.cask_removal_runs(&casks)?;
+    for cask in &casks {
+        let version = cask.version.as_deref().unwrap_or("of an unknown version");
+        let mut line = format!("  {} {version} (homebrew cask)", cask.token);
+        if removal.zap {
+            line.push_str(", and what it wrote for you, which goes to the trash");
+        }
+        out.note(&line);
+    }
+    let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
+    show_consents(consents, removal.yes || out.can_ask(), |line| {
+        out.note(line)
+    });
+    let plan = casks.iter().map(|cask| {
+        let own = runs.iter().find(|(name, _)| *name == cask.token);
+        let runs = own.map(|(_, consent)| consent.runs()).unwrap_or_default();
+        json!({ "name": cask.token, "version": cask.version, "runs": runs })
+    });
+    Ok(plan.collect())
 }
 
 /// Removes installed casks, of which `accepted` was.

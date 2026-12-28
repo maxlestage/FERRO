@@ -216,6 +216,16 @@ fn is_directory(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
+const A_DIRECTORY: &str = "it is a directory, and not a file: move it away, or remove it if \
+                            nothing in it is of use";
+
+fn a_directory(file: &Path) -> Error {
+    Error::PolicyFile {
+        origin: file.display().to_string(),
+        problem: A_DIRECTORY.to_owned(),
+    }
+}
+
 fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
@@ -605,11 +615,7 @@ impl Ferro {
 
     /// Neither replaced nor removed: FERRO does not make one there, nor knows what it holds.
     fn policy_directory(&self) -> Error {
-        Error::PolicyFile {
-            origin: self.policy_file().display().to_string(),
-            problem: "it is a directory, and not a file: move it away, or remove it if nothing in it is of use"
-                .to_owned(),
-        }
+        a_directory(&self.policy_file())
     }
 
     fn policy_unusable(&self) -> Option<String> {
@@ -824,7 +830,9 @@ impl Ferro {
     }
 
     /// Writes `policy`, as it was given, as the policy of the environment in use.
-    pub fn policy_apply(&mut self, policy: &Policy) -> Result<PathBuf, Error> {
+    /// Returns where, and what could not be kept of the file that was there: its owner, its
+    /// access list, its attributes.
+    pub fn policy_apply(&mut self, policy: &Policy) -> Result<(PathBuf, Vec<String>), Error> {
         self.lock()?;
         let file = self.policy_file();
         if file.is_dir() {
@@ -834,10 +842,10 @@ impl Ferro {
         let written = Policy::parse(&policy.text, &file.display().to_string())?;
         // A link to a file that several homes share, or that is kept elsewhere, stays one.
         let real = std::fs::canonicalize(&file);
-        shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
+        let lost = shared::write(real.as_deref().unwrap_or(&file), &policy.text)?;
         self.policies.environment = InForce::Read(written);
         self.policy_changed("policy-apply", Some(&format!("from {}", policy.origin)));
-        Ok(file)
+        Ok((file, lost))
     }
 
     /// Removes the policy: the default rules again.

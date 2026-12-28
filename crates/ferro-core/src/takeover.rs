@@ -8,7 +8,10 @@ use ferro_brew::left::{self, Left};
 use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
-use ferro_brew::{BrewError, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey};
+use ferro_brew::{
+    BrewError, BrewFormula, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey,
+};
+use ferro_model::{InstalledPackage, PackageSpec, TransactionRecord};
 use ferro_registry::OFFICIAL_REGISTRY;
 
 use crate::brew::{home, is_other, today};
@@ -76,6 +79,20 @@ pub struct Setup {
 fn forced(text: &str) -> Option<&str> {
     let name = text.strip_prefix("homebrew/")?;
     Some(name.strip_prefix("core/").unwrap_or(name))
+}
+
+fn alone(text: &str, name: String, others: Vec<String>) -> Result<Option<String>, Error> {
+    if others.is_empty() {
+        return Ok(Some(name));
+    }
+    let others = others.join("` or `");
+    let why = format!("`{text}` can be `{name}`, of FERRO, or `{others}`: say which, by that name");
+    Err(ferro_brew::BrewError::Refused(why).into())
+}
+
+/// Whether this line of the history is about a package or an application of Homebrew.
+fn is_of_homebrew(record: &TransactionRecord) -> bool {
+    record.action.starts_with("brew-")
 }
 
 /// Why a package of Homebrew is there.
@@ -146,6 +163,13 @@ impl Ferro {
         // `python@3.14` is the name of a line, which FERRO's own registry may have too.
         let line = ferro_model::PackageSpec::parse(text).ok();
         let line = line.and_then(|spec| self.registries.line_of(&spec));
+        // The one of Homebrew that has this very name is meant when it is here.
+        if line.is_some()
+            && self.brew_adopted()?
+            && let Some(theirs) = self.brew_installed(text)?
+        {
+            return Ok(Some(theirs.keg.name));
+        }
         let text = line.as_ref().map_or(text, |line| line.name.as_str());
         let ours = match ferro_model::PackageSpec::parse(text) {
             Ok(spec) => self.registries.find(&spec).is_ok() || self.is_withdrawn(&spec)?,
@@ -221,6 +245,133 @@ impl Ferro {
             return Ok(None);
         };
         Ok(self.brew_installed(theirs)?.map(|p| p.keg.name))
+    }
+
+    /// FERRO's own package that `text` is Homebrew's name of: `python3.14` for `python@3.14`,
+    /// when it is installed. What has this very name, or is this version of `python`, is meant
+    /// first: `None`, as for any other name.
+    pub fn own_called(&self, text: &str) -> Result<Option<String>, Error> {
+        let Some((spec, name)) = self.own_line(text) else {
+            return Ok(None);
+        };
+        let (active, mut kept) = self.versions(&name)?;
+        kept.extend(active);
+        if !kept.iter().any(|p| p.registry == OFFICIAL_REGISTRY) {
+            return Ok(None);
+        }
+        let another = spec.registry.is_none()
+            && (self.has_version(text, &spec)?
+                || (self.brew_adopted()? && self.brew_is_here(text)?));
+        Ok((!another).then_some(name))
+    }
+
+    /// Whether what has the name before the `@` is this very version, or that of this line in
+    /// another registry than FERRO's own.
+    fn has_version(&self, text: &str, spec: &PackageSpec) -> Result<bool, Error> {
+        let (active, kept) = self.versions(spec.name.as_str())?;
+        let version = text.split_once('@').map_or("", |(_, version)| version);
+        let meant = |p: &InstalledPackage| {
+            let line = ferro_model::parse_version(&p.version);
+            let line = line.is_ok_and(|v| spec.version.is_some_and(|wanted| wanted.matches(&v)));
+            p.version == version || (p.registry != OFFICIAL_REGISTRY && line)
+        };
+        Ok(active.iter().chain(&kept).any(meant))
+    }
+
+    /// The same where another package than the one that is meant would be a harm, or a false
+    /// answer. A name that is also that of something else, here or in the history, is refused:
+    /// so the same words said again are never about another package.
+    pub fn own_alone(&self, text: &str) -> Result<Option<String>, Error> {
+        let Some((spec, name)) = self.own_line(text) else {
+            return Ok(None);
+        };
+        let (active, mut kept) = self.versions(&name)?;
+        kept.extend(active);
+        if !kept.iter().any(|p| p.registry == OFFICIAL_REGISTRY) {
+            return Ok(None);
+        }
+        let mut others = Vec::new();
+        if spec.registry.is_none() {
+            if self.has_version(text, &spec)? {
+                others.push(spec.name.to_string());
+            }
+            others.extend(self.brew_was_here(text, &spec)?);
+        }
+        alone(text, name, others)
+    }
+
+    /// The same for what is undone, which may not be installed any more.
+    pub fn own_undone(&self, text: &str) -> Result<Option<String>, Error> {
+        let Some((spec, name)) = self.own_line(text) else {
+            return Ok(None);
+        };
+        let Some(last) = self.last_undoable(Some(&name))? else {
+            return Ok(None);
+        };
+        let ours = self.db.snapshot(last.id)?;
+        if ours.is_none_or(|s| s.package.registry != OFFICIAL_REGISTRY) {
+            return Ok(None);
+        }
+        let another = match spec.registry {
+            None => self.brew_was_here(text, &spec)?,
+            Some(_) => None,
+        };
+        alone(text, name, another.into_iter().collect())
+    }
+
+    /// What `python@3.14` asks for, and the name it would have among FERRO's own packages.
+    fn own_line(&self, text: &str) -> Option<(PackageSpec, String)> {
+        let spec = PackageSpec::parse(text).ok()?;
+        let version = spec.version.filter(|v| !v.has_rest())?;
+        let line = match (version.minor, version.patch) {
+            (Some(minor), None) => format!("{}.{minor}", version.major),
+            // `k6` is not the 6 of a `k` nobody has.
+            (None, _) if self.has_formula(spec.name.as_str()) => version.major.to_string(),
+            _ => return None,
+        };
+        let name = format!("{}{line}", spec.name);
+        let ours = (spec.registry.as_deref()).is_none_or(|registry| registry == OFFICIAL_REGISTRY);
+        ours.then_some((spec, name))
+    }
+
+    fn has_formula(&self, name: &str) -> bool {
+        let mut formulas = self.registries.formulas();
+        formulas.any(|(_, formula)| formula.package.name == name)
+    }
+
+    /// Whether a package or an application of Homebrew that is installed has this name.
+    fn brew_is_here(&self, text: &str) -> Result<bool, Error> {
+        Ok(self.brew_enabled()
+            && (self.brew_installed(text)?.is_some() || self.cask_installed(text)?.is_some()))
+    }
+
+    /// What this name is, or was, at Homebrew, when it has been here: installed, by any
+    /// Homebrew, or in the history.
+    fn brew_was_here(&self, text: &str, spec: &PackageSpec) -> Result<Option<String>, Error> {
+        if self.brew_is_here(text)? {
+            return Ok(Some(format!("homebrew/{text}")));
+        }
+        // The history has the name of the package, and `node` can be another one of `node`.
+        let index = match self.brew_enabled() {
+            true => self.brew_known()?,
+            false => None,
+        };
+        let known = match &index {
+            Some(index) => match index.resolve(text)? {
+                Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => Some(formula.name),
+                Lookup::Cask(name) => Some(name),
+                Lookup::Unknown => None,
+            },
+            // Without the catalog, it is not known whether it is.
+            None => Some(spec.name.to_string()),
+        };
+        for record in self.db.history(u32::MAX)? {
+            let named = record.package == text || Some(&record.package) == known.as_ref();
+            if named && is_of_homebrew(&record) {
+                return Ok(Some(format!("homebrew/{}", record.package)));
+            }
+        }
+        Ok(None)
     }
 
     /// What to say when `name`, of Homebrew, is about to be installed beside the same
@@ -472,6 +623,43 @@ impl Ferro {
             command,
             moving: place.prefix.all().into_iter().map(|p| p.keg.name).collect(),
         }))
+    }
+
+    /// The packages that `names` and the applications `casks` bring here and that work only in
+    /// the default place of Homebrew, when it is not the one in use and can be: what is not in
+    /// the catalog is left out, and so is all of it when the user chose a place.
+    pub fn brew_out_of_place(
+        &self,
+        names: &[String],
+        casks: &[String],
+    ) -> Result<Vec<String>, Error> {
+        let place = self.brew_place()?;
+        if place.prefix.is_default(&place.tag)
+            || !self.config.homebrew.prefix.is_empty()
+            || self.brew_movable(&place).is_err()
+        {
+            return Ok(Vec::new());
+        }
+        let index = self.brew_index()?;
+        let mut wanted = Vec::new();
+        for name in names {
+            let name = self.brew_short(name)?;
+            if let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } =
+                index.resolve(&name)?
+            {
+                wanted.push(formula.name);
+            }
+        }
+        for cask in casks {
+            if let Ok(cask) = Self::cask_entry(&index, cask) {
+                wanted.extend(cask.depends_on.formulas);
+            }
+        }
+        let here = |formula: &BrewFormula| place.prefix.installed(&formula.name).is_some();
+        let all = index.closure_but(&wanted, here)?;
+        let all = all.iter().filter(|formula| !here(formula));
+        let out = all.filter(|formula| plan::is_out_of_place(formula, &place.prefix, &place.tag));
+        Ok(out.map(|formula| formula.name.clone()).collect())
     }
 
     /// Only what FERRO has in its own directory moves: a Homebrew keeps its packages.

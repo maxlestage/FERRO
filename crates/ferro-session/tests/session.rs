@@ -463,6 +463,38 @@ fn everything_is_brought_up_to_date_but_what_is_pinned_or_built() {
     );
 }
 
+/// What a policy refuses is told of once, also when others are built from source.
+#[test]
+fn what_the_policy_refuses_is_told_of_once() {
+    let world = World::new();
+    for name in ["one", "made", "bad"] {
+        world.publish(name, "1.0.0", &[]);
+        install(&mut world.ferro(), name);
+    }
+    for name in ["one", "bad"] {
+        world.publish(name, "1.1.0", &[]);
+    }
+    let rules = "[packages]\ndeny = [\"bad\"]\n";
+    std::fs::write(world.paths.machine_policy.clone().unwrap(), rules).unwrap();
+    let times = |card: &Card| {
+        let elsewhere = card.elsewhere.iter().map(|trouble| &trouble.text);
+        let said = card.warnings.iter().chain(elsewhere);
+        said.filter(|text| text.contains("bad")).count()
+    };
+    let mut talk = world.talk();
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert_eq!((told(&card.changes).len(), times(&card)), (1, 1));
+    let registries = world.paths.registries();
+    publish_source_tool(&world.server, &registries, "test", "made", "2.0.0");
+    let (_, card) = talk.plan(Want::UpgradeAll);
+    assert_eq!(told(&card.changes), ["one 1.0.0 → 1.1.0"]);
+    assert_eq!(times(&card), 1, "{card:#?}");
+    let [left] = &card.elsewhere[..] else {
+        panic!("{card:#?}")
+    };
+    assert_eq!(left.reason, Reason::Build);
+}
+
 #[test]
 fn what_changed_since_it_was_shown_is_shown_again() {
     let world = World::new();

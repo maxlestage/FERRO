@@ -126,6 +126,10 @@ impl World {
 
     /// The catalog of Homebrew for a system, as it is now.
     fn brew_catalog(&self, tag: &Tag) -> Vec<u8> {
+        self.brew_catalog_of(tag, &self.formulas)
+    }
+
+    fn brew_catalog_of(&self, tag: &Tag, formulas: &Map<String, Value>) -> Vec<u8> {
         let payload = json!({
             "metadata": {
                 "homebrew_version": "7.0.0",
@@ -133,7 +137,7 @@ impl World {
                 // A day later each time.
                 "generated_at": 1_798_000_000 + i64::from(self.times) * 86_400,
             },
-            "formulae": self.formulas,
+            "formulae": formulas,
             "casks": self.casks,
         });
         signed_catalog(&payload.to_string())
@@ -270,7 +274,7 @@ fn create(packages: &[&str]) -> MirrorAsk {
     MirrorAsk {
         create: true,
         packages: packages.iter().map(|&name| name.to_owned()).collect(),
-        systems: Vec::new(),
+        ..MirrorAsk::default()
     }
 }
 
@@ -956,3 +960,384 @@ fn a_file_whose_attestation_is_refused_is_not_in_the_mirror() {
 }
 
 mod faults;
+
+const TWO: [&str; 2] = ["arm64_tahoe", "x86_64_linux"];
+
+impl World {
+    /// Makes the archive of a package of Homebrew another one for a system. Returns its digest.
+    fn only_for(&self, tag: &str, name: &str, version: &str) -> String {
+        let archive = tar_gz(&[Entry::bin(
+            &format!("{name}/{version}/bin/{name}"),
+            &format!("#!/bin/sh\necho {name} {version} on {tag}\n"),
+        )]);
+        let digest = sha256(&archive);
+        let path = format!("/bottles/{name}/blobs/sha256:{digest}");
+        self.server.serve(&path, archive);
+        let tag = Tag::parse(tag).unwrap();
+        let mut formulas = self.formulas.clone();
+        formulas[name]["bottle_checksum"] = json!(digest);
+        let path = format!("/api/{}", plan::brew_catalog(&tag));
+        let path = path.replacen("homebrew/", "", 1);
+        self.server
+            .serve(&path, self.brew_catalog_of(&tag, &formulas));
+        digest
+    }
+}
+
+fn without(systems: &[&str]) -> MirrorAsk {
+    MirrorAsk {
+        without: systems.iter().map(|&name| name.to_owned()).collect(),
+        ..update()
+    }
+}
+
+/// The names of the files of a mirror but `mirror.json`, and of those of its catalogs.
+fn there(world: &World) -> BTreeSet<String> {
+    let all = files(&world.mirror()).into_iter().map(|(name, _)| name);
+    all.filter(|name| !name.starts_with("mirror.")).collect()
+}
+
+#[test]
+fn a_mirror_can_be_rid_of_a_system() {
+    let mut world = World::full();
+    let keeper = world.keeper();
+    let old = world.only_for(TWO[1], "app", "1.0");
+    let mut ask = create(ALL);
+    ask.systems = TWO.map(str::to_owned).into();
+    world.fill(&keeper, &ask).unwrap();
+    let first = there(&world);
+    // An update keeps the files of before, those of both systems.
+    world.package("app", "2.0", &["base"]);
+    world.publish();
+    let new = world.only_for(TWO[1], "app", "2.0");
+    world.fill(&keeper, &update()).unwrap();
+    let all = there(&world);
+    assert!(all.is_superset(&first));
+
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    assert_eq!(plan.without, TWO[1..]);
+    // Two of `app`, the catalog, and FERRO with what goes with it.
+    assert_eq!((plan.leaving.files, plan.download.files), (7, 0));
+    assert_eq!(plan.unneeded.files, 1, "that of the other system stays");
+    let done = keeper.mirror_fill_by(plan, false, &mut Silent, &world.publisher(true));
+    let done = done.unwrap();
+    assert_eq!((done.removed.files, done.systems.len()), (7, 1));
+    let mut gone: BTreeSet<String> = [&old, &new]
+        .map(|digest| Mirror::file(&Sha256Hex::parse(digest).unwrap()))
+        .into();
+    gone.insert("homebrew/internal/packages.x86_64_linux.jws.json".to_owned());
+    for ending in ["", ".json", ".sha256", ".sigstore.json"] {
+        gone.insert(format!("ferro/ferro-linux-x86_64.tar.gz{ending}"));
+    }
+    assert_eq!(&all - &there(&world), gone);
+    assert!(world.check(&keeper).good);
+    let info = keeper.mirror_show(&world.mirror().display().to_string());
+    assert_eq!(info.unwrap().systems.len(), 1);
+
+    // Nothing is left to do, nor said to be.
+    let plan = world.plan(&keeper, &update()).unwrap();
+    assert_eq!((plan.without.len(), plan.leaving.files), (0, 0));
+    for (ask, why) in [
+        (without(&TWO[1..]), "it is for arm64_tahoe"),
+        (without(&TWO[..1]), "for no system"),
+        (
+            MirrorAsk {
+                systems: vec![TWO[1].to_owned()],
+                ..without(&TWO[1..])
+            },
+            "both to add and to take away",
+        ),
+    ] {
+        let error = world.plan(&keeper, &ask).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    // One takes the place of the other.
+    let ask = MirrorAsk {
+        systems: vec![TWO[1].to_owned()],
+        ..without(&TWO[..1])
+    };
+    world.fill(&keeper, &ask).unwrap();
+    assert!(world.check(&keeper).good);
+    let now = there(&world);
+    assert!(
+        now.is_superset(
+            &(&gone - &BTreeSet::from([Mirror::file(&Sha256Hex::parse(&old).unwrap())]))
+        )
+    );
+    assert!(!now.contains("ferro/ferro-macos-aarch64.tar.gz"));
+}
+
+/// The same FERRO is for two systems, and so are most files of FERRO's own.
+#[test]
+fn what_another_system_needs_stays() {
+    let world = World::full();
+    let keeper = world.keeper();
+    let mut ask = create(ALL);
+    ask.systems = ["arm64_tahoe", "arm64_sequoia"].map(str::to_owned).into();
+    world.fill(&keeper, &ask).unwrap();
+    let all = there(&world);
+    // What could not be had today is no reason to keep what nobody wants.
+    let api = |system: &str| format!("/api/internal/packages.{system}.jws.json");
+    world.server.refuse(&api("arm64_tahoe"), 503);
+    let done = world.fill(&keeper, &without(&["arm64_sequoia"])).unwrap();
+    assert_eq!((done.removed.files, done.missed.len()), (1, 1), "{done:?}");
+    let catalog = "homebrew/internal/packages.arm64_sequoia.jws.json";
+    assert_eq!(&all - &there(&world), BTreeSet::from([catalog.to_owned()]));
+    assert!(world.check(&keeper).good);
+}
+
+#[test]
+fn a_system_that_is_half_taken_away_is_by_the_next_update() {
+    let mut world = World::full();
+    let mut keeper = world.keeper();
+    let its = world.only_for(TWO[1], "app", "1.0");
+    let its = world
+        .mirror()
+        .join(Mirror::file(&Sha256Hex::parse(&its).unwrap()));
+    let mut ask = create(ALL);
+    ask.systems = TWO.map(str::to_owned).into();
+    world.fill(&keeper, &ask).unwrap();
+
+    // Stopped before anything is removed: it still gives what it gave, for both.
+    let path = world.package("app", "2.0", &["base"]);
+    world.publish();
+    world.server.hold_after(&path, 20);
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    let before = world.server.hits(&path);
+    let stop = Stop::default();
+    keeper.set_stop(stop.clone());
+    let stopped = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while world.server.hits(&path) == before {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            stop.ask();
+        });
+        keeper.mirror_fill_by(plan, false, &mut Silent, &world.publisher(true))
+    });
+    assert!(matches!(stopped, Err(Error::Stopped { .. })), "{stopped:?}");
+    world.server.release(&path);
+    keeper.set_stop(Stop::default());
+    assert!(world.check(&keeper).good && its.is_file());
+
+    // Something cannot be removed.
+    let catalog = world
+        .mirror()
+        .join("homebrew/internal/packages.x86_64_linux.jws.json");
+    let aside = world.dir.path().join("aside");
+    fs::rename(&catalog, &aside).unwrap();
+    fs::create_dir_all(catalog.join("in the way")).unwrap();
+    let done = world.fill(&keeper, &update()).unwrap();
+    assert!(!its.exists() && catalog.is_dir());
+    assert!(
+        done.notes.iter().any(|note| note.contains("tries again")),
+        "{:?}",
+        done.notes
+    );
+    assert!(world.check(&keeper).good);
+
+    // The same as a power cut there: `mirror.json` no longer names the system.
+    fs::remove_dir_all(&catalog).unwrap();
+    fs::rename(&aside, &catalog).unwrap();
+    // Named again, or not: it is known.
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    assert_eq!((plan.without.len(), plan.leaving.files), (1, 1));
+    world.fill(&keeper, &update()).unwrap();
+    assert!(!catalog.exists() && world.check(&keeper).good);
+    let plan = world.plan(&keeper, &update()).unwrap();
+    assert!(plan.without.is_empty());
+}
+
+/// Makes a mirror one that a FERRO of before made.
+fn as_before(world: &World) {
+    edit(world, |document| {
+        document.as_object_mut().unwrap().remove("known").unwrap();
+    });
+}
+
+fn edit(world: &World, change: impl FnOnce(&mut Value)) {
+    let file = world.mirror().join(DOCUMENT);
+    let mut document: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    change(&mut document);
+    fs::write(&file, document.to_string()).unwrap();
+}
+
+fn for_two(packages: &[&str]) -> MirrorAsk {
+    MirrorAsk {
+        systems: TWO.map(str::to_owned).into(),
+        ..create(packages)
+    }
+}
+
+/// Nothing tells which files of such a mirror are for one system alone: they are not guessed.
+#[test]
+fn a_mirror_of_a_ferro_of_before_keeps_the_files_until_they_are_pruned() {
+    let world = World::full();
+    let keeper = world.keeper();
+    let its = world.only_for(TWO[1], "app", "1.0");
+    let its = world
+        .mirror()
+        .join(Mirror::file(&Sha256Hex::parse(&its).unwrap()));
+    world.fill(&keeper, &for_two(ALL)).unwrap();
+    as_before(&world);
+    let publisher = world.publisher(true);
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    assert_eq!((plan.leaving.files, plan.unneeded.files), (5, 1));
+    let told = |notes: &[String], what: &str| notes.iter().any(|note| note.contains(what));
+    assert!(
+        told(&plan.notes, "which systems 1 of its files"),
+        "{:?}",
+        plan.notes
+    );
+    let done = keeper.mirror_fill_by(plan, false, &mut Silent, &publisher);
+    assert_eq!(done.unwrap().removed.files, 5);
+    assert!(its.is_file());
+    let plan = world.plan(&keeper, &update()).unwrap();
+    let done = keeper.mirror_fill_by(plan, true, &mut Silent, &publisher);
+    assert_eq!(done.unwrap().removed.files, 1);
+    assert!(!its.exists() && world.check(&keeper).good);
+
+    // Once both systems were looked at, each with its own file, it is known.
+    world
+        .fill(
+            &keeper,
+            &MirrorAsk {
+                create: false,
+                ..for_two(&[])
+            },
+        )
+        .unwrap();
+    as_before(&world);
+    world.fill(&keeper, &update()).unwrap();
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    assert_eq!((plan.leaving.files, plan.unneeded.files), (6, 0));
+    assert!(!told(&plan.notes, "which systems"), "{:?}", plan.notes);
+}
+
+/// The first update by a FERRO that notes the systems does not know who needed a file before.
+#[test]
+fn a_file_that_another_system_may_have_needed_stays() {
+    let mut world = World::full();
+    let keeper = world.keeper();
+    world.fill(&keeper, &for_two(ALL)).unwrap();
+    as_before(&world);
+    let app = world.formulas["app"]["bottle_checksum"].clone();
+    let app = Mirror::file(&Sha256Hex::parse(app.as_str().unwrap()).unwrap());
+    // Homebrew no longer has it for the Mac.
+    let tag = Tag::parse(TWO[0]).unwrap();
+    let formulas = world.formulas.clone();
+    world.formulas.remove("app");
+    let path = format!("/api/{}", plan::brew_catalog(&tag));
+    let catalog = world.brew_catalog(&tag);
+    world
+        .server
+        .serve(&path.replacen("homebrew/", "", 1), catalog);
+    world.formulas = formulas;
+    world.fill(&keeper, &update()).unwrap();
+
+    let plan = world.plan(&keeper, &without(&TWO[1..])).unwrap();
+    assert!(!plan.going.contains(&app));
+    assert!(
+        plan.notes
+            .iter()
+            .any(|note| note.contains("which systems 2 of its files")),
+        "{:?}",
+        plan.notes
+    );
+    let done = keeper.mirror_fill_by(plan, true, &mut Silent, &world.publisher(true));
+    let done = done.unwrap();
+    assert!(world.mirror().join(app).is_file());
+    // Some were: what is said is about the others.
+    assert_eq!(done.removed.files, 5);
+    let said = |what: &str| done.notes.iter().any(|note| note.starts_with(what));
+    assert!(
+        said("nothing else was removed, as") && !said("nothing was"),
+        "{:?}",
+        done.notes
+    );
+}
+
+/// A file is noted before it is brought: an interruption does not make it one nobody knows.
+#[test]
+fn what_was_brought_before_an_interruption_is_known() {
+    let world = World::full();
+    let keeper = world.keeper();
+    let its = world.only_for(TWO[1], "app", "1.0");
+    let its = Mirror::file(&Sha256Hex::parse(&its).unwrap());
+    let plan = world.plan(&keeper, &for_two(ALL)).unwrap();
+    // The names of FERRO's files cannot be written: it stops once the others are there.
+    fs::create_dir_all(world.mirror()).unwrap();
+    fs::write(world.mirror().join(FERRO), "in the way").unwrap();
+    keeper
+        .mirror_fill_by(plan, false, &mut Silent, &world.publisher(true))
+        .unwrap_err();
+    fs::remove_file(world.mirror().join(FERRO)).unwrap();
+    assert!(world.mirror().join(&its).is_file());
+    let done = world.fill(&keeper, &without(&TWO[1..])).unwrap();
+    assert!(!world.mirror().join(&its).exists(), "{done:?}");
+    assert!(world.check(&keeper).good);
+}
+
+#[test]
+fn a_system_that_this_ferro_does_not_know_goes_too() {
+    let world = World::full();
+    let keeper = world.keeper();
+    world.fill(&keeper, &create(ALL)).unwrap();
+    // As a newer one wrote it, with nothing that is only for that system but its catalog.
+    edit(&world, |document| {
+        let name = json!("arm64_later");
+        document["asked"]["systems"]
+            .as_array_mut()
+            .unwrap()
+            .push(name.clone());
+        let systems = document["made"]["systems"].as_array_mut().unwrap();
+        let mut later = systems[0].clone();
+        later["system"] = name.clone();
+        systems.push(later);
+        for (_, systems) in document["known"].as_object_mut().unwrap() {
+            systems.as_array_mut().unwrap().push(name.clone());
+        }
+    });
+    let catalog = world
+        .mirror()
+        .join("homebrew/internal/packages.arm64_later.jws.json");
+    let theirs = world.mirror().join("ferro/ferro-macos-later.tar.gz");
+    fs::write(&catalog, "{}").unwrap();
+    fs::write(&theirs, "").unwrap();
+    let done = world.fill(&keeper, &without(&["arm64_later"])).unwrap();
+    assert!(!catalog.exists() && done.removed.files == 1);
+    assert!(theirs.exists());
+    assert!(
+        done.notes
+            .iter()
+            .any(|note| note.contains("ferro/ferro-macos-later.tar.gz may be")),
+        "{:?}",
+        done.notes
+    );
+    // With nothing at all to remove, it is over too.
+    edit(&world, |document| {
+        document["leaving"] = json!(["../../arm64_later"])
+    });
+    world.fill(&keeper, &update()).unwrap();
+    let plan = world.plan(&keeper, &update()).unwrap();
+    assert!(plan.without.is_empty(), "{:?}", plan.without);
+}
+
+/// Others may write in `mirror.json`.
+#[test]
+fn a_digest_in_capitals_is_the_same_file() {
+    let world = World::full();
+    let keeper = world.keeper();
+    world.fill(&keeper, &for_two(ALL)).unwrap();
+    edit(&world, |document| {
+        let known = document["known"].as_object_mut().unwrap();
+        let names: Vec<String> = known.keys().cloned().collect();
+        for name in names {
+            known.remove(&name);
+            known.insert(name.to_ascii_uppercase(), json!([TWO[1]]));
+        }
+    });
+    let done = world.fill(&keeper, &without(&TWO[1..])).unwrap();
+    assert_eq!(done.removed.files, 5);
+    assert!(world.check(&keeper).good);
+}

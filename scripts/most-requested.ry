@@ -32,7 +32,7 @@ apart = {
   "zerotier-one": "it changes the network"
 }
 
-fn ask(url) = match http_get(url {"user-agent": "ferro-validation"})
+fn answer_of(url) = match http_get(url {"user-agent": "ferro-validation"})
   Err(why) -> Err("{url}: {slice(why 0 200)}")
   Ok(answer) -> parse_json(answer)
 end
@@ -101,10 +101,10 @@ fn listed(kind options)
   top = whole_number(text(unwrap_or(get(options "top") about.top)) "top")?
   after = whole_number(text(unwrap_or(get(options "after") 0)) "after")?
   part = share(text(unwrap_or(get(options "share") "1/1")))?
-  names = chosen(names_of(ask(about.figures)? about.name) top after part)
+  names = chosen(names_of(answer_of(about.figures)? about.name) top after part)
   if names == [] then return Err("{about.figures} has no such names")
   if kind == "packages" then return Ok(names)
-  casks = ask("{site}/cask.json")?
+  casks = answer_of("{site}/cask.json")?
   if type_of(casks) != "List" then return Err("{site}/cask.json is not a list")
   why = dict(filter_map(casks fn(cask) = map_some(trouble(cask) fn(reason) = [cask.token reason])))
   Ok(names.map(fn(name) = line(name get(why name))))

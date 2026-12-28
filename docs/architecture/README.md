@@ -260,7 +260,9 @@ Interrupted between two packages, the same command goes on: those that are as th
 longer to be changed.
 
 Only one FERRO changes an installation at a time (`state/lock`); reading is always
-possible.
+possible. What is not a file in the place of a lock (a pipe, a device) is refused, and named: it is not
+waited for. A link is followed when it leads to a file that is there and has the same owner (a home on
+a network, a lock on a disk of the machine), and refused otherwise.
 
 ## Storage
 
@@ -333,7 +335,9 @@ never beside the version of another. Each profile has its lock, and this file is
 it has its own. `ferro update` holds it once the registry is there, never while it waits for the
 network, and reads the file again under it: the registry is checked against the keys and the version
 that are kept at that moment. So of two updates at once the newer policy stays, and one that was left
-meanwhile does not come back. Its signature is checked then, and not each time the file is read:
+meanwhile does not come back. An empty directory in its place trades places with the whole
+new file, so that at no moment is there no policy; where the disk cannot do it, the directory stays,
+and all is refused. Its signature is checked then, and not each time the file is read:
 whoever could change the file could remove it as well.
 
 ## The last catalog for Intel Macs
@@ -396,7 +400,17 @@ for Homebrew's. What is written goes in an order that holds at any moment:
 2. the files, one by one: written in `partial/`, read again from the disk, flushed, then renamed;
 3. once all of them are on the disk, the catalogs that name them, each replaced in one step. What
    announces FERRO (`*.tar.gz.json`) goes away before what it announces is replaced, and comes back last;
-4. `mirror.json` again, with what is there.
+4. `mirror.json` again, with what is there;
+5. last, for a system that was taken away (`--without-system`), what was only its own is removed: what
+   announces FERRO, FERRO, the catalog, then the files. `leaving` names the system in `mirror.json` until
+   that is done, for the next `update` to go on.
+
+Which files are only its own is not guessed: `known`, in `mirror.json`, has the systems each file was ever
+there for, also those of before that no catalog names any more. It is written before a file is brought. A
+file goes when none of its systems is asked for and the plan of this day does not need it. One that is
+there and not in `known`, from a FERRO of before, stays: it is only noted once every system the
+mirror had was looked at with it, on a day when nothing was missing: each needs it, or has another file for
+the same version of the same package.
 
 So a catalog never names, among the packages of the mirror, one whose file is not there. When a file
 cannot be had, what needs it is not said to be there, and nothing is removed. A plan says why it cannot be

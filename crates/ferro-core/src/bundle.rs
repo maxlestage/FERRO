@@ -10,7 +10,7 @@
 //! only a claim. Without anything here that shows it, the formula is one of a file, and the
 //! registry it was said to come from can still refuse it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use ferro_config::Attestations;
@@ -119,6 +119,13 @@ struct BundleFormulas {
     fixed: HashMap<String, Vec<(String, Formula)>>,
     /// The registries that nothing here shows some of them to come from.
     claimed: HashMap<String, String>,
+}
+
+/// The registries that were added for a bundle, and what was installed before.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct AddedTaps {
+    pub names: Vec<String>,
+    before: BTreeSet<(String, String, String)>,
 }
 
 /// What a sync did.
@@ -470,35 +477,73 @@ impl Ferro {
     }
 
     /// Adds the registries of a bundle that are missing (one of the same name must be
-    /// the same registry); returns those added.
-    pub fn bundle_add_taps(&mut self, bundle: &Bundle) -> Result<Vec<String>, Error> {
-        let mut synced = Synced::default();
-        self.bundle_taps(bundle, &mut synced)?;
-        Ok(synced.taps_added)
+    /// the same registry); returns those added, for [`bundle_drop_taps`](Self::bundle_drop_taps)
+    /// when what follows fails.
+    pub fn bundle_add_taps(&mut self, bundle: &Bundle) -> Result<AddedTaps, Error> {
+        let mut added = AddedTaps::default();
+        self.taking_back(&mut added, |ferro, added| ferro.bundle_taps(bundle, added))?;
+        Ok(added)
     }
 
-    fn bundle_taps(&mut self, bundle: &Bundle, synced: &mut Synced) -> Result<(), Error> {
+    /// Removes the registries that were added for a bundle, but for those that something was
+    /// installed from since; returns those removed.
+    pub fn bundle_drop_taps(&mut self, added: &AddedTaps) -> Vec<String> {
+        let Ok(now) = self.all_from() else {
+            return Vec::new();
+        };
+        let new: BTreeSet<_> = now.difference(&added.before).collect();
+        let mut removed = Vec::new();
+        for name in &added.names {
+            if new.iter().any(|(registry, ..)| registry == name) {
+                continue;
+            }
+            match self.tap_remove(name, true) {
+                Ok(_) => removed.push(name.clone()),
+                Err(error) => {
+                    tracing::warn!("registry {name} was added, and is still there: {error}");
+                }
+            }
+        }
+        removed
+    }
+
+    /// Does what needs the registries of a bundle, which do not stay for one that is stopped.
+    fn taking_back<T>(
+        &mut self,
+        added: &mut AddedTaps,
+        rest: impl FnOnce(&mut Ferro, &mut AddedTaps) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let done = rest(self, added);
+        if done.is_err() {
+            self.bundle_drop_taps(added);
+        }
+        done
+    }
+
+    /// All that is installed: registry, name and version.
+    fn all_from(&self) -> Result<BTreeSet<(String, String, String)>, Error> {
+        let mut all = self.db.all_installed()?;
+        all.extend(self.db.all_kept()?);
+        let all = all.into_iter();
+        Ok(all.map(|p| (p.registry, p.name, p.version)).collect())
+    }
+
+    fn bundle_taps(&mut self, bundle: &Bundle, added: &mut AddedTaps) -> Result<(), Error> {
         if self.taps_to_add(bundle)?.is_empty() {
             return Ok(());
         }
         // What can be refused before any is added is, by the policy there is now.
         self.lock()?;
+        added.before = self.all_from()?;
         for wanted in self.taps_to_add(bundle)? {
             self.tap_add(&wanted.name, &wanted.source, wanted.key.as_deref())?;
-            synced.taps_added.push(wanted.name.clone());
+            added.names.push(wanted.name.clone());
         }
         // The rest is known with their formulas: they do not stay for a bundle that is refused.
-        if !synced.taps_added.is_empty()
-            && let Err(refused) = self.bundle_allowed(bundle)
-        {
-            for name in synced.taps_added.drain(..) {
-                if let Err(error) = self.tap_remove(&name, true) {
-                    tracing::warn!("registry {name} was added, and is still there: {error}");
-                }
-            }
-            return Err(refused);
+        match added.names.is_empty() {
+            true => Ok(()),
+            false => self.bundle_allowed(bundle),
         }
-        Ok(())
     }
 
     /// Refuses the bundle whose packages the policies refuse, or that have not the attestation
@@ -695,8 +740,25 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Synced, Error> {
         self.lock()?;
+        let mut added = AddedTaps::default();
+        self.taking_back(&mut added, |ferro, added| {
+            ferro.bundle_taps(bundle, added)?;
+            let synced = ferro.bundle_only(bundle, prune, progress)?;
+            Ok(Synced {
+                taps_added: added.names.clone(),
+                ..synced
+            })
+        })
+    }
+
+    /// The same, once its registries are there.
+    fn bundle_only(
+        &mut self,
+        bundle: &Bundle,
+        prune: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<Synced, Error> {
         let mut synced = Synced::default();
-        self.bundle_taps(bundle, &mut synced)?;
         // A pin would hold a package at another version: released first.
         let mut released = Vec::new();
         for package in &bundle.packages {

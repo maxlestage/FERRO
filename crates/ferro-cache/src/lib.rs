@@ -42,8 +42,8 @@ impl ArtifactCache {
         ArtifactCache { root: root.into() }
     }
 
-    /// `<root>/<first two characters>/<digest>`.
-    fn path(&self, digest: &Sha256Hex) -> PathBuf {
+    /// Where it is, or would be: `<root>/<first two characters>/<digest>`.
+    pub fn path(&self, digest: &Sha256Hex) -> PathBuf {
         self.root.join(&digest.as_str()[..2]).join(digest.as_str())
     }
 

@@ -17,7 +17,10 @@ ferro brew restore              # … and put it back
 ## Which package a name is
 
 FERRO's own registries come first, then Homebrew's catalog. `homebrew/<name>` always
-means Homebrew's. `python@3.14` is FERRO's `python3.14`, for each line that has its package. Two names
+means Homebrew's. `python@3.14` is FERRO's `python3.14`, for each line that has its package; but
+Homebrew's own once it is installed in a Homebrew FERRO takes care of. `uninstall`, `rollback`, `why`
+and `quarantine` take it for FERRO's only if Homebrew's was never here, installed or in the history:
+otherwise they ask for `python3.14` or `homebrew/python@3.14`. Two names
 that are Homebrew's own stay so, though FERRO has the program under another: `python3` (FERRO's is
 `python`) and `java` (`openjdk`). Once FERRO takes care of a Homebrew, what it installed stays its own:
 `ferro install jq` then says it is there, and `ferro upgrade jq` upgrades that one. Until
@@ -36,11 +39,23 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
-`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `autoremove`,
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
+`which-formula`, `formulae`, `casks`, `commands`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
-`--json=v2`), for the scripts that read it.
+`--json=v2`), for the scripts that read it. `--cache` followed by names says where the
+download of each is kept, once it is there.
+
+`fetch` downloads packages and applications, checks them and keeps them in the cache, for an
+installation without a network; nothing is downloaded when one of those asked for cannot be
+installed here, or is refused by the policy. An application whose vendor's file has no SHA-256
+in the catalog cannot be checked: it is refused. `ferro cleanup` removes what was fetched and
+not installed.
+
+The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
+`audit`, `bump`…), and those about the sources added to it (`untap`, `tap-info`), are not here.
+Each says so, with what to use instead when there is something.
 
 ## Where they go
 
@@ -61,9 +76,15 @@ The prefix is, in this order:
 Most packages work anywhere. Some have their path written in their programs and work
 only in the default place (`/opt/homebrew`, `/usr/local` or
 `/home/linuxbrew/.linuxbrew`), or in a prefix whose path is short enough. FERRO says so
-instead of installing a program that would not start. `ferro brew setup` prepares the
+instead of installing a program that would not start. They are many: on a Mac with Apple
+silicon, 3,785 of the 8,806 packages work only in `/opt/homebrew`, or need one that does (27
+December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in its own registry too
+(`node`, `python`, `tmux`…); `git`, `wget` and `ffmpeg` are among the others.
+`ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
-moves the packages there.
+moves the packages there. An installation that needs it proposes it, in a terminal, and goes on
+once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
+`Brewfile` leaves out what cannot be installed yet, and says it.
 
 `eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
 `PATH`.
@@ -116,7 +137,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   Nothing goes through a shell: what the catalog gives is passed as it is. What would not be
   seen in a terminal, or would change what is read there, is written as a shell does
   (`$'a\x1bb'`). What follows a `#` is not part of the command: when it is run, or what it
-  says with too many words. `--dry-run` shows the same, and `--json` has it in `runs`. Without
+  says with too many words. `--dry-run` shows the same, asks nothing, and `--json` has it in `runs`. Without
   a terminal, FERRO refuses unless `--yes` is given; the links alone do not make it refuse:
   they are left for you to type.
 - **What takes it away too.** An upgrade or a reinstallation first removes the version that is
@@ -485,8 +506,9 @@ formula or its cask, in the public repository of the tap on GitHub.
 - **Only its version is read, as text.** The Ruby of the file is never run, and nothing is
   installed. What a source, a test or the development version says is not taken for it. When
   a formula does not say it, it is the one in its address, as for Homebrew, if there is only
-  one way to read it. A version that is computed, or that is not the same for every system, is
-  said to be unknown: FERRO does not guess.
+  one way to read it. A version that is computed, that is not the same for every system, or
+  that comes from an address changed on the way (`url "…".sub(…)`, `**options`) is said to be
+  unknown: FERRO does not guess.
 - **The repository** is the one Homebrew recorded for the tap, in its copy of it, also once
   `ferro brew retire` put that aside. When it is not recorded (a tap made on this machine, one
   whose copy is gone), nobody is asked: the repository that has the usual name can be of someone

@@ -14,6 +14,7 @@ mod graph;
 mod here;
 mod interrupt;
 mod mirror;
+mod named;
 mod othertap;
 mod output;
 mod policy;
@@ -55,9 +56,9 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
         shell::hook_env(shell);
         return ExitCode::SUCCESS;
     }
-    let cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
+    let mut cli = Cli::parse_from(brew::as_ferro(arguments.into_iter()));
     let mut out = Output::new(cli.quiet, cli.json);
-    let code = match answer(&cli, machine_policy, &mut out) {
+    let code = match answer(&mut cli, machine_policy, &mut out) {
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();
@@ -77,7 +78,7 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
 }
 
 fn answer(
-    cli: &Cli,
+    cli: &mut Cli,
     machine_policy: &Path,
     out: &mut Output,
 ) -> Result<ExitCode, ferro_core::Error> {
@@ -279,6 +280,7 @@ fn answer(
         json: cli.json,
         to: administrator::on_standard_error,
     }));
+    named::own(&ferro, &mut cli.command)?;
     out.configure(ferro.config());
     // The interface says them itself.
     if !matches!(cli.command, Command::Ui) {
@@ -439,7 +441,10 @@ fn own(
             }
         }
         Command::Uninstall {
-            packages, force, ..
+            packages,
+            force,
+            dry_run,
+            ..
         } => {
             if cli.explain {
                 let names: Vec<String> = packages
@@ -466,6 +471,18 @@ fn own(
             }
             // What is not here fails before anything is removed.
             targets.sort_by_key(|(here, ..)| *here);
+            if *dry_run {
+                let asked: Vec<_> = targets.iter().map(|(_, n, v)| (n.as_str(), *v)).collect();
+                let going = ferro.would_uninstall(&asked, *force)?;
+                for package in &going {
+                    out.note(&format!("  {} {}", package.name, package.version));
+                }
+                let plan = going
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "version": p.version }));
+                brew::would_go(plan.collect(), out);
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut removed = Vec::new();
             for (_, name, version) in targets {
                 let active = ferro.installed(name.as_str())?;
@@ -885,10 +902,11 @@ fn own(
                         ),
                     });
                 }
-                let written = ferro.policy_apply(&policy)?;
+                let (written, lost) = ferro.policy_apply(&policy)?;
                 if out.json {
                     out.json(&json!({
                         "applied": written,
+                        "not_kept": lost,
                         "violations": check.violations,
                         "not_judged": check.not_judged,
                         "machine": stays(ferro),
@@ -896,6 +914,13 @@ fn own(
                     }));
                 } else {
                     out.done("policy", &format!("in force: {}", written.display()));
+                    if !lost.is_empty() {
+                        out.warning(&format!(
+                            "{} is a new file, and could not keep of the one that was there: {}",
+                            written.display(),
+                            lost.join(", ")
+                        ));
+                    }
                     if broken || !check.not_judged.is_empty() {
                         out.policy_check(&check, 1);
                     }
@@ -2036,21 +2061,42 @@ fn sync_bundle(
         }
         return would_be_refused(ferro, bundle, out);
     }
-    let added = ferro.bundle_add_taps(bundle)?;
-    for tap in &added {
-        out.done(tap, "registry added");
-    }
-    let plan = ferro.plan_bundle(bundle)?;
-    out.plan(&plan, false);
-    confirm_builds(ferro, &plan, yes, out)?;
-    let mut synced = ferro.bundle_sync(bundle, prune, out)?;
-    synced.taps_added = added;
+    let synced = with_taps(ferro, bundle, out, |ferro, added, out| {
+        let plan = ferro.plan_bundle(bundle)?;
+        out.plan(&plan, false);
+        confirm_builds(ferro, &plan, yes, out)?;
+        let mut synced = ferro.bundle_sync(bundle, prune, out)?;
+        synced.taps_added = added.to_vec();
+        Ok(Some(synced))
+    })?;
+    let synced = synced.unwrap_or_default();
     if out.json {
         out.json(&synced);
     } else {
         out.synced(&synced, Whose::Bundle);
     }
     Ok(())
+}
+
+/// Does `rest` once the registries of `bundle` are added, and takes them back if it fails, or
+/// if it is not agreed to (`None`): but for those that something was installed from.
+fn with_taps<T>(
+    ferro: &mut Ferro,
+    bundle: &ferro_core::Bundle,
+    out: &mut Output,
+    rest: impl FnOnce(&mut Ferro, &[String], &mut Output) -> Result<Option<T>, ferro_core::Error>,
+) -> Result<Option<T>, ferro_core::Error> {
+    let added = ferro.bundle_add_taps(bundle)?;
+    for tap in &added.names {
+        out.done(tap, "registry added");
+    }
+    let done = rest(ferro, &added.names, out);
+    if !matches!(done, Ok(Some(_))) {
+        for tap in ferro.bundle_drop_taps(&added) {
+            out.done(&tap, "registry removed: nothing was installed from it");
+        }
+    }
+    done
 }
 
 /// `ferro snapshot …`
@@ -2230,22 +2276,24 @@ fn snapshot(
                 would_be_refused(ferro, &bundle, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
-            let added = ferro.bundle_add_taps(&bundle)?;
-            for tap in &added {
-                out.done(tap, "registry added");
-            }
-            let own = ferro.plan_bundle(&bundle)?;
-            out.plan(&own, false);
-            confirm_builds(ferro, &own, *yes, out)?;
-            let went = match plan {
-                Some(plan) => back::restore(ferro, plan, *yes, out)?,
-                None => back::Went::Done(Default::default(), Default::default()),
-            };
-            if let back::Went::Refused = went {
+            let done = with_taps(ferro, &bundle, out, |ferro, added, out| {
+                let own = ferro.plan_bundle(&bundle)?;
+                out.plan(&own, false);
+                confirm_builds(ferro, &own, *yes, out)?;
+                let went = match plan {
+                    Some(plan) => back::restore(ferro, plan, *yes, out)?,
+                    None => back::Went::Done(Default::default(), Default::default()),
+                };
+                if let back::Went::Refused = went {
+                    return Ok(None);
+                }
+                let mut restored = ferro.snapshot_restore(&bundle, out)?;
+                restored.synced.taps_added = added.to_vec();
+                Ok(Some((went, restored)))
+            })?;
+            let Some((went, mut restored)) = done else {
                 return Ok(ExitCode::FAILURE);
-            }
-            let mut restored = ferro.snapshot_restore(&bundle, out)?;
-            restored.synced.taps_added = added;
+            };
             if let back::Went::Done(plan, _) = &went {
                 let (started, problems) = ferro.brew_restore_services(&plan.services);
                 restored.services_started.extend(started);

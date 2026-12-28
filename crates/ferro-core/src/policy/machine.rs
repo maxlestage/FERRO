@@ -7,15 +7,15 @@
 //! typing error of its administrator stops nobody, and lifts no rule.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferro_config::Paths;
 
-use super::Policy;
 use super::follow::{self, Carried};
+use super::{MOST, Policy};
 use crate::{Error, Ferro};
 
 /// What the file of a policy comes to.
@@ -71,7 +71,8 @@ impl InForce {
                 InForce::Read(policy)
             }
             InForce::Unusable(problem) => {
-                let last = fs::read_to_string(copy).ok();
+                let last = ferro_platform::read_ordinary(copy, MOST).ok();
+                let last = last.and_then(|text| String::from_utf8(text).ok());
                 // It is asked about under the name of the one it is a copy of.
                 let origin = file.display().to_string();
                 match last.and_then(|text| Policy::parse(&text, &origin).ok()) {
@@ -120,17 +121,14 @@ pub(super) fn is_absent(file: &Path) -> bool {
 /// account that uses this home (`sudo ferro`) leaves it alone: its owner could neither read
 /// nor replace what it would write.
 fn keep(copy: &Path, text: &str) -> io::Result<()> {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    if fs::read(copy).is_ok_and(|there| there == text.as_bytes()) {
+    if ferro_platform::read_ordinary(copy, MOST).is_ok_and(|there| there == text.as_bytes()) {
         return Ok(());
     }
     belongs_to_another(copy)?;
-    let number = LAST.fetch_add(1, Ordering::Relaxed);
-    let name = format!(".machine-{}-{number}.tmp", std::process::id());
     if let Some(directory) = copy.parent() {
         ferro_config::create_private(directory)?;
     }
-    put(copy, text, &copy.with_file_name(name), 0o600)
+    put(copy, text, 0o600, |new| fs::rename(new, copy))
 }
 
 /// Refuses to write `file`, of `<base>/policy/`, in the home of another account.
@@ -142,19 +140,43 @@ pub(super) fn belongs_to_another(file: &Path) -> io::Result<()> {
     }
 }
 
-/// Writes `file` in one step, through `temporary`, with `mode`, or less if the umask says so.
-pub(super) fn put(file: &Path, text: &str, temporary: &Path, mode: u32) -> io::Result<()> {
-    // One that an interruption left has a mode of its own.
-    let _ = fs::remove_file(temporary);
-    let put = || {
-        let mut new = OpenOptions::new();
-        new.write(true).create(true).mode(mode).open(temporary)?;
-        ferro_platform::write_flushed(temporary, text)?;
-        fs::rename(temporary, file)
-    };
-    let put = put();
+/// Makes a new file beside `file`, under a name that nothing has: neither another FERRO, nor what
+/// an interruption left, nor a link.
+pub(super) fn beside<T>(
+    file: &Path,
+    make: impl Fn(&Path) -> io::Result<T>,
+) -> io::Result<(PathBuf, T)> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let mut tries = 0;
+    loop {
+        let number = LAST.fetch_add(1, Ordering::Relaxed);
+        let new = file.with_file_name(format!(".{name}.{}-{number}.tmp", std::process::id()));
+        match make(&new) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            made => return Ok((new, made?)),
+        }
+    }
+}
+
+/// Writes `file` whole beside its place, with `mode`, or less if the umask says so, for
+/// `take_place` to put it there in one step.
+pub(super) fn put(
+    file: &Path,
+    text: &str,
+    mode: u32,
+    take_place: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let (new, mut opened) = beside(file, |new| {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(mode).open(new)
+    })?;
+    let put = opened
+        .write_all(text.as_bytes())
+        .and_then(|()| ferro_platform::flush_file(&opened))
+        .and_then(|()| take_place(&new));
     if put.is_err() {
-        let _ = fs::remove_file(temporary);
+        let _ = fs::remove_file(&new);
     }
     put
 }

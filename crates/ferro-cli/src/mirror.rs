@@ -27,6 +27,7 @@ pub fn run(
                 create: true,
                 packages: packages.clone(),
                 systems: system.clone(),
+                without: Vec::new(),
             };
             fill(ferro, directory, &ask, (false, *dry_run, *yes), out)
         }
@@ -34,6 +35,7 @@ pub fn run(
             directory,
             packages,
             system,
+            without_system,
             prune,
             dry_run,
             yes,
@@ -42,6 +44,7 @@ pub fn run(
                 create: false,
                 packages: packages.clone(),
                 systems: system.clone(),
+                without: without_system.clone(),
             };
             fill(ferro, directory, &ask, (*prune, *dry_run, *yes), out)
         }
@@ -118,15 +121,18 @@ fn fill(
     }
     let shown = plan.directory.display().to_string();
     let named = word(&shown);
-    let removes = prune && removes(&plan);
-    let question = match (plan.download.files > 0, removes) {
+    let mut going = plan.leaving;
+    if prune && removes(&plan) {
+        going = going.and(&plan.unneeded);
+    }
+    let question = match (plan.download.files > 0, going.files > 0) {
         (true, false) => format!("Download {} to {shown}?", weight(&plan.download)),
         (true, true) => format!(
             "Download {} to {shown}, and remove {} from it?",
             weight(&plan.download),
-            weight(&plan.unneeded)
+            weight(&going)
         ),
-        (false, true) => format!("Remove {} from {shown}?", weight(&plan.unneeded)),
+        (false, true) => format!("Remove {} from {shown}?", weight(&going)),
         (false, false) => String::new(),
     };
     if !question.is_empty() && !out.agreed(yes, &question) {
@@ -202,6 +208,13 @@ fn told(plan: &MirrorPlan, prune: bool, out: &Output) {
                 true => "Their files are among those to remove",
                 false => "Their files stay; to have them in it whatever is installed, name them",
             }
+        ));
+    }
+    if !plan.without.is_empty() {
+        out.note(&format!(
+            "No longer for {}. To remove, as nothing else needs it: {}",
+            plan.without.join(", "),
+            weight(&plan.leaving)
         ));
     }
     if plan.unneeded.files > 0 {

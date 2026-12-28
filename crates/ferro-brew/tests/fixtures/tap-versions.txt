@@ -290,6 +290,114 @@ class Tool < Formula
 end
 --- {"unknown":"its version is computed, line 2 of its file"}
 
+=== an address that something is done to
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz".sub("1.2.3", "2.0.0")
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== the same, some lines below
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz"
+    # Moved.
+
+    .sub("1.2.3", "2.0.0")
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== the same, in brackets
+class Tool < Formula
+  url("https://example.com/tool-1.2.3.tar.gz").sub("1.2.3", "2.0.0")
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an address in brackets
+class Tool < Formula
+  url("https://example.com/tool-1.2.3.tar.gz", using: :curl)
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== an address that is added to
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz" + "?file=tool-2.0.0.tar.gz"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an address in two texts
+class Tool < Formula
+  url "https://example.com/tool-1.2.3/" \
+      "tool-2.0.0.tar.gz"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an address that is one of two
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz" || "https://example.com/tool-2.0.0.tar.gz"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an address that something is done to, where the version is said
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz".sub("1.2.3", "2.0.0")
+  version "2.0.0"
+end
+--- {"kind":"formula","name":"Tool","version":"2.0.0","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a tag that something is done to
+class Tool < Formula
+  url "https://github.com/example/tool.git",
+    tag: "v1.2.3".sub("1", "2"), revision: "abcdef"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a tag written as before that something is done to
+class Tool < Formula
+  url "https://github.com/example/tool.git", :tag => "v1.2.3" + "4"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== options that can have a tag
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz", using: :git, **OPTIONS
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== an option in a text
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz", "tag" => "v2.0.0"
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
+
+=== a tag that is not the one of the address
+class Tool < Formula
+  url "https://example.com/tool-1.2.3.tar.gz", using: Strategy.new(tag: "v2.0.0", deep: true)
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a tag after an option with a list
+class Tool < Formula
+  url "https://example.com/tool.git",
+    header: ["a", "b"],
+    # The last one.
+    tag:    "v1.2.3" if OS.mac? || OS.linux?
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a version that something is done to, some lines below
+class Tool < Formula
+  url "https://example.com/tool.tar.gz"
+  version "1.2.3"
+    # Moved.
+    .sub("1.2.3", "2.0.0")
+end
+--- {"unknown":"its version is computed, line 3 of its file"}
+
+=== the name of an application that something is done to
+cask "tool-app".sub("tool", "other") do
+  version "1.2.3"
+end
+--- {"unknown":"line 1 of its file is not in the usual form"}
+
 === only a development version
 class Tool < Formula
   head "https://github.com/acme/tool.git", branch: "main"
@@ -554,6 +662,57 @@ class Tool < Formula
   url "https://example.com/tool-1.2.3-Linux-x86_64.tar.gz"
 end
 --- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== an address between brackets, over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz",
+    using: :curl
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same alone, and with a comma after it
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz",
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same without one
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz"
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== a comma after the last option
+class Tool < Formula
+  url("https://example.com/tool.git", tag: "v1.2.3",)
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== the same over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool.git",
+    tag:      "v1.2.3",
+    revision: "0000",
+  )
+end
+--- {"kind":"formula","name":"Tool","version":"1.2.3","revision":0,"version_scheme":0,"auto_updates":false}
+
+=== something done to an address over several lines
+class Tool < Formula
+  url(
+    "https://example.com/tool-1.2.3.tar.gz"
+      .sub("1.2.3", "2.0"),
+    using: :curl,
+  )
+end
+--- {"unknown":"its version is computed, line 2 of its file"}
 
 === a name that is no name, and would be a command where this is shown
 cask "tool

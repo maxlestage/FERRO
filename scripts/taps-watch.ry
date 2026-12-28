@@ -228,11 +228,7 @@ fn say(state item)
       _ -> trouble_of("a computed version" item)
     end
     ["version" .._] -> trouble_of("a computed version" item)
-    ["url" word ..more] -> do
-      address = {url: literal(word) tag: tag_of(more) item}
-      plain = more == [] or more[0] == ","
-      Ok({..state address: Some(if plain then address else {..address url: None})})
-    end
+    ["url" ..given] -> Ok({..state address: Some({..address_of(arguments(given)) item})})
     ["revision" n] if is_digit(n) -> Ok({..state revision: int(n)})
     ["version_scheme" n] if is_digit(n) -> Ok({..state version_scheme: int(n)})
     ["revision" .._] | ["version_scheme" .._] -> trouble_of("a computed revision" item)
@@ -253,20 +249,47 @@ fn literal(word) = match captures(word "^(?:\"([^\"\\\\]*)\"|'([^'\\\\]*)')$")
   _ -> None
 end
 
-## The tag of an address: None without one, Some(None) when it is computed.
-fn tag_of(words)
-  match index_of(words "tag:")
-    # As it was written before: `:tag => "1.2"`.
-    None -> match index_of(words ":tag")
-      Some(i) -> tag_of(["tag:" ..drop(words (i + 2))])
-      None -> None
-    end
-    Some(i) -> match drop(words (i + 1))
-      [word] -> Some(literal(word))
-      [word "," .._] -> Some(literal(word))
-      _ -> Some(None)
+## What a method is given, cut at the commas that are in nothing else.
+fn arguments(words)
+  parts = [[]]
+  depth = 0
+  for w in words do
+    if contains(["(" "[" "\{"] w) then depth += 1
+    if contains([")" "]" "\}"] w) then depth = max(0 depth - 1)
+    if w == "," and depth == 0 then
+      parts = push(parts [])
+    else
+      parts = set_at(parts (len(parts) - 1) (push(parts[-1] w)))
     end
   end
+  # One more after the last of them, between brackets: `url("…",)`.
+  if len(parts) > 1 and last(parts) == Some([]) then take(parts (len(parts) - 1)) else parts
+end
+
+## The text of an address and its tag: None without one, Some(None) when it is computed. An
+## option without its name (`**options`) may be a tag; what is done to the text (`.sub(...)`,
+## `+`) is not known.
+fn address_of(parts)
+  where = parts[0]
+  named = map(drop(parts 1) option_of)
+  tags = filter(named fn(option) = option.name == Some("tag"))
+  if len(where) != 1 or any(named fn(option) = option.name == None) then
+    {url: None tag: None}
+  else
+    {url: literal(where[0]) tag: last(tags) |> and_then(fn(option) = Some(option.value))}
+  end
+end
+
+fn option_of(words) = match words
+  [name ..value] if matches(name "[A-Za-z_]\\w*[?!]?:") -> {name: Some(replace(name ":" "")) value: alone(value)}
+  # As it was written before: `:tag => "1.2"`.
+  [name "=>" ..value] if matches(name ":[A-Za-z_]\\w*[?!]?") -> {name: Some(replace(name ":" "")) value: alone(value)}
+  _ -> {name: None value: None}
+end
+
+fn alone(words) = match words
+  [word] -> literal(word)
+  _ -> None
 end
 
 # What may follow a version in the name of a file and is not a part of it: a system, a

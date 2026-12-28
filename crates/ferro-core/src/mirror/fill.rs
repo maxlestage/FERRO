@@ -15,7 +15,7 @@ use ferro_installer::Progress;
 use ferro_security::{Sha256Hex, hash_file, printable, verify_file};
 use serde::Serialize;
 
-use super::plan::{Binary, MirrorPlan, brew_catalog};
+use super::plan::{Binary, MirrorPlan, brew_catalog, is_attestation};
 use super::{
     Attested, Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem,
     Named, PARTIAL, Piece, document_in, expired, files_in, io_error, is_ordinary, refused, whole,
@@ -337,6 +337,8 @@ impl Ferro {
             format: FORMAT,
             asked: plan.asked.clone(),
             made: plan.before.as_ref().and_then(|before| before.made.clone()),
+            known: plan.known.clone(),
+            leaving: plan.without.clone(),
         };
         room.put(DOCUMENT, &written(&document)?)?;
         room.flush(&[])?;
@@ -456,19 +458,19 @@ impl Ferro {
             .flat_map(|package| &package.files)
             .collect();
         let of = |digest: &str| plan.pieces.iter().find(|p| p.digest.as_str() == digest);
-        let files = there.iter().filter(|(digest, _)| used.contains(digest));
-        let files = files.map(|(digest, bytes)| {
+        let files = there.iter().filter_map(|(digest, bytes)| {
+            used.contains(digest).then_some(())?;
             let of = of(digest).map(|piece| piece.of.clone()).unwrap_or_default();
             let attested = attested.get(digest.as_str()).copied().flatten();
             let bytes = *bytes;
-            (
+            Some((
                 digest.clone(),
                 FileThere {
                     bytes,
                     of,
                     attested,
                 },
-            )
+            ))
         });
         document.made = Some(Made {
             on: crate::today(),
@@ -480,21 +482,42 @@ impl Ferro {
         room.put(DOCUMENT, &written(&document)?)?;
         room.flush(&[])?;
 
+        // Only once nothing says that they are there.
+        if !plan.without.is_empty() {
+            within(directory)?;
+            match take_away(directory, &plan.going, &mut done.removed) {
+                Ok(()) => document.leaving.clear(),
+                Err(why) => done.notes.push(format!(
+                    "not all that was only for {} could be removed ({why}): the next `ferro mirror \
+                     update` tries again",
+                    plan.without.join(", ")
+                )),
+            }
+        }
+
+        let nothing = match done.removed.files {
+            0 => "nothing",
+            _ => "nothing else",
+        };
         if prune && !done.missed.is_empty() {
-            done.notes.push(
-                "nothing was removed: what could not be had may only be there in an older version"
-                    .to_owned(),
-            );
+            done.notes.push(format!(
+                "{nothing} was removed: what could not be had may only be there in an older version"
+            ));
         } else if prune && !plan.uncertain.is_empty() {
             done.notes.push(format!(
-                "nothing was removed, as what is there may be the last there is: {}",
+                "{nothing} was removed, as what is there may be the last there is: {}",
                 plan.uncertain.join("; ")
             ));
         } else if prune {
             within(directory)?;
             let kept: BTreeSet<&str> = plan.pieces.iter().map(|p| p.digest.as_str()).collect();
-            done.removed = forget(directory, &kept);
+            forget(directory, &kept, &mut done.removed);
         }
+        document
+            .known
+            .retain(|digest, _| is_there(directory, digest));
+        room.put(DOCUMENT, &written(&document)?)?;
+        room.flush(&[])?;
         if done.missed.is_empty() {
             let _ = fs::remove_dir_all(&partial);
         }
@@ -952,9 +975,31 @@ fn forget_ferro(
     }
 }
 
+/// Whether a mirror has this file, whatever it holds.
+fn is_there(directory: &Path, digest: &str) -> bool {
+    let digest = Sha256Hex::parse(digest);
+    digest.is_ok_and(|digest| is_ordinary(&directory.join(Mirror::file(&digest))))
+}
+
+/// Removes these files of a mirror, those that can be; else, why the first one cannot.
+fn take_away(directory: &Path, names: &[String], removed: &mut Counted) -> std::io::Result<()> {
+    let mut done = Ok(());
+    for name in names {
+        let path = directory.join(name);
+        let bytes = fs::symlink_metadata(&path).map_or(0, |meta| meta.len());
+        match fs::remove_file(&path) {
+            Ok(()) if is_attestation(name) => {}
+            Ok(()) => removed.add(Some(bytes)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => done = done.and(Err(error)),
+        }
+        let _ = path.parent().map(fs::remove_dir);
+    }
+    done
+}
+
 /// Removes the files whose digest is not in `kept`, and their attestations.
-fn forget(directory: &Path, kept: &BTreeSet<&str>) -> Counted {
-    let mut removed = Counted::default();
+fn forget(directory: &Path, kept: &BTreeSet<&str>, removed: &mut Counted) {
     for (digest, path, bytes) in files_in(directory) {
         if !kept.contains(digest.as_str()) && fs::remove_file(&path).is_ok() {
             removed.add(Some(bytes));
@@ -971,5 +1016,4 @@ fn forget(directory: &Path, kept: &BTreeSet<&str>) -> Counted {
             let _ = fs::remove_file(entry.path());
         }
     }
-    removed
 }

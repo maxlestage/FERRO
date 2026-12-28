@@ -70,7 +70,7 @@ pub enum BrewError {
     #[error("{name}: {problem}")]
     Relocation { name: String, problem: String },
     #[error(
-        "{name} works only where it was built for ({built}), or in a path of at most {limit} characters: {prefix} is longer"
+        "{name} works only where it was built for ({built}: `ferro brew setup` prepares it), or in a path of at most {limit} characters: {prefix} is longer"
     )]
     PrefixTooLong {
         name: String,

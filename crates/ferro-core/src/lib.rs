@@ -9,6 +9,7 @@ mod brewaccess;
 mod brewback;
 mod brewbundle;
 mod brewcask;
+mod brewfetch;
 mod brewkept;
 mod brewlast;
 mod brewproof;
@@ -80,11 +81,12 @@ pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };
+pub use brewfetch::BrewFetched;
 pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{
-    BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
+    AddedTaps, BUNDLE_FILE, BUNDLE_SCHEMA, Bundle, BundleDiff, BundlePackage, BundleTap, Synced,
     formula_digest,
 };
 pub use catalog::Official;
@@ -493,7 +495,7 @@ impl Ferro {
             path: path.display().to_string(),
             source,
         };
-        let file = File::create(&path).map_err(io)?;
+        let file = ferro_platform::open_lock(&path).map_err(io)?;
         match file.try_lock() {
             Ok(()) => {
                 self.lock = Some(Alone(file));

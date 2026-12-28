@@ -304,6 +304,56 @@ impl Ferro {
             .any(|package| version.is_none_or(|version| package.version == version)))
     }
 
+    /// What removing these one after the other takes away, each with the version it was asked
+    /// for with, if any; or why one of them would be refused. Changes nothing.
+    pub fn would_uninstall(
+        &self,
+        targets: &[(&str, Option<&str>)],
+        force: bool,
+    ) -> Result<Vec<InstalledPackage>, Error> {
+        let mut gone: Vec<InstalledPackage> = Vec::new();
+        for (name, version) in targets {
+            let is_gone = |version: &str| {
+                let mut gone = gone.iter();
+                gone.any(|p| p.name == *name && p.version == version)
+            };
+            let active = self.db.installed(name)?;
+            let active = active.filter(|p| !is_gone(&p.version));
+            let version = version.filter(|v| active.as_ref().is_none_or(|a| a.version != **v));
+            let mut kept = self.db.kept_versions(name)?;
+            // One that is both in use and kept is only in use.
+            kept.retain(|p| {
+                !is_gone(&p.version) && active.as_ref().is_none_or(|a| a.version != p.version)
+            });
+            if let Some(version) = version {
+                let kept = kept.into_iter().find(|p| p.version == *version);
+                gone.push(kept.ok_or_else(|| ferro_installer::InstallError::NotKept {
+                    name: (*name).to_owned(),
+                    version: (*version).to_owned(),
+                })?);
+                continue;
+            }
+            if !kept.is_empty() {
+                let versions = kept.into_iter().map(|p| p.version).collect();
+                return Err(crate::maintain::kept_versions(name, versions));
+            }
+            let package = active.ok_or_else(|| ferro_installer::InstallError::NotInstalled {
+                name: (*name).to_owned(),
+            })?;
+            let mut by = self.db.dependents(name)?;
+            by.retain(|by| !gone.iter().any(|gone| gone.name == *by));
+            if !by.is_empty() && !force {
+                return Err(ferro_installer::InstallError::Needed {
+                    name: (*name).to_owned(),
+                    by,
+                }
+                .into());
+            }
+            gone.push(package);
+        }
+        Ok(gone)
+    }
+
     /// Removes a version kept side by side.
     pub fn remove_kept(&mut self, name: &str, version: &str) -> Result<InstalledPackage, Error> {
         self.lock()?;

@@ -1,6 +1,7 @@
 name: macOS validation
 
-# FERRO on real Macs that have a real Homebrew: see scripts/validate-macos.sh. Apart from
+# FERRO on real Macs that have a real Homebrew: see scripts/validate-macos.sh; and on one
+# that has nothing, as a new Mac: see scripts/new-mac.sh. Apart from
 # the CI, which it would slow down: when what it tries changes, each week (Homebrew and
 # macOS change too), and by hand. On Apple silicon, with macOS 26 and
 # nothing else; the CI alone still tries the Macs with an Intel processor.
@@ -9,6 +10,7 @@ on:
     branches: [dev]
     paths:
       - scripts/validate-macos.sh
+      - scripts/new-mac.sh
       - .github/workflows/macos.yml
   schedule:
     - cron: "41 3 * * 3"
@@ -33,6 +35,7 @@ jobs:
         parts:
           - { name: packages, run: survey packages upgrade own }
           - { name: applications, run: mirror casks installers services retire }
+          - { name: a new Mac, run: new }
         include:
           - { os: macos-26, name: macOS 26 }
     steps:
@@ -42,7 +45,10 @@ jobs:
         with:
           key: validate-${{ matrix.os }}
       - run: cargo build --locked --release --bin ferro
-      - run: scripts/validate-macos.sh ${{ matrix.parts.run }}
+      - if: matrix.parts.run == 'new'
+        run: scripts/new-mac.sh
+      - if: matrix.parts.run != 'new'
+        run: scripts/validate-macos.sh ${{ matrix.parts.run }}
         env:
           # To read the formulas of the past without the limit of anonymous requests.
           GH_TOKEN: ${{ github.token }}

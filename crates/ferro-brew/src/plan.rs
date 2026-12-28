@@ -197,6 +197,17 @@ pub fn refusal(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> 
     unfit(formula, system)
 }
 
+/// Whether its compiled package works in the default place of Homebrew, and not in the one
+/// where the packages of this system are.
+pub fn is_out_of_place(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> bool {
+    !prefix.is_default(tag)
+        && (formula.pour_only_if.as_deref() == Some("default_prefix")
+            || matches!(
+                Recipe::new(formula, prefix, tag),
+                Err(BrewError::PrefixTooLong { .. })
+            ))
+}
+
 /// The same, whether Homebrew disabled it or not: for who had it already.
 pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     let refused = |reason: String| {
@@ -220,7 +231,8 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
     match formula.pour_only_if.as_deref() {
         Some("default_prefix") if !system.prefix.is_default(system.tag) => {
             return refused(format!(
-                "its compiled package works only in {}, and the packages of this system are in {}",
+                "its compiled package works only in {}, which `ferro brew setup` prepares, and \
+                 the packages of this system are in {}",
                 system.tag.default_prefix(),
                 system.prefix.root().display()
             ));
@@ -1384,6 +1396,26 @@ mod tests {
         let plan = machine.plan(&["library"], Mode::Upgrade).unwrap();
         assert_eq!(steps(&plan), ["library 1>2"]);
         assert!(plan.warnings[0].starts_with("database stays at 1"));
+    }
+
+    #[test]
+    fn what_works_only_in_the_default_place_is_known() {
+        let tag = Tag::parse("arm64_tahoe").unwrap();
+        let mut patched = formula("patched", "1", &[]);
+        patched.bottle.as_mut().unwrap().cellar = "/opt/homebrew/Cellar".into();
+        let only = BrewFormula {
+            pour_only_if: Some("default_prefix".into()),
+            ..formula("only", "1", &[])
+        };
+        let long = Prefix::new(Path::new("/Users/somebody/.ferro"));
+        let short = Prefix::new(Path::new("/f"));
+        let default = Prefix::new(Path::new("/opt/homebrew"));
+        let out = |formula: &BrewFormula| {
+            [&long, &short, &default].map(|prefix| is_out_of_place(formula, prefix, &tag))
+        };
+        assert_eq!(out(&patched), [true, false, false]);
+        assert_eq!(out(&only), [true, true, false]);
+        assert_eq!(out(&formula("any", "1", &[])), [false; 3]);
     }
 
     #[test]

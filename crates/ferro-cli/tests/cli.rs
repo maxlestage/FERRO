@@ -2357,6 +2357,15 @@ fn versions_side_by_side_from_the_command_line() {
         "2.0.0"
     );
     assert!(world.ok(&["doctor"]).contains("kept beside them"));
+    // Looked at first: the same is refused, in the same order, and nothing goes.
+    assert!(
+        world
+            .fails(&["uninstall", "--dry-run", "tool"])
+            .contains("versions kept side by side")
+    );
+    let dry = world.ok(&["uninstall", "-n", "tool@2.0.0", "tool"]);
+    assert!(dry.contains("tool 2.0.0\n  tool 1.0.0"), "{dry}");
+    assert!(dry.contains("nothing was changed"), "{dry}");
     assert!(
         world
             .ok(&["uninstall", "tool@2.0.0"])
@@ -4678,4 +4687,127 @@ fn update_is_brief_when_much_changes() {
     let said = world.ok(&["update", "acme"]);
     assert!(said.contains("p19 1.0.0 and 3 more"), "{said}");
     assert!(!said.contains("p20"), "{said}");
+}
+
+/// Makes all that is installed, and was, packages of the official registry.
+fn made_official(world: &World) {
+    let database = rusqlite::Connection::open(world.home().join("db/ferro.sqlite")).unwrap();
+    for table in ["installed", "transactions"] {
+        let official = format!("UPDATE {table} SET registry = 'official'");
+        database.execute(&official, []).unwrap();
+    }
+}
+
+/// `python@3.14`, for `ferro install`, is FERRO's own `python3.14`: so it is for the others.
+#[test]
+fn a_package_of_a_line_answers_to_its_name_at_homebrew() {
+    let world = World::new();
+    world.publish("python3.14", "3.14.1", &[]);
+    world.ok(&["install", "test/python3.14"]);
+    // Another registry has its own: only FERRO's official one is meant.
+    let said = world.fails(&["verify", "python@3.14"]);
+    assert!(said.contains("is not installed"), "{said}");
+    made_official(&world);
+    let same = |arguments: &str| {
+        let run = |name: &str| {
+            let of_name = arguments.replace("NAME", name);
+            let of_name: Vec<&str> = of_name.split(' ').collect();
+            let output = world.ferro(&of_name);
+            let said = text(&output.stdout) + &text(&output.stderr);
+            (output.status.code(), said)
+        };
+        let (ours, theirs) = (run("python3.14"), run("python@3.14"));
+        assert_eq!(theirs, ours, "{arguments}");
+        ours
+    };
+    let version = "3.14.1";
+    for (arguments, code, expected) in [
+        ("info NAME", 0, "python3.14"),
+        ("why NAME", 0, version),
+        ("why --tree NAME", 0, version),
+        ("versions NAME", 0, version),
+        ("verify NAME", 0, "1 verified"),
+        ("audit NAME", 0, version),
+        ("graph NAME", 0, version),
+        ("upgrade --dry-run NAME", 0, "python3.14"),
+        ("--explain uninstall NAME", 0, "python3.14"),
+        ("switch NAME 3.14.0", 1, "python3.14"),
+        ("services info NAME", 1, "python3.14"),
+        ("rollback --dry-run NAME", 0, "python3.14"),
+        ("pin NAME", 0, "pinned at 3.14.1"),
+    ] {
+        let (got, said) = same(arguments);
+        assert_eq!(got, Some(code), "{arguments}: {said}");
+        assert!(said.contains(expected), "{arguments}: {said}");
+    }
+    // Both names are of one package.
+    let said = world.ok(&["verify", "python3.14", "python@3.14"]);
+    assert!(said.contains("1 package checked"), "{said}");
+    let sbom = world.json(&["sbom", "python@3.14"]);
+    assert!(sbom.to_string().contains("python3.14"), "{sbom}");
+    let said = world.ok(&["unpin", "python@3.14"]);
+    assert!(said.contains("python3.14   unpinned"), "{said}");
+
+    // The `python` that goes from line to line is another one, in this very version too.
+    world.publish("python", "3.14", &[]);
+    world.ok(&["install", "test/python"]);
+    made_official(&world);
+    let left = |name: &str| world.home().join("packages").join(name).exists();
+    // The same words would be about one, then about the other.
+    for command in ["uninstall", "why", "quarantine"] {
+        let said = world.fails(&[command, "python@3.14"]);
+        assert!(
+            said.contains("`python3.14`, of FERRO, or `python`"),
+            "{said}"
+        );
+    }
+    assert!(left("python") && left("python3.14"));
+    // With the registry, it is the one that `ferro install` takes.
+    let said = world.ok(&["pin", "official/python@3.14"]);
+    assert!(said.contains("python3.14   pinned"), "{said}");
+    world.ok(&["unpin", "official/python@3.14"]);
+    let said = world.ok(&["why", "official/python@3.14"]);
+    assert!(said.contains("python3.14 3.14.1"), "{said}");
+    world.ok(&["uninstall", "python"]);
+    assert!(!left("python") && left("python3.14"));
+    world.ok(&["uninstall", "official/python@3.14"]);
+    assert!(!left("python3.14"));
+
+    // Gone, it is still the one a rollback brings back.
+    world.ok(&["rollback", "python@3.14"]);
+    assert!(left("python3.14"));
+    // It is not another line.
+    let said = world.fails(&["uninstall", "python@3.13"]);
+    assert!(said.contains("python 3.13 is not kept"), "{said}");
+}
+
+/// The registry a bundle adds does not stay when the bundle is stopped, and it is said.
+#[test]
+fn a_bundle_that_is_stopped_takes_its_registry_back() {
+    let world = World::new();
+    let root = world.dir.path();
+    publish_tool(&world.server, root, "other", "tool", "1.0.0", &[]);
+    let source = root.join("other").display().to_string();
+    world.ok(&["tap", "add", "other", &source]);
+    world.ok(&["install", "tool"]);
+    let exported = world.ok(&["bundle", "export", "-"]);
+    world.ok(&["uninstall", "tool"]);
+    world.ok(&["tap", "remove", "other"]);
+    let file = root.join("bundle.toml").display().to_string();
+    let changed = exported.replace("version = \"1.0.0\"", "version = \"1.0.1\"");
+    std::fs::write(&file, changed).unwrap();
+    for command in [
+        &["bundle", "import", &file][..],
+        &["snapshot", "restore", "--file", &file],
+    ] {
+        let output = world.ferro(command);
+        assert_eq!(output.status.code(), Some(1), "{command:?}");
+        let said = text(&output.stdout);
+        assert!(said.contains("registry added"), "{command:?}: {said}");
+        assert!(said.contains("registry removed: nothing"), "{said}");
+        assert!(!world.ok(&["tap", "list"]).contains("other"));
+    }
+    std::fs::write(&file, exported).unwrap();
+    world.ok(&["bundle", "import", &file]);
+    assert!(world.ok(&["tap", "list"]).contains("other"));
 }

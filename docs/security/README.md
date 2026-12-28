@@ -107,7 +107,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   R2, or `FERRO_DOWNLOAD_URL` alone), then the archive and its signature if it is newer.
   These are plain downloads of public files, as those of any package: the servers see your
   address and the version of FERRO (`User-Agent`), and nothing of your packages, your
-  machine or you is sent. `ferro config set registry.official embedded` turns it off.
+  machine or you is sent. For an application of Homebrew's catalog, the server of its vendor
+  reads `Homebrew/7 (compatible; ferro/…)`: a few answer only to that name. `ferro config set registry.official embedded` turns it off.
 - **What the projects say of themselves.** Only `ferro formula bump --health` asks GitHub, GitLab
   and the vendors about the projects of a registry you look after, and the CI, every Monday,
   about those of the official one. Users ask nobody: `ferro info` reads the

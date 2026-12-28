@@ -800,6 +800,14 @@ impl Index {
             .map_err(|e| failed(&e))
     }
 
+    /// Every name of an application or a font.
+    pub fn tokens(&self) -> Result<Vec<String>, BrewError> {
+        self.db
+            .prepare_cached("SELECT token FROM cask ORDER BY token")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .map_err(|e| failed(&e))
+    }
+
     /// Every name, for suggestions.
     pub fn names(&self) -> Result<Vec<String>, BrewError> {
         let mut names: Vec<String> = self

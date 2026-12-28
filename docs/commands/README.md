@@ -89,7 +89,12 @@ A package is a name (`ripgrep`), a name and a version (`node@22` is any 22.x.y,
 formula file (`./tool.toml`). A name FERRO's own registries do not have is looked for in
 the catalog of Homebrew; `homebrew/<name>` always means that one (see
 [the packages of Homebrew](../homebrew/README.md)). `python@3.14` is the package of that line,
-`python3.14`, when FERRO has it. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
+`python3.14`, when FERRO has it; the commands about what is installed (`upgrade`, `uninstall`,
+`verify`, `why`, `pin`, `rollback`…) understand it too. The package of Homebrew of this very name is
+meant first when it is installed. Four commands do not choose: `uninstall`, `rollback`, `why` and
+`quarantine` refuse `python@3.14`, and give both names, when Homebrew's is installed or is in the
+history, or when `python` is itself at this version. So the same command, given twice, never removes
+a second package. `official/python@3.14` is always `python3.14`. A directory (`ferro use`, `ferro exec`) asks for `python3.14` by
 its name: its commands are not those of `python`.
 
 | Option | Effect |
@@ -237,6 +242,10 @@ yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side
 side; a package with kept versions is uninstalled once they are gone (or after
 `ferro switch`).
 
+`--dry-run` (`-n`) shows what would go, with the versions, and what removing an application
+runs; it is refused where the removal would be, and changes nothing. `ferro brew uninstall`
+has it too. `--json` gives it in `plan` (those of Homebrew under `homebrew`).
+
 What removing an application of Homebrew runs (a program of its vendor, commands of the
 administrator) is shown before anything is removed, and accepted once: `--yes` accepts it
 without asking. With nobody to ask, see [what is refused, and what is left to
@@ -381,8 +390,9 @@ get nothing newer from Homebrew any more are [named too](#when-a-package-is-on-i
 ## `ferro pin <package>`, `ferro unpin <package>`, `ferro pins`
 
 `pin` holds an installed package at its version: `upgrade` leaves it alone, and
-`install --force` refuses another version. `ferro pin node@22` also checks that the
-installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
+`install --force` refuses another version. `ferro pin node@22` holds
+`node22`, the package of that line, when it is installed; otherwise it holds `node`, and checks that
+the installed version is a 22.x.y. `unpin` releases it; `pins` lists them. Uninstalling a
 package releases its pin.
 
 ## `ferro autoremove`
@@ -606,9 +616,16 @@ the policy says [which registries are trusted](#where-a-formula-of-a-bundle-come
 **When it is read**: when the command begins, and once more when it becomes the only one
 changing the installation. If one of the files has changed in between, what was planned is asked about
 again, and refused before anything changes if the new rules do not let it in. Applying a
-policy keeps the mode, the owner and the group of the file that was there. It is replaced in
-one step, or written in place where you cannot do that: it belongs to somebody else of your
-team, you cannot write in its directory, or it is mounted there on its own.
+policy never writes over the file that was there: a whole new file is written beside it, and takes
+its place in one step. The new one keeps its mode, its owner, its group, its access list and its
+extended attributes; FERRO warns, and names it, when one of them cannot be kept: only `root` can
+give a file to somebody else of your team, and on macOS a disk that is not APFS loses the access
+list. It refuses, and changes nothing, when:
+
+- more users could write the new file than the old one, without its group or its access list;
+- the file is that of somebody else, and you may not write it;
+- it cannot be replaced: you may not write in its directory, or the file is mounted there on its own,
+  as containers do. Mount its directory instead, or change the file where it comes from.
 
 **A policy that cannot be read** (cut short, empty, with a mistake, or with a rule of a newer
 FERRO) stops what it would have been asked about: installing, upgrading, restoring, rolling
@@ -698,7 +715,7 @@ registry it is of: an entry `policy/followed.json` has a `policy` with its `erro
 | The registry [changed its keys](#rotations), several times even | The announcements are followed, one after the other |
 | Its key was stolen, and nothing can be announced | Get the new key from its owner, then `ferro tap remove company` (`--force` when packages came from it), `ferro tap add company … --key …` and `ferro policy follow company`. It shows the old keys and the new ones, and starts from the version of the new registry, however high the one the thief signed |
 | The registry is removed here (`ferro tap remove`) | The policy stays, and is still refreshed |
-| `followed.json` cannot be read | What installs or starts something is refused, and `ferro update` fails. `ferro policy follow` puts it right in a profile that has the registry. In another one, where no registry can be added meanwhile: `ferro policy unfollow`, then `ferro tap add` and `ferro policy follow` |
+| `followed.json` cannot be read | What installs or starts something is refused, and `ferro update` fails. `ferro policy follow` puts it right in a profile that has the registry. In another one, where no registry can be added meanwhile: `ferro policy unfollow`, then `ferro tap add` and `ferro policy follow`. A directory in its place goes with either command when it is empty; what somebody put in it is to be moved away first |
 | This profile has another key for this registry, or an old one | The registry is not refreshed here, and its policy is, with the keys that were accepted for it |
 | `~/.ferro/policy` was deleted | No policy of a registry holds any more, and FERRO cannot know that one did |
 
@@ -1253,6 +1270,9 @@ bundle reproduces the same environment or nothing. Formulas installed from a fil
 are embedded in the bundle. As every install, builds from source are shown and must
 be accepted (`--yes`), and the policies apply, that of the environment before any registry
 is added. A bundle that names a package twice is refused.
+A bundle that is stopped (refused, an attestation that is false, a download that fails, builds
+that are not accepted) takes back the registries it added, but for those that something was
+installed from.
 
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
@@ -1318,6 +1338,7 @@ out (`left_out` with `--json`), and says so when nothing is left to install.
 ferro mirror create /media/disk/mirror              # what is installed here, for this system
 ferro mirror create /media/disk/mirror ripgrep cmake firefox --system arm64_tahoe
 ferro mirror update /media/disk/mirror              # the versions of today; finishes what was interrupted
+ferro mirror update /media/disk/mirror --without-system arm64_sonoma   # no longer for that system
 ferro mirror show /media/disk/mirror                # or https://mirror.example.org
 ferro mirror verify /media/disk/mirror              # reads every file and every signature again
 ```
@@ -1335,6 +1356,7 @@ Homebrew and of FERRO; and FERRO itself. The name of a package is looked for as 
 | Option | |
 |---|---|
 | `--system <system>` | For this system, and not this one: `arm64_tahoe`, `sonoma`, `x86_64_linux`, `arm64_linux`…, as Homebrew calls them. Can be repeated; `update` adds it to those of the mirror |
+| `--without-system <system>` | `update` only: the mirror is no longer for this system. Its catalog, its FERRO and the files that only it needed, those of before too, are removed once you agreed; what another system needs, or needed, stays. Can be repeated, and given with `--system`. The last system is not taken away: remove the directory |
 | `--prune` | `update` only: removes the files that nothing needs any more, once you agreed. Without it, it says how much they weigh. [Nothing is removed](#when-something-is-no-longer-published) when they may be the last there are |
 | `--dry-run` | Says what would be downloaded, and its size, and writes nothing there |
 | `--yes` | Without asking. Without a terminal, nothing is downloaded nor removed unless it is given |
@@ -1429,6 +1451,13 @@ and no link nor permission is needed: exFAT and FAT disks will do, but for files
 FAT, which are named as missing. `mirror.json` says what was asked for and what is there: no
 address, no path, no name of a user or a machine.
 
+The files of a system that is taken away go last, once `mirror.json` no longer names it. Stopped before
+that, the mirror still serves all its systems; stopped in the middle, those that stay, and the next
+`update` removes the rest. Which systems a file is for is noted before it is brought. FERRO does not know
+it of a file brought by a FERRO of before that did not note it, until an `update` finds that each system of
+the mirror needs it, or has another file for the same version. `--without-system` leaves the files it does
+not know, and says how many: only `--prune` removes them.
+
 ### When something is no longer published
 
 That is what a mirror is for: `ferro mirror update` goes on with what can still be had.
@@ -1443,7 +1472,8 @@ The exit code is 1 when a server did not answer, as it may the next time, and 0 
 there is no longer any.
 
 `--prune` removes nothing at all as long as one of these cannot be had, or a package that the mirror
-had, of a registry that is not here any more for instance: FERRO says which. A mirror of what is
+had, of a registry that is not here any more for instance: FERRO says which. `--without-system` still removes
+what was only for that system. A mirror of what is
 installed no longer asks for what is not installed on the machine that updates it: this is named
 before you agree. To keep a package whatever is installed, name it.
 
@@ -2421,6 +2451,8 @@ ferro brew deps --tree wget        # what needs what
 ferro brew missing                 # installed packages that lack something (exit code 1)
 ferro brew desc wget jq            # one line each
 ferro brew home wget               # the web page
+ferro brew fetch --deps wget       # downloaded and checked, to install it without a network
+ferro brew which-formula rg        # the packages that bring a command (exit code 1: none)
 ferro brew reinstall wget          # the version that is there, put back
 ferro brew install --last-intel wget   # on an Intel Mac, the last one Homebrew compiled for them
 ferro brew postinstall wget        # its steps after an installation, done again

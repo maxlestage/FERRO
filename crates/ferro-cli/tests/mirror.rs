@@ -215,3 +215,41 @@ fn the_settings_of_a_mirror_are_written_only_when_they_are_used() {
     assert_eq!(set("").0, 0);
     assert!(!std::fs::read_to_string(&file).unwrap().contains("mirror"));
 }
+
+#[test]
+fn a_system_is_taken_away_once_it_is_agreed_to() {
+    let world = World::new();
+    let place = world.mirror().display().to_string();
+    world.machine("keeper");
+    let two = ["--system", "arm64_tahoe", "--system", "x86_64_linux"];
+    let create = ["mirror", "create", &place, "tool", "--yes"];
+    world.ok("keeper", &[&create[..], &two].concat());
+    // The only file here that is for one of them alone.
+    let catalogs = world.mirror().join("homebrew/internal");
+    let its = catalogs.join("packages.arm64_tahoe.jws.json");
+    std::fs::create_dir_all(&catalogs).unwrap();
+    std::fs::write(&its, "{}").unwrap();
+
+    let update = ["mirror", "update", &place, "--without-system"];
+    let (code, said) = world.said("keeper", &[&update[..], &["arm64_sonoma"]].concat());
+    assert!(
+        code == 1 && said.contains("arm64_tahoe, x86_64_linux"),
+        "{said}"
+    );
+    let without = [&update[..], &["arm64_tahoe"]].concat();
+    let dry = world.ok("keeper", &[&without[..], &["--dry-run"]].concat());
+    assert!(
+        dry.contains("No longer for arm64_tahoe. To remove, as nothing else needs it: 1 file,"),
+        "{dry}"
+    );
+    // Nobody is there to agree.
+    assert_eq!(world.said("keeper", &without).0, 1);
+    assert!(its.exists());
+    let done = world.ok("keeper", &[&without[..], &["--yes"]].concat());
+    assert!(done.contains("removed      1 file"), "{done}");
+    assert!(!its.exists());
+    let (_, info) = world.json("keeper", &["mirror", "show", &place]);
+    assert_eq!(info["systems"].as_array().unwrap().len(), 1, "{info}");
+    assert_eq!(info["files"]["files"], 2, "{info}");
+    world.ok("keeper", &["mirror", "verify", &place]);
+}

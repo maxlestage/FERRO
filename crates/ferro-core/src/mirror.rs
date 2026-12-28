@@ -75,6 +75,13 @@ struct Document {
     /// `None`: it was never finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     made: Option<Made>,
+    /// The systems each file is there for, or was, by its SHA-256: written before it is brought.
+    /// One that is there and not here, which a FERRO of before brought, may be for any of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    known: BTreeMap<String, Vec<String>>,
+    /// The systems it is no longer for, until all that was only theirs is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leaving: Vec<String>,
 }
 
 /// What a mirror is to have.
@@ -218,6 +225,15 @@ pub struct Counted {
 }
 
 impl Counted {
+    /// Both.
+    pub fn and(self, other: &Counted) -> Counted {
+        Counted {
+            files: self.files + other.files,
+            bytes: self.bytes.saturating_add(other.bytes),
+            unknown: self.unknown + other.unknown,
+        }
+    }
+
     fn add(&mut self, bytes: Option<u64>) {
         self.files += 1;
         match bytes {
@@ -297,7 +313,28 @@ fn read(text: &[u8], place: &str) -> Result<Document, Error> {
         *name = printable(name, 300);
     }
     document.made.iter_mut().for_each(Made::clean);
+    let systems = document.known.values_mut().flatten();
+    systems
+        .chain(&mut document.leaving)
+        .for_each(|name| *name = printable(name, 300));
+    let mut known: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (digest, systems) in std::mem::take(&mut document.known) {
+        // Nobody else writes them in capitals: two names of one file are one.
+        if let Ok(digest) = Sha256Hex::parse(&digest) {
+            known.entry(digest.to_string()).or_default().extend(systems);
+        }
+    }
+    document.known = known;
     Ok(document)
+}
+
+impl Document {
+    /// Those it is for, or was, and those it is not quite rid of.
+    fn systems(&self) -> impl Iterator<Item = &String> {
+        let made = self.made.iter().flat_map(|made| &made.systems);
+        let made = made.map(|system| &system.system);
+        self.asked.systems.iter().chain(made).chain(&self.leaving)
+    }
 }
 
 impl Made {
@@ -312,7 +349,11 @@ impl Made {
         let files = std::mem::take(&mut self.files).into_iter();
         let files = files.map(|(digest, mut file)| {
             clean(&mut file.of);
-            (printable(&digest, 100), file)
+            let digest = match Sha256Hex::parse(&digest) {
+                Ok(digest) => digest.to_string(),
+                Err(_) => printable(&digest, 100),
+            };
+            (digest, file)
         });
         self.files = files.collect();
         for system in &mut self.systems {

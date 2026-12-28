@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 59],
+    pub history_list: [(&'static str, &'static str); 60],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.61 · ",
+        "Version 0.62 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.61: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.62: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1206,11 +1206,15 @@ pub const EN: Texts = Texts {
             "0.61",
             "OrbStack, Google Cloud, macFUSE, VirtualBox, Parallels, KiCad, GraalVM: 54 more applications of Homebrew install on Macs with an Apple processor. They finish by running a program of their vendor, or put files in a protected directory: FERRO shows every command, and asks before it runs any. A bundle now asks all its questions first, then installs without stopping; what you refuse is left out, and said.",
         ),
+        (
+            "0.62",
+            "FERRO starts on a Mac that has nothing else: until 0.61.1, its program for macOS needed a library of Homebrew, and did not start without it. The 200 packages most asked of Homebrew were installed for real on a Mac with an Apple processor: all work but one, which Homebrew itself has disabled. An application that does not answer no longer holds up its removal, a name such as python@3.14 is understood by nearly every command, and on a new Mac, what works only in the folder of Homebrew is installed after one question, which prepares that folder.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.61.",
+        lead: "Short answers, true to FERRO 0.62.",
     },
     faq_list: [
         (
@@ -1348,7 +1352,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.61 · ",
+        "Version 0.62 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2280,7 +2284,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.61 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.62 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2693,11 +2697,15 @@ pub const FR: Texts = Texts {
             "0.61",
             "OrbStack, Google Cloud, macFUSE, VirtualBox, Parallels, KiCad, GraalVM : 54 applications de Homebrew de plus s'installent sur les Mac à processeur Apple. Elles finissent par lancer un programme de leur éditeur, ou mettent des fichiers dans un dossier protégé : FERRO montre chaque commande, et demande avant d'en lancer une. Un bundle pose maintenant toutes ses questions d'abord, puis installe sans s'arrêter ; ce que vous refusez est laissé de côté, et c'est dit.",
         ),
+        (
+            "0.62",
+            "FERRO démarre sur un Mac qui n'a rien d'autre : jusqu'à la 0.61.1, son programme pour macOS avait besoin d'une bibliothèque de Homebrew, et ne démarrait pas sans elle. Les 200 paquets les plus demandés à Homebrew ont été installés pour de vrai sur un Mac à processeur Apple : tous marchent sauf un, que Homebrew lui-même a désactivé. Une application qui ne répond pas ne bloque plus sa désinstallation, un nom comme python@3.14 est compris par presque toutes les commandes, et sur un Mac neuf, ce qui ne marche que dans le dossier de Homebrew s'installe après une seule question, qui prépare ce dossier.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.61.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.62.",
     },
     faq_list: [
         (
@@ -2843,7 +2851,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.61 · ",
+        "Versión 0.62 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3763,7 +3771,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.61: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.62: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4173,11 +4181,15 @@ pub const ES: Texts = Texts {
             "0.61",
             "OrbStack, Google Cloud, macFUSE, VirtualBox, Parallels, KiCad, GraalVM: 54 aplicaciones más de Homebrew se instalan en los Mac con procesador Apple. Terminan ejecutando un programa de su editor, o ponen archivos en una carpeta protegida: FERRO muestra cada comando, y pregunta antes de ejecutar ninguno. Un bundle hace ahora todas sus preguntas primero y luego instala sin pararse; lo que rechazas se deja aparte, y se dice.",
         ),
+        (
+            "0.62",
+            "FERRO arranca en un Mac que no tiene nada más: hasta la 0.61.1, su programa para macOS necesitaba una biblioteca de Homebrew, y no arrancaba sin ella. Los 200 paquetes más pedidos a Homebrew se instalaron de verdad en un Mac con procesador Apple: todos funcionan menos uno, que el propio Homebrew ha desactivado. Una aplicación que no responde ya no bloquea su desinstalación, un nombre como python@3.14 lo entienden casi todos los comandos, y en un Mac nuevo, lo que solo funciona en la carpeta de Homebrew se instala tras una sola pregunta, que prepara esa carpeta.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.61.",
+        lead: "Respuestas breves, fieles a FERRO 0.62.",
     },
     faq_list: [
         (

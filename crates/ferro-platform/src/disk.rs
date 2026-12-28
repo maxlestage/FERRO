@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, SystemTime};
@@ -346,6 +347,35 @@ pub fn write_flushed(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     flush_file(&file)
 }
 
+/// A file has another content in one step, which is on the disk when this returns, and the
+/// permissions it had. What is written beside it first has a name of its own: nothing that
+/// somebody put there is followed or written over.
+pub fn replace_flushed(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let (aside, mut file) = loop {
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let aside = path.with_file_name(format!(".{name}.{}-{next}.tmp", std::process::id()));
+        match File::create_new(&aside) {
+            Ok(file) => break (aside, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    };
+    let done = file
+        .write_all(content.as_ref())
+        .and_then(|()| match fs::metadata(path) {
+            Ok(there) if there.is_file() => file.set_permissions(there.permissions()),
+            _ => Ok(()),
+        })
+        .and_then(|()| flush_file(&file))
+        .and_then(|()| fs::rename(&aside, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&aside);
+    }
+    done
+}
+
 /// Two things take each other's place in one step: at any moment, both names lead to
 /// something whole. Not every disk can.
 pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
@@ -355,10 +385,34 @@ pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_file_is_replaced_whole_and_nothing_else_is_written() {
+        let dir = std::env::temp_dir().join(format!("ferro-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (file, other) = (dir.join("ferro.toml"), dir.join("other"));
+        fs::write(&other, "of somebody").unwrap();
+        // The names that FERRO used before, and that anyone can guess.
+        for name in ["ferro.toml.tmp", ".ferro.toml.ferro.tmp"] {
+            symlink(&other, dir.join(name)).unwrap();
+        }
+        replace_flushed(&file, "one").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        replace_flushed(&file, "two").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o640);
+        assert_eq!(fs::read_to_string(&other).unwrap(), "of somebody");
+        // A failure leaves nothing.
+        fs::create_dir(dir.join("full")).unwrap();
+        fs::write(dir.join("full/file"), "").unwrap();
+        assert!(replace_flushed(&dir.join("full"), "three").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Before 5.8 the request for a whole disk says nothing, and FUSE does nothing of it.
     #[cfg(target_os = "linux")]
