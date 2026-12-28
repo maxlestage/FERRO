@@ -946,11 +946,48 @@ pub fn missing(prefix: &Prefix, keg: &Keg) -> Result<Vec<PathBuf>, BrewError> {
 /// and says which. Nothing is, when the packages themselves are not there: their disk may
 /// only be away, and every link is broken.
 pub fn prune(prefix: &Prefix) -> Result<Vec<PathBuf>, BrewError> {
-    let mut removed = Vec::new();
-    if !prefix.cellar().is_dir() {
-        return Ok(removed);
+    let (mut removed, dirs) = broken(prefix);
+    for link in &removed {
+        fs::remove_file(link).map_err(failed("remove", link))?;
     }
-    let mut dirs = Vec::new();
+    // Those inside a directory come after it.
+    let mut journal = Journal::new(prefix.staging());
+    for dir in dirs.into_iter().rev() {
+        journal.remove_empty_dir(&dir);
+        if !present(&dir) {
+            removed.push(dir);
+        }
+    }
+    Ok(removed)
+}
+
+/// The links that lead nowhere, which [`prune`] removes.
+pub fn broken_links(prefix: &Prefix) -> Vec<PathBuf> {
+    let mut links = broken(prefix).0;
+    links.sort();
+    links
+}
+
+/// What [`prune`] would remove: these links, then the directories that are empty without them.
+pub fn prunable(prefix: &Prefix) -> Vec<PathBuf> {
+    let (mut gone, dirs) = broken(prefix);
+    gone.sort();
+    for dir in dirs.into_iter().rev() {
+        let left = entries(&dir).into_iter().map(|(name, _)| name);
+        let mut left = left.filter(|name| name != ".DS_Store" && !gone.contains(&dir.join(name)));
+        if left.next().is_none() && fs::read_dir(&dir).is_ok() {
+            gone.push(dir);
+        }
+    }
+    gone
+}
+
+/// The links that lead nowhere, and all the directories where links are made.
+fn broken(prefix: &Prefix) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut links, mut dirs) = (Vec::new(), Vec::new());
+    if !prefix.cellar().is_dir() {
+        return (links, dirs);
+    }
     let mut stack: Vec<PathBuf> = DIRECTORIES
         .iter()
         .chain(&["Frameworks", "libexec"])
@@ -965,20 +1002,18 @@ pub fn prune(prefix: &Prefix) -> Result<Vec<PathBuf>, BrewError> {
                 stack.push(path.clone());
                 dirs.push(path);
             } else if kind.is_symlink() && leads_nowhere(&path) {
-                fs::remove_file(&path).map_err(failed("remove", &path))?;
-                removed.push(path);
+                links.push(path);
             }
         }
     }
-    // Those inside a directory come after it.
-    let mut journal = Journal::new(prefix.staging());
-    for dir in dirs.into_iter().rev() {
-        journal.remove_empty_dir(&dir);
-        if !present(&dir) {
-            removed.push(dir);
-        }
-    }
-    Ok(removed)
+    // The former names of applications.
+    let caskroom = prefix.root().join("Caskroom");
+    let former = entries(&caskroom)
+        .into_iter()
+        .map(|(name, kind)| (caskroom.join(name), kind));
+    let former = former.filter(|(path, kind)| kind.is_symlink() && leads_nowhere(path));
+    links.extend(former.map(|(path, _)| path));
+    (links, dirs)
 }
 
 /// Whether a link is surely broken, and not only out of this user's reach.
@@ -1748,7 +1783,14 @@ mod tests {
                 "var/data/empty/",
             ],
         );
-        let removed = prune(&prefix).unwrap();
+        let found = broken_links(&prefix);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found.iter().all(|link| present(link)));
+        let mut would = prunable(&prefix);
+        let mut removed = prune(&prefix).unwrap();
+        would.sort();
+        removed.sort();
+        assert_eq!(removed, would);
         assert_eq!(removed.len(), 7);
         for gone in ["bin/broken", "lib/a", "opt/gone", "etc/mine"] {
             assert!(removed.contains(&prefix.root().join(gone)), "{gone}");

@@ -10,7 +10,7 @@ use ferro_core::homebrew::brewfile::{Brewfile, FormulaEntry, Restart};
 use ferro_core::homebrew::cask::Greedy;
 use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::look::{Pattern, Where};
-use ferro_core::homebrew::plan::{Mode, Plan, is_another, other_tap};
+use ferro_core::homebrew::plan::{Mode, Plan, other_tap};
 use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
@@ -64,17 +64,8 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("post_install") => "postinstall",
             Some("exec" | "x") => return exec_words(arguments, at),
             Some("doctor" | "dr") => {
-                let list = arguments.iter().skip(at + 1).any(|a| a == "--list-checks");
-                if list {
-                    let asked = "doctor --list-checks";
-                    arguments.splice(at.., ["not-here", "--", asked].map(OsString::from));
-                    return arguments;
-                }
-                // The whole installation is checked at once.
-                arguments.retain(|a| {
-                    let a = a.to_str().unwrap_or_default();
-                    !a.starts_with("check_") && !matches!(a, "-D" | "--audit-debug")
-                });
+                arguments.retain(|a| a != "-D" && a != "--audit-debug");
+                in_our_words(&mut arguments, at);
                 arguments.remove(at - 1);
                 arguments[at - 1] = "doctor".into();
                 return arguments;
@@ -491,7 +482,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
         ("exec", "--sandbox" | "--deny-network") => {
             "it runs a command as your shell would, with other packages"
         }
-        ("doctor", "--list-checks") => "`ferro doctor` checks the whole installation at once",
         (
             "install" | "reinstall" | "upgrade" | "fetch",
             "-s"
@@ -537,7 +527,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
         ("bundle", "--sandbox" | "--deny-network") => {
             "it runs a command as your shell would, with other variables"
         }
-        ("cleanup", "--prune-prefix") => "the links FERRO made for a package go with it",
         _ => return None,
     })
 }
@@ -1107,10 +1096,15 @@ pub fn run(
                 }
             }
         }
-        BrewCommand::Cleanup { packages, dry_run } => {
+        BrewCommand::Cleanup {
+            packages,
+            dry_run,
+            prune_prefix,
+        } => {
+            let all = packages.is_empty();
             // Nothing is kept of the applications that were there before.
             let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
-            let nothing = packages.is_empty() && !casks.is_empty();
+            let nothing = *prune_prefix || packages.is_empty() && !casks.is_empty();
             // `brew` says what it frees: it is weighed while it is there.
             let weighed = match as_brew() && !out.json && !nothing {
                 true => {
@@ -1129,8 +1123,16 @@ pub fn run(
                 true => Vec::new(),
                 false => ferro.brew_cleanup_of(&packages, *dry_run)?,
             };
+            let pruned = match all {
+                true => ferro.brew_prune(*dry_run)?,
+                false => Vec::new(),
+            };
+            if !out.json {
+                brewsay::pruned(ferro, &pruned, *dry_run, out)?;
+            }
             if out.json {
-                out.json(&json!({ "removed": removed, "dry_run": dry_run }));
+                let said = json!({ "removed": removed, "pruned": pruned, "dry_run": dry_run });
+                out.json(&said);
             } else if !weighed.is_empty() {
                 brewsay::cleanup(&weighed, *dry_run, out);
             } else {
@@ -1138,8 +1140,11 @@ pub fn run(
                     let verb = if *dry_run { "would go" } else { "removed" };
                     out.line(&format!("{name} {version}  {verb}"));
                 }
-                if removed.is_empty() {
-                    out.hint("No previous version is left.");
+                if removed.is_empty() && pruned.is_empty() {
+                    out.hint(match prune_prefix {
+                        true => "No link leads nowhere.",
+                        false => "No previous version is left.",
+                    });
                 }
             }
         }
@@ -2193,33 +2198,6 @@ pub fn index_or_receipts(ferro: &Ferro, out: &Output) -> Option<Index> {
         .ok()
 }
 
-/// All that an installed package needs; as its receipt says when it is not the version
-/// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
-pub fn needs(
-    ferro: &Ferro,
-    index: Option<&Index>,
-    installed: &Installed,
-) -> Result<Vec<String>, Error> {
-    let name = &installed.keg.name;
-    let Some(index) = index.filter(|_| !is_another(installed)) else {
-        return ferro.brew_needs(installed);
-    };
-    let current = index.get(name)?;
-    if current.is_none_or(|f| f.version != installed.keg.version)
-        && installed.receipt.needed().is_some()
-    {
-        return ferro.brew_needs(installed);
-    }
-    match index.closure(std::slice::from_ref(name)) {
-        Ok(all) => {
-            let all = all.into_iter().map(|f| f.name);
-            Ok(all.filter(|n| n != name).collect())
-        }
-        Err(BrewError::Missing { .. }) => ferro.brew_needs(installed),
-        Err(error) => Err(error.into()),
-    }
-}
-
 /// What the package `name` needs itself; as it was when it was installed, if the catalog
 /// does not have it.
 pub fn dependencies(
@@ -3269,10 +3247,11 @@ mod tests {
         assert_eq!(read("ferro brew --prefix jq"), "ferro brew prefix jq");
         assert_eq!(read("ferro brew --repo"), "ferro brew repository");
         assert_eq!(read("ferro brew doctor"), "ferro doctor");
-        assert_eq!(read("ferro brew doctor -D check_for_x"), "ferro doctor");
+        let asked = "ferro brew doctor -D check_missing_deps";
+        assert_eq!(read(asked), "ferro doctor check_missing_deps");
         assert_eq!(
             read("ferro brew doctor --list-checks"),
-            "ferro brew not-here -- doctor --list-checks"
+            "ferro doctor --list-checks"
         );
         assert_eq!(
             read("ferro brew vulns --deps jq"),

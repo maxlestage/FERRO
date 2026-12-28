@@ -12,9 +12,7 @@ use ferro_core::{Among, BrewNeeds, Error, Ferro, Kind};
 use serde_json::json;
 
 use crate::args::{BrewDeps, BrewKind, BrewListed, BrewUses};
-use crate::brew::{
-    as_brew, index_or_receipts, installed_names, names, needs, show_tree, tree_json,
-};
+use crate::brew::{as_brew, index_or_receipts, installed_names, names, show_tree, tree_json};
 use crate::cask;
 use crate::output::{Output, size};
 
@@ -182,7 +180,7 @@ fn deps_of_all(ferro: &Ferro, out: &Output) -> Result<(), Error> {
     let mut all = serde_json::Map::new();
     let index = index_or_receipts(ferro, out);
     for installed in ferro.brew_list()? {
-        let needs = needs(ferro, index.as_ref(), &installed)?;
+        let needs = ferro.brew_needs_now(index.as_ref(), &installed)?;
         let name = installed.keg.name;
         out.line(&format!("{name}: {}", needs.join(" ")));
         all.insert(name, json!(needs));
@@ -360,7 +358,7 @@ pub fn missing(
         if is_named(&installed.keg.name) {
             say(
                 &installed.keg.name,
-                needs(ferro, index.as_ref(), installed)?,
+                ferro.brew_needs_now(index.as_ref(), installed)?,
             );
         }
     }

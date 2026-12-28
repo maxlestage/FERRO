@@ -1471,15 +1471,50 @@ fn own(
         Command::Doctor {
             report: Some(file), ..
         } => write_report(&ferro.report()?, file, out)?,
-        Command::Doctor { fix, yes, .. } => {
-            let mut checks = ferro.doctor();
-            // Those who only have packages of Homebrew need no other directory on the PATH.
-            if brew::as_brew() && ferro.list().is_ok_and(|own| own.is_empty()) {
-                checks.retain(|check| check.name != "PATH");
+        Command::Doctor {
+            list_checks: true, ..
+        } => {
+            let names = ferro_core::CHECKS.map(|name| match brew::as_brew() {
+                true => format!("check_{}", name.to_lowercase().replace('-', "_")),
+                false => name.to_owned(),
+            });
+            names.iter().for_each(|name| out.line(name));
+            out.json_only(&names.as_slice());
+        }
+        Command::Doctor {
+            fix,
+            yes,
+            checks: asked,
+            ..
+        } => {
+            let mut only = Vec::new();
+            for name in asked {
+                let known = ferro_core::check_named(name);
+                only.push(known.ok_or_else(|| ferro_core::Error::UnknownCheck(name.clone()))?);
             }
+            // Those who only have packages of Homebrew need nothing of what FERRO needs for its
+            // own: another directory on the PATH, the tools that build.
+            let as_brew = brew::as_brew();
+            let brew_alone = as_brew && ferro.list().is_ok_and(|own| own.is_empty());
+            let look = |ferro: &Ferro| {
+                let mut checks = ferro.doctor();
+                checks.retain(|check| {
+                    let name = ferro_core::check_named(check.name).unwrap_or(check.name);
+                    let of_ferro = ["PATH", "build-tools", "build-isolation"].contains(&name);
+                    (only.is_empty() || only.contains(&name)) && !(brew_alone && of_ferro)
+                });
+                checks
+            };
+            let checks = look(ferro);
             if !*fix {
-                let broken = checks.iter().any(|c| c.status == Status::Failure);
-                if out.json {
+                // As with Homebrew, `brew doctor` fails as soon as there is something to say.
+                let broken = checks.iter().any(|c| match as_brew {
+                    true => c.status != Status::Ok,
+                    false => c.status == Status::Failure,
+                });
+                if out.json && as_brew {
+                    out.json(&brewsay::findings(&checks));
+                } else if out.json {
                     out.json(&checks);
                 } else {
                     out.doctor(&checks);
@@ -1520,7 +1555,7 @@ fn own(
                     }
                 }
             }
-            let after = ferro.doctor();
+            let after = look(ferro);
             let broken = after.iter().any(|c| c.status == Status::Failure);
             if out.json {
                 out.json(&json!({ "before": checks, "applied": applied, "after": after }));

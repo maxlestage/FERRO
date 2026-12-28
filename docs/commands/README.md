@@ -2225,10 +2225,11 @@ Without packages, the installed ones of FERRO's own registries are checked; with
 installing them would meet, before anything is downloaded. Exit code 1 when there
 is a conflict.
 
-## `ferro doctor [--fix [--yes] | --report [<file>]]`
+## `ferro doctor [<check>]... [--fix [--yes] | --report [<file>] | --list-checks]`
 
 Checks FERRO and its environment, and says what to do about each problem. Exits with
-`1` when something is broken; warnings do not fail it.
+`1` when something is broken; warnings do not fail it. With the names of some checks
+(`ferro doctor PATH links`), only these are told; `--list-checks` gives the names.
 
 | Check | What it looks at | Correction |
 |---|---|---|
@@ -2239,6 +2240,9 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
 | leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
+| missing | what installed packages and applications of Homebrew need, and is not here (only when there are some) | advice: `ferro brew install` |
+| links | links in the prefix of Homebrew that lead nowhere (only when there are some) | advice: `ferro brew cleanup` |
+| unlinked | packages of Homebrew whose commands are not in the prefix, though nothing keeps them out of it (only when there are some) | advice: `ferro brew link` |
 | libraries | programs of Homebrew's packages that may not start, a library they load not being here: see [`ferro brew linkage`](../homebrew/README.md#the-libraries-that-programs-load) (only when there are some) | advice: `ferro brew upgrade`, or `ferro brew reinstall` |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
 | unmanaged | files in `bin/` no package of FERRO put there | none: they are yours, FERRO leaves them |

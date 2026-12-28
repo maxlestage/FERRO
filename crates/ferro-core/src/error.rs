@@ -6,6 +6,8 @@ pub enum Error {
     Homebrew(Box<ferro_brew::BrewError>),
     #[error("Homebrew publishes no packages for this system")]
     NoHomebrew,
+    #[error("Unknown check '{0}'. `doctor --list-checks` lists the available checks")]
+    UnknownCheck(String),
     #[error(
         "the packages of Homebrew are turned off, by FERRO_HOMEBREW=0 or by the settings (`ferro config set homebrew.enabled true` turns them on)"
     )]

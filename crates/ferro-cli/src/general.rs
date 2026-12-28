@@ -433,6 +433,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
             let command = BrewCommand::Cleanup {
                 packages: Vec::new(),
+                prune_prefix: false,
                 dry_run: *dry_run,
             };
             both(ferro, cli, Some(&cli.command), out, |ferro, out| {

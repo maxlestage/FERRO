@@ -396,6 +396,12 @@ pub enum Command {
     /// Check the installation and its environment (PATH, duplicates, dependencies,
     /// permissions, disk, leftovers, architecture), and propose corrections
     Doctor {
+        /// Only these checks (see `--list-checks`)
+        #[arg(value_name = "CHECK")]
+        checks: Vec<String>,
+        /// The names of the checks, and nothing else
+        #[arg(long, conflicts_with_all = ["checks", "fix", "report"])]
+        list_checks: bool,
         /// Apply the corrections FERRO proposes, after showing them
         #[arg(long)]
         fix: bool,
@@ -409,7 +415,7 @@ pub enum Command {
             value_name = "FILE",
             num_args = 0..=1,
             default_missing_value = "ferro-report.md",
-            conflicts_with = "fix"
+            conflicts_with_all = ["fix", "checks"]
         )]
         report: Option<std::path::PathBuf>,
     },
@@ -1467,9 +1473,13 @@ pub enum BrewCommand {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
-    /// Remove the versions kept to go back to, of all packages or of some
+    /// Remove the versions kept to go back to, of all packages or of some; and, of all, the
+    /// links that lead nowhere
     Cleanup {
         packages: Vec<String>,
+        /// Only the links that lead nowhere, and the empty directories
+        #[arg(long, conflicts_with = "packages")]
+        prune_prefix: bool,
         #[arg(short = 'n', long)]
         dry_run: bool,
     },

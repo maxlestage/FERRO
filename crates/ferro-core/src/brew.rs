@@ -670,6 +670,33 @@ impl Ferro {
         Ok(self.brew_place()?.prefix.dependencies(package))
     }
 
+    /// All that an installed package needs; as its receipt says when it is not the version
+    /// that Homebrew publishes, or when Homebrew no longer publishes it, or never did.
+    pub fn brew_needs_now(
+        &self,
+        index: Option<&Index>,
+        installed: &Installed,
+    ) -> Result<Vec<String>, Error> {
+        let name = &installed.keg.name;
+        let Some(index) = index.filter(|_| !ferro_brew::plan::is_another(installed)) else {
+            return self.brew_needs(installed);
+        };
+        let current = index.get(name)?;
+        if current.is_none_or(|f| f.version != installed.keg.version)
+            && installed.receipt.needed().is_some()
+        {
+            return self.brew_needs(installed);
+        }
+        match index.closure(std::slice::from_ref(name)) {
+            Ok(all) => {
+                let all = all.into_iter().map(|f| f.name);
+                Ok(all.filter(|n| n != name).collect())
+            }
+            Err(BrewError::Missing { .. }) => self.brew_needs(installed),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// The name of a package given by any of its names, installed or not.
     pub fn brew_name(&self, name: &str) -> Result<String, Error> {
         match self.brew_installed(name)? {
@@ -2160,6 +2187,23 @@ impl Ferro {
     /// Removes the versions kept to go back to; returns what they were.
     pub fn brew_cleanup(&mut self, dry_run: bool) -> Result<Vec<(String, String)>, Error> {
         self.brew_cleanup_of(&[], dry_run)
+    }
+
+    /// Removes the links of the prefix that lead nowhere and its empty directories, and says
+    /// which; or which it would, with `dry_run`.
+    pub fn brew_prune(&mut self, dry_run: bool) -> Result<Vec<PathBuf>, Error> {
+        if dry_run {
+            self.hold_to_look()?;
+            return Ok(ferro_brew::link::prunable(&self.brew_place()?.prefix));
+        }
+        self.lock_to_clean()?;
+        let place = self.brew_place()?;
+        // No package at all: the prefix may not even be possible to write in.
+        if !place.prefix.cellar().is_dir() {
+            return Ok(Vec::new());
+        }
+        let _alone = self.brew_settle(&place)?;
+        Ok(ferro_brew::link::prune(&place.prefix)?)
     }
 
     /// The same of these packages alone; of none, of all.

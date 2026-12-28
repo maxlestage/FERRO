@@ -282,6 +282,10 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   command that `brew` does not have is an `Unknown command`;
 - `cleanup` says what it frees, `autoremove` what goes, `services` the label of what it starts or
   stops, and `doctor` only what is to be looked at, or `Your system is ready to brew.`;
+- `brew doctor` fails as soon as there is something to look at, `--json` has the form of Homebrew's
+  (`{"tier", "findings"}`), and `--list-checks` gives the checks of FERRO, which can be named. The
+  names of Homebrew are understood for those that look at the same thing (`check_missing_deps`,
+  `check_for_broken_symlinks`, `check_for_unlinked_but_not_keg_only`, `check_deprecated_disabled`);
 
 - when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
   `install` print nothing on the standard output: they say it on the standard error;
@@ -429,7 +433,9 @@ working on that package, FERRO leaves it as it is, for the next command, as it d
 a change that cannot be undone; the other packages can still be changed.
 
 After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
-back to it, `ferro brew cleanup` removes it.
+back to it, `ferro brew cleanup` removes it. Without the name of a package, it also removes the
+links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
+does (`--prune-prefix`: only these; `-n` shows them).
 
 ## When the catalog has moved on
 

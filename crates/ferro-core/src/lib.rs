@@ -103,7 +103,7 @@ pub use check::{ArtifactCheck, ArtifactOrigin, CheckOptions, FormulaCheck, Given
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
 pub use diagnose::Fix;
-pub use doctor::{Check, Status};
+pub use doctor::{CHECKS, Check, Status, check_named};
 pub use environ::{
     DirectoryVersion, EnvDifference, Environment, PathEntry, ServiceVariables, Variable,
 };

@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use ferro_core::homebrew::plan::{Mode, Plan};
-use ferro_core::{Error, Ferro, Newcomer, News};
+use ferro_core::{Check, Error, Ferro, Newcomer, News, Status};
+use serde_json::{Value, json};
 
 use crate::brew::as_brew;
 use crate::output::Output;
@@ -287,6 +288,48 @@ pub fn cleanup(kegs: &[(PathBuf, u64, u64)], dry_run: bool, out: &Output) {
             size(all)
         ));
     }
+}
+
+/// The links that led nowhere, as Homebrew says it.
+pub fn pruned(ferro: &Ferro, pruned: &[PathBuf], dry_run: bool, out: &Output) -> Result<(), Error> {
+    if pruned.is_empty() {
+        return Ok(());
+    }
+    if dry_run {
+        for path in pruned {
+            let what = match path.is_symlink() {
+                true => "broken link",
+                false => "empty directory",
+            };
+            out.line(&format!("Would remove ({what}): {}", path.display()));
+        }
+        return Ok(());
+    }
+    let prefix = ferro.brew_place()?.prefix;
+    let paths = counted(pruned.len(), "link or directory", "links and directories");
+    out.line(&format!("Pruned {paths} from {}", prefix.root().display()));
+    Ok(())
+}
+
+/// `brew doctor --json`: what there is to look at, in the form of Homebrew.
+pub fn findings(checks: &[Check]) -> Value {
+    let to_see = checks.iter().filter(|check| check.status != Status::Ok);
+    let findings = to_see.map(|check| {
+        let remediation = check.fix.as_deref().map(|fix| {
+            // What is between ` in it, when it is a command.
+            let commands = fix.split('`').skip(1).step_by(2);
+            let commands = commands.filter(|c| c.starts_with("ferro ") || c.starts_with("brew "));
+            json!({ "commands": commands.collect::<Vec<_>>(), "text": fix })
+        });
+        json!({
+            "text": format!("{}: {}", check.name, check.detail),
+            "tier": 1,
+            "affects": [],
+            "links": [],
+            "remediation": remediation,
+        })
+    });
+    json!({ "tier": 1, "findings": findings.collect::<Vec<_>>() })
 }
 
 #[cfg(test)]

@@ -409,6 +409,13 @@ fn an_option_that_ferro_does_not_have_is_answered() {
     world.said("cleanup -n -s --prune=all", 0);
     world.said("cleanup -n --prune 30", 0);
     assert_eq!(world.brew("cleanup -n"), "old 1  would go");
+    let bin = world.dir.path().join("prefix/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("nowhere", bin.join("lost")).unwrap();
+    let would = world.brew("cleanup -n --prune-prefix");
+    assert!(would.starts_with("Would remove (broken link): ") && would.ends_with("/bin/lost"));
+    assert!(world.brew("cleanup --prune-prefix").starts_with("Pruned "));
+    assert!(bin.join("lost").symlink_metadata().is_err());
     assert_eq!(world.brew("cleanup -n old app"), "old 1  would go");
     assert_eq!(world.brew("cleanup -n app"), "");
     assert_eq!(world.brew("cleanup -n viewer"), "");
@@ -1105,12 +1112,29 @@ fn applications_that_call_brew_find_the_words_they_look_for() {
     let taps: Value = serde_json::from_str(&out).unwrap();
     assert_eq!([&taps[0]["trusted"], &taps[1]["trusted"]], [true, false]);
 
-    // Only what is to be looked at, on the standard error.
-    let [out, err] = brew("doctor", 0);
-    match err.is_empty() {
-        true => assert_eq!(out, "Your system is ready to brew.\n"),
-        false => assert!(out.is_empty() && err.starts_with("Warning: "), "{out}{err}"),
-    }
+    // Only what is to be looked at, on the standard error, and it fails.
+    let [out, err] = brew("doctor", 1);
+    assert!(out.is_empty(), "{out}");
+    let unlinked = "Warning: unlinked: their commands are not in the prefix: app, base, lib\n";
+    assert!(err.starts_with(unlinked), "{err}");
+    let [out, _] = brew("doctor check_access_directories check_user_path_1", 0);
+    assert_eq!(out, "Your system is ready to brew.\n");
+    let [out, _] = brew("doctor --json check_for_unlinked_but_not_keg_only", 1);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    let (finding, tier) = (&said["findings"][0], &said["tier"]);
+    assert_eq!(
+        (said["findings"].as_array().unwrap().len(), tier),
+        (1, &json!(1))
+    );
+    let command = finding["remediation"]["commands"][0].as_str().unwrap();
+    assert_eq!(command, "ferro brew link app base lib");
+    let [out, _] = brew("doctor --json check_access_directories", 0);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said, json!({ "tier": 1, "findings": [] }));
+    let [out, _] = brew("doctor --list-checks", 0);
+    assert!(out.contains("check_links\n") && !out.contains(' '), "{out}");
+    let [_, err] = brew("doctor check_nothing", 1);
+    assert!(err.contains("Unknown check 'check_nothing'"), "{err}");
 }
 
 /// An option that was not chosen, as Cork gives it.

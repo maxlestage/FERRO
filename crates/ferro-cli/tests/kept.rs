@@ -940,3 +940,26 @@ fn a_part_of_a_tree_is_shown_once_when_it_is_asked() {
     let once = world.ok("brew deps --tree --prune app");
     assert_eq!(once, format!("{whole} (PRUNED)\n"));
 }
+
+#[test]
+fn the_doctor_looks_at_what_that_of_homebrew_does() {
+    let Some(world) = World::new() else { return };
+    let formulas = [("app", &["lib"][..]), ("lib", &[])];
+    let formulas = formulas.map(|(name, needs)| world.formula(name, "1", needs));
+    world.write(2, formulas.to_vec());
+    world.ok("brew install app");
+    let checks = "check_missing_deps check_for_broken_symlinks check_for_unlinked_but_not_keg_only";
+    let ready = "Your system is ready to brew.\n";
+    assert_eq!(world.brew(&format!("doctor {checks}")).1, ready);
+
+    world.ok("brew uninstall --ignore-dependencies lib");
+    let (good, _, err) = world.brew(&format!("doctor {checks}"));
+    let told = "missing: what these need is not installed: app (lib)\n  `ferro brew install lib`";
+    assert!(!good && err.contains(told), "{err}");
+    // `ferro doctor` says it, and does not fail for a warning.
+    let (good, out, _) = world.ferro("doctor missing links");
+    assert!(good && out.contains("app (lib)"), "{out}");
+    assert!(!out.contains("database"), "{out}");
+    world.ok("brew install lib");
+    assert_eq!(world.brew(&format!("doctor {checks}")).1, ready);
+}
