@@ -152,6 +152,9 @@ END
     check "brew uninstall gettext: refused in the same words" test "$theirs" = "$ours"
     check "brew nothere: unknown to both" diff <(brew nothere 2>&1 | grep -o "Unknown command: brew nothere") \
         <(FERRO_AS_BREW=1 "$ferro" brew nothere 2>&1 | grep -o "Unknown command: brew nothere")
+    # 1 when there are some, as with the real one.
+    ours=$(FERRO_AS_BREW=1 "$ferro" brew vulns --severity critical --fix-type=released --json | grep -c '"skipped_formulae"')
+    check "brew vulns --severity critical: in the form of Homebrew" test "$ours" = 1
     brew unlink tree > /dev/null
     check "brew link --dry-run tree" diff <(brew link --dry-run tree | grep "^$prefix" | sort) \
         <("$ferro" brew link --dry-run tree | grep "^$prefix" | sort)

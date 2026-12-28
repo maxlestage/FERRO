@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 72],
+    pub history_list: [(&'static str, &'static str); 73],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.74 · ",
+        "Version 0.75 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.74: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.75: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1258,11 +1258,15 @@ pub const EN: Texts = Texts {
             "0.74",
             "Cork, Applite and WailBrew, the applications that show Homebrew in windows, go on with FERRO as brew: under this name, it says what it does in the words they follow.",
         ),
+        (
+            "0.75",
+            "brew update tells which packages and applications are new, and brew vulns, like ferro audit --vulnerabilities, keeps only the severe ones or those that a version corrects. pyinfra, Chef and Puppet go on with FERRO as brew.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.74.",
+        lead: "Short answers, true to FERRO 0.75.",
     },
     faq_list: [
         (
@@ -1400,7 +1404,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.74 · ",
+        "Version 0.75 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2332,7 +2336,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.74 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.75 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2797,11 +2801,15 @@ pub const FR: Texts = Texts {
             "0.74",
             "Cork, Applite et WailBrew, les applications qui montrent Homebrew dans des fenêtres, continuent avec FERRO à la place de brew : sous ce nom, il dit ce qu'il fait avec les mots qu'elles suivent.",
         ),
+        (
+            "0.75",
+            "brew update annonce les paquets et les applications qui sont nouveaux ; brew vulns, comme ferro audit --vulnerabilities, peut ne garder que les failles graves ou celles qu'une version corrige. pyinfra, Chef et Puppet continuent avec FERRO à la place de brew.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.74.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.75.",
     },
     faq_list: [
         (
@@ -2947,7 +2955,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.74 · ",
+        "Versión 0.75 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3867,7 +3875,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.74: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.75: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4329,11 +4337,15 @@ pub const ES: Texts = Texts {
             "0.74",
             "Cork, Applite y WailBrew, las aplicaciones que muestran Homebrew en ventanas, siguen con FERRO en lugar de brew: con ese nombre, dice lo que hace con las palabras que ellas siguen.",
         ),
+        (
+            "0.75",
+            "brew update anuncia los paquetes y las aplicaciones nuevos; brew vulns, como ferro audit --vulnerabilities, puede quedarse solo con las vulnerabilidades graves o con las que una versión corrige. pyinfra, Chef y Puppet siguen con FERRO en lugar de brew.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.74.",
+        lead: "Respuestas breves, fieles a FERRO 0.75.",
     },
     faq_list: [
         (

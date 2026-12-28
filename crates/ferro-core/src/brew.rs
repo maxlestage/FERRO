@@ -34,6 +34,7 @@ use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
+use crate::brewnews::News;
 use crate::brewsettings::Addresses;
 use crate::graph::{Kind, Names};
 use crate::health;
@@ -341,16 +342,26 @@ impl Ferro {
 
     /// Downloads the catalog of Homebrew if a newer one is published.
     pub fn brew_update(&self) -> Result<Refreshed, Error> {
+        Ok(self.brew_update_with_news()?.0)
+    }
+
+    /// The same, with what the new catalog has that the one before it had not.
+    pub fn brew_update_with_news(&self) -> Result<(Refreshed, News), Error> {
         let store = self.brew_store(&self.brew_tag()?);
-        if let Ok(Some(current)) = store.open() {
-            self.brew_keep_all(&current);
+        let before = store.open().ok().flatten();
+        if let Some(current) = &before {
+            self.brew_keep_all(current);
         }
         let refreshed = self.brew_refresh(&store, &self.downloader()?)?;
+        let mut news = News::default();
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
             self.brew_from_mirror(refreshed, &index);
+            if let (Some(before), Refreshed::New | Refreshed::Mirrored) = (&before, refreshed) {
+                news = News::between(before, &index)?;
+            }
         }
-        Ok(refreshed)
+        Ok((refreshed, news))
     }
 
     /// From the first address that answers.

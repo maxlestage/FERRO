@@ -3609,6 +3609,30 @@ fn audit_lists_the_known_vulnerabilities() {
     assert_eq!(report["skipped_formulae"], serde_json::json!(["other"]));
     assert_eq!(report["complete"], false);
 
+    // Only those that are asked for count, and it is told that there are others.
+    for (asked, code, left, shown) in [
+        (&["--severity", "low"][..], 3, 0, "2 vulnerabilities known"),
+        (&["--fix-available"], 3, 1, "1 vulnerability known"),
+        (&["--no-fix-available"], 3, 1, "1 vulnerability left out"),
+        (
+            &["--severity", "critical", "--fix-available"],
+            0,
+            2,
+            "none known of those asked for. 2 vulnerabilities left out",
+        ),
+    ] {
+        let asked = [&["library"], asked].concat();
+        let output = vulnerabilities(&world, &asked);
+        let printed = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(code), "{asked:?} {printed}");
+        assert!(printed.contains(shown), "{asked:?} {printed}");
+        let output = vulnerabilities(&world, &[&asked[..], &["--json"]].concat());
+        let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+        assert_eq!(report["left_out"]["vulnerabilities"], left, "{asked:?}");
+        assert_eq!(report["checked"], 1);
+        assert_eq!(report["vulnerable"], u8::from(code == 3));
+    }
+
     let output = vulnerabilities(&world, &["library", "--json"]);
     assert_eq!(output.status.code(), Some(3));
     let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();

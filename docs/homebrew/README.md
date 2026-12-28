@@ -270,7 +270,7 @@ ferro brew unalias up2 big
 ### Programs that call `brew`
 
 Once `brew` is FERRO, Ansible (`community.general.homebrew`, `homebrew_cask`, `homebrew_tap`,
-`homebrew_services`), Salt, topgrade, Raycast, nix-darwin, oh-my-zsh,
+`homebrew_services`), Salt, Chef, Puppet, pyinfra, topgrade, Raycast, nix-darwin, oh-my-zsh,
 ruby-build and python-build go on, and so do Cork, Applite and WailBrew, which show Homebrew in
 windows. They read what `brew` prints, so that FERRO has its words under this name:
 
@@ -295,12 +295,19 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
 - `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
   of Homebrew (`==> Would install 2 formulae:`), which Raycast shows, and `brew config` begins
   with the lines of its own (`HOMEBREW_PREFIX: …`);
+- `brew update` lists the packages that are new since the last one (`==> New Formulae`), the
+  applications for those who have some (`==> New Casks`), then what is behind here, as WailBrew
+  reads it. `ferro brew update` lists the first 20 of each, and `--json` all of them
+  (`new_formulae`, `new_casks`);
+- `brew vulns` takes `--severity`, `--fix-available`, `--no-fix-available` and
+  `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
+  sources, which FERRO does not read. One that nobody rated is never left out;
 - `brew vulns --json` has the form of Homebrew's, and exits with 1 when there are some. `complete`
   is `true` only when nothing is unknown, which is
   [rare](../commands/README.md#ferro-audit---vulnerabilities-package).
 
-Ansible, Salt and topgrade were run for this, on Linux, with FERRO as `brew`; for the others, their
-code was read, and each command they give was run.
+Ansible, Salt, pyinfra and topgrade were run for this, on Linux, with FERRO as `brew`; for the
+others, their code was read, and each command they give was run.
 
 ### A command that is not there, or not installed
 
@@ -339,6 +346,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
 | `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
+| `HOMEBREW_NO_UPDATE_REPORT_NEW` | Leaves out of `brew update` the packages and applications that are new |
 | `HOMEBREW_CASK_OPTS` | Uses its directories, its language, `--require-sha` and `--no-binaries` |
 | `HOMEBREW_NO_EMOJI`, `HOMEBREW_INSTALL_BADGE` | Under the name of `brew`: nothing, or this, before what was installed |
 | `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |

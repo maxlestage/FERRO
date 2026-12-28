@@ -447,6 +447,21 @@ pub enum Command {
         /// `brew vulns --json`; exits with 1 when there are some
         #[arg(long, requires = "vulnerabilities")]
         as_homebrew: bool,
+        /// With `--vulnerabilities`: only those rated so, or worse, and those nobody rated
+        #[arg(long, value_name = "LEVEL", requires = "vulnerabilities", ignore_case = true,
+              value_parser = ["low", "medium", "high", "critical"])]
+        severity: Option<String>,
+        /// With `--vulnerabilities`: only those that a published version corrects, or is
+        /// said to
+        #[arg(
+            long,
+            requires = "vulnerabilities",
+            conflicts_with = "no_fix_available"
+        )]
+        fix_available: bool,
+        /// With `--vulnerabilities`: only those that no published version is said to correct
+        #[arg(long, requires = "vulnerabilities")]
+        no_fix_available: bool,
     },
     /// Write what is installed as a bill of materials (SBOM) that others read: every
     /// package, version, licence, address, SHA-256 and dependency

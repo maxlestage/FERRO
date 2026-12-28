@@ -79,9 +79,13 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             }
             Some("vulns") => {
                 without_summary_width(&mut arguments, at + 1);
+                vulns_filters(&mut arguments, at + 1);
                 let more = arguments.iter().skip(at + 1).filter_map(|a| a.to_str());
                 let mut options = more.filter(|a| a.starts_with('-'));
                 let known = [
+                    "--severity",
+                    "--fix-available",
+                    "--no-fix-available",
                     "-d",
                     "--deps",
                     "--list-skipped",
@@ -92,7 +96,9 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                     "-q",
                     "--quiet",
                 ];
-                if let Some(option) = options.find(|a| !known.contains(a)) {
+                if let Some(option) =
+                    options.find(|a| !known.contains(a) && !a.starts_with("--severity="))
+                {
                     let option = option.split('=').next().unwrap_or_default();
                     let asked = format!("vulns {option}");
                     arguments.splice(at.., ["not-here", "--", &asked].map(OsString::from));
@@ -201,6 +207,37 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
     }
     arguments
+}
+
+/// `vulns -s high --fix-type=released`: in the words of `ferro audit`. The other types are
+/// about corrections that no version has, which FERRO does not read: they stay, refused.
+fn vulns_filters(arguments: &mut Vec<OsString>, from: usize) {
+    let mut at = from;
+    while at < arguments.len() {
+        let kind = match arguments[at].to_str().unwrap_or_default() {
+            "-s" => {
+                arguments[at] = "--severity".into();
+                None
+            }
+            "--fix-type" => {
+                let kind = arguments.get(at + 1).and_then(|a| a.to_str());
+                kind.map(|kind| (kind.to_lowercase(), 2))
+            }
+            option => {
+                let kind = option.strip_prefix("--fix-type=");
+                kind.map(|kind| (kind.to_lowercase(), 1))
+            }
+        };
+        let said = kind.and_then(|(kind, words)| match kind.as_str() {
+            "released" => Some(("--fix-available", words)),
+            "unreleased" => Some(("--no-fix-available", words)),
+            _ => None,
+        });
+        if let Some((option, words)) = said {
+            arguments.splice(at..at + words, [OsString::from(option)]);
+        }
+        at += 1;
+    }
 }
 
 /// `vulns --max-summary 60`: what is known is always said whole.
@@ -376,7 +413,11 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
     let runs = "the catalog says what a package needs to run, and nothing of what it takes to \
                 compile or to test it";
     Some(match (command, option) {
-        ("vulns", _) => "`ferro audit --vulnerabilities` says all that it knows, and has no filter",
+        ("vulns", "--fix-type") => {
+            "it knows the corrections that a version has, and not those that are only in the \
+             sources: `--fix-available` and `--no-fix-available` tell the first ones apart"
+        }
+        ("vulns", _) => "`ferro audit --vulnerabilities` says all that it knows",
         ("info", "--analytics" | "--days" | "--category") => {
             "https://formulae.brew.sh/analytics/ has these figures"
         }
@@ -612,7 +653,7 @@ pub fn run(
             removed.map_err(|error| still_needed(ferro, packages, error))?;
         }
         BrewCommand::Update => {
-            let refreshed = ferro.brew_update()?;
+            let (refreshed, news) = ferro.brew_update_with_news()?;
             let count = ferro.brew_index()?.len()?;
             let of = ferro.brew_mirrored().map(|day| format!(" of {day}"));
             let mirrored = format!("{}, from the mirror", of.unwrap_or_default());
@@ -631,7 +672,13 @@ pub fn run(
                 ),
             };
             if out.json {
-                out.json(&json!({ "name": "homebrew", "packages": count, "changed": new }));
+                out.json(&json!({
+                    "name": "homebrew",
+                    "packages": count,
+                    "changed": new,
+                    "new_formulae": news.formulae,
+                    "new_casks": news.casks,
+                }));
             } else if as_brew() && !new {
                 // The words that programs look for, to know that nothing changed.
                 out.note("Already up-to-date.");
@@ -639,7 +686,23 @@ pub fn run(
                     out.hint(&format!("{count} packages{state}"));
                 }
             } else {
-                out.done("homebrew", &format!("{count} packages{state}"));
+                if as_brew() {
+                    out.note("Updated 2 taps (homebrew/core and homebrew/cask).");
+                } else {
+                    out.done("homebrew", &format!("{count} packages{state}"));
+                }
+                if ferro.brew_tells_news() {
+                    brewsay::news(ferro, &news, out)?;
+                }
+                if as_brew() {
+                    let casks = ferro.cask_outdated(Greedy::default())?;
+                    let casks = casks.into_iter().map(|cask| cask.name).collect();
+                    let packages = ferro.brew_outdated()?;
+                    let packages = packages.into_iter().map(|package| package.name).collect();
+                    for line in brewsay::behind(packages, casks) {
+                        out.note(&line);
+                    }
+                }
             }
         }
         BrewCommand::List {
@@ -3136,7 +3199,15 @@ mod tests {
             "ferro audit --vulnerabilities --as-homebrew --json jq"
         );
         assert_eq!(
-            read("ferro brew vulns --fix-type=released jq"),
+            read("ferro brew vulns --fix-type=released -s high jq"),
+            "ferro audit --vulnerabilities --fix-available --severity high jq"
+        );
+        assert_eq!(
+            read("ferro brew vulns --fix-type Unreleased --severity=low"),
+            "ferro audit --vulnerabilities --no-fix-available --severity=low"
+        );
+        assert_eq!(
+            read("ferro brew vulns --fix-type none jq"),
             "ferro brew not-here -- vulns --fix-type"
         );
         assert_eq!(read("ferro brew list -1"), "ferro brew list");

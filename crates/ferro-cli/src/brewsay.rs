@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use ferro_core::Ferro;
 use ferro_core::homebrew::plan::{Mode, Plan};
+use ferro_core::{Error, Ferro, Newcomer, News};
 
+use crate::brew::as_brew;
 use crate::output::Output;
 
 /// A line of a list: the name, the version that is here if any, and the one that comes.
@@ -138,6 +139,81 @@ pub fn fetching(names: &[&str], out: &Output) {
     }
 }
 
+/// How many are shown to those who did not call `brew`: after months, there are hundreds.
+const MOST_NEW: usize = 20;
+
+/// What `brew update` brought that was not there: not what is installed, and the applications
+/// only to those who have some.
+pub fn news(ferro: &Ferro, news: &News, out: &Output) -> Result<(), Error> {
+    let kegs: Vec<String> = ferro.brew_list()?.into_iter().map(|p| p.keg.name).collect();
+    let casks: Vec<String> = ferro.cask_list()?.into_iter().map(|c| c.token).collect();
+    for (title, new, installed) in [
+        ("New Formulae", &news.formulae, &kegs),
+        ("New Casks", &news.casks, &casks),
+    ] {
+        if new.is_empty() || (title == "New Casks" && installed.is_empty()) {
+            continue;
+        }
+        let most = if as_brew() { usize::MAX } else { MOST_NEW };
+        for line in newcomers(title, new, installed, most) {
+            out.note(&line);
+        }
+    }
+    Ok(())
+}
+
+fn newcomers(title: &str, new: &[Newcomer], installed: &[String], most: usize) -> Vec<String> {
+    let new = new.iter().filter(|one| !installed.contains(&one.name));
+    let mut lines: Vec<String> = new
+        .map(|one| match one.description.is_empty() {
+            true => one.name.clone(),
+            false => format!("{}: {}", one.name, one.description),
+        })
+        .collect();
+    if lines.is_empty() {
+        return lines;
+    }
+    if lines.len() > most {
+        let more = lines.len() - most;
+        lines.truncate(most);
+        lines.push(format!("… and {more} more, which `--json` lists"));
+    }
+    lines.insert(0, format!("==> {title}"));
+    lines
+}
+
+/// What `brew update` says at its end of what is installed.
+pub fn behind(mut packages: Vec<String>, mut casks: Vec<String>) -> Vec<String> {
+    packages.sort_unstable();
+    casks.sort_unstable();
+    let (mut lines, mut said) = (Vec::new(), Vec::new());
+    for (title, names, one, many) in [
+        ("Outdated Formulae", &packages, "formula", "formulae"),
+        ("Outdated Casks", &casks, "cask", "casks"),
+    ] {
+        if names.is_empty() {
+            continue;
+        }
+        lines.push(format!("==> {title}"));
+        lines.extend(names.iter().cloned());
+        let what = if names.len() == 1 { one } else { many };
+        said.push(format!("{} outdated {what}", names.len()));
+    }
+    if said.is_empty() {
+        return lines;
+    }
+    let them = match packages.len() + casks.len() {
+        1 => "it",
+        _ => "them",
+    };
+    lines.push(format!(
+        "\nYou have {} installed.\nYou can upgrade {them} with brew upgrade\nor list {them} \
+         with brew outdated.",
+        said.join(" and ")
+    ));
+    lines
+}
+
 /// What others need is not removed, and by whom.
 pub fn needed(what: &str, named: &[String], needed_by: &[String]) -> String {
     let mut by: Vec<&str> = needed_by.iter().map(String::as_str).collect();
@@ -227,5 +303,44 @@ mod tests {
         assert_eq!(sentence(&["a"]), "a");
         assert_eq!(sentence(&["a", "b"]), "a and b");
         assert_eq!(sentence(&["a", "b", "c"]), "a, b and c");
+    }
+
+    #[test]
+    fn what_is_new_is_listed_but_what_is_installed() {
+        let one = |name: &str, description: &str| Newcomer {
+            name: name.into(),
+            description: description.into(),
+        };
+        let new = [one("a", "The first"), one("b", ""), one("c", "The last")];
+        let here = ["a".to_owned()];
+        assert_eq!(
+            newcomers("New Formulae", &new, &here, 2),
+            ["==> New Formulae", "b", "c: The last"]
+        );
+        assert_eq!(
+            newcomers("New Formulae", &new, &[], 2)[1..],
+            ["a: The first", "b", "… and 1 more, which `--json` lists"]
+        );
+        assert!(newcomers("New Casks", &new[..1], &here, 2).is_empty());
+    }
+
+    #[test]
+    fn what_is_behind_ends_an_update() {
+        let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect();
+        assert!(behind(names(&[]), names(&[])).is_empty());
+        assert_eq!(
+            behind(names(&["b", "a"]), names(&["c"])),
+            [
+                "==> Outdated Formulae",
+                "a",
+                "b",
+                "==> Outdated Casks",
+                "c",
+                "\nYou have 2 outdated formulae and 1 outdated cask installed.\nYou can upgrade \
+                 them with brew upgrade\nor list them with brew outdated.",
+            ]
+        );
+        let one = behind(names(&["a"]), names(&[])).pop().unwrap();
+        assert!(one.contains("1 outdated formula installed.\nYou can upgrade it with"));
     }
 }

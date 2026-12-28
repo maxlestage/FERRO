@@ -365,7 +365,7 @@ fn an_option_that_ferro_does_not_have_is_answered() {
             "nothing of what it takes to compile",
         ),
         ("search --debian app", "no other place"),
-        ("vulns --severity high", "ferro audit --vulnerabilities"),
+        ("vulns --fix-type=patch", "only in the sources"),
         ("reinstall --zap viewer", "ferro brew uninstall --zap"),
     ] {
         let [_, err] = world.said(asked, 1);

@@ -1897,12 +1897,21 @@ version, about 9 in 10 are unknown. 64 of these packages are checked, 54 of them
 and 35 of the 123 of FERRO's own registry.
 
 **The totals of `--json`** count each package once: `checked` is the sum of `vulnerable`,
-`checked_in_part` and `nothing_known`, and `not_checked` has the others.
+`checked_in_part`, `nothing_known` and `left_out.packages`, and `not_checked` has the others.
 `with_entries_not_compared` counts the packages checked of which something is unknown,
 those that are vulnerable included, and `with_notices` those that have a notice. For a
 package, `known` is the number of
 vulnerabilities of its project, `not_compared` how many are unknown, and `unreadable` how
 many answers were no entries.
+
+**Only some of them**: `--severity high` leaves out those rated lower, and never one that nobody
+rated; `--fix-available` leaves only those that a published version corrects, or is said to, and
+`--no-fix-available` the others. What was left out is counted (`left_out` in `--json`, where
+`packages` has those that have no other one), and does not change the exit code:
+
+```sh
+ferro audit --vulnerabilities --severity high --fix-available
+```
 
 `--json --as-homebrew` gives the packages of Homebrew alone, in the form of `brew vulns --json`,
 for the programs that read it. It exits with 1, and not 3, when there are some.

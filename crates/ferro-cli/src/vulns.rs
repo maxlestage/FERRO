@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use ferro_core::{
-    Because, Checked, Error, Ferro, Finding, HomebrewLooked, NotChecked, Owner, Unknown,
+    Because, Checked, Error, Ferro, Finding, HomebrewLooked, NotChecked, Owner, Severity, Unknown,
     Vulnerabilities, VulnerabilityStatus,
 };
 use ferro_model::format_timestamp;
@@ -16,13 +16,64 @@ use crate::output::Output;
 /// command that could not do its work.
 const FOUND: u8 = 3;
 
+/// Which of the vulnerabilities are asked for; all of them by default.
+#[derive(Clone, Copy, Default)]
+pub struct Only {
+    /// Rated so, or worse. One that nobody rated may be as severe as any.
+    pub severity: Option<Severity>,
+    /// Whether a published version corrects it, or is said to.
+    pub corrected: Option<bool>,
+}
+
+impl Only {
+    fn takes(self, finding: &Finding) -> bool {
+        let rated = finding.severity.is_none() || finding.severity >= self.severity;
+        let corrected = finding.fixed.is_some() || !finding.said_fixed.is_empty();
+        rated && self.corrected.is_none_or(|asked| asked == corrected)
+    }
+}
+
+/// The level of `--severity`, which was checked to be one.
+pub fn severity(level: &str) -> Severity {
+    match level.to_lowercase().as_str() {
+        "low" => Severity::Low,
+        "medium" => Severity::Medium,
+        "high" => Severity::High,
+        _ => Severity::Critical,
+    }
+}
+
+/// What was not asked for.
+#[derive(Clone, Copy, Default)]
+struct LeftOut {
+    vulnerabilities: usize,
+    /// Those that have no other.
+    packages: usize,
+}
+
+fn leave_out(report: &mut Vulnerabilities, only: Only) -> LeftOut {
+    let mut left = LeftOut::default();
+    for package in &mut report.packages {
+        let all = package.vulnerabilities.len();
+        package
+            .vulnerabilities
+            .retain(|finding| only.takes(finding));
+        let kept = package.vulnerabilities.len();
+        left.vulnerabilities += all - kept;
+        left.packages += usize::from(all > 0 && kept == 0);
+    }
+    left
+}
+
 pub fn run(
     ferro: &Ferro,
     packages: &[String],
+    only: Only,
     as_homebrew: bool,
     out: &Output,
 ) -> Result<ExitCode, Error> {
-    let report = ferro.vulnerabilities(packages)?;
+    let mut report = ferro.vulnerabilities(packages)?;
+    let left = leave_out(&mut report, only);
     if as_homebrew && out.json {
         let (answer, found) = homebrew_json(&report);
         out.json(&answer);
@@ -32,18 +83,23 @@ pub fn run(
         });
     }
     let count = |status| report.with(status).count();
-    let vulnerable = count(VulnerabilityStatus::Vulnerable);
+    let vulnerable = count(VulnerabilityStatus::Vulnerable) - left.packages;
     let clear = count(VulnerabilityStatus::NothingKnown);
     let part = count(VulnerabilityStatus::CheckedInPart);
     let skipped = count(VulnerabilityStatus::NotChecked);
+    let checked = vulnerable + left.packages + clear + part;
     if out.json {
         out.json(&json!({
             "service": report.service,
             "asked_at": report.asked_at,
             "homebrew": report.homebrew,
             "other_homebrews": report.other_homebrews,
-            "checked": vulnerable + clear + part,
+            "checked": checked,
             "vulnerable": vulnerable,
+            "left_out": {
+                "vulnerabilities": left.vulnerabilities,
+                "packages": left.packages,
+            },
             "checked_in_part": part,
             "nothing_known": clear,
             "with_notices": report.packages.iter().filter(|p| !p.notices.is_empty()).count(),
@@ -52,13 +108,14 @@ pub fn run(
             "packages": report.packages,
         }));
     } else {
-        for package in report.with(VulnerabilityStatus::Vulnerable) {
+        let vulnerable_ones = report.with(VulnerabilityStatus::Vulnerable);
+        for package in vulnerable_ones.filter(|p| !p.vulnerabilities.is_empty()) {
             show(package, out);
         }
         rest(&report, out);
         notices(&report, out);
         not_checked(report.with(VulnerabilityStatus::NotChecked), out);
-        for line in summary(&report, vulnerable, vulnerable + clear + part, skipped) {
+        for line in summary(&report, vulnerable, checked, skipped, left) {
             out.line(&line);
         }
         advise(&report, out);
@@ -372,6 +429,7 @@ fn summary(
     vulnerable: usize,
     checked: usize,
     skipped: usize,
+    left_out: LeftOut,
 ) -> Vec<String> {
     let off = match report.homebrew {
         HomebrewLooked::LookedAt => None,
@@ -416,6 +474,9 @@ fn summary(
     };
     let mut line = match (checked, vulnerable) {
         (0, _) => "No package could be checked.".to_owned(),
+        (_, 0) if left_out.packages > 0 => {
+            format!("{checked} package(s) checked: none known of those asked for.")
+        }
         (_, 0) if partial > 0 => {
             format!("{checked} package(s) checked: none found in what could be compared.")
         }
@@ -428,6 +489,10 @@ fn summary(
             count(known)
         ),
     };
+    if left_out.vulnerabilities > 0 {
+        let known = count(left_out.vulnerabilities);
+        line.push_str(&format!(" {known} left out, as asked."));
+    }
     if partial > 0 {
         line.push_str(&format!(
             " {partial} checked in part: {} they may have or not.",

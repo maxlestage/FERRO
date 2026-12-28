@@ -1425,8 +1425,17 @@ fn own(
             packages,
             vulnerabilities: true,
             as_homebrew,
+            severity,
+            fix_available,
+            no_fix_available,
             ..
-        } => return vulns::run(ferro, packages, *as_homebrew, out),
+        } => {
+            let only = vulns::Only {
+                severity: severity.as_deref().map(vulns::severity),
+                corrected: (*fix_available || *no_fix_available).then_some(*fix_available),
+            };
+            return vulns::run(ferro, packages, only, *as_homebrew, out);
+        }
         Command::Audit { packages, deep, .. } => {
             let audits = if *deep {
                 ferro.audit_deep(packages, out)?
