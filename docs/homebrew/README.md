@@ -341,7 +341,9 @@ ferro brew linkage --reverse jq # each library, with the files that load it
 are not here (`Missing libraries`, `Broken dependencies`). With `--test`, the exit code is 1 when
 something is wrong, and `--strict` looks at more; the lines are those of `brew linkage`, and
 `--json` has them for a script. An installation does the same for what it brings, and says so when
-a program would not start.
+a program would not start. The packages that use a library are upgraded with it; those that stay as
+they are, pinned or of another source, are named when they do not find it any more. `ferro doctor`
+names all of them.
 
 - Loading a library of a package that is needed only by another one, or by none
   (`Indirect dependencies`, `Undeclared dependencies`), is for those who write the formulas:
@@ -351,8 +353,8 @@ a program would not start.
 - What a program loads once it runs (its plug-ins) is not known.
 
 Before 0.76, some programs installed by FERRO on Linux had a wrong path to their libraries, and did
-not start: Neovim 0.13.0 was one. `ferro brew linkage --test` names them, and `ferro brew
-reinstall` corrects them.
+not start: Neovim 0.13.0 was one. `ferro doctor` and `ferro brew linkage --test` name them, and
+`ferro brew reinstall` corrects them.
 
 ### What Homebrew was told
 

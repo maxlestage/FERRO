@@ -101,6 +101,12 @@ impl Linkage {
         !self.missing.is_empty() || !self.broken.is_empty()
     }
 
+    /// The libraries that are not here.
+    pub fn absent(&self) -> Vec<&str> {
+        let broken = self.broken.values().flatten();
+        self.missing.iter().chain(broken).map(|l| &**l).collect()
+    }
+
     /// What `brew linkage --test` fails for.
     pub fn fails(&self, strict: bool) -> bool {
         let strictly = !self.without_directories.is_empty() || !self.beside_program.is_empty();
@@ -130,6 +136,20 @@ impl Linkage {
         }
         for library in linkage.used_by.keys().cloned().collect::<Vec<_>>() {
             linkage.classify(prefix, library);
+        }
+        // Files made for other systems too, that these packages are known to bring.
+        let extra = match package.keg.name.as_str() {
+            "julia" => Some(package.keg.path.join("share/julia/compiled")),
+            "cyan" => Some(package.keg.path.join("libexec/lib")),
+            _ => None,
+        };
+        if let Some(extra) = extra
+            .as_ref()
+            .and_then(|e| e.strip_prefix(&package.keg.path).ok())
+        {
+            let used_by = &linkage.used_by;
+            let missing = &mut linkage.missing;
+            missing.retain(|library| !used_by[library].iter().all(|f| f.starts_with(extra)));
         }
         linkage.compare(prefix, package);
         linkage

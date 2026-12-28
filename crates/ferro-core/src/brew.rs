@@ -150,8 +150,7 @@ enum Said {
 /// What to say when a program of this package would not start: a library it loads is not here.
 fn lacking(prefix: &Prefix, package: &Installed) -> Option<String> {
     let linkage = Linkage::of(prefix, package);
-    let broken = linkage.broken.values().flatten();
-    let libraries: Vec<&str> = linkage.missing.iter().chain(broken).map(|l| &**l).collect();
+    let libraries = linkage.absent();
     let first = libraries.first()?;
     let more = match libraries.len() {
         1 => String::new(),
@@ -162,6 +161,33 @@ fn lacking(prefix: &Prefix, package: &Installed) -> Option<String> {
          --reverse {}` says which programs)",
         package.keg.name
     ))
+}
+
+/// Says of the packages that did not follow the new version of a library (pinned, or of another
+/// source) that they do not find it.
+fn left_without(prefix: &Prefix, placed: &mut [Placed]) {
+    let replaced = |p: &Placed| p.package.replaces.is_some();
+    if !placed.iter().any(replaced) {
+        return;
+    }
+    for package in prefix.all() {
+        let name = &package.keg.name;
+        if placed.iter().any(|p| p.package.name == *name) {
+            continue;
+        }
+        let needs = prefix.dependencies(&package);
+        let is_of = |p: &&mut Placed| replaced(p) && needs.contains(&p.package.name);
+        let Some(library) = placed.iter_mut().find(is_of) else {
+            continue;
+        };
+        if let Some(first) = Linkage::of(prefix, &package).absent().first() {
+            library.package.notes.push(format!(
+                "{name} {} stays, and does not find {first}: it may not start \
+                 (`ferro brew linkage {name}`)",
+                package.keg.version
+            ));
+        }
+    }
 }
 
 impl Ferro {
@@ -1157,6 +1183,7 @@ impl Ferro {
             );
         }
         self.brew_share(place, &mut placed, &tasks, after);
+        left_without(&place.prefix, &mut placed);
         done.extend(placed.into_iter().map(|p| p.package));
         let Some(error) = failure else {
             return Ok(());

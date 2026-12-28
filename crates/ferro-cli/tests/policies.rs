@@ -445,7 +445,7 @@ fn a_policy_that_is_shared_is_replaced_and_never_written_over() {
         if is_root {
             command.uid(member).gid(group);
         }
-        let output = command.output().unwrap();
+        let output = ferro_testkit::output_of(&mut command);
         let told = self::text(&output.stderr);
         let after = std::fs::metadata(&team).unwrap();
         let now = std::fs::read_to_string(&team).unwrap();
@@ -498,7 +498,7 @@ fn a_policy_that_would_be_open_to_more_users_is_not_replaced() {
             .env("FERRO_HOMEBREW", "0")
             .uid(member)
             .gid(group);
-        let output = command.output().unwrap();
+        let output = ferro_testkit::output_of(&mut command);
         (output.status.success(), text(&output.stderr))
     };
     std::fs::write(&policy, "# old\n").unwrap();
@@ -1882,7 +1882,7 @@ fn a_policy_of_the_machine_that_cannot_be_read_is_said_loudly() {
         };
     }
     command.env("FERRO_HOME", &home).env("HOME", &home);
-    let output = command.uid(52_001).gid(53_000).output().unwrap();
+    let output = ferro_testkit::output_of(command.uid(52_001).gid(53_000));
     let said = text(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{said}");
     let expected = format!("the policy {machine} cannot be used: it cannot be read (Permission");

@@ -289,6 +289,34 @@ impl Ferro {
         Some(Check::new("homebrew-catalog", Status::Warning, told))
     }
 
+    /// The programs of Homebrew that would not start: a library they load is not here.
+    pub(crate) fn check_libraries(&self) -> Option<Check> {
+        if !self.brew_adopted().ok()? {
+            return None;
+        }
+        let all = self.brew_linkage(&[]).ok()?;
+        let lacking = all.iter().filter_map(|(package, linkage)| {
+            let library = linkage.absent().first().map(|l| (*l).to_owned())?;
+            Some((package.keg.name.as_str(), library))
+        });
+        let lacking: Vec<(&str, String)> = lacking.collect();
+        if lacking.is_empty() {
+            return None;
+        }
+        let told = lacking
+            .iter()
+            .map(|(name, library)| format!("{name} ({library})"));
+        let told = told.collect::<Vec<_>>().join(", ");
+        let names: Vec<&str> = lacking.iter().map(|(name, _)| *name).collect();
+        let detail = format!("programs without a library they load may not start: {told}");
+        let mut check = Check::new("libraries", Status::Warning, detail);
+        check.fix = Some(format!(
+            "`ferro brew upgrade`, then `ferro brew reinstall {}` if it is still so",
+            names.join(" ")
+        ));
+        Some(check)
+    }
+
     /// What gets nothing newer any more, being what was last compiled for Intel Macs.
     pub(crate) fn check_last_intel(&self) -> Option<Check> {
         if !self.brew_adopted().ok()? {

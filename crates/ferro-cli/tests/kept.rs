@@ -836,8 +836,8 @@ fn what_cannot_be_kept_is_said_once() {
     assert_eq!(err.matches("is not kept").count(), 1, "{err}");
 }
 
-/// A program that would not start is told as soon as it is installed, and `brew linkage` says
-/// the same afterwards.
+/// A program that would not start is told as soon as it is installed, or as the library it
+/// loads goes with an upgrade; `brew linkage` and the doctor say the same afterwards.
 #[test]
 fn a_program_without_one_of_its_libraries_is_told() {
     let Some(world) = World::new() else { return };
@@ -855,47 +855,68 @@ fn a_program_without_one_of_its_libraries_is_told() {
     std::fs::write(directory.join("lib.c"), "int luv(void) { return 0; }").unwrap();
     let main = "int luv(void);\nint main(void) { return luv(); }";
     std::fs::write(directory.join("main.c"), main).unwrap();
+    let place = world.dir.path().join("prefix/opt/luv/lib");
     let own = match cfg!(target_os = "macos") {
-        true => {
-            let place = world.dir.path().join("prefix/opt/luv/lib").join(file);
-            format!("-Wl,-install_name,{}", place.display())
-        }
+        true => format!("-Wl,-install_name,{}", place.join(file).display()),
         false => format!("-Wl,-soname,{file}"),
     };
+    let paths = format!("-Wl,-rpath,{}", place.display());
     for arguments in [
         &["-shared", "-fPIC", "-o", file, "lib.c", &own][..],
-        &["main.c", "-o", "editor", file],
+        &["main.c", "-o", "editor", file, &paths],
     ] {
         let mut cc = Command::new("cc");
         let status = cc.current_dir(&directory).args(arguments).status();
         assert!(status.unwrap().success(), "{arguments:?}");
     }
-    let archive = tar_gz(&[Entry::File {
-        path: "editor/1/bin/editor".into(),
-        data: std::fs::read(directory.join("editor")).unwrap(),
-        mode: 0o755,
-    }]);
-    let sha256 = sha256(&archive);
-    let place = format!("/editor/blobs/sha256:{sha256}");
-    world.server.serve(&place, archive);
-    let editor = BrewFormula {
-        bottle: Some(Bottle {
+    let bottled = |name: &str, version: &str, built: &str, to: &str, needs: &[&str]| {
+        let archive = tar_gz(&[Entry::File {
+            path: format!("{name}/{version}/{to}/{built}"),
+            data: std::fs::read(directory.join(built)).unwrap(),
+            mode: 0o755,
+        }]);
+        let sha256 = sha256(&archive);
+        let place = format!("/{name}/blobs/sha256:{sha256}");
+        world.server.serve(&place, archive);
+        let bottle = Bottle {
             sha256,
             cellar: ":any".into(),
             tag: None,
-        }),
-        ..world.formula("editor", "1", &[])
+        };
+        BrewFormula {
+            bottle: Some(bottle),
+            ..world.formula(name, version, needs)
+        }
     };
-    world.write(2, vec![editor]);
+    let editor = || bottled("editor", "1", "editor", "bin", &["luv"]);
 
+    world.write(2, vec![editor(), world.formula("luv", "1", &[])]);
     let (good, out, err) = world.ferro("brew install editor");
     let told = "a library that its programs load is not here: ";
     assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
     let (good, out, err) = world.brew("linkage --test editor");
     assert!(!good && out.contains(file), "{out}{err}");
-    let (good, out, _) = world.brew("linkage --reverse editor");
-    assert!(good && out.contains("\n  bin/editor\n"), "{out}");
-    let (good, out, err) = world.ferro("--json brew linkage server");
+    let (_, out, _) = world.brew("linkage --reverse editor");
+    assert!(out.contains("\n  bin/editor\n"), "{out}");
+    let (_, out, _) = world.ferro("doctor");
+    let checked = "programs without a library they load may not start: editor (";
+    assert!(out.contains(checked), "{out}");
+
+    world.write(3, vec![editor(), bottled("luv", "2", file, "lib", &[])]);
+    let (good, out, err) = world.ferro("brew upgrade luv");
+    assert!(
+        good && !format!("{out}{err}").contains("start"),
+        "{out}{err}"
+    );
+    let (good, out, err) = world.brew("linkage --test editor");
+    assert!(good && out.is_empty(), "{out}{err}");
+    assert!(!world.ferro("doctor").1.contains(checked));
+
+    world.write(4, vec![editor(), world.formula("luv", "3", &[])]);
+    let (good, out, err) = world.ferro("brew upgrade luv");
+    let told = "editor 1 stays, and does not find ";
+    assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
+    let (good, out, err) = world.ferro("--json brew linkage editor");
     let said: Value = serde_json::from_str(&out).unwrap();
-    assert!(good && said[0]["broken"] == false, "{out}{err}");
+    assert!(good && said[0]["broken"] == true, "{out}{err}");
 }
