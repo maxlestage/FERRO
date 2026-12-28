@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::administrator;
 use crate::args::{BrewBundleCommand, BrewCommand, BrewGreedy, BrewKind, BrewListed, CaskArgs};
 use crate::brewask;
+use crate::brewbundle;
 use crate::brewjson;
 use crate::brewservices;
 use crate::cask;
@@ -95,6 +96,9 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             arguments.splice(at..=at, ["--json", "--as", &format].map(OsString::from));
         }
         let command = command.to_owned();
+        if command == "bundle" {
+            return bundle_words(arguments, at + 1);
+        }
         let given = arguments.iter().skip(at + 1).filter_map(|a| a.to_str());
         let given = given.take_while(|a| *a != "--");
         let refused = given.map(|a| a.split('=').next().unwrap_or_default());
@@ -202,6 +206,40 @@ fn not_here(command: &str) -> Option<&'static str> {
     })
 }
 
+/// The words of `brew bundle`, from `at`: what is always so here is left out, and what it does
+/// not have is told. Those of the command that `exec` runs are its own.
+fn bundle_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
+    let end = arguments
+        .iter()
+        .skip(at)
+        .position(|a| a == "exec" || a == "--");
+    let end = end.map_or(arguments.len(), |end| at + end);
+    // It never writes down nor removes what others install, and has no file of versions.
+    let idle = |option: &str| {
+        let what = option.strip_prefix("--no-").unwrap_or_default();
+        let what = what.strip_prefix("dump-").unwrap_or(what);
+        let what = what.strip_prefix("cleanup-").unwrap_or(what);
+        what == "lock" || ferro_core::homebrew::brewfile::OTHERS.contains(&what)
+    };
+    let mut kept: Vec<OsString> = arguments.drain(at..end).collect();
+    kept.retain(|a| !a.to_str().is_some_and(idle));
+    let runs = kept.iter().any(|a| a == "sh") || arguments.get(at).is_some_and(|a| a == "exec");
+    let own = arguments.iter().skip(at + 1).filter_map(|a| a.to_str());
+    // Up to the command itself: `exec --check make --services`.
+    let own = own.take_while(|a| a.starts_with('-') && *a != "--");
+    let words = kept.iter().filter_map(|a| a.to_str()).chain(own);
+    let mut options = words.map(|w| w.split('=').next().unwrap_or_default());
+    let refused = options
+        .find(|option| runs && matches!(*option, "--services" | "--sandbox" | "--deny-network"));
+    if let Some(option) = refused {
+        let asked = format!("bundle {option}");
+        arguments.splice(at - 1.., ["not-here", "--", &asked].map(OsString::from));
+        return arguments;
+    }
+    arguments.splice(at..at, kept);
+    arguments
+}
+
 /// The same of an option of a command that FERRO has.
 fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
     let sources = "FERRO installs the packages that Homebrew compiled, and compiles none of its \
@@ -259,6 +297,10 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             "--pull-request" | "--open" | "--closed" | "--alpine" | "--repology" | "--macports"
             | "--fink" | "--opensuse" | "--fedora" | "--archlinux" | "--debian" | "--ubuntu",
         ) => "it searches the catalog of Homebrew, and no other place",
+        ("bundle", "--services") => "`ferro brew services run` starts one until the next login",
+        ("bundle", "--sandbox" | "--deny-network") => {
+            "it runs a command as your shell would, with other variables"
+        }
         ("cleanup", "--prune-prefix") => "the links FERRO made for a package go with it",
         _ => return None,
     })
@@ -280,16 +322,17 @@ pub fn run(
             command,
             file,
             global,
-            no_upgrade,
             yes,
+            with,
         } => {
-            let options = BundleOptions {
+            let asked = brewbundle::Asked {
                 path: &Ferro::brewfile_path(file.as_deref(), *global),
-                upgrade: !no_upgrade,
+                kind,
+                with,
                 yes: *yes,
             };
             let command = command.as_ref().unwrap_or(&BrewBundleCommand::Install);
-            return bundle(ferro, command, kind, &options, out);
+            return brewbundle::run(ferro, command, &asked, out);
         }
         BrewCommand::Status => {
             let status = ferro.brew_status()?;
@@ -2338,95 +2381,60 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
     Ok(ExitCode::SUCCESS)
 }
 
-struct BundleOptions<'a> {
-    path: &'a std::path::Path,
-    upgrade: bool,
-    yes: bool,
+/// Whether all that a Brewfile lists is there. `said`: tells what is not.
+pub fn bundle_check(
+    ferro: &Ferro,
+    file: &Brewfile,
+    upgrade: &dyn Fn(&str) -> bool,
+    said: bool,
+    out: &Output,
+) -> Result<ExitCode, Error> {
+    let needs = ferro.brew_bundle_needs(file, upgrade)?;
+    if out.json && said {
+        out.json(&json!({ "satisfied": needs.gaps.is_empty(), "missing": needs.gaps }));
+    } else if said {
+        show_gaps(&needs.gaps, out);
+        if needs.gaps.is_empty() {
+            out.line("Everything the Brewfile lists is there.");
+        }
+    }
+    Ok(if needs.gaps.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
-fn bundle(
+/// Installs, or brings up to date, what a Brewfile lists.
+pub fn bundle_install(
     ferro: &mut Ferro,
-    command: &BrewBundleCommand,
-    kind: &BrewKind,
-    options: &BundleOptions<'_>,
+    (path, file): (&std::path::Path, &Brewfile),
+    upgrade: &dyn Fn(&str) -> bool,
+    yes: bool,
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
-    let path = options.path;
-    if let BrewBundleCommand::Dump { force } = command {
-        let text = ferro.brew_bundle_dump()?;
-        if out.json {
-            out.json(&json!({ "brewfile": text }));
-            return Ok(ExitCode::SUCCESS);
-        }
-        // As with Homebrew, to read it or to send it on.
-        if path == std::path::Path::new("-") {
-            crate::output::say(&text);
-            return Ok(ExitCode::SUCCESS);
-        }
-        if path.exists() && !force {
-            let there = format!("{} is there already: `--force` replaces it", path.display());
-            return Err(BrewError::Refused(there).into());
-        }
-        std::fs::write(path, text).map_err(|source| Error::Io {
-            action: "write",
-            path: path.display().to_string(),
-            source,
-        })?;
-        out.done(&path.display().to_string(), "written");
-        return Ok(ExitCode::SUCCESS);
-    }
-    let file = ferro.brewfile(path)?;
-    if let BrewBundleCommand::List = command {
-        let mut listed: Vec<String> = Vec::new();
-        if !kind.cask {
-            listed.extend(file.formulas.iter().map(|f| f.name.clone()));
-        }
-        if !kind.formula {
-            listed.extend(file.casks.iter().map(|c| c.token.clone()));
-        }
-        names(&listed, out);
-        return Ok(ExitCode::SUCCESS);
-    }
-    if let BrewBundleCommand::Install = command {
-        put_right(ferro, false, out)?;
-        bundle_in_its_place(ferro, &file, options.yes, out)?;
-    }
-    let needs = ferro.brew_bundle_needs(&file, options.upgrade)?;
-    if let BrewBundleCommand::Check = command {
-        if out.json {
-            out.json(&json!({ "satisfied": needs.gaps.is_empty(), "missing": needs.gaps }));
-        } else {
-            show_gaps(&needs.gaps, out);
-            if needs.gaps.is_empty() {
-                out.line("Everything the Brewfile lists is there.");
-            }
-        }
-        return Ok(if needs.gaps.is_empty() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        });
-    }
+    put_right(ferro, false, out)?;
+    bundle_in_its_place(ferro, file, yes, out)?;
+    let needs = ferro.brew_bundle_needs(file, upgrade)?;
     // All that is to be accepted, before anything changes: the plan takes away the links of
     // the packages that an entry says are in the way.
-    let mut agreed = cask::agree_bundle(ferro, &needs, options.yes, out)?;
+    let mut agreed = cask::agree_bundle(ferro, &needs, yes, out)?;
     let run: Vec<bool> = needs
         .commands
         .iter()
         .map(|(line, package, command)| {
-            options.yes
-                || out.can_ask() && !agreed.refused.contains(package) && {
-                    out.line(&format!(
-                        "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
-                    ));
-                    out.ask("Run it?")
-                }
+            yes || out.can_ask() && !agreed.refused.contains(package) && {
+                out.line(&format!(
+                    "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
+                ));
+                out.ask("Run it?")
+            }
         })
         .collect();
-    let plan = ferro.brew_bundle_plan(&file, &needs)?;
+    let plan = ferro.brew_bundle_plan(file, &needs)?;
     show_plan(ferro, &plan, false, out)?;
     out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
-    out.last(after_a_bundle(&file, &needs));
+    out.last(after_a_bundle(file, &needs));
     let done = out.stoppable(step_names(&plan), |out| {
         ferro.brew_install(&plan, false, out)
     })?;
@@ -2434,11 +2442,11 @@ fn bundle(
         show_done(&done, Mode::Install, NOTHING_NEWER, out);
     }
     out.go_on()?;
-    let casks = cask::bundle(ferro, &needs, options.yes, &mut agreed, out)?;
+    let casks = cask::bundle(ferro, &needs, yes, &mut agreed, out)?;
     out.go_on()?;
     out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
-    let said = ferro.brew_bundle_settle(path, &file, &changed)?;
+    let said = ferro.brew_bundle_settle(path, file, &changed)?;
     for line in &said {
         out.note(&format!("  {line}"));
     }

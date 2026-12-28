@@ -351,7 +351,7 @@ fn a_bundle_goes_on_without_what_cannot_be() {
     let path = world.dir.path().join("Brewfile");
     fs::write(&path, "brew \"above\"\nbrew \"good\"\n").unwrap();
     let file = ferro.brewfile(&path).unwrap();
-    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!(needs.packages, ["good"]);
     let possible: Vec<bool> = needs.gaps.iter().map(|g| g.possible).collect();
     assert_eq!(possible, [false, true]);

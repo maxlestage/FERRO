@@ -2487,6 +2487,7 @@ ferro brew services run redis                # for now: not at the next login
 | `outdated`, `upgrade` | `--greedy`, `--greedy-latest`, `--greedy-auto-updates` |
 | `missing` | `--hide a,b`: as if they were not there |
 | `cleanup` | The packages to clean, or all |
+| `bundle` | `install`, `upgrade`, `check`, `dump`, `list`, `cleanup`, `add`, `remove`, `edit`, `exec`, `sh`, `env`: see [a Brewfile](../homebrew/README.md#a-brewfile) |
 | `services` | `list`, `info`, `start`, `run` (not at the next login), `stop`, `stop --keep` and `kill` (again at the next login), `restart`, `cleanup` (those of packages that are gone); `--all`, or several names |
 
 Options that ask for what FERRO always does (`--force-bottle`, `--no-ask`, `cleanup -s`) are
@@ -2907,7 +2908,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | `FERRO_HOME` | The directory FERRO uses, instead of `~/.ferro` |
 | `FERRO_DOWNLOAD_URL` | Where `ferro self update` and `install.sh` download FERRO, and `ferro update` the official catalog, instead of GitHub Pages and its mirror |
 | `FERRO_HOMEBREW` | `0`: without the packages of Homebrew, as `homebrew.enabled = false` |
-| `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global` |
+| `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global`; [the others it follows](../homebrew/README.md#a-brewfile) |
 | `SOURCE_DATE_EPOCH` | The date `ferro sbom` writes instead of now (seconds since 1970) |
 | `NO_COLOR` | No colors |
 | `HTTPS_PROXY` | The proxy for downloads |

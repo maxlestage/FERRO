@@ -1152,12 +1152,11 @@ pub enum BrewCommand {
         /// The one of the user, `~/.Brewfile`
         #[arg(short, long, global = true, conflicts_with = "file")]
         global: bool,
-        /// Leave the packages already there at their version
-        #[arg(long, global = true)]
-        no_upgrade: bool,
         /// Run the commands the file asks for, and what its applications run, without asking
         #[arg(short, long, global = true)]
         yes: bool,
+        #[command(flatten)]
+        with: BrewBundleWith,
     },
     /// What FERRO finds of Homebrew here, and what it does with each package
     Status,
@@ -1433,6 +1432,7 @@ pub struct BrewKind {
     #[arg(
         long,
         visible_alias = "formulae",
+        alias = "brews",
         global = true,
         conflicts_with = "cask"
     )]
@@ -1563,20 +1563,164 @@ pub struct CaskArgs {
     pub yes: bool,
 }
 
+/// What is asked with `ferro brew bundle`, whatever its command.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewBundleWith {
+    /// Leave the packages already there at their version
+    #[arg(long, global = true, conflicts_with = "upgrade")]
+    pub no_upgrade: bool,
+    /// Bring them up to date, whatever `HOMEBREW_BUNDLE_NO_UPGRADE` says
+    #[arg(long, global = true)]
+    pub upgrade: bool,
+    /// Bring these up to date at least
+    #[arg(
+        long,
+        alias = "upgrade-formula",
+        global = true,
+        value_name = "NAMES",
+        value_delimiter = ','
+    )]
+    pub upgrade_formulae: Vec<String>,
+    /// Install what the file lists first
+    #[arg(long, global = true)]
+    pub install: bool,
+    /// Once installed, remove what the file does not list, after asking
+    #[arg(long, global = true)]
+    pub cleanup: bool,
+    /// The same, without asking
+    #[arg(long, global = true)]
+    pub force_cleanup: bool,
+    /// Remove what applications leave behind too
+    #[arg(long, global = true)]
+    pub zap: bool,
+    /// Do it without asking: replace the file, remove what it does not list
+    #[arg(short, long, global = true)]
+    pub force: bool,
+    #[command(flatten)]
+    pub entries: BrewEntries,
+}
+
+/// Which entries of a Brewfile are meant, with `--formula` and `--cask`.
+#[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Entries")]
+pub struct BrewEntries {
+    /// All of them
+    #[arg(long, global = true)]
+    pub all: bool,
+    /// The sources
+    #[arg(long, alias = "taps", global = true)]
+    pub tap: bool,
+    /// The applications of the App Store
+    #[arg(long, global = true)]
+    pub mas: bool,
+    /// The extensions of Visual Studio Code
+    #[arg(long, global = true)]
+    pub vscode: bool,
+    /// The programs of Go
+    #[arg(long, global = true)]
+    pub go: bool,
+    /// The programs of Cargo
+    #[arg(long, global = true)]
+    pub cargo: bool,
+    /// The tools of uv
+    #[arg(long, global = true)]
+    pub uv: bool,
+    /// The packages of Flatpak
+    #[arg(long, global = true)]
+    pub flatpak: bool,
+    /// The packages of WinGet
+    #[arg(long, global = true)]
+    pub winget: bool,
+    /// The extensions of kubectl
+    #[arg(long, global = true)]
+    pub krew: bool,
+    /// The packages of npm
+    #[arg(long, global = true)]
+    pub npm: bool,
+    /// All but the packages
+    #[arg(long, aliases = ["no-dump-brew", "no-cleanup-brew"], global = true)]
+    pub no_formula: bool,
+    /// All but the applications
+    #[arg(long, aliases = ["no-dump-cask", "no-cleanup-cask"], global = true)]
+    pub no_cask: bool,
+    /// All but the sources
+    #[arg(long, aliases = ["no-dump-tap", "no-cleanup-tap"], global = true)]
+    pub no_tap: bool,
+}
+
+/// A command run with what a Brewfile lists.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct BrewBundleRun {
+    /// Only when all that the file lists is there
+    #[arg(long)]
+    pub check: bool,
+    /// Without the variables that look like secrets
+    #[arg(long)]
+    pub no_secrets: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum BrewBundleCommand {
     /// Install and upgrade what the file lists
     Install,
+    /// The same, whatever `HOMEBREW_BUNDLE_NO_UPGRADE` says
+    Upgrade,
     /// Say what is missing (exit code 1 when something is)
     Check,
     /// Write down what is installed here
     Dump {
-        /// Replace the file if it is there
-        #[arg(short, long)]
-        force: bool,
+        /// Do not say above each what it is
+        #[arg(long)]
+        no_describe: bool,
+        /// Say above each what it is, as without this option
+        #[arg(long, conflicts_with = "no_describe")]
+        describe: bool,
+        /// Do not ask for the services that run to be started
+        #[arg(long)]
+        no_restart: bool,
     },
     /// The packages the file lists
     List,
+    /// Remove what is installed here and that the file does not list
+    Cleanup,
+    /// Add packages to the file, or with `--cask`, `--tap`… something else
+    #[command(arg_required_else_help = true)]
+    Add {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// Do not say above each what it is
+        #[arg(long)]
+        no_describe: bool,
+        /// Say above each what it is, as without this option
+        #[arg(long, conflicts_with = "no_describe")]
+        describe: bool,
+    },
+    /// Take entries out of the file
+    #[command(arg_required_else_help = true)]
+    Remove {
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    /// Open the file in your editor
+    Edit,
+    /// Run a command that finds what the file lists before anything else
+    #[command(arg_required_else_help = true)]
+    Exec {
+        #[command(flatten)]
+        with: BrewBundleRun,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// The same with your shell
+    Sh {
+        #[command(flatten)]
+        with: BrewBundleRun,
+    },
+    /// The variables of `exec`, for `eval`
+    Env {
+        #[command(flatten)]
+        with: BrewBundleRun,
+    },
 }
 
 #[derive(Debug, Subcommand)]

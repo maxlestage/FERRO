@@ -96,12 +96,24 @@ pub struct BrewfileError {
     pub problem: String,
 }
 
-const OTHERS: [&str; 9] = [
+pub const OTHERS: [&str; 9] = [
     "mas", "vscode", "go", "npm", "krew", "cargo", "uv", "flatpak", "winget",
 ];
 
 /// Lists in lists, deeper than any Brewfile has.
 const DEPTH: usize = 16;
+
+/// An entry where it is written, whatever the system it is for.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Written {
+    /// `tap`, `brew`, `cask` or one of the others.
+    pub kind: String,
+    /// As in [`Brewfile`].
+    pub name: String,
+    /// Its lines, the first being 1.
+    pub first: usize,
+    pub last: usize,
+}
 
 #[derive(Clone, PartialEq, Debug)]
 enum Token {
@@ -321,6 +333,8 @@ struct Parser {
     at: usize,
     linux: bool,
     arm: bool,
+    /// The entries read so far, those for another system included.
+    written: Vec<Written>,
 }
 
 impl Parser {
@@ -515,9 +529,114 @@ struct Block {
     closing: bool,
 }
 
+impl Brewfile {
+    /// All its entries as they are in the file: what each is, and its name.
+    pub fn in_order(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(usize, &str, String)> = Vec::new();
+        all.extend(self.taps.iter().map(|e| (e.line, "tap", e.name.clone())));
+        all.extend({ self.formulas.iter() }.map(|e| (e.line, "brew", e.name.clone())));
+        all.extend(self.casks.iter().map(|e| (e.line, "cask", e.full_name())));
+        all.extend({ self.others.iter() }.map(|e| (e.line, e.kind.as_str(), e.name.clone())));
+        all.sort_by_key(|(line, ..)| *line);
+        let all = all.into_iter();
+        all.map(|(_, kind, name)| (kind.to_owned(), name)).collect()
+    }
+
+    /// Without what the variables of Homebrew say to leave out: `brew`, `cask`, `tap` and
+    /// `mas`, each with its names.
+    pub fn leave_out(&mut self, skipped: impl Fn(&str) -> Option<String>) {
+        let names = |kind: &str| -> Vec<String> {
+            let names = skipped(&format!("HOMEBREW_BUNDLE_{kind}_SKIP")).unwrap_or_default();
+            names.split_whitespace().map(str::to_lowercase).collect()
+        };
+        let [brews, casks, taps, mas] = ["BREW", "CASK", "TAP", "MAS"].map(names);
+        self.formulas.retain(|e| !brews.contains(&e.name));
+        self.casks
+            .retain(|e| !casks.contains(&e.token) && !casks.contains(&e.full_name()));
+        self.taps.retain(|e| !taps.contains(&e.name));
+        let number = |e: &OtherEntry| e.options.get("id").map(Value::to_string);
+        self.others.retain(|e| {
+            let named = mas.contains(&e.name.to_lowercase());
+            e.kind != "mas" || !named && !number(e).is_some_and(|id| mas.contains(&id))
+        });
+    }
+}
+
+impl CaskEntry {
+    /// With its source, when that is not Homebrew's own: `acme/tools/app`.
+    pub fn full_name(&self) -> String {
+        match &self.tap {
+            Some(tap) => format!("{tap}/{}", self.token),
+            None => self.token.clone(),
+        }
+    }
+}
+
 /// Reads a Brewfile for one system. What is for another system is read too, and must
 /// be right, but left out.
 pub fn parse(text: &str, linux: bool, arm: bool) -> Result<Brewfile, BrewfileError> {
+    parsed(text, linux, arm).map(|(brewfile, _)| brewfile)
+}
+
+/// The entries of a Brewfile for all systems, in their order.
+pub fn written(text: &str) -> Result<Vec<Written>, BrewfileError> {
+    parsed(text, false, true).map(|(_, written)| written)
+}
+
+/// `text` without the entries of `gone`, some of [`written`]. A line of comment that is what
+/// `describes` an entry goes with it, as `brew bundle add` and `dump` write it.
+pub fn without(
+    text: &str,
+    gone: &[Written],
+    describes: &dyn Fn(&Written) -> Option<String>,
+) -> Result<String, BrewfileError> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut dropped = BTreeSet::new();
+    for entry in gone {
+        dropped.extend(entry.first..=entry.last);
+        let above = entry.first - 1;
+        let comment = above
+            .checked_sub(1)
+            .and_then(|at| lines[at].trim().strip_prefix('#'));
+        if comment.is_some_and(|c| describes(entry).is_some_and(|d| d.trim() == c.trim())) {
+            dropped.insert(above);
+        }
+    }
+    let kept = (1..)
+        .zip(&lines)
+        .filter(|(line, _)| !dropped.contains(line));
+    let kept: String = kept.map(|(_, text)| *text).collect();
+    // An entry that shares its lines with something else: all is read again.
+    let left: Vec<Written> = { written(text)?.into_iter() }
+        .filter(|entry| !gone.contains(entry))
+        .collect();
+    let same = written(&kept).is_ok_and(|now| {
+        now.len() == left.len() && { now.iter().zip(&left) }
+            .all(|(a, b)| (&a.kind, &a.name) == (&b.kind, &b.name))
+    });
+    match (same, gone.first()) {
+        (false, Some(entry)) => problem(
+            entry.first,
+            format!(
+                "`{}` is not alone on its line: it is left to you to take it away",
+                entry.name
+            ),
+        ),
+        _ => Ok(kept),
+    }
+}
+
+/// One more entry, with what describes it above it.
+pub fn entry_line(kind: &str, name: &str, description: Option<&str>) -> String {
+    let mut line = String::new();
+    for described in description.into_iter().flat_map(str::lines) {
+        line.push_str(&format!("# {described}\n"));
+    }
+    line.push_str(&format!("{kind} {}\n", quoted(name)));
+    line
+}
+
+fn parsed(text: &str, linux: bool, arm: bool) -> Result<(Brewfile, Vec<Written>), BrewfileError> {
     let mut tokens = Vec::new();
     let unreadable = read_tokens(text, &mut tokens).err();
     let mut parser = Parser {
@@ -525,12 +644,13 @@ pub fn parse(text: &str, linux: bool, arm: bool) -> Result<Brewfile, BrewfileErr
         at: 0,
         linux,
         arm,
+        written: Vec::new(),
     };
     let result = read(&mut parser);
     match unreadable {
         // The first problem of the file is the one to say.
         Some(problem) if result.is_ok() || parser.at >= parser.tokens.len() => Err(problem),
-        _ => result,
+        _ => result.map(|brewfile| (brewfile, parser.written)),
     }
 }
 
@@ -585,9 +705,20 @@ fn read(parser: &mut Parser) -> Result<Brewfile, BrewfileError> {
                     active &= !parser.condition()?;
                 }
                 parser.end_of_line()?;
+                // Of the end of its line, or of the last word of the file.
+                let last = parser.tokens.get(parser.at - 1).or(parser.tokens.last());
+                let last = last.map_or(line, |(line, _)| *line);
                 let mut read = Brewfile::default();
                 let mut args = cask_args.clone();
                 entry(&mut read, &mut args, call, line, arguments)?;
+                parser
+                    .written
+                    .extend(read.in_order().into_iter().map(|(kind, name)| Written {
+                        kind,
+                        name,
+                        first: line,
+                        last,
+                    }));
                 if active {
                     cask_args = args;
                     brewfile.taps.append(&mut read.taps);
@@ -832,11 +963,27 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// What a Brewfile that is written has.
+#[allow(missing_debug_implementations)]
+pub struct Dumped<'a> {
+    pub taps: bool,
+    pub formulas: bool,
+    pub casks: bool,
+    /// The names of the services that are running.
+    pub services: &'a [String],
+    /// What says, above it, what a `brew` or a `cask` is.
+    pub describe: &'a dyn Fn(&str, &str) -> Option<String>,
+}
+
 /// A Brewfile of what a Homebrew has, as `brew bundle dump` writes it: what was asked
-/// for, without what it needs. `services`: the names of those that are running.
-pub fn dump(survey: &Survey, services: &[String]) -> String {
+/// for, without what it needs.
+pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for tap in &survey.taps {
+    let describe = |lines: &mut Vec<String>, kind: &str, name: &str| {
+        let text = (dumped.describe)(kind, name).unwrap_or_default();
+        lines.extend(text.lines().map(|line| format!("# {line}")));
+    };
+    for tap in survey.taps.iter().filter(|_| dumped.taps) {
         let default = tap
             .name
             .split_once('/')
@@ -849,7 +996,7 @@ pub fn dump(survey: &Survey, services: &[String]) -> String {
         });
     }
     for formula in needed_first(&survey.formulas) {
-        if !formula.on_request {
+        if !formula.on_request || !dumped.formulas {
             continue;
         }
         let name = full_name(formula);
@@ -876,7 +1023,7 @@ pub fn dump(survey: &Survey, services: &[String]) -> String {
             let args: Vec<String> = args.iter().map(|a| quoted(a)).collect();
             line.push_str(&format!(", args: [{}]", args.join(", ")));
         }
-        if services.contains(&formula.name) {
+        if dumped.services.contains(&formula.name) {
             line.push_str(", restart_service: :changed");
         }
         if let Some(link) = formula.link {
@@ -885,9 +1032,10 @@ pub fn dump(survey: &Survey, services: &[String]) -> String {
         if formula.pinned.is_some() {
             line.push_str(", pin: true");
         }
+        describe(&mut lines, "brew", &name);
         lines.push(line);
     }
-    for cask in &survey.casks {
+    for cask in survey.casks.iter().filter(|_| dumped.casks) {
         let name = match cask.tap.as_deref() {
             None | Some("homebrew/cask") => cask.token.clone(),
             Some(tap) => format!("{tap}/{}", cask.token),
@@ -910,6 +1058,7 @@ pub fn dump(survey: &Survey, services: &[String]) -> String {
         if cask.pinned.is_some() {
             line.push_str(", pin: true");
         }
+        describe(&mut lines, "cask", &name);
         lines.push(line);
     }
     lines.push(String::new());
@@ -1060,6 +1209,19 @@ mas "Xcode", id: 497_799_835
     }
 
     #[test]
+    fn what_the_variables_of_homebrew_name_is_left_out() {
+        let text = "tap \"a/b\"\nbrew \"jq\"\nbrew \"wget\"\ncask \"app\"\nmas \"X\", id: 12\n";
+        let mut file = parse(text, false, true).unwrap();
+        file.leave_out(|name| match name {
+            "HOMEBREW_BUNDLE_BREW_SKIP" => Some("wget  JQ".to_owned()),
+            "HOMEBREW_BUNDLE_MAS_SKIP" => Some("12".to_owned()),
+            _ => None,
+        });
+        let left: Vec<String> = file.in_order().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(left, ["a/b", "app"]);
+    }
+
+    #[test]
     fn code_is_refused_where_it_is() {
         for (text, line, what) in [
             ("brew \"a\"\nsystem \"rm\"", 2, "`system`"),
@@ -1186,7 +1348,14 @@ mas "Xcode", id: 497_799_835
             ],
             ..Survey::default()
         };
-        let text = dump(&survey, &["zlib".to_owned()]);
+        let mut dumped = Dumped {
+            taps: true,
+            formulas: true,
+            casks: true,
+            services: &["zlib".to_owned()],
+            describe: &|_, _| None,
+        };
+        let text = dump(&survey, &dumped);
         assert_eq!(
             text,
             r##"tap "acme/more"
@@ -1209,6 +1378,15 @@ cask "acme/tools/other"
         assert_eq!(back.formulas[3].args, ["HEAD", "with-bar"]);
         assert_eq!(back.casks[0].args["appdir"], "~/A \"b\" #{x}");
         assert_eq!(back.casks[1].tap.as_deref(), Some("acme/tools"));
-        assert_eq!(dump(&Survey::default(), &[]), "");
+        assert_eq!(dump(&Survey::default(), &dumped), "");
+        // Only the applications, each with what it is.
+        (dumped.taps, dumped.formulas) = (false, false);
+        dumped.describe = &|kind, name| Some(format!("The {kind} {name}"));
+        let casks = dump(&survey, &dumped);
+        assert!(
+            casks.starts_with("# The cask app\ncask \"app\", args"),
+            "{casks}"
+        );
+        assert!(casks.ends_with("# The cask acme/tools/other\ncask \"acme/tools/other\"\n"));
     }
 }

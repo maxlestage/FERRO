@@ -31,7 +31,7 @@ pub enum Among {
     NotInstalled,
 }
 
-type Node = (Kind, String);
+pub(crate) type Node = (Kind, String);
 
 impl Ferro {
     /// What a package needs, as Homebrew publishes it now.
@@ -107,7 +107,10 @@ impl Ferro {
     }
 
     /// What everything that is installed needs itself.
-    fn needs_here(&self, index: Option<&Index>) -> Result<Vec<(Node, Vec<Node>)>, Error> {
+    pub(crate) fn needs_here(
+        &self,
+        index: Option<&Index>,
+    ) -> Result<Vec<(Node, Vec<Node>)>, Error> {
         let prefix = self.brew_place()?.prefix;
         let mut edges = Vec::new();
         for package in prefix.all() {

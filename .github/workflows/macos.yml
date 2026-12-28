@@ -34,7 +34,7 @@ jobs:
         os: [macos-26]
         parts:
           - { name: packages, run: survey packages upgrade own }
-          - { name: applications, run: mirror casks installers services retire }
+          - { name: applications, run: mirror casks installers bundle services retire }
           - { name: a new Mac, run: new }
         include:
           - { os: macos-26, name: macOS 26 }

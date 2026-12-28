@@ -7,6 +7,7 @@ mod args;
 mod back;
 mod brew;
 mod brewask;
+mod brewbundle;
 mod brewjson;
 mod brewservices;
 mod cask;

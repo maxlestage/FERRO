@@ -1007,7 +1007,7 @@ fn a_brewfile_is_followed() {
         "brew \"app\", pin: true, version_file: \".app-version\"\nbrew \"other\"\nbrew \"a/b/c\"\n";
     std::fs::write(&path, text).unwrap();
     let file = ferro.brewfile(&path).unwrap();
-    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!(needs.packages, ["app", "other"]);
     assert_eq!(needs.gaps.iter().filter(|g| !g.possible).count(), 1);
     let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
@@ -1017,12 +1017,21 @@ fn a_brewfile_is_followed() {
     let version = std::fs::read_to_string(world.dir.path().join(".app-version")).unwrap();
     assert_eq!(version, "1.0\n");
     assert_eq!(
-        ferro.brew_bundle_dump().unwrap(),
+        ferro.brew_bundle_dump(&EVERYTHING).unwrap(),
         "brew \"app\", pin: true\nbrew \"other\"\n"
     );
-    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
 }
+
+/// All that a Brewfile can have, and nothing said of it.
+const EVERYTHING: crate::BundleDump = crate::BundleDump {
+    taps: true,
+    formulas: true,
+    casks: true,
+    services: true,
+    describe: false,
+};
 
 mod back;
 mod lastintel;

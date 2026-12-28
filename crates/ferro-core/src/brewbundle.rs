@@ -1,15 +1,18 @@
 //! `ferro brew bundle`: what a `Brewfile` asks for, installed, checked or written.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ferro_brew::brewfile::{self, Brewfile, FormulaEntry, Link, Restart};
+use ferro_brew::brewfile::{self, Brewfile, Dumped, FormulaEntry, Link, Restart};
+use ferro_brew::index::Index;
 use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
-use ferro_brew::{BrewError, Lookup, survey};
+use ferro_brew::{BrewError, CaskLookup, Installed, Lookup, caskroom, survey};
 
 use crate::brew::today;
 use crate::brewaccess::NO_CATALOG;
-use crate::{CaskOptions, CaskPlan, Error, Ferro, ServiceAction};
+use crate::brewneeds::Node;
+use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, ServiceAction};
 
 /// A line of a Brewfile that is not as it asks.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -32,6 +35,47 @@ pub struct BundleNeeds {
     pub commands: Vec<(usize, String, String)>,
 }
 
+/// What a Brewfile that is written has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BundleDump {
+    pub taps: bool,
+    pub formulas: bool,
+    pub casks: bool,
+    /// Says that a service which runs is to be started.
+    pub services: bool,
+    /// Says above each what it is.
+    pub describe: bool,
+}
+
+/// The Brewfile of the user, `~/.Brewfile` unless Homebrew's directory for its settings is
+/// there: `config` is `$XDG_CONFIG_HOME`.
+fn own_brewfile(home: &Path, config: Option<PathBuf>) -> PathBuf {
+    let settings = config.map_or_else(|| home.join(".homebrew"), |c| c.join("homebrew"));
+    let (there, usual) = (settings.join("Brewfile"), home.join(".Brewfile"));
+    match settings.is_dir() && (there.exists() || !usual.exists()) {
+        true => there,
+        false => usual,
+    }
+}
+
+fn described(index: &Index, kind: Kind, name: &str) -> Option<(String, String)> {
+    let found = match kind {
+        Kind::Package => match index.resolve(core_name(name)?).ok()? {
+            Lookup::Formula(formula) | Lookup::Renamed { formula, .. } => {
+                (formula.name, formula.description)
+            }
+            _ => return None,
+        },
+        Kind::Cask => match index.resolve_cask(name).ok()? {
+            CaskLookup::Cask(cask) | CaskLookup::Renamed { cask, .. } => {
+                (cask.token, cask.description)
+            }
+            _ => return None,
+        },
+    };
+    Some(found)
+}
+
 /// The name in Homebrew's catalog, or `None` when it comes from another source.
 fn core_name(name: &str) -> Option<&str> {
     name.strip_prefix("homebrew/core/")
@@ -52,21 +96,33 @@ impl Ferro {
                 Ok(rest) => crate::brew::home().join(rest),
                 Err(_) => file.to_path_buf(),
             },
-            None if global => {
-                let named = std::env::var_os("HOMEBREW_BUNDLE_FILE_GLOBAL");
-                named.map_or_else(|| crate::brew::home().join(".Brewfile"), PathBuf::from)
-            }
+            None if global => match std::env::var_os("HOMEBREW_BUNDLE_FILE_GLOBAL") {
+                Some(named) if !named.is_empty() => PathBuf::from(named),
+                _ => {
+                    let config = std::env::var_os("XDG_CONFIG_HOME").filter(|c| !c.is_empty());
+                    own_brewfile(&crate::brew::home(), config.map(PathBuf::from))
+                }
+            },
             None => std::env::var_os("HOMEBREW_BUNDLE_FILE")
                 .map_or_else(|| PathBuf::from("Brewfile"), PathBuf::from),
         }
     }
 
-    pub fn brewfile(&self, path: &Path) -> Result<Brewfile, Error> {
-        let text = std::fs::read_to_string(path).map_err(|source| Error::Io {
+    /// What a Brewfile has, that of the standard input for `-`.
+    pub fn brewfile_text(path: &Path) -> Result<String, Error> {
+        let text = match path == Path::new("-") {
+            true => std::io::read_to_string(std::io::stdin()),
+            false => std::fs::read_to_string(path),
+        };
+        text.map_err(|source| Error::Io {
             action: "read",
             path: path.display().to_string(),
             source,
-        })?;
+        })
+    }
+
+    pub fn brewfile(&self, path: &Path) -> Result<Brewfile, Error> {
+        let text = Ferro::brewfile_text(path)?;
         let place = self.brew_place()?;
         let arm = self.platform.arch == ferro_model::Arch::Aarch64;
         brewfile::parse(&text, place.tag.is_linux(), arm)
@@ -74,17 +130,25 @@ impl Ferro {
     }
 
     /// What `file` asks for that is not there; `upgrade`: or is not the newest.
-    pub fn brew_bundle_needs(&self, file: &Brewfile, upgrade: bool) -> Result<BundleNeeds, Error> {
+    pub fn brew_bundle_needs(
+        &self,
+        file: &Brewfile,
+        upgrade: impl Fn(&str) -> bool,
+    ) -> Result<BundleNeeds, Error> {
         let index = self.brew_index()?;
         let place = self.brew_place()?;
         let today = today();
         let system = self.brew_system(&place, Some(&index), &today)?;
         let planner = Planner::new(&index, &system)?;
-        let outdated = if upgrade {
-            self.brew_outdated()?
-        } else {
-            Vec::new()
+        let mut outdated = match file.formulas.iter().any(|entry| upgrade(&entry.name)) {
+            true => self.brew_outdated()?,
+            false => Vec::new(),
         };
+        outdated.retain(|old| {
+            let entries = file.formulas.iter().filter(|entry| upgrade(&entry.name));
+            let mut names = entries.filter_map(|entry| core_name(&entry.name));
+            names.any(|name| self.brew_name(name).is_ok_and(|name| name == old.name))
+        });
         let mut needs = BundleNeeds::default();
         let mut gap = |line, what: String, possible| {
             needs.gaps.push(BundleGap {
@@ -213,7 +277,7 @@ impl Ferro {
                     gap(cask.line, format!("{token} is not installed"), true);
                     needs.casks.push((token.clone(), places));
                 }
-                Some(installed) if upgrade && installed.pinned.is_none() => {
+                Some(installed) if upgrade(token) && installed.pinned.is_none() => {
                     let outdated = self.cask_outdated(cask.greedy)?;
                     let Some(old) = outdated.iter().find(|o| o.name == installed.token) else {
                         continue;
@@ -298,6 +362,7 @@ impl Ferro {
         changed: &[String],
     ) -> Result<Vec<String>, Error> {
         let mut said = Vec::new();
+        self.brew_bundle_ask_for(file)?;
         for entry in &file.formulas {
             let Some(name) = core_name(&entry.name) else {
                 continue;
@@ -375,8 +440,143 @@ impl Ferro {
         Ok(is_on(&manager.state(name)))
     }
 
-    /// A Brewfile of what is installed here.
-    pub fn brew_bundle_dump(&self) -> Result<String, Error> {
+    /// What a Brewfile lists was asked for, even when it was there already for another one:
+    /// it does not go with it.
+    pub fn brew_bundle_ask_for(&mut self, file: &Brewfile) -> Result<(), Error> {
+        self.lock()?;
+        let prefix = self.brew_place()?.prefix;
+        for name in file.formulas.iter().filter_map(|e| core_name(&e.name)) {
+            let Some(mut here) = self.brew_installed(name)? else {
+                continue;
+            };
+            if !here.receipt.on_request() {
+                here.receipt.set_on_request(true);
+                here.receipt.write(&here.keg.path)?;
+            }
+        }
+        for cask in &file.casks {
+            if let Some(here) = self.cask_installed(&cask.token)?
+                && !here.on_request
+            {
+                caskroom::ask_for(&prefix, &here.token, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The packages, then the applications, that a Brewfile does not list, and that nothing it
+    /// lists needs.
+    pub fn brew_bundle_extra(&self, file: &Brewfile) -> Result<[Vec<String>; 2], Error> {
+        let index = self.brew_known().ok().flatten();
+        let needs: HashMap<Node, Vec<Node>> =
+            self.needs_here(index.as_ref())?.into_iter().collect();
+        let mut waiting = Vec::new();
+        for entry in &file.formulas {
+            // Under the name it has here, whatever its source.
+            let name = entry.name.rsplit('/').next().unwrap_or_default();
+            let here = self.brew_installed(name)?;
+            waiting.extend(here.map(|here| (Kind::Package, here.keg.name)));
+        }
+        for cask in &file.casks {
+            let here = self.cask_installed(&cask.token)?;
+            waiting.extend(here.map(|here| (Kind::Cask, here.token)));
+        }
+        // What installs the others of its lines.
+        for other in &file.others {
+            let manager = match other.kind.as_str() {
+                "cargo" => "rust",
+                "npm" => "node",
+                kind => kind,
+            };
+            waiting.push((Kind::Package, manager.to_owned()));
+        }
+        let mut kept: HashSet<Node> = HashSet::new();
+        while let Some(node) = waiting.pop() {
+            if let Some(needs) = needs.get(&node).filter(|_| !kept.contains(&node)) {
+                waiting.extend(needs.iter().cloned());
+            }
+            kept.insert(node);
+        }
+        let mut extra = [Vec::new(), Vec::new()];
+        for (kind, name) in needs.into_keys().filter(|node| !kept.contains(node)) {
+            extra[usize::from(kind == Kind::Cask)].push(name);
+        }
+        extra.iter_mut().for_each(|names| names.sort());
+        Ok(extra)
+    }
+
+    /// The variables that have a command find what a Brewfile lists before anything else:
+    /// the commands, and for those that compile, the headers and the libraries of what is not
+    /// linked in the prefix.
+    pub fn brew_bundle_environment(
+        &self,
+        file: &Brewfile,
+    ) -> Result<Vec<(&'static str, String)>, Error> {
+        let prefix = self.brew_place()?.prefix;
+        let mut listed: Vec<Installed> = Vec::new();
+        for entry in &file.formulas {
+            let name = entry.name.rsplit('/').next().unwrap_or_default();
+            listed.extend(self.brew_installed(name)?);
+        }
+        let mut path = Vec::new();
+        let [mut packages, mut roots] = [Vec::new(), Vec::new()];
+        let [mut headers, mut libraries] = [Vec::new(), Vec::new()];
+        for package in &listed {
+            let opt = prefix.opt(&package.keg.name);
+            path.extend(["bin", "sbin"].map(|directory| opt.join(directory)));
+            packages.extend(["lib/pkgconfig", "share/pkgconfig"].map(|d| opt.join(d)));
+            if package.linked {
+                continue;
+            }
+            if opt.join("include").is_dir() {
+                headers.push(format!("-I{}", opt.join("include").display()));
+            }
+            if opt.join("lib").is_dir() {
+                libraries.push(format!("-L{}", opt.join("lib").display()));
+            }
+            roots.push(opt);
+        }
+        path.extend(["bin", "sbin"].map(|directory| prefix.root().join(directory)));
+        roots.push(prefix.root().to_path_buf());
+        // Before what the variable has already.
+        let before = |name: &'static str, mut directories: Vec<PathBuf>, separator: &str| {
+            directories.retain(|directory| directory.is_dir());
+            let mut words: Vec<String> = Vec::new();
+            let there = std::env::var(name).unwrap_or_default();
+            let there = there.split(separator).map(str::to_owned);
+            let own = directories.iter().map(|d| d.display().to_string());
+            for word in own.chain(there).filter(|word| !word.is_empty()) {
+                if !words.contains(&word) {
+                    words.push(word);
+                }
+            }
+            (name, words.join(separator))
+        };
+        let flags = |name: &'static str, mut flags: Vec<String>| {
+            flags.extend(std::env::var(name).ok().filter(|there| !there.is_empty()));
+            (name, flags.join(" "))
+        };
+        let mut all = vec![
+            before("PATH", path, ":"),
+            before("PKG_CONFIG_PATH", packages, ":"),
+            before("CMAKE_PREFIX_PATH", roots, ":"),
+            flags("CPPFLAGS", headers),
+            flags("LDFLAGS", libraries),
+            ("HOMEBREW_PREFIX", prefix.root().display().to_string()),
+            ("HOMEBREW_INSIDE_BUNDLE", "1".to_owned()),
+        ];
+        all.retain(|(_, value)| !value.is_empty());
+        Ok(all)
+    }
+
+    /// The name a package or an application of a Brewfile has now, and what it is.
+    pub fn brew_bundle_described(&self, kind: Kind, name: &str) -> Option<(String, String)> {
+        let index = self.brew_known().ok()??;
+        described(&index, kind, name)
+    }
+
+    /// A Brewfile of what is installed here; `about` says what it has.
+    pub fn brew_bundle_dump(&self, about: &BundleDump) -> Result<String, Error> {
         let place = self.brew_place()?;
         let index = self.brew_known()?;
         let survey = survey::survey(&place.as_homebrew(), index.as_ref(), &today())?;
@@ -386,13 +586,44 @@ impl Ferro {
             .filter(|s| is_on(&s.state))
             .map(|s| s.name)
             .collect();
-        Ok(brewfile::dump(&survey, &running))
+        let describe = |kind: &str, name: &str| {
+            let kind = if kind == "cask" {
+                Kind::Cask
+            } else {
+                Kind::Package
+            };
+            let index = index.as_ref().filter(|_| about.describe)?;
+            described(index, kind, name).map(|(_, text)| text)
+        };
+        let dumped = Dumped {
+            taps: about.taps,
+            formulas: about.formulas,
+            casks: about.casks,
+            services: if about.services { &running } else { &[] },
+            describe: &describe,
+        };
+        Ok(brewfile::dump(&survey, &dumped))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_brewfile_of_the_user_is_where_homebrew_has_it() {
+        let home = ferro_testkit::TempDir::new("own-brewfile");
+        let home = home.path();
+        let of = |config: Option<&str>| own_brewfile(home, config.map(|c| home.join(c)));
+        assert_eq!(of(None), home.join(".Brewfile"));
+        std::fs::create_dir_all(home.join(".homebrew")).unwrap();
+        assert_eq!(of(None), home.join(".homebrew/Brewfile"));
+        std::fs::write(home.join(".Brewfile"), "").unwrap();
+        assert_eq!(of(None), home.join(".Brewfile"));
+        std::fs::create_dir_all(home.join("config/homebrew")).unwrap();
+        std::fs::write(home.join("config/homebrew/Brewfile"), "").unwrap();
+        assert_eq!(of(Some("config")), home.join("config/homebrew/Brewfile"));
+    }
 
     #[test]
     fn only_the_packages_of_homebrew_are_named_shortly() {
