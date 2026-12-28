@@ -1,0 +1,4 @@
+# A test has a stack of 2 MB, a program one of 8: the commands of `ferro`, read without any
+# optimization, need a little more than the first.
+[env]
+RUST_MIN_STACK = "8388608"

@@ -255,6 +255,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             Some(name) => {
                 let command = BrewCommand::Info {
                     packages: vec![ferro.brew_meant(package, name)?],
+                    sizes: false,
                     installed: false,
                     format: None,
                 };

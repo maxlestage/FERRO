@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 61],
+    pub history_list: [(&'static str, &'static str); 63],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.63 · ",
+        "Version 0.65 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.63: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.65: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1214,11 +1214,19 @@ pub const EN: Texts = Texts {
             "0.63",
             "The scripts written for brew go on with FERRO: it answers brew deps, uses, leaves, list, desc and search with the options they give, and says why when it does not have one. The services of packages can run without starting again at each login, all be stopped at once, and those of packages that are gone be taken away. A package you asked for is still one you asked for after it was upgraded for another one.",
         ),
+        (
+            "0.64",
+            "A Brewfile is changed, cleaned up and used from FERRO: ferro brew bundle add and remove write in it and leave the rest as it is, cleanup removes what it does not list and shows it first, and exec runs a command that finds what it lists. FERRO also follows the variables of Homebrew for these files, and what a Brewfile lists no longer goes with the package it had come with.",
+        ),
+        (
+            "0.65",
+            "An application that its vendor publishes in several languages is installed in the one you choose, with ferro brew install --language, and stays in it when it is upgraded, even when Homebrew had installed it. Its fonts, its plug-ins and the rest go where you say too. ferro brew link and unlink --dry-run show the links first, and info --sizes says the place that everything takes.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.63.",
+        lead: "Short answers, true to FERRO 0.65.",
     },
     faq_list: [
         (
@@ -1356,7 +1364,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.63 · ",
+        "Version 0.65 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2288,7 +2296,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.63 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.65 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2709,11 +2717,19 @@ pub const FR: Texts = Texts {
             "0.63",
             "Les scripts écrits pour brew continuent avec FERRO : il répond à brew deps, uses, leaves, list, desc et search avec les options qu'ils donnent, et dit pourquoi quand il n'en a pas une. Les services des paquets peuvent tourner sans être relancés à chaque ouverture de session, s'arrêter tous d'un coup, et ceux des paquets disparus se retirer. Un paquet que vous avez demandé reste un paquet demandé après avoir été mis à niveau pour un autre.",
         ),
+        (
+            "0.64",
+            "Un Brewfile se modifie, se nettoie et s'utilise depuis FERRO : ferro brew bundle add et remove y écrivent sans toucher au reste, cleanup retire ce qu'il ne liste pas et le montre d'abord, et exec lance une commande qui trouve ce qu'il liste. FERRO suit aussi les variables de Homebrew pour ces fichiers, et ce qu'un Brewfile liste ne part plus avec le paquet qui l'avait amené.",
+        ),
+        (
+            "0.65",
+            "Une application que son éditeur publie en plusieurs langues s'installe dans celle que vous choisissez, avec ferro brew install --language, et la garde à sa mise à jour, même quand Homebrew l'avait installée. Ses polices, ses modules et le reste vont aussi où vous le dites. ferro brew link et unlink --dry-run montrent d'abord les liens, et info --sizes dit la place que prend chaque chose.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.63.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.65.",
     },
     faq_list: [
         (
@@ -2859,7 +2875,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.63 · ",
+        "Versión 0.65 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3779,7 +3795,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.63: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.65: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4197,11 +4213,19 @@ pub const ES: Texts = Texts {
             "0.63",
             "Los scripts escritos para brew siguen con FERRO: responde a brew deps, uses, leaves, list, desc y search con las opciones que dan, y dice por qué cuando no tiene una. Los servicios de los paquetes pueden funcionar sin arrancar de nuevo en cada inicio de sesión, pararse todos a la vez, y los de paquetes que ya no están retirarse. Un paquete pedido por su nombre sigue siéndolo después de actualizarse para otro.",
         ),
+        (
+            "0.64",
+            "Un Brewfile se modifica, se limpia y se usa desde FERRO: ferro brew bundle add y remove escriben en él sin tocar el resto, cleanup quita lo que no lista y lo muestra antes, y exec ejecuta un comando que encuentra lo que lista. FERRO sigue también las variables de Homebrew para estos archivos, y lo que un Brewfile lista ya no se va con el paquete que lo había traído.",
+        ),
+        (
+            "0.65",
+            "Una aplicación que su editor publica en varios idiomas se instala en el que elija, con ferro brew install --language, y lo conserva al actualizarse, incluso cuando la había instalado Homebrew. Sus tipos de letra, sus módulos y lo demás van también donde usted diga. ferro brew link y unlink --dry-run muestran antes los enlaces, e info --sizes dice el espacio que ocupa cada cosa.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.63.",
+        lead: "Respuestas breves, fieles a FERRO 0.65.",
     },
     faq_list: [
         (

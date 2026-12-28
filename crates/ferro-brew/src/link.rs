@@ -799,15 +799,7 @@ fn is_kept(prefix: &Prefix, dir: &Path) -> bool {
 /// from its files, which must still be there: only a link to the very file it stands
 /// for is removed. `opt` keeps it.
 pub fn unlink(prefix: &Prefix, keg: &Keg, journal: &mut Journal) -> Result<usize, BrewError> {
-    let mut links = Vec::new();
-    let mut dirs = Vec::new();
-    for name in UNLINKED {
-        let dir = keg.path.join(name);
-        if dir.exists() {
-            let place = prefix.root().join(name);
-            unlink_at(&dir, &place, &mut dirs, &mut links);
-        }
-    }
+    let (dirs, links) = linked(prefix, keg);
     journal
         .remove_links(&links)
         .map_err(|(path, error)| failed("remove", &path)(error))?;
@@ -827,6 +819,24 @@ pub fn unlink(prefix: &Prefix, keg: &Keg, journal: &mut Journal) -> Result<usize
         }
     }
     Ok(links.len())
+}
+
+/// The links of a package that [`unlink`] removes, without changing anything.
+pub fn links(prefix: &Prefix, keg: &Keg) -> Vec<PathBuf> {
+    linked(prefix, keg).1
+}
+
+/// The directories of the prefix that a package has something in, and its links.
+fn linked(prefix: &Prefix, keg: &Keg) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut dirs, mut links) = (Vec::new(), Vec::new());
+    for name in UNLINKED {
+        let dir = keg.path.join(name);
+        if dir.exists() {
+            let place = prefix.root().join(name);
+            unlink_at(&dir, &place, &mut dirs, &mut links);
+        }
+    }
+    (dirs, links)
 }
 
 /// Adds the link at `place` to `links` if it leads to `source`, else those inside; the

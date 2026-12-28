@@ -13,7 +13,7 @@ use ferro_installer::{Progress, Step};
 use ferro_security::Sha256Hex;
 
 use crate::brew::today;
-use crate::brewcask::languages;
+use crate::brewcask::wanted_languages;
 use crate::{Error, Ferro};
 use ferro_model::Os;
 
@@ -81,7 +81,8 @@ impl Ferro {
         let digest = match is_cask {
             true => {
                 let cask = Self::cask_entry(&index, name)?;
-                let cask = cask.localised(&languages(self.platform.os == Os::Linux))?;
+                let cask =
+                    cask.localised(&wanted_languages(self.platform.os == Os::Linux, None))?;
                 cask.sha256
             }
             false => self
@@ -168,7 +169,8 @@ impl Ferro {
             })?;
             found.retain(|cask| needs || cask.token == token);
             for cask in found {
-                let cask = cask.localised(&languages(self.platform.os == Os::Linux))?;
+                let cask =
+                    cask.localised(&wanted_languages(self.platform.os == Os::Linux, None))?;
                 self.cask_allowed(&cask, cask.token != token)?;
                 if cask.sha256.is_none() || cask.url_specs.branch.is_some() {
                     return Err(BrewError::Unavailable {

@@ -141,7 +141,14 @@ deps --for-each glib automake
 uses --installed gettext
 uses --installed --recursive gettext
 search --formula /^automake/
+unlink --dry-run tree
+unlink -n imagemagick
 END
+    brew unlink tree > /dev/null
+    check "brew link --dry-run tree" diff <(brew link --dry-run tree | grep "^$prefix" | sort) \
+        <("$ferro" brew link --dry-run tree | grep "^$prefix" | sort)
+    check "FERRO links it" "$ferro" brew link tree
+    check "it runs again" "$prefix/bin/tree" --version
     check "verify" "$ferro" verify
     check "Homebrew reinstalls over it" brew reinstall tree
     check "FERRO reinstalls over that" "$ferro" brew reinstall tree
@@ -434,6 +441,39 @@ finishers() {
     check "the directory of all of them stays" test -d /Library/Java/JavaVirtualMachines
 }
 
+# A Brewfile: what Homebrew writes, FERRO reads, and the contrary.
+bundle() {
+    part "A Brewfile"
+    local file="$work/Brewfile" kind
+    versions > "$work/before-bundle"
+    check "Homebrew writes one" brew bundle dump --file="$file"
+    # What other package managers installed (`npm "corepack"`) is not of Homebrew.
+    sed -i '' -E '/^(tap|brew|cask|#) ?/!d' "$file"
+    check "FERRO writes the same" diff <(sort "$file") <("$ferro" brew bundle dump --file=- | sort)
+    for kind in --formula --cask --tap --all; do
+        check "list $kind" diff <(brew bundle list --file="$file" $kind | sort) \
+            <(FERRO_AS_BREW=1 "$ferro" brew bundle list --file="$file" $kind | sort)
+    done
+    check "FERRO finds all of it" "$ferro" brew bundle check --no-upgrade --file="$file"
+    cp "$file" "$file.before"
+    check "add" "$ferro" brew bundle add tree --file="$file"
+    check "Homebrew reads it" grep -qx tree <(brew bundle list --file="$file")
+    check "install" "$ferro" brew bundle --no-upgrade --file="$file"
+    check "exec" "$ferro" brew bundle exec --check --file="$file" -- tree --version
+    check "Homebrew adds one" brew bundle add sl --file="$file"
+    check "remove both" "$ferro" brew bundle remove tree sl --file="$file"
+    check "the file is as it was" diff "$file.before" "$file"
+    # The names alone: a line of Homebrew has one, its titles have spaces.
+    brew bundle cleanup --file="$file" < /dev/null 2> /dev/null |
+        sed -n '/^Would uninstall/,/^Would untap\|^Run /p' | grep -v ' ' | sort > "$work/theirs"
+    "$ferro" brew bundle cleanup --file="$file" | sed -n 's/^  //p' | sort > "$work/ours"
+    check "the same would go" diff "$work/theirs" "$work/ours"
+    check "tree is one of them" grep -qx tree "$work/ours"
+    check "cleanup" "$ferro" brew bundle cleanup --force --file="$file"
+    versions | cut -d ' ' -f 1 > "$work/after"
+    check "nothing else went" diff <(cut -d ' ' -f 1 "$work/before-bundle" | grep -vxFf "$work/ours") "$work/after"
+}
+
 services() {
     part "Services"
     # Redis, or on Intel one that Homebrew still compiles for it.
@@ -613,10 +653,10 @@ last() {
     check "FERRO the others" "$ferro" brew uninstall "${list[@]:1}"
 }
 
-[ $# -gt 0 ] || set -- survey packages upgrade own last mirror casks installers services retire
+[ $# -gt 0 ] || set -- survey packages upgrade own last mirror casks installers bundle services retire
 for name in "$@"; do
     case $name in
-        survey | packages | upgrade | own | last | mirror | casks | installers | services | retire) $name ;;
+        survey | packages | upgrade | own | last | mirror | casks | installers | bundle | services | retire) $name ;;
         *) echo "unknown part: $name" >&2; exit 2 ;;
     esac
 done

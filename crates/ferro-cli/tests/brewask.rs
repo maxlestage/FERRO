@@ -191,6 +191,8 @@ impl World {
             .env("FERRO_HOME", self.home())
             .env("HOME", self.dir.path())
             .env("NO_COLOR", "1")
+            .env("SOME_TOKEN", "hidden")
+            .env_remove("CPPFLAGS")
             .env_remove("FERRO_HOMEBREW")
             .env_remove("HOMEBREW_PREFIX")
             .output()
@@ -449,4 +451,202 @@ fn under_the_name_of_brew_the_catalog_answers() {
     assert_eq!(uses("uses --installed base"), "app lib ");
     assert_eq!(uses("uses --installed --recursive base"), "app lib viewer ");
     assert_eq!(uses("search documents"), "app lib suite viewer ");
+}
+
+/// A Brewfile that is changed keeps all the rest of what its owner wrote.
+#[test]
+fn a_brewfile_is_changed_where_it_has_to_be() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    let text = || std::fs::read_to_string(&file).unwrap();
+
+    // It is made, and says what each is.
+    world.brew(&of("add app"));
+    assert_eq!(text(), "# Writes documents\nbrew \"app\"\n");
+    world.brew(&of("add --cask --no-describe viewer"));
+    world.brew(&of("add --tap acme/tools"));
+    world.brew(&of("add --vscode rust-lang.rust-analyzer"));
+    let [out, _] = world.said(&of("add app lib"), 0);
+    assert!(out.contains("app is already there"), "{out}");
+    let all = "# Writes documents\nbrew \"app\"\ncask \"viewer\"\ntap \"acme/tools\"\n\
+               vscode \"rust-lang.rust-analyzer\"\n# Reads documents\nbrew \"lib\"\n";
+    assert_eq!(text(), all);
+    // Nothing is written of what does not exist.
+    world.said(&of("add nothing"), 1);
+    world.said(&of("add --tap one"), 1);
+    world.said(&of("add --mas Xcode"), 1);
+    assert_eq!(text(), all);
+
+    // What is listed, by kind.
+    let listed = |args: &str| world.brew(&of(args)).replace(", ", " ");
+    assert_eq!(listed("list"), "app viewer lib");
+    assert_eq!(listed("list --formula"), "app lib");
+    assert_eq!(
+        listed("list --all"),
+        "app viewer acme/tools rust-lang.rust-analyzer lib"
+    );
+    assert_eq!(
+        listed("list --tap --vscode"),
+        "acme/tools rust-lang.rust-analyzer"
+    );
+    let [out, _] = world.called(Some("1"), &of("list"), 0);
+    assert_eq!(out, "app\nlib\n");
+
+    // The rest of the file is its owner's.
+    let own = "# Mine\nif OS.mac?\n  brew \"lib\", link: true, # why\n    pin: true\nend\n\
+               # Writes documents\nbrew \"app\"\n\n# Not said by the catalog\nbrew \"old\"\ncask \"viewer\"\n";
+    std::fs::write(&file, own).unwrap();
+    world.brew(&of("remove app lib old"));
+    let left = "# Mine\nif OS.mac?\nend\n\n# Not said by the catalog\ncask \"viewer\"\n";
+    assert_eq!(text(), left);
+    world.said(&of("remove --formula viewer"), 1);
+    assert_eq!(text(), left);
+    // Not alone where it is: nothing is guessed.
+    let shared = "brew \"app\"; brew \"lib\"\n";
+    std::fs::write(&file, shared).unwrap();
+    let [_, err] = world.said(&of("remove app"), 1);
+    assert!(err.contains("not alone on its line"), "{err}");
+    assert_eq!(text(), shared);
+    world.brew(&of("remove app lib"));
+    assert_eq!(text(), "");
+}
+
+/// What a Brewfile does not list goes, and nothing that something it lists needs.
+#[test]
+fn what_a_brewfile_does_not_list_is_removed_once_accepted() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    std::fs::write(&file, "cask \"viewer\"\nbrew \"base\"\n").unwrap();
+    let here = || world.brew("list").replace(", ", " ");
+    let before = here();
+
+    // Nobody to ask: what would go is told.
+    let [out, _] = world.said(&of("cleanup"), 1);
+    assert!(out.contains("  old\n  theirs\n"), "{out}");
+    assert!(!out.contains("app") && !out.contains("viewer"), "{out}");
+    let [out, _] = world.said(&of("cleanup --json"), 1);
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        out["would_uninstall"],
+        json!({ "packages": ["old", "theirs"], "casks": [] })
+    );
+    world.said(&of("cleanup --cask"), 0);
+    world.said(&of("cleanup --npm"), 1);
+    assert_eq!(here(), before);
+
+    world.brew(&of("cleanup --force"));
+    assert_eq!(here(), "app base lib viewer");
+    // What it lists was asked for from then on, and does not go with the one it came with.
+    assert_eq!(world.brew("list --installed-on-request"), "app, base");
+    world.said(&of("cleanup"), 0);
+}
+
+/// A command finds what the Brewfile lists before anything else.
+#[test]
+fn a_command_runs_with_what_a_brewfile_lists() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    std::fs::write(&file, "brew \"app\"\n").unwrap();
+    let opt = world.prefix().join("opt/app");
+    std::fs::create_dir_all(opt.join("include")).unwrap();
+    let tool = opt.join("bin/tool");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\necho \"$CPPFLAGS\" \"$SOME_TOKEN\" \"$@\"\n",
+    )
+    .unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&tool, mode).unwrap();
+
+    let flag = format!("-I{}", opt.join("include").display());
+    // The options after the command are its own, those FERRO knows included.
+    assert_eq!(
+        world.brew(&of("exec tool --verbose --no-go --services")),
+        format!("{flag} hidden --verbose --no-go --services")
+    );
+    assert_eq!(world.brew(&of("exec --no-secrets -- tool")), flag);
+    let env = world.brew(&of("env"));
+    assert!(env.contains(&format!("export CPPFLAGS='{flag}'")), "{env}");
+    assert!(
+        env.starts_with(&format!("export PATH='{}/bin:", opt.display())),
+        "{env}"
+    );
+    let [_, err] = world.said(&of("exec --services tool"), 1);
+    assert!(
+        err.contains("`brew bundle --services` is not something FERRO does"),
+        "{err}"
+    );
+    let [_, err] = world.said(&of("exec nothing-of-this-name"), 1);
+    assert!(err.contains("no such command"), "{err}");
+
+    std::fs::write(&file, "brew \"app\"\nbrew \"other\"\n").unwrap();
+    world.brew(&of("exec tool"));
+    let [_, err] = world.said(&of("exec --check tool"), 1);
+    assert!(err.contains("line 2: other is not installed"), "{err}");
+}
+
+#[test]
+fn links_and_sizes_are_shown_before_anything_is_changed() {
+    let world = World::new();
+    let bin = world.prefix().join("bin");
+    let program = world.prefix().join("Cellar/app/1/bin/app");
+    std::fs::write(&program, "x".repeat(3000)).unwrap();
+    let place = bin.join("app").display().to_string();
+    let would = format!("Would link:, {place}");
+    assert_eq!(world.brew("link -n app"), would);
+    assert!(!bin.join("app").exists());
+    // What is not of a package is in the way, and is not touched.
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("app"), "mine").unwrap();
+    let way = format!("In the way (`--overwrite` replaces it):, {place}");
+    assert_eq!(world.brew("link --dry-run app"), way);
+    let replaced = format!("Would remove:, {place}");
+    assert_eq!(world.brew("link --dry-run --overwrite app"), replaced);
+    assert_eq!(std::fs::read(bin.join("app")).unwrap(), b"mine");
+    std::fs::remove_file(bin.join("app")).unwrap();
+
+    world.brew("link app");
+    assert_eq!(world.brew("link -n app"), "app is linked already.");
+    assert_eq!(world.brew("unlink --dry-run app"), replaced);
+    assert!(bin.join("app").exists());
+    world.brew("unlink app");
+    assert!(!bin.join("app").exists());
+    assert_eq!(world.brew("unlink -n app"), "app is unlinked already.");
+
+    let said = world.brew("info --sizes base app");
+    let names: Vec<&str> = said
+        .split(", ")
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    assert_eq!(names, ["app", "base", "Total"], "{said}");
+    let [said, _] = world.said("info --sizes --json", 0);
+    let all: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(all["sizes"][0]["name"], "app");
+    assert!(all["sizes"][0]["bytes"].as_u64().unwrap() >= 3000, "{all}");
+    let named = all["sizes"].as_array().unwrap().iter();
+    let mut named: Vec<&str> = named.map(|one| one["name"].as_str().unwrap()).collect();
+    named.sort_unstable();
+    assert!(
+        named.contains(&"viewer") && named.contains(&"theirs"),
+        "{all}"
+    );
+}
+
+#[test]
+fn the_places_of_an_application_are_chosen() {
+    let world = World::new();
+    let [_, err] = world.said("install -n --language=french suite", 2);
+    assert!(err.contains("a language is written `fr`"), "{err}");
+    let [_, err] = world.said("install -n --fontdir=fonts suite", 1);
+    assert!(err.contains("fontdir"), "{err}");
+    let options = "--fontdir=~/F --keyboard-layoutdir=/K --vst3-plugindir=/V --language=pt-BR,fr";
+    world.said(&format!("install -n --yes {options} suite"), 0);
+    let commands = world.brew("commands --include-aliases");
+    assert!(
+        commands.split(", ").any(|l| l == "rm") && commands.split(", ").any(|l| l == "uninstall")
+    );
+    assert!(!world.brew("commands").split(", ").any(|line| line == "rm"));
 }

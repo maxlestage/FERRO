@@ -1007,7 +1007,7 @@ fn a_brewfile_is_followed() {
         "brew \"app\", pin: true, version_file: \".app-version\"\nbrew \"other\"\nbrew \"a/b/c\"\n";
     std::fs::write(&path, text).unwrap();
     let file = ferro.brewfile(&path).unwrap();
-    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!(needs.packages, ["app", "other"]);
     assert_eq!(needs.gaps.iter().filter(|g| !g.possible).count(), 1);
     let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
@@ -1017,12 +1017,46 @@ fn a_brewfile_is_followed() {
     let version = std::fs::read_to_string(world.dir.path().join(".app-version")).unwrap();
     assert_eq!(version, "1.0\n");
     assert_eq!(
-        ferro.brew_bundle_dump().unwrap(),
+        ferro.brew_bundle_dump(&EVERYTHING).unwrap(),
         "brew \"app\", pin: true\nbrew \"other\"\n"
     );
-    let needs = ferro.brew_bundle_needs(&file, true).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
     assert_eq!((needs.packages.len(), needs.gaps.len()), (0, 1));
+
+    // What Homebrew installed from another source is there, and says what it is itself.
+    let keg = world.root().join("Cellar/c/2");
+    std::fs::create_dir_all(keg.join(".brew")).unwrap();
+    let receipt = r#"{"source": {"tap": "a/b"}, "installed_on_request": true}"#;
+    std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt).unwrap();
+    let definition = "class C < Formula\n  desc \"A \\\"tool\\\"\"\nend\n";
+    std::fs::write(keg.join(".brew/c.rb"), definition).unwrap();
+    std::fs::create_dir_all(world.root().join("opt")).unwrap();
+    std::os::unix::fs::symlink(&keg, world.root().join("opt/c")).unwrap();
+    let node = world.root().join("lib/node_modules/@x/y");
+    std::fs::create_dir_all(&node).unwrap();
+    std::fs::write(node.join("package.json"), "{}").unwrap();
+    let text = "brew \"a/b/c\"\nbrew \"z/b/c\"\nnpm \"@x/y\"\nnpm \"other\"\n";
+    std::fs::write(&path, text).unwrap();
+    let file = ferro.brewfile(&path).unwrap();
+    let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
+    let lines: Vec<usize> = needs.gaps.iter().map(|gap| gap.line).collect();
+    assert_eq!(lines, [2, 4]);
+    let described = crate::BundleDump {
+        describe: true,
+        ..EVERYTHING
+    };
+    let text = ferro.brew_bundle_dump(&described).unwrap();
+    assert!(text.contains("# A \"tool\"\nbrew \"a/b/c\"\n"), "{text}");
 }
+
+/// All that a Brewfile can have, and nothing said of it.
+const EVERYTHING: crate::BundleDump = crate::BundleDump {
+    taps: true,
+    formulas: true,
+    casks: true,
+    services: true,
+    describe: false,
+};
 
 mod back;
 mod lastintel;
@@ -1076,4 +1110,56 @@ fn what_was_asked_for_stays_so_when_another_one_needs_it() {
     assert_eq!(asked(&ferro, "lib"), ("2.0".to_owned(), false));
     assert_eq!(asked(&ferro, "new"), ("1.0".to_owned(), false));
     assert!(ferro.brew_plan_as_needed(&[]).unwrap().steps.is_empty());
+}
+
+#[test]
+fn the_language_of_an_application_is_the_one_that_was_chosen() {
+    use ferro_brew::cask::LanguageVariation;
+    // What it has by default is neither French nor German.
+    let speaking = |world: &mut World, version: &str| {
+        font(world, version, true);
+        let spoken = ["fr", "de"].map(|language| {
+            let text = format!("{language} {version}");
+            let archive = tar_gz(&[Entry::file("fonts/Test.ttf", &text)]);
+            let path = format!("/fonts/{language}-{version}.tar.gz");
+            let sha256 = sha256(&archive);
+            let url = world.server.serve(&path, archive);
+            let overrides = serde_json::json!({ "url_args": [url], "sha256": sha256 });
+            LanguageVariation {
+                languages: vec![language.to_owned()],
+                overrides: overrides.as_object().unwrap().clone(),
+                ..LanguageVariation::default()
+            }
+        });
+        world.catalog.casks[0].languages = spoken.to_vec();
+    };
+    let mut world = World::new();
+    speaking(&mut world, "1.0");
+    let fonts = TempDir::new("core-fonts-spoken");
+    let read = || std::fs::read_to_string(fonts.path().join("Test.ttf")).unwrap();
+    let options = |language: Option<&str>| {
+        let place = ("fontdir".to_owned(), fonts.path().display().to_string());
+        let language = language.map(|language| ("languages".to_owned(), language.to_owned()));
+        CaskOptions {
+            places: std::iter::once(place).chain(language).collect(),
+            ..CaskOptions::default()
+        }
+    };
+    let mut ferro = world.ferro();
+    // The first that it has.
+    cask(&mut ferro, Mode::Install, &options(Some("it,de,fr"))).unwrap();
+    assert_eq!(read(), "de 1.0");
+    drop(ferro);
+    // Kept without saying it again, as the directory.
+    speaking(&mut world, "1.1");
+    let mut ferro = world.ferro();
+    cask(&mut ferro, Mode::Upgrade, &CaskOptions::default()).unwrap();
+    assert_eq!(read(), "de 1.1");
+    let info = ferro.cask_info("font-test").unwrap();
+    assert!(info.cask.urls[0].contains("de-1.1"), "{:?}", info.cask.urls);
+    // Until another one is.
+    cask(&mut ferro, Mode::Reinstall, &options(Some("fr"))).unwrap();
+    assert_eq!(read(), "fr 1.1");
+    cask(&mut ferro, Mode::Reinstall, &CaskOptions::default()).unwrap();
+    assert_eq!(read(), "fr 1.1");
 }

@@ -390,11 +390,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         greedy: asked.greedy,
         needed: asked.as_dependency,
         require_digest: asked.require_sha,
-        places: asked
-            .appdir
-            .iter()
-            .map(|path| ("appdir".to_owned(), path.clone()))
-            .collect(),
+        places: asked.places.clone(),
         administrator: consent,
         vendor_programs: consent,
         accepted: None,

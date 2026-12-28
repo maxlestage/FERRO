@@ -544,6 +544,11 @@ impl<'a> Locale<'a> {
     }
 }
 
+/// Whether `name` is a language as macOS names them: `fr`, `zh-Hant-TW`.
+pub fn is_language(name: &str) -> bool {
+    !name.is_empty() && Locale::parse(name).is_some()
+}
+
 /// The machine a cask would be installed on.
 #[derive(Clone, Copy, Debug)]
 pub struct CaskSystem<'a> {

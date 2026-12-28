@@ -189,6 +189,14 @@ struct Ground {
 }
 
 impl Ground {
+    /// The languages to take an application in, best first.
+    fn spoken(&self, here: Option<&Cask>) -> Vec<String> {
+        match here {
+            Some(here) => self.places.keeping(&here.chosen).spoken(),
+            None => self.places.spoken(),
+        }
+    }
+
     fn context(&self) -> Context<'_> {
         Context {
             prefix: &self.prefix,
@@ -261,6 +269,19 @@ pub(crate) fn languages(linux: bool) -> Vec<String> {
         })
         .filter(|language| !language.is_empty())
         .collect()
+}
+
+/// The languages to take an application in, best first: those chosen for the one that is
+/// `here`, that of `HOMEBREW_CASK_OPTS`, then those of the user.
+pub(crate) fn wanted_languages(linux: bool, here: Option<&Cask>) -> Vec<String> {
+    let mut places = Places::new(&home(), linux, None).languages(&languages(linux));
+    if let Ok(set) = std::env::var("HOMEBREW_CASK_OPTS") {
+        places = places.options(&set);
+    }
+    match here {
+        Some(here) => places.keeping(&here.chosen).spoken(),
+        None => places.spoken(),
+    }
 }
 
 /// The name of what `from` gives, as Homebrew finds it: the artifacts of a cask that is
@@ -566,10 +587,11 @@ impl Ferro {
             Ok(found) => found,
             Err(error) => return self.cask_kept_info(name)?.ok_or(error),
         };
-        let cask = cask.localised(&languages(place.tag.is_linux()))?;
+        let installed = self.cask_installed(&cask.token)?;
+        let languages = wanted_languages(place.tag.is_linux(), installed.as_ref());
+        let cask = cask.localised(&languages)?;
         let refusal = self.cask_system(&place, |system| Ok(cask::refusal(&cask, system)))?;
         let retired = leaving::cask(&index, &cask, &today());
-        let installed = self.cask_installed(&cask.token)?;
         Ok(CaskInfo {
             from: None,
             namesake: false,
@@ -594,7 +616,7 @@ impl Ferro {
         let Some(kept) = self.brew_kept::<CaskEntry>(&here.token, &version) else {
             return Ok(None);
         };
-        let languages = languages(self.brew_place()?.tag.is_linux());
+        let languages = wanted_languages(self.brew_place()?.tag.is_linux(), Some(&here));
         Ok(Some(CaskInfo {
             kept: Some(kept.day()),
             cask: kept.entry.localised(&languages)?,
@@ -734,7 +756,6 @@ impl Ferro {
     ) -> Result<CaskPlan, Error> {
         let place = self.brew_place()?;
         let ground = self.cask_ground(options.clone())?;
-        let languages = languages(ground.linux);
         let mut plan = CaskPlan::default();
         let mut wanted: Vec<String> = names.to_vec();
         let all = names.is_empty() && mode == Mode::Upgrade;
@@ -752,7 +773,7 @@ impl Ferro {
         // Each with what it brings: one that is refused brings nothing.
         let mut parts = Vec::new();
         for name in &wanted {
-            match self.cask_steps(&place, index, &ground, &languages, name, mode) {
+            match self.cask_steps(&place, index, &ground, name, mode) {
                 Err(error) if all => plan.warnings.push(error.to_string()),
                 part => parts.push((name, part?)),
             }
@@ -837,7 +858,6 @@ impl Ferro {
         place: &Place,
         index: Option<&Index>,
         ground: &Ground,
-        languages: &[String],
         name: &str,
         mode: Mode,
     ) -> Result<CaskPlan, Error> {
@@ -857,7 +877,7 @@ impl Ferro {
                         .push(format!("{name} needs {need}, which is not installed"));
                 }
             }
-            let cask = again.entry.localised(languages)?;
+            let cask = again.entry.localised(&ground.spoken(Some(&again.here)))?;
             self.cask_system(place, |system| match cask::refusal(&cask, system) {
                 Some(error) => Err(error.into()),
                 None => Ok(()),
@@ -898,7 +918,8 @@ impl Ferro {
             };
             let casks = self.cask_system(place, |system| {
                 let casks = cask::installable(index, &token, system)?;
-                let localised = casks.iter().map(|cask| cask.localised(languages));
+                let languages = ground.spoken(present.as_ref());
+                let localised = casks.iter().map(|cask| cask.localised(&languages));
                 let casks = localised.collect::<Result<Vec<_>, _>>()?;
                 // The one of this language can ask for something else.
                 match casks.iter().find_map(|cask| cask::refusal(cask, system)) {
@@ -1071,7 +1092,8 @@ impl Ferro {
         going: &[Cask],
     ) -> Result<CaskStep, Error> {
         let ground = self.cask_ground(options)?;
-        let cask = step.cask.localised(&languages(ground.linux))?;
+        let here = self.cask_installed(&step.cask.token)?;
+        let cask = step.cask.localised(&ground.spoken(here.as_ref()))?;
         self.cask_system(place, |system| match cask::refusal(&cask, system) {
             Some(error) => Err(error.into()),
             None => Ok(()),
@@ -1104,7 +1126,8 @@ impl Ferro {
     /// Whether the version of the catalog can be installed here.
     fn cask_installs(&self, ground: &Ground, cask: &CaskEntry) -> Result<bool, Error> {
         let place = self.brew_place()?;
-        let cask = cask.localised(&languages(ground.linux))?;
+        let here = self.cask_installed(&cask.token)?;
+        let cask = cask.localised(&ground.spoken(here.as_ref()))?;
         if self.cask_system(&place, |system| Ok(cask::refusal(&cask, system).is_some()))? {
             return Ok(false);
         }

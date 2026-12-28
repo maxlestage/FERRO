@@ -98,8 +98,26 @@ impl Places {
         self
     }
 
-    /// With the options of `HOMEBREW_CASK_OPTS` (`--appdir=~/Applications`). Those that
-    /// are not about a directory are of no use here.
+    /// The languages to install an application in, best first: those that were chosen for it,
+    /// then those of the user.
+    pub fn spoken(&self) -> Vec<String> {
+        let mut spoken: Vec<String> = Vec::new();
+        for (key, languages) in [&self.explicit, &self.env, &self.default]
+            .into_iter()
+            .flatten()
+        {
+            if key == LANGUAGES {
+                let languages = languages.split(',').map(str::trim);
+                let new = languages.filter(|l| !l.is_empty() && !spoken.iter().any(|s| s == l));
+                let new: Vec<String> = new.map(str::to_owned).collect();
+                spoken.extend(new);
+            }
+        }
+        spoken
+    }
+
+    /// With the options of `HOMEBREW_CASK_OPTS` (`--appdir=~/Applications`,
+    /// `--language=fr`). The others are of no use here.
     #[must_use]
     pub fn options(mut self, options: &str) -> Places {
         for option in options.split_whitespace() {
@@ -151,7 +169,8 @@ impl Places {
     }
 
     /// With the choices made when an older version was installed.
-    pub(super) fn keeping(&self, chosen: &BTreeMap<String, String>) -> Places {
+    #[must_use]
+    pub fn keeping(&self, chosen: &BTreeMap<String, String>) -> Places {
         let mut places = self.clone();
         for (key, path) in chosen {
             let new = !self.explicit.iter().any(|(known, _)| known == key);

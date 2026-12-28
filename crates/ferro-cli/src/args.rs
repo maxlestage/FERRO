@@ -1152,12 +1152,11 @@ pub enum BrewCommand {
         /// The one of the user, `~/.Brewfile`
         #[arg(short, long, global = true, conflicts_with = "file")]
         global: bool,
-        /// Leave the packages already there at their version
-        #[arg(long, global = true)]
-        no_upgrade: bool,
         /// Run the commands the file asks for, and what its applications run, without asking
         #[arg(short, long, global = true)]
         yes: bool,
+        #[command(flatten)]
+        with: BrewBundleWith,
     },
     /// What FERRO finds of Homebrew here, and what it does with each package
     Status,
@@ -1262,8 +1261,11 @@ pub enum BrewCommand {
     /// Show what is known about a package
     #[command(visible_alias = "abv")]
     Info {
-        #[arg(required_unless_present = "installed")]
+        #[arg(required_unless_present_any = ["installed", "sizes"])]
         packages: Vec<String>,
+        /// The place that these take on the disk, or all that is installed
+        #[arg(long)]
+        sizes: bool,
         /// All that is installed
         #[arg(long, conflicts_with = "packages")]
         installed: bool,
@@ -1330,7 +1332,11 @@ pub enum BrewCommand {
     #[command(arg_required_else_help = true)]
     WhichFormula { commands: Vec<String> },
     /// The commands `ferro brew` has
-    Commands,
+    Commands {
+        /// Their other names too
+        #[arg(long)]
+        include_aliases: bool,
+    },
     /// One Homebrew has, and FERRO does not
     #[command(hide = true)]
     NotHere {
@@ -1376,10 +1382,18 @@ pub enum BrewCommand {
         // Scripts give both names at once.
         #[arg(long, visible_alias = "overwrite", overrides_with = "force")]
         force: bool,
+        /// Show what would be linked, and what is in the way, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
     },
     /// Take the commands and libraries of packages out of the prefix
     #[command(arg_required_else_help = true)]
-    Unlink { packages: Vec<String> },
+    Unlink {
+        packages: Vec<String>,
+        /// Show the links that would go, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
     /// Do again what is done once a package is in place
     #[command(arg_required_else_help = true)]
     Postinstall { packages: Vec<String> },
@@ -1433,6 +1447,7 @@ pub struct BrewKind {
     #[arg(
         long,
         visible_alias = "formulae",
+        alias = "brews",
         global = true,
         conflicts_with = "cask"
     )]
@@ -1555,28 +1570,268 @@ pub struct CaskArgs {
     /// Where applications go, instead of `/Applications`
     #[arg(long, value_name = "DIRECTORY")]
     pub appdir: Option<String>,
+    /// The language of an application that has several (`fr`, `pt-BR`), best first
+    #[arg(long, value_name = "LANGUAGES", value_delimiter = ',', value_parser = language)]
+    pub language: Vec<String>,
     /// Refuse an application whose vendor gives no digest to check it by
     #[arg(long)]
     pub require_sha: bool,
     /// Let applications run the programs of their vendors, and what needs an administrator, without asking
     #[arg(short, long)]
     pub yes: bool,
+    #[command(flatten)]
+    pub places: Box<CaskPlaces>,
+}
+
+/// Where an application puts the rest of what it has.
+#[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Where applications put what they have")]
+pub struct CaskPlaces {
+    /// Where AppImages go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub appimagedir: Option<String>,
+    /// Where keyboard layouts go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub keyboard_layoutdir: Option<String>,
+    /// Where color pickers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub colorpickerdir: Option<String>,
+    /// Where panes of the settings go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub prefpanedir: Option<String>,
+    /// Where Quick Look plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub qlplugindir: Option<String>,
+    /// Where Spotlight importers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub mdimporterdir: Option<String>,
+    /// Where dictionaries go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub dictionarydir: Option<String>,
+    /// Where fonts go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub fontdir: Option<String>,
+    /// Where services go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub servicedir: Option<String>,
+    /// Where input methods go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub input_methoddir: Option<String>,
+    /// Where plug-ins of browsers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub internet_plugindir: Option<String>,
+    /// Where Audio Unit plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub audio_unit_plugindir: Option<String>,
+    /// Where VST plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub vst_plugindir: Option<String>,
+    /// Where VST3 plug-ins go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub vst3_plugindir: Option<String>,
+    /// Where screen savers go
+    #[arg(long, value_name = "DIRECTORY")]
+    pub screen_saverdir: Option<String>,
+}
+
+impl CaskArgs {
+    /// The places and the languages that are chosen, by the names Homebrew keeps them under.
+    pub fn chosen(&self) -> Vec<(String, String)> {
+        let places = &self.places;
+        let languages = self.language.join(",");
+        let languages = Some(languages).filter(|languages| !languages.is_empty());
+        let chosen = [
+            ("languages", &languages),
+            ("appdir", &self.appdir),
+            ("appimagedir", &places.appimagedir),
+            ("keyboard_layoutdir", &places.keyboard_layoutdir),
+            ("colorpickerdir", &places.colorpickerdir),
+            ("prefpanedir", &places.prefpanedir),
+            ("qlplugindir", &places.qlplugindir),
+            ("mdimporterdir", &places.mdimporterdir),
+            ("dictionarydir", &places.dictionarydir),
+            ("fontdir", &places.fontdir),
+            ("servicedir", &places.servicedir),
+            ("input_methoddir", &places.input_methoddir),
+            ("internet_plugindir", &places.internet_plugindir),
+            ("audio_unit_plugindir", &places.audio_unit_plugindir),
+            ("vst_plugindir", &places.vst_plugindir),
+            ("vst3_plugindir", &places.vst3_plugindir),
+            ("screen_saverdir", &places.screen_saverdir),
+        ];
+        let chosen = chosen.into_iter();
+        chosen
+            .filter_map(|(key, value)| Some((key.to_owned(), value.clone()?)))
+            .collect()
+    }
+}
+
+/// A language, for clap.
+fn language(name: &str) -> Result<String, String> {
+    match ferro_core::is_language(name) {
+        true => Ok(name.to_owned()),
+        false => Err("a language is written `fr`, `pt-BR` or `zh-Hant`".to_owned()),
+    }
+}
+
+/// What is asked with `ferro brew bundle`, whatever its command.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct BrewBundleWith {
+    /// Leave the packages already there at their version
+    #[arg(long, global = true, conflicts_with = "upgrade")]
+    pub no_upgrade: bool,
+    /// Bring them up to date, whatever `HOMEBREW_BUNDLE_NO_UPGRADE` says
+    #[arg(long, global = true)]
+    pub upgrade: bool,
+    /// Bring these up to date at least
+    #[arg(
+        long,
+        alias = "upgrade-formula",
+        global = true,
+        value_name = "NAMES",
+        value_delimiter = ','
+    )]
+    pub upgrade_formulae: Vec<String>,
+    /// Install what the file lists first
+    #[arg(long, global = true)]
+    pub install: bool,
+    /// Once installed, remove what the file does not list, after asking
+    #[arg(long, global = true)]
+    pub cleanup: bool,
+    /// The same, without asking
+    #[arg(long, global = true)]
+    pub force_cleanup: bool,
+    /// Remove what applications leave behind too
+    #[arg(long, global = true)]
+    pub zap: bool,
+    /// Do it without asking: replace the file, remove what it does not list
+    #[arg(short, long, global = true)]
+    pub force: bool,
+    #[command(flatten)]
+    pub entries: BrewEntries,
+}
+
+/// Which entries of a Brewfile are meant, with `--formula` and `--cask`.
+#[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Entries")]
+pub struct BrewEntries {
+    /// All of them
+    #[arg(long, global = true)]
+    pub all: bool,
+    /// The sources
+    #[arg(long, alias = "taps", global = true)]
+    pub tap: bool,
+    /// The applications of the App Store
+    #[arg(long, global = true)]
+    pub mas: bool,
+    /// The extensions of Visual Studio Code
+    #[arg(long, global = true)]
+    pub vscode: bool,
+    /// The programs of Go
+    #[arg(long, global = true)]
+    pub go: bool,
+    /// The programs of Cargo
+    #[arg(long, global = true)]
+    pub cargo: bool,
+    /// The tools of uv
+    #[arg(long, global = true)]
+    pub uv: bool,
+    /// The packages of Flatpak
+    #[arg(long, global = true)]
+    pub flatpak: bool,
+    /// The packages of WinGet
+    #[arg(long, global = true)]
+    pub winget: bool,
+    /// The extensions of kubectl
+    #[arg(long, global = true)]
+    pub krew: bool,
+    /// The packages of npm
+    #[arg(long, global = true)]
+    pub npm: bool,
+    /// All but the packages
+    #[arg(long, aliases = ["no-dump-brew", "no-cleanup-brew"], global = true)]
+    pub no_formula: bool,
+    /// All but the applications
+    #[arg(long, aliases = ["no-dump-cask", "no-cleanup-cask"], global = true)]
+    pub no_cask: bool,
+    /// All but the sources
+    #[arg(long, aliases = ["no-dump-tap", "no-cleanup-tap"], global = true)]
+    pub no_tap: bool,
+}
+
+/// A command run with what a Brewfile lists.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct BrewBundleRun {
+    /// Only when all that the file lists is there
+    #[arg(long)]
+    pub check: bool,
+    /// Without the variables that look like secrets
+    #[arg(long)]
+    pub no_secrets: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum BrewBundleCommand {
     /// Install and upgrade what the file lists
     Install,
+    /// The same, whatever `HOMEBREW_BUNDLE_NO_UPGRADE` says
+    Upgrade,
     /// Say what is missing (exit code 1 when something is)
     Check,
     /// Write down what is installed here
     Dump {
-        /// Replace the file if it is there
-        #[arg(short, long)]
-        force: bool,
+        /// Do not say above each what it is
+        #[arg(long)]
+        no_describe: bool,
+        /// Say above each what it is, as without this option
+        #[arg(long, conflicts_with = "no_describe")]
+        describe: bool,
+        /// Do not ask for the services that run to be started
+        #[arg(long)]
+        no_restart: bool,
     },
     /// The packages the file lists
     List,
+    /// Remove what is installed here and that the file does not list
+    Cleanup,
+    /// Add packages to the file, or with `--cask`, `--tap`… something else
+    #[command(arg_required_else_help = true)]
+    Add {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// Do not say above each what it is
+        #[arg(long)]
+        no_describe: bool,
+        /// Say above each what it is, as without this option
+        #[arg(long, conflicts_with = "no_describe")]
+        describe: bool,
+    },
+    /// Take entries out of the file
+    #[command(arg_required_else_help = true)]
+    Remove {
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    /// Open the file in your editor
+    Edit,
+    /// Run a command that finds what the file lists before anything else
+    #[command(arg_required_else_help = true)]
+    Exec {
+        #[command(flatten)]
+        with: BrewBundleRun,
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// The same with your shell
+    Sh {
+        #[command(flatten)]
+        with: BrewBundleRun,
+    },
+    /// The variables of `exec`, for `eval`
+    Env {
+        #[command(flatten)]
+        with: BrewBundleRun,
+    },
 }
 
 #[derive(Debug, Subcommand)]

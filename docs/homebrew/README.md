@@ -106,6 +106,8 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `--cask`, `--formula` | Only the applications, only the packages |
 | `install --adopt` | Take over an application already there, when it is the same |
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
+| `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
+| `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
@@ -194,8 +196,10 @@ from another source than Homebrew's own, what was compiled here or installed fro
 what Homebrew no longer publishes (`not_updated` in the JSON). `ferro brew restore` puts
 everything back.
 
-`ferro brew bundle` reads a `Brewfile`: `install` (the default), `check` (exit code 1
-when something is missing), `dump` and `list`; `--file`, `--global`, `--no-upgrade`.
+`ferro brew bundle` reads a `Brewfile`: `install` (the default), `upgrade`, `check` (exit code 1
+when something is missing), `dump` and `list`; it [changes one](#a-brewfile) with `add`, `remove`
+and `edit`, removes what it does not list with `cleanup`, and runs a command with what it lists
+with `exec`, `sh` and `env`; `--file` (`-` for the standard input), `--global`, `--no-upgrade`.
 FERRO reads the files that are lists, conditions on the system included. It refuses,
 with the line, a file that is a program. A command the file wants run (`postinstall:`)
 is shown first and run only if you accept it, or with `--yes`; with `--json`, it is shown on
@@ -204,6 +208,44 @@ installed, once: [what each application runs](#applications-and-fonts), for thos
 something, then these commands. An application that is refused is left out, with its command and
 the applications that need it, and the rest is installed: it is then told with what is left to
 you, and the exit code is 1.
+
+### A Brewfile
+
+```sh
+ferro brew bundle add wget              # with a comment above that says what it is
+ferro brew bundle add --cask zed        # or --tap, --vscode, --go, --cargo, --uv, --npm…
+ferro brew bundle remove wget           # its line, and this comment
+ferro brew bundle cleanup               # what is here and not in the file: asks first
+ferro brew bundle --cleanup             # installs, then does the same
+ferro brew bundle exec -- make          # finds what the file lists before anything else
+eval "$(ferro brew bundle env)"         # the same in this shell
+```
+
+- **`add` and `remove` leave the rest of the file as you wrote it.** A package or an application
+  that Homebrew does not have is not added. An entry that shares its line with something else is
+  left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,
+  `--cask`, `--tap`… says which, and those for another system too.
+- **`cleanup` keeps what the file lists and all that needs**: the packages of an application, and
+  Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It shows what would go and asks;
+  without a terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is
+  given. What an application runs when it is removed is accepted apart, or with `--yes`. The
+  sources, and what other programs installed (App Store, extensions, npm…), are never touched.
+  What the file lists counts as asked for from then on: `autoremove` does not take it.
+- **`exec`, `sh` and `env`** put the commands of the packages listed first on the `PATH`, and
+  give compilers the headers and the libraries of those that are not linked (`CPPFLAGS`,
+  `LDFLAGS`, `PKG_CONFIG_PATH`, `CMAKE_PREFIX_PATH`). `--check` runs nothing unless all that is
+  listed is there; `--no-secrets` leaves out the variables that look like secrets. The rest of
+  your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
+- **What comes from other sources** (`someone/tools/app`) and is installed already is there for
+  `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
+  so is what other programs install (`npm`, `cargo`, App Store…).
+- **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
+  does. What other programs installed is not written; `--no-describe`, `--no-restart`,
+  `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.
+- The variables of Homebrew count: `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL`,
+  `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),
+  `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
+  `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
 
 ### What FERRO never does
 

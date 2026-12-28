@@ -36,7 +36,7 @@ use crate::brewkept::kept_from;
 use crate::brewlast;
 use crate::graph::{Kind, Names};
 use crate::health;
-use crate::maintain::Left;
+use crate::maintain::{Left, size_of};
 use crate::othertap::{full_name, of_homebrew};
 use crate::policy::Asked;
 use crate::{Error, Ferro};
@@ -2189,6 +2189,62 @@ impl Ferro {
         pour::relink(&place.prefix, &installed.keg, link, force)?;
         self.brew_need(&installed.keg.name)
     }
+
+    /// What [`Self::brew_link`] would link, or take out of the prefix, and what is in the way:
+    /// nothing is changed.
+    pub fn brew_link_preview(&self, name: &str, link: bool) -> Result<LinkPreview, Error> {
+        let prefix = self.brew_place()?.prefix;
+        let keg = self.brew_need(name)?.keg;
+        if !link {
+            let links = ferro_brew::link::links(&prefix, &keg);
+            return Ok(LinkPreview {
+                links,
+                occupied: Vec::new(),
+            });
+        }
+        // What only says that it is linked is not one of its files.
+        let records = ["opt", "var/homebrew/linked"].map(|name| prefix.root().join(name));
+        let mut links = ferro_brew::link::missing(&prefix, &keg)?;
+        links.retain(|link| !records.iter().any(|record| link.starts_with(record)));
+        let conflicts = ferro_brew::link::conflicts(&prefix, &keg)?;
+        Ok(LinkPreview {
+            links,
+            occupied: conflicts.into_iter().map(|c| c.path).collect(),
+        })
+    }
+
+    /// The place that the versions of a package take.
+    pub fn brew_size(&self, name: &str) -> Result<u64, Error> {
+        let prefix = self.brew_place()?.prefix;
+        Ok(size_of(&prefix.rack(&self.brew_need(name)?.keg.name)))
+    }
+
+    /// The place that an application takes, where it was put too.
+    pub fn cask_size(&self, token: &str) -> Result<u64, Error> {
+        let here = self.cask_installed(token)?;
+        let token = here.map_or_else(|| token.to_owned(), |here| here.token);
+        let room = self
+            .brew_place()?
+            .prefix
+            .root()
+            .join("Caskroom")
+            .join(token);
+        let read = |path: &Path| std::fs::read_dir(path).into_iter().flatten().flatten();
+        let inside = read(&room).flat_map(|version| read(&version.path()));
+        let links = inside.filter(|entry| entry.path().is_symlink());
+        // What was put in place left a link here.
+        let targets = links.filter_map(|link| std::fs::canonicalize(link.path()).ok());
+        Ok(size_of(&room) + targets.map(|target| size_of(&target)).sum::<u64>())
+    }
+}
+
+/// What linking a package, or taking it out of the prefix, comes to.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct LinkPreview {
+    /// The links that would be made, or removed.
+    pub links: Vec<PathBuf>,
+    /// What is in the way.
+    pub occupied: Vec<PathBuf>,
 }
 
 /// The names that `attempt` accepts together, and why each of the others is refused.
