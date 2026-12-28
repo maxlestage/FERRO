@@ -348,7 +348,7 @@ fn answer(
         Err(error) => Err(error),
     };
     if let Err(error) = &done {
-        near::advise(&ferro, error, out);
+        near::advise(&ferro, &cli.command, error, out);
     }
     done
 }

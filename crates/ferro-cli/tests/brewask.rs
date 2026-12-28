@@ -650,6 +650,28 @@ fn after_an_unknown_name_comes_what_was_meant() {
 }
 
 #[test]
+fn all_that_keeps_an_installation_from_being_done_is_told_at_once() {
+    let world = World::new();
+    let after = |args: &str| {
+        let [_, said] = world.said(args, 1);
+        let (_, advice) = said.trim_end().split_once('\n').unwrap_or((&said, ""));
+        advice.to_owned()
+    };
+    assert_eq!(
+        after("install other nowhere-near oo base"),
+        "These cannot be installed either:\n  \
+         Homebrew's catalog does not have `oo`\n    \
+         `oo` is a command of other, in Homebrew.\n\
+         The rest can be installed: `ferro brew install other base`"
+    );
+    let rest = "The rest can be installed: `ferro brew install --formula base`";
+    assert_eq!(after("install --formula nowhere-near base"), rest);
+    // Nothing of the rest: there is no command to give.
+    assert!(!after("install nowhere-near nor-there").contains("rest"));
+    assert_eq!(after("install nowhere-near"), "");
+}
+
+#[test]
 fn links_and_sizes_are_shown_before_anything_is_changed() {
     let world = World::new();
     let bin = world.prefix().join("bin");
