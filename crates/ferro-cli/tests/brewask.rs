@@ -253,6 +253,12 @@ fn what_packages_need_is_answered_as_homebrew_does() {
     ] {
         assert_eq!(world.brew(asked), answer, "{asked}");
     }
+    let list = world.dir.path().join("list");
+    std::fs::write(&list, "brew \"lib\"\ncask \"viewer\"\n").unwrap();
+    let asked = format!("deps --union --brewfile={}", list.display());
+    assert_eq!(world.brew(&asked), "app, base, lib");
+    let asked = format!("deps --formula --brewfile={}", list.display());
+    assert_eq!(world.brew(&asked), "base");
     let [out, _] = world.said("deps --json --for-each app base", 0);
     let said: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(said, json!({ "app": ["base", "lib"], "base": [] }));
@@ -284,6 +290,27 @@ fn what_is_installed_is_listed_as_it_is_asked() {
     ] {
         assert_eq!(sorted(asked, world.brew(asked)), answer, "{asked}");
     }
+    let long = world.brew("list -l --formula");
+    assert!(
+        long.starts_with("total ") && long.contains(" theirs"),
+        "{long}"
+    );
+    let [out, _] = world.said("--prefix --installed app", 0);
+    assert!(out.ends_with("/opt/app\n"), "{out}");
+    let [out, err] = world.said("--prefix --installed app other", 1);
+    assert!(
+        out.is_empty() && err.contains("other is not installed"),
+        "{err}"
+    );
+    let share = world.dir.path().join("prefix/share");
+    std::fs::create_dir_all(share.join("mime")).unwrap();
+    for name in ["mine", "mime/types"] {
+        std::fs::write(share.join(name), "").unwrap();
+    }
+    let unbrewed = world.brew("--prefix --unbrewed");
+    assert!(unbrewed.contains("share/mine"), "{unbrewed}");
+    assert!(!unbrewed.contains("mime"), "{unbrewed}");
+
     world.said("pin app", 0);
     assert_eq!(world.brew("list --pinned"), "app");
     assert_eq!(world.brew("list --pinned --versions app lib"), "app 1");

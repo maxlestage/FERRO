@@ -760,6 +760,10 @@ fn as_brew_what_is_done_is_said_as_homebrew_does() {
     );
     assert!(good && out == stopped, "{out}{err}");
 
+    let (good, out, err) = world.brew("services stop server");
+    let told = err.contains("Service `server` is not started.");
+    assert!(good && out.is_empty() && told, "{out}{err}");
+
     world.ok("brew uninstall server library");
     // What was downloaded serves again.
     let (good, out, err) = world.brew("install server");
@@ -919,4 +923,20 @@ fn a_program_without_one_of_its_libraries_is_told() {
     let (good, out, err) = world.ferro("--json brew linkage editor");
     let said: Value = serde_json::from_str(&out).unwrap();
     assert!(good && said[0]["broken"] == true, "{out}{err}");
+}
+
+#[test]
+fn a_part_of_a_tree_is_shown_once_when_it_is_asked() {
+    let Some(world) = World::new() else { return };
+    let formulas = [
+        ("app", &["lib", "base"][..]),
+        ("lib", &["base"]),
+        ("base", &[]),
+    ];
+    let formulas = formulas.map(|(name, needs)| world.formula(name, "1", needs));
+    world.write(2, formulas.to_vec());
+    let whole = "app\n├── lib\n│   └── base\n└── base";
+    assert_eq!(world.ok("brew deps --tree app"), format!("{whole}\n"));
+    let once = world.ok("brew deps --tree --prune app");
+    assert_eq!(once, format!("{whole} (PRUNED)\n"));
 }

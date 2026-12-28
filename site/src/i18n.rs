@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 75],
+    pub history_list: [(&'static str, &'static str); 76],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.77 · ",
+        "Version 0.78 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.77: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.78: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1270,11 +1270,15 @@ pub const EN: Texts = Texts {
             "0.77",
             "ferro doctor names the programs of Homebrew that may not start, for want of a library, and says how to put them right. Upgrading a library names the packages that stay as they are and do not find it any more.",
         ),
+        (
+            "0.78",
+            "Every option of brew's manual has its answer: it does what it does there, or FERRO says why it does not. brew install --debug, brew list -l, brew deps --tree --prune and others no longer stop a script.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.77.",
+        lead: "Short answers, true to FERRO 0.78.",
     },
     faq_list: [
         (
@@ -1412,7 +1416,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.77 · ",
+        "Version 0.78 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2344,7 +2348,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.77 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.78 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2821,11 +2825,15 @@ pub const FR: Texts = Texts {
             "0.77",
             "ferro doctor nomme les programmes de Homebrew qui risquent de ne pas démarrer, faute d'une bibliothèque, et dit comment les réparer. La mise à jour d'une bibliothèque nomme les paquets qui restent tels quels et ne la trouvent plus.",
         ),
+        (
+            "0.78",
+            "Chaque option du manuel de brew a sa réponse : elle fait ce qu'elle fait là-bas, ou FERRO dit pourquoi il ne la fait pas. brew install --debug, brew list -l, brew deps --tree --prune et d'autres n'arrêtent plus un script.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.77.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.78.",
     },
     faq_list: [
         (
@@ -2971,7 +2979,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.77 · ",
+        "Versión 0.78 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3891,7 +3899,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.77: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.78: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4365,11 +4373,15 @@ pub const ES: Texts = Texts {
             "0.77",
             "ferro doctor nombra los programas de Homebrew que pueden no arrancar por falta de una biblioteca, y dice cómo repararlos. La actualización de una biblioteca nombra los paquetes que se quedan como están y ya no la encuentran.",
         ),
+        (
+            "0.78",
+            "Cada opción del manual de brew tiene su respuesta: hace lo que hace allí, o FERRO dice por qué no la hace. brew install --debug, brew list -l, brew deps --tree --prune y otras ya no detienen un script.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.77.",
+        lead: "Respuestas breves, fieles a FERRO 0.78.",
     },
     faq_list: [
         (

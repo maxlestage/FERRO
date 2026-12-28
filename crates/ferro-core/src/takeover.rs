@@ -569,7 +569,7 @@ impl Ferro {
         &mut self,
         name: &str,
         action: ServiceAction,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Option<Vec<String>>, Error> {
         let stops = matches!(action, ServiceAction::Stop | ServiceAction::Kill);
         if !stops {
             self.lock()?;
@@ -579,11 +579,11 @@ impl Ferro {
         let keg = &installed.keg;
         let manager = Manager::for_system(&place.prefix, &home());
         if stops {
-            match action {
+            let was_there = match action {
                 ServiceAction::Kill => manager.kill(&keg.name)?,
                 _ => manager.stop(&keg.name)?,
             };
-            return Ok(Vec::new());
+            return Ok(was_there.then(Vec::new));
         }
         if let Some(reason) = self.brew_service_refusal() {
             return Err(crate::services::refused(&keg.name, &reason));
@@ -613,7 +613,7 @@ impl Ferro {
             ServiceAction::Run => manager.run(&service, keg)?,
             _ => manager.restart(&service, keg)?,
         });
-        Ok(messages)
+        Ok(Some(messages))
     }
 
     /// Stops the services of packages that are gone, and no longer starts them at login.

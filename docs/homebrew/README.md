@@ -299,6 +299,11 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   applications for those who have some (`==> New Casks`), then what is behind here, as WailBrew
   reads it. `ferro brew update` lists the first 20 of each, and `--json` all of them
   (`new_formulae`, `new_casks`);
+- the options of its manual are all answered: they do what they do there, or the reason why FERRO
+  does not is said. `--debug` (`-d`) shows the details of `ferro --verbose`. Those about what is
+  always so here are accepted (`--force-bottle`, `--retry`, `--no-wait`), and those about
+  compiling, or about another system than this one, are refused. `list -l`, `deps --tree --prune`,
+  `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
 - `brew vulns` takes `--severity`, `--fix-available`, `--no-fix-available` and
   `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
   sources, which FERRO does not read. One that nobody rated is never left out;

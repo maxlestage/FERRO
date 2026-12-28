@@ -1,6 +1,7 @@
 //! `ferro brew …`: the packages of Homebrew, with the words of its own command, so
 //! that habits and scripts go on.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -134,6 +135,12 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         if !command.is_empty() {
             *first = command.to_owned().into();
         }
+        // Those after the name of a command that it runs are its own.
+        if !matches!(command, "bundle" | "own" | "not-here") {
+            in_our_words(&mut arguments, at);
+        }
+        let command = arguments[at].to_string_lossy().into_owned();
+        let command = command.as_str();
         // What scripts say, and is always so here: a list has one name a line, no old download
         // is kept.
         let idle: &[&str] = match command {
@@ -145,10 +152,17 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                 "--no-ask",
                 "--display-times",
                 "--keep-tmp",
+                "--retry",
+                // Those compiled from the newest sources are not of the catalog: they stay.
+                "--fetch-HEAD",
             ],
+            "cache" => &["--force-bottle"],
+            "outdated" => &["--fetch-HEAD"],
+            // A service is stopped once the system says so.
+            "services" => &["--no-wait"],
             // The whole catalog is asked for each time.
             "update" => &["--force", "-f", "--auto-update"],
-            "tap" => &["--force", "-f", "--repair"],
+            "tap" => &["--force", "-f", "--repair", "--custom-remote"],
             _ => &[],
         };
         if matches!(command, "info" | "abv" | "outdated")
@@ -208,6 +222,38 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
     }
     arguments
+}
+
+/// `-d` or `--debug`, `link -f`, `services stop --max-wait 5`: as FERRO says it.
+fn in_our_words(arguments: &mut Vec<OsString>, at: usize) {
+    let command = arguments[at].to_string_lossy().into_owned();
+    let command = command.as_str();
+    let end = arguments.iter().skip(at).position(|a| a == "--");
+    let mut end = end.map_or(arguments.len(), |end| at + end);
+    let mut detail = false;
+    let mut next = at + 1;
+    while next < end {
+        let given = arguments[next].to_string_lossy().into_owned();
+        let taken = match given.as_str() {
+            "--debug" => 1,
+            "-d" if command != "desc" => 1,
+            "--max-wait" if command == "services" => 2.min(end - next),
+            wait if command == "services" && wait.starts_with("--max-wait=") => 1,
+            "-f" if command == "link" => {
+                arguments[next] = "--force".into();
+                0
+            }
+            _ => 0,
+        };
+        detail |= taken == 1 && matches!(given.as_str(), "-d" | "--debug");
+        arguments.drain(next..next + taken);
+        end -= taken;
+        next += usize::from(taken == 0);
+    }
+    let told = ["-v", "--verbose", "-q", "--quiet"];
+    if detail && !arguments[..end].iter().any(|a| told.iter().any(|t| a == t)) {
+        arguments.insert(at + 1, "--verbose".into());
+    }
 }
 
 /// `vulns -s high --fix-type=released`: in the words of `ferro audit`. The other types are
@@ -426,6 +472,18 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             "it downloads what this machine can install"
         }
         ("link", "--HEAD") => sources,
+        ("cache", "-s" | "--build-from-source" | "--HEAD") => sources,
+        ("cache", "--os" | "--arch" | "--bottle-tag") => {
+            "it downloads what this machine can install"
+        }
+        ("fetch", "--test") => runs,
+        ("info", "--variations") | ("deps", "--os" | "--arch") => {
+            "its catalog says what is so on this machine, and not on the others"
+        }
+        ("services", "--file") => "a service is started as its package describes it",
+        ("services", "--sudo-service-user") => {
+            "a service runs as the user who starts it, or as root"
+        }
         ("install" | "reinstall", "--zap") => {
             "`ferro brew uninstall --zap` removes all the files of an application, and `ferro \
              brew install` puts it back"
@@ -439,7 +497,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             "-s"
             | "--build-from-source"
             | "--HEAD"
-            | "--fetch-HEAD"
             | "--build-bottle"
             | "--bottle-arch"
             | "--cc"
@@ -449,6 +506,7 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             | "--git"
             | "--debug-symbols",
         ) if !(command == "upgrade" && option == "-g") => sources,
+        ("install", "--fetch-HEAD") => sources,
         ("install", "--include-test") => runs,
         (
             "deps" | "uses",
@@ -734,6 +792,9 @@ pub fn run(
             });
             names(&pinned.collect::<Vec<_>>(), out);
         }
+        BrewCommand::List {
+            packages, listed, ..
+        } if listed.long && packages.is_empty() => brewask::long(ferro, listed, kind, out)?,
         BrewCommand::List {
             packages,
             versions,
@@ -1131,8 +1192,20 @@ pub fn run(
         BrewCommand::Services { command } => {
             return brewservices::run(ferro, command.as_ref(), out);
         }
-        BrewCommand::Prefix { packages } => {
+        BrewCommand::Prefix { unbrewed: true, .. } => brewask::unbrewed(ferro, out)?,
+        BrewCommand::Prefix {
+            packages,
+            installed,
+            ..
+        } => {
             let prefix = ferro.brew_place()?.prefix;
+            if *installed {
+                for name in packages {
+                    if ferro.brew_installed(name)?.is_none() {
+                        return Err(BrewError::NotInstalled { name: name.clone() }.into());
+                    }
+                }
+            }
             let opt = |name: &String| Ok(prefix.opt(&ferro.brew_name(name)?));
             let of_some = packages.iter().map(opt).collect::<Result<_, Error>>()?;
             paths(prefix.root(), of_some, out);
@@ -2162,20 +2235,26 @@ pub fn dependencies(
 /// What each package needs, by its name.
 pub type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
 
+/// With what was `seen`, a part that was shown already is not shown again.
 pub fn show_tree(
     needs: NeedsOf<'_>,
     needed: &[String],
     before: &str,
+    mut seen: Option<&mut HashSet<String>>,
     out: &Output,
 ) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
+        let is_new = (seen.as_deref_mut()).is_none_or(|seen| seen.insert(name.clone()));
         out.line(&format!(
-            "{before}{} {name}",
-            if last { "└──" } else { "├──" }
+            "{before}{} {name}{}",
+            if last { "└──" } else { "├──" },
+            if is_new { "" } else { " (PRUNED)" }
         ));
-        let before = format!("{before}{}", if last { "    " } else { "│   " });
-        show_tree(needs, &needs(name)?, &before, out)?;
+        if is_new {
+            let before = format!("{before}{}", if last { "    " } else { "│   " });
+            show_tree(needs, &needs(name)?, &before, seen.as_deref_mut(), out)?;
+        }
     }
     Ok(())
 }
@@ -3216,6 +3295,28 @@ mod tests {
             "ferro brew not-here -- vulns --fix-type"
         );
         assert_eq!(read("ferro brew list -1"), "ferro brew list");
+        assert_eq!(
+            read("ferro brew install -d --retry jq"),
+            "ferro brew install --verbose jq"
+        );
+        assert_eq!(
+            read("ferro brew install --debug -v jq"),
+            "ferro brew install -v jq"
+        );
+        assert_eq!(read("ferro brew desc -d jq"), "ferro brew desc -d jq");
+        assert_eq!(read("ferro brew ln -f jq"), "ferro brew link --force jq");
+        assert_eq!(
+            read("ferro brew services stop --max-wait 5 jq --no-wait"),
+            "ferro brew services stop jq"
+        );
+        assert_eq!(
+            read("ferro brew exec jq --debug"),
+            "ferro brew exec jq --debug"
+        );
+        assert_eq!(
+            read("ferro brew --cache --os=linux jq"),
+            "ferro brew not-here -- cache --os"
+        );
         assert_eq!(
             read("ferro brew services list --all"),
             "ferro brew services list"

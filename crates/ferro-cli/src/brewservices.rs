@@ -51,7 +51,11 @@ pub fn run(
             true => label(ferro, name),
             false => None,
         };
-        if as_brew && matches!(action, ServiceAction::Stop | ServiceAction::Restart) {
+        let stops = match action {
+            ServiceAction::Stop => before.is_some(),
+            action => action == ServiceAction::Restart,
+        };
+        if as_brew && stops {
             out.note(&format!("Stopping `{name}`... (might take a while)"));
         }
         let messages = match ferro.brew_service(name, action) {
@@ -64,6 +68,14 @@ pub fn run(
                 continue;
             }
             Err(error) => return Err(error),
+        };
+        let Some(messages) = messages else {
+            out.warning(&match as_brew {
+                true => format!("Service `{name}` is not started."),
+                false => format!("{name} is not started: there is nothing to stop"),
+            });
+            done.push(json!({ "name": name, "action": "not started" }));
+            continue;
         };
         for message in messages {
             out.note(&message);

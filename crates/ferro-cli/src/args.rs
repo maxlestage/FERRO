@@ -1510,7 +1510,15 @@ pub enum BrewCommand {
         command: Option<BrewServicesCommand>,
     },
     /// Where the packages are, or where some are (also `--prefix`)
-    Prefix { packages: Vec<String> },
+    Prefix {
+        packages: Vec<String>,
+        /// Fail when one of them is not installed
+        #[arg(long, requires = "packages")]
+        installed: bool,
+        /// The files there that come from no package
+        #[arg(long, conflicts_with_all = ["packages", "installed"])]
+        unbrewed: bool,
+    },
     /// Where the versions of the packages are, or of some (also `--cellar`)
     Cellar { packages: Vec<String> },
     /// Where applications are kept (also `--caskroom`)
@@ -1611,6 +1619,9 @@ pub struct BrewListed {
     /// Only those of which several versions are there, with these versions
     #[arg(long)]
     pub multiple: bool,
+    /// With the day, the owner and the rights of each, as `ls -l`
+    #[arg(short = 'l')]
+    pub long: bool,
     /// The last installed first
     #[arg(short = 't')]
     pub by_time: bool,
@@ -1662,14 +1673,26 @@ pub struct BrewOnly {
 
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct BrewDeps {
-    #[arg(required_unless_present = "installed")]
+    #[arg(required_unless_present_any = ["installed", "brewfile"])]
     pub packages: Vec<String>,
+    /// Those that a Brewfile lists too (`./Brewfile` by default)
+    #[arg(
+        long,
+        value_name = "FILE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "Brewfile"
+    )]
+    pub brewfile: Option<std::path::PathBuf>,
     /// What needs what, as a tree
     #[arg(
         long,
         conflicts_with_all = ["installed", "missing", "union", "direct", "for_each", "topological"]
     )]
     pub tree: bool,
+    /// Each part of the tree once
+    #[arg(long, requires = "tree")]
+    pub prune: bool,
     /// Those that are installed alone; with no package, what each installed one needs
     #[arg(long, conflicts_with = "missing")]
     pub installed: bool,
