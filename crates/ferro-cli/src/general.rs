@@ -99,6 +99,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 last_intel: *last_intel,
                 ..Asked::default()
             };
+            brew::in_its_place(ferro, &theirs, &BrewKind::default(), &asked, out)?;
             let asked = Asked {
                 agreed: check(ferro, own.is_some(), &theirs, mode, &asked, out)?,
                 ..asked

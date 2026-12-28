@@ -9,6 +9,7 @@ mod brewaccess;
 mod brewback;
 mod brewbundle;
 mod brewcask;
+mod brewfetch;
 mod brewkept;
 mod brewlast;
 mod brewproof;
@@ -80,6 +81,7 @@ pub use brewbundle::{BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };
+pub use brewfetch::BrewFetched;
 pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};

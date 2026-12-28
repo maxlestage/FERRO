@@ -1208,7 +1208,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.62",
-            "FERRO starts on a Mac that has nothing else: until 0.61.1, its program for macOS needed a library of Homebrew, and did not start without it. The 200 packages most asked of Homebrew were installed for real on a Mac with an Apple processor: all work but one, which Homebrew itself has disabled. An application that does not answer no longer holds up its removal, a name such as python@3.14 is understood by nearly every command, and a copy on a disk can stop serving a system.",
+            "FERRO starts on a Mac that has nothing else: until 0.61.1, its program for macOS needed a library of Homebrew, and did not start without it. The 200 packages most asked of Homebrew were installed for real on a Mac with an Apple processor: all work but one, which Homebrew itself has disabled. An application that does not answer no longer holds up its removal, a name such as python@3.14 is understood by nearly every command, and on a new Mac, what works only in the folder of Homebrew is installed after one question, which prepares that folder.",
         ),
     ],
     faq: Head {
@@ -2699,7 +2699,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.62",
-            "FERRO démarre sur un Mac qui n'a rien d'autre : jusqu'à la 0.61.1, son programme pour macOS avait besoin d'une bibliothèque de Homebrew, et ne démarrait pas sans elle. Les 200 paquets les plus demandés à Homebrew ont été installés pour de vrai sur un Mac à processeur Apple : tous marchent sauf un, que Homebrew lui-même a désactivé. Une application qui ne répond pas ne bloque plus sa désinstallation, un nom comme python@3.14 est compris par presque toutes les commandes, et une copie sur un disque peut cesser de servir un système.",
+            "FERRO démarre sur un Mac qui n'a rien d'autre : jusqu'à la 0.61.1, son programme pour macOS avait besoin d'une bibliothèque de Homebrew, et ne démarrait pas sans elle. Les 200 paquets les plus demandés à Homebrew ont été installés pour de vrai sur un Mac à processeur Apple : tous marchent sauf un, que Homebrew lui-même a désactivé. Une application qui ne répond pas ne bloque plus sa désinstallation, un nom comme python@3.14 est compris par presque toutes les commandes, et sur un Mac neuf, ce qui ne marche que dans le dossier de Homebrew s'installe après une seule question, qui prépare ce dossier.",
         ),
     ],
     faq: Head {
@@ -4183,7 +4183,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.62",
-            "FERRO arranca en un Mac que no tiene nada más: hasta la 0.61.1, su programa para macOS necesitaba una biblioteca de Homebrew, y no arrancaba sin ella. Los 200 paquetes más pedidos a Homebrew se instalaron de verdad en un Mac con procesador Apple: todos funcionan menos uno, que el propio Homebrew ha desactivado. Una aplicación que no responde ya no bloquea su desinstalación, un nombre como python@3.14 lo entienden casi todos los comandos, y una copia en un disco puede dejar de servir a un sistema.",
+            "FERRO arranca en un Mac que no tiene nada más: hasta la 0.61.1, su programa para macOS necesitaba una biblioteca de Homebrew, y no arrancaba sin ella. Los 200 paquetes más pedidos a Homebrew se instalaron de verdad en un Mac con procesador Apple: todos funcionan menos uno, que el propio Homebrew ha desactivado. Una aplicación que no responde ya no bloquea su desinstalación, un nombre como python@3.14 lo entienden casi todos los comandos, y en un Mac nuevo, lo que solo funciona en la carpeta de Homebrew se instala tras una sola pregunta, que prepara esa carpeta.",
         ),
     ],
     faq: Head {

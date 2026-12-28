@@ -8,7 +8,9 @@ use ferro_brew::left::{self, Left};
 use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
-use ferro_brew::{BrewError, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey};
+use ferro_brew::{
+    BrewError, BrewFormula, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey,
+};
 use ferro_model::{InstalledPackage, PackageSpec, TransactionRecord};
 use ferro_registry::OFFICIAL_REGISTRY;
 
@@ -621,6 +623,43 @@ impl Ferro {
             command,
             moving: place.prefix.all().into_iter().map(|p| p.keg.name).collect(),
         }))
+    }
+
+    /// The packages that `names` and the applications `casks` bring here and that work only in
+    /// the default place of Homebrew, when it is not the one in use and can be: what is not in
+    /// the catalog is left out, and so is all of it when the user chose a place.
+    pub fn brew_out_of_place(
+        &self,
+        names: &[String],
+        casks: &[String],
+    ) -> Result<Vec<String>, Error> {
+        let place = self.brew_place()?;
+        if place.prefix.is_default(&place.tag)
+            || !self.config.homebrew.prefix.is_empty()
+            || self.brew_movable(&place).is_err()
+        {
+            return Ok(Vec::new());
+        }
+        let index = self.brew_index()?;
+        let mut wanted = Vec::new();
+        for name in names {
+            let name = self.brew_short(name)?;
+            if let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } =
+                index.resolve(&name)?
+            {
+                wanted.push(formula.name);
+            }
+        }
+        for cask in casks {
+            if let Ok(cask) = Self::cask_entry(&index, cask) {
+                wanted.extend(cask.depends_on.formulas);
+            }
+        }
+        let here = |formula: &BrewFormula| place.prefix.installed(&formula.name).is_some();
+        let all = index.closure_but(&wanted, here)?;
+        let all = all.iter().filter(|formula| !here(formula));
+        let out = all.filter(|formula| plan::is_out_of_place(formula, &place.prefix, &place.tag));
+        Ok(out.map(|formula| formula.name.clone()).collect())
     }
 
     /// Only what FERRO has in its own directory moves: a Homebrew keeps its packages.

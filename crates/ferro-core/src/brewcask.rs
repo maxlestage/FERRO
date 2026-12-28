@@ -440,7 +440,7 @@ impl Ferro {
     }
 
     /// Does `work` with what decides whether a cask can be installed here.
-    fn cask_system<T>(
+    pub(crate) fn cask_system<T>(
         &self,
         place: &Place,
         work: impl FnOnce(&CaskSystem<'_>) -> Result<T, Error>,

@@ -26,8 +26,12 @@ use crate::output::{NOTHING_NEWER, Output};
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
 pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = arguments.collect();
-    if arguments.get(1).is_some_and(|a| a == "brew")
-        && let Some(first) = arguments.get_mut(2)
+    // After options of FERRO, as in `ferro --json brew …`.
+    let options = arguments.iter().skip(1);
+    let options = options.take_while(|a| a.to_str().is_some_and(|a| a.starts_with('-')));
+    let at = options.count() + 2;
+    if arguments.get(at - 1).is_some_and(|a| a == "brew")
+        && let Some(first) = arguments.get_mut(at)
     {
         let given = first.to_str().unwrap_or_default().to_owned();
         let command = match first.to_str() {
@@ -38,16 +42,24 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("--repository" | "--repo") => "repository",
             Some("--version" | "-v") => "version",
             Some("-S") => "search",
-            Some("up") => "update",
-            Some("config") => "status",
+            Some("up" | "update-if-needed") => "update",
+            Some("config" | "--config") => "status",
+            Some("ln") => "link",
+            Some("instal") => "install",
+            Some("uninstal") => "uninstall",
+            Some("post_install") => "postinstall",
             Some("doctor" | "dr") => {
                 // The whole installation is checked at once.
-                arguments.remove(1);
-                arguments[1] = "doctor".into();
+                arguments.remove(at - 1);
+                arguments[at - 1] = "doctor".into();
                 return arguments;
             }
             _ => given.as_str(),
         };
+        if not_here(command).is_some() {
+            arguments.splice(at..at, ["not-here", "--"].map(OsString::from));
+            return arguments;
+        }
         if !command.is_empty() {
             *first = command.to_owned().into();
         }
@@ -75,6 +87,92 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         });
     }
     arguments
+}
+
+/// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
+fn not_here(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "--taps" | "tap-info" => "`ferro brew tap` lists the sources a Homebrew has here",
+        "untap" => {
+            "the sources added to Homebrew are its own: FERRO takes nothing from them, and \
+             removes none"
+        }
+        "trust" | "untrust" => {
+            "it is about the sources added to Homebrew: FERRO takes nothing from them"
+        }
+        "options" => {
+            "FERRO installs compiled packages, which have no options: `ferro brew info` says \
+             what is known of one"
+        }
+        "update-reset" => {
+            "FERRO has a catalog, signed by Homebrew, and no repository to put back: `ferro \
+             brew update` takes it again"
+        }
+        "migrate" => "a package that changed its name takes the new one when it is upgraded",
+        "vulns" => "`ferro audit --vulnerabilities` looks for them",
+        "verify" => "`ferro verify --deep` compares what is installed with what was signed",
+        "linkage" => "`ferro brew missing` names what installed packages lack",
+        "completions" => "`ferro completions` prints those of a shell",
+        "docs" => "Homebrew's are at https://docs.brew.sh",
+        "command-not-found-init" => "`ferro brew which-formula` names what brings a command",
+        "cat" | "formula" | "log" | "source" => {
+            "it reads the formulas of Homebrew, programs in Ruby that FERRO does not have: \
+             `ferro brew info` says what is known of a package"
+        }
+        "--env" | "sh" | "exec" => "it gives a command the environment Homebrew makes for it",
+        "alias" | "unalias" => "it is about the words added to Homebrew's own command",
+        "as-brew-user" | "as-console-user" | "gist-logs" | "mcp-server" | "nodenv-sync"
+        | "pyenv-sync" | "rbenv-sync" | "setup-ruby" | "version-install" | "which-update" => {
+            "it is about Homebrew itself"
+        }
+        "audit"
+        | "benchmark"
+        | "bottle"
+        | "bump"
+        | "bump-cask-pr"
+        | "bump-compatibility-version"
+        | "bump-formula-pr"
+        | "bump-revision"
+        | "bump-unversioned-casks"
+        | "command"
+        | "contributions"
+        | "create"
+        | "debugger"
+        | "developer"
+        | "edit"
+        | "extract"
+        | "find-appcast"
+        | "generate-cask-token"
+        | "generate-man-completions"
+        | "generate-zap"
+        | "install-bundler-gems"
+        | "irb"
+        | "lgtm"
+        | "livecheck"
+        | "prof"
+        | "readall"
+        | "rubocop"
+        | "ruby"
+        | "rubydoc"
+        | "sandbox-exec"
+        | "style"
+        | "tab"
+        | "tap-new"
+        | "test"
+        | "test-bot"
+        | "tests"
+        | "typecheck"
+        | "unbottled"
+        | "unpack"
+        | "update-perl-resources"
+        | "update-python-resources"
+        | "update-test"
+        | "vendor-gems" => {
+            "it is for those who write Homebrew and its formulas; those of FERRO have `ferro \
+             formula`"
+        }
+        _ => return None,
+    })
 }
 
 /// Whether it was called under the name `brew` (see `ferro_brew::shellenv::shim`).
@@ -121,6 +219,7 @@ pub fn run(
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
+            in_its_place(ferro, packages, kind, &options, out)?;
             install(ferro, packages, Mode::Install, kind, &options, out)?;
         }
         BrewCommand::Reinstall {
@@ -377,6 +476,54 @@ pub fn run(
             }
             out.json_only(&all);
         }
+        BrewCommand::Fetch { packages, deps, .. } => {
+            let (packages, casks) = cask::split(ferro, packages, kind)?;
+            let fetched = ferro.brew_fetch(&packages, &casks, *deps, out)?;
+            for one in &fetched {
+                let what = format!(
+                    "{} is there ({})",
+                    one.version,
+                    crate::output::size(one.size)
+                );
+                out.done(&one.name, &what);
+                out.note(&format!("  {}", one.path.display()));
+            }
+            out.json_only(&json!({ "fetched": fetched }));
+            out.hint("Kept until `ferro cleanup`: installing them downloads them no more.");
+        }
+        BrewCommand::Formulae => names(&ferro.brew_index()?.names()?, out),
+        BrewCommand::Casks => names(&ferro.brew_index()?.tokens()?, out),
+        BrewCommand::WhichFormula { commands } => {
+            let index = ferro.brew_index()?;
+            let mut found = Vec::new();
+            let mut none = false;
+            for command in commands {
+                let by = index.providers(command)?;
+                if by.is_empty() {
+                    none = true;
+                    out.hint(&format!(
+                        "No package of Homebrew has the command {command}."
+                    ));
+                }
+                found.extend(by);
+            }
+            names(&found, out);
+            if none {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        BrewCommand::Commands => names(&commands(), out),
+        BrewCommand::NotHere { command, .. } => {
+            let why = not_here(command).unwrap_or("it is not known");
+            let status = ferro.brew_status()?;
+            let back = match (status.retired, status.homebrew) {
+                (true, _) => ". Homebrew does it, once `ferro brew restore` has put it back",
+                (_, true) => ". Homebrew, which is here, does it with its own `brew`",
+                _ => "",
+            };
+            let why = format!("`brew {command}` is not a command of FERRO; {why}{back}");
+            return Err(BrewError::Refused(why).into());
+        }
         BrewCommand::Missing { packages } => {
             let mut found = serde_json::Map::new();
             let index = index_or_receipts(ferro, out);
@@ -496,7 +643,19 @@ pub fn run(
             let of_some = applications.iter().map(token);
             paths(&caskroom, of_some.collect(), out);
         }
-        BrewCommand::Cache => path(&ferro.paths().cache(), out),
+        BrewCommand::Cache { packages } if packages.is_empty() => {
+            path(&ferro.paths().cache(), out);
+        }
+        BrewCommand::Cache { packages } => {
+            let (packages, casks) = cask::split(ferro, packages, kind)?;
+            let mut paths = Vec::new();
+            for (names, is_cask) in [(&packages, false), (&casks, true)] {
+                for name in names {
+                    paths.push(ferro.brew_cached(name, is_cask)?);
+                }
+            }
+            self::paths(&ferro.paths().cache(), paths, out);
+        }
         BrewCommand::Analytics { state } => match state.as_deref() {
             Some("on") => {
                 return Err(BrewError::Refused(
@@ -581,6 +740,17 @@ pub fn agree_removal(
     put_right(ferro, false, out)?;
     let (_, casks) = cask::split_installed(ferro, names, kind)?;
     cask::agree_removal(ferro, &casks, removal, out)
+}
+
+/// The commands `ferro brew` has, by name.
+fn commands() -> Vec<String> {
+    let mut all = <crate::args::Cli as clap::CommandFactory>::command();
+    let brew = all.find_subcommand_mut("brew");
+    let brew = brew.into_iter().flat_map(|brew| brew.get_subcommands());
+    let shown = brew.filter(|command| !command.is_hide_set());
+    let mut names: Vec<String> = shown.map(|c| c.get_name().to_owned()).collect();
+    names.sort();
+    names
 }
 
 /// Says what [`remove`] would take away, or why it would be refused, and changes nothing.
@@ -1918,6 +2088,48 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     Ok(ExitCode::SUCCESS)
 }
 
+/// Half of what people install from Homebrew works only in its default place, which a new
+/// machine does not have: says so before anything is done, and has it prepared when somebody
+/// can accept it. An error when it is not.
+pub fn in_its_place(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    asked: &Asked,
+    out: &mut Output,
+) -> Result<(), Error> {
+    let (packages, casks) = cask::split(ferro, names, kind)?;
+    let only = ferro.brew_out_of_place(&packages, &casks)?;
+    let Some(setup) = (!only.is_empty()).then(|| ferro.brew_setup()).transpose()? else {
+        return Ok(());
+    };
+    let Some(prepared) = setup else {
+        return Ok(());
+    };
+    let place = prepared.prefix.display().to_string();
+    let why = match only.as_slice() {
+        [one] => format!("{one} works only in {place}"),
+        [first, rest @ ..] => {
+            format!("{first} and {} others work only in {place}", rest.len())
+        }
+        [] => return Ok(()),
+    };
+    if !(asked.dry_run || asked.yes) && out.can_ask() {
+        out.line(&format!("{why}, the place of Homebrew's packages."));
+        if self::setup(ferro, false, out)? == ExitCode::SUCCESS {
+            return Ok(());
+        }
+    }
+    let what = match names {
+        [one] => one.clone(),
+        several => several.join(", "),
+    };
+    Err(BrewError::Refused(format!(
+        "{what} cannot be installed yet: {why}. `ferro brew setup` prepares this place, once"
+    ))
+    .into())
+}
+
 /// What a Brewfile has done once everything it lists is installed, for whoever stops before:
 /// its commands are not run by the next `ferro brew bundle`, for packages that are there.
 fn after_a_bundle(file: &Brewfile, needs: &BundleNeeds) -> Vec<String> {
@@ -2062,6 +2274,7 @@ fn bundle(
     }
     if let BrewBundleCommand::Install = command {
         put_right(ferro, false, out)?;
+        bundle_in_its_place(ferro, &file, options.yes, out)?;
     }
     let needs = ferro.brew_bundle_needs(&file, options.upgrade)?;
     if let BrewBundleCommand::Check = command {
@@ -2161,6 +2374,41 @@ fn bundle(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// The same for a Brewfile. Refused, what works where the packages are is installed, and the
+/// rest is left to the user.
+fn bundle_in_its_place(
+    ferro: &mut Ferro,
+    file: &Brewfile,
+    yes: bool,
+    out: &mut Output,
+) -> Result<(), Error> {
+    let mut only = Vec::new();
+    let packages: Vec<String> = file.formulas.iter().map(|f| f.name.clone()).collect();
+    let casks: Vec<String> = file.casks.iter().map(|c| c.token.clone()).collect();
+    for name in &packages {
+        // Those of other sources are told of later.
+        only.extend(ferro.brew_out_of_place(std::slice::from_ref(name), &[]));
+    }
+    only.extend(ferro.brew_out_of_place(&[], &casks));
+    if only.iter().all(Vec::is_empty) {
+        return Ok(());
+    }
+    let Some(prepared) = ferro.brew_setup()? else {
+        return Ok(());
+    };
+    let place = prepared.prefix.display();
+    out.note(&format!(
+        "Some of what the Brewfile lists works only in {place}."
+    ));
+    if yes || !out.can_ask() {
+        out.hint("`ferro brew setup` prepares this place, once: it is left out until then.");
+    } else {
+        // Refused: the rest is installed all the same.
+        let _ = setup(ferro, false, out)?;
+    }
+    Ok(())
 }
 
 fn show_gaps(gaps: &[BundleGap], out: &Output) {

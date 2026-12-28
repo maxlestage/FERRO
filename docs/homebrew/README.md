@@ -39,11 +39,23 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 
 `ferro brew …` is about Homebrew's packages alone, with the words of `brew`: `install`,
 `reinstall`, `upgrade`, `uninstall`, `list`, `leaves`, `info`, `search`, `outdated`,
-`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `autoremove`,
+`desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `fetch` (`--deps`),
+`which-formula`, `formulae`, `casks`, `commands`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
-`--json=v2`), for the scripts that read it.
+`--json=v2`), for the scripts that read it. `--cache` followed by names says where the
+download of each is kept, once it is there.
+
+`fetch` downloads packages and applications, checks them and keeps them in the cache, for an
+installation without a network; nothing is downloaded when one of those asked for cannot be
+installed here, or is refused by the policy. An application whose vendor's file has no SHA-256
+in the catalog cannot be checked: it is refused. `ferro cleanup` removes what was fetched and
+not installed.
+
+The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
+`audit`, `bump`…), and those about the sources added to it (`untap`, `tap-info`), are not here.
+Each says so, with what to use instead when there is something.
 
 ## Where they go
 
@@ -64,9 +76,15 @@ The prefix is, in this order:
 Most packages work anywhere. Some have their path written in their programs and work
 only in the default place (`/opt/homebrew`, `/usr/local` or
 `/home/linuxbrew/.linuxbrew`), or in a prefix whose path is short enough. FERRO says so
-instead of installing a program that would not start. `ferro brew setup` prepares the
+instead of installing a program that would not start. They are many: on a Mac with Apple
+silicon, 3,785 of the 8,806 packages work only in `/opt/homebrew`, or need one that does (27
+December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in its own registry too
+(`node`, `python`, `tmux`…); `git`, `wget` and `ffmpeg` are among the others.
+`ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
-moves the packages there.
+moves the packages there. An installation that needs it proposes it, in a terminal, and goes on
+once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
+`Brewfile` leaves out what cannot be installed yet, and says it.
 
 `eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
 `PATH`.

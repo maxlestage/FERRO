@@ -76,9 +76,10 @@ part "A Mac that has nothing"
 [ "$default" = /opt/homebrew ] || { echo "only for Apple silicon: /usr/local is of others too" >&2; exit 2; }
 put_aside "$default"
 put_aside "$tools"
-# What says where Xcode is, and the place where it is looked for: not Xcode itself.
+# What says where Xcode is, and Xcode itself.
 put_aside /var/db/xcode_select_link
-put_aside /Applications/Xcode.app
+# The machines of GitHub have several.
+for xcode in /Applications/Xcode*.app; do put_aside "$xcode"; done
 check "no Homebrew" not test -e "$default"
 check "none of Apple's tools" not new xcode-select -p
 check "and no git" not new git --version
@@ -91,16 +92,20 @@ check "one of its own packages" ferro install ripgrep
 check "it runs" new "$HOME/.ferro/bin/rg" --version
 
 part "Packages of Homebrew, without Homebrew"
-check "install" ferro brew install tree wget
+check "install" ferro brew install tree
 check "tree runs" new "$HOME/.ferro/bin/tree" --version
-check "wget reads a page" new "$HOME/.ferro/bin/wget" -qO "$work/page" https://formulae.brew.sh/
+# Half of what people ask for works only in the default place of Homebrew.
+says_how() { ! ferro install wget > "$work/said" 2>&1 && cat "$work/said" && grep -q 'ferro brew setup' "$work/said"; }
+check "what cannot be there says what to do" says_how
 check "nothing was made elsewhere" not test -e "$default"
 
 part "The place where Homebrew puts them"
-check "setup" ferro brew setup --yes
+# On a terminal, as a person: the question is answered, and the installation goes on.
+accepted() { (sleep 10; echo y) | new script -q /dev/null "$HOME/.ferro/bin/ferro" install wget; }
+check "asked for, and accepted" accepted
 check "it is the user's" test -O "$default"
-check "tree is there" new "$default/bin/tree" --version
-check "wget too" new "$default/bin/wget" -qO "$work/page" https://formulae.brew.sh/
+check "tree came there" new "$default/bin/tree" --version
+check "wget reads a page" new "$default/bin/wget" -qO "$work/page" https://formulae.brew.sh/
 check "git, which macOS has only with Apple's tools" ferro brew install git
 check "it makes a repository" new "$default/bin/git" init -q "$work/repository"
 check "it reads one from the network" new "$default/bin/git" ls-remote -q https://github.com/Homebrew/brew HEAD

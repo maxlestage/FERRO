@@ -2451,6 +2451,8 @@ ferro brew deps --tree wget        # what needs what
 ferro brew missing                 # installed packages that lack something (exit code 1)
 ferro brew desc wget jq            # one line each
 ferro brew home wget               # the web page
+ferro brew fetch --deps wget       # downloaded and checked, to install it without a network
+ferro brew which-formula rg        # the packages that bring a command (exit code 1: none)
 ferro brew reinstall wget          # the version that is there, put back
 ferro brew install --last-intel wget   # on an Intel Mac, the last one Homebrew compiled for them
 ferro brew postinstall wget        # its steps after an installation, done again

@@ -850,6 +850,15 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("brew search", Nothing),
     ("brew outdated", Nothing),
     ("brew deps", Nothing),
+    (
+        "brew fetch",
+        Refused(&["brew fetch brewed", "brew fetch --cask font-test"]),
+    ),
+    ("brew formulae", Nothing),
+    ("brew casks", Nothing),
+    ("brew which-formula", Nothing),
+    ("brew commands", Nothing),
+    ("brew not-here", Nothing),
     ("brew missing", Nothing),
     ("brew uses", Nothing),
     ("brew autoremove", Nothing),
@@ -1027,7 +1036,7 @@ const COMMANDS: &[(&str, Asks)] = &[
 ];
 
 /// Those that no help lists, and that are in the table all the same.
-const HIDDEN: [&str; 1] = ["session"];
+const HIDDEN: [&str; 2] = ["session", "brew not-here"];
 
 /// The commands that `ferro <of> --help` lists, those of each in turn.
 fn commands(world: &World, of: &str) -> Vec<String> {
@@ -1319,7 +1328,8 @@ fn every_command_that_installs_or_starts_something_asks_the_policy() {
     assert_eq!(hidden, HIDDEN.len() + 1, "is one of them not in the table?");
     for name in HIDDEN {
         assert!(!all.iter().any(|n| n == name), "`{name}` is not hidden");
-        world.ok(&[name, "--help"]);
+        let words = name.split(' ').chain(["--help"]);
+        world.ok(&words.collect::<Vec<_>>());
         all.push(name.to_owned());
     }
     for name in &all {

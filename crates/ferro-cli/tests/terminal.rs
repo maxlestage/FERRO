@@ -329,6 +329,124 @@ fn all_is_accepted_before_anything_is_installed() {
     assert!(!shop.prefix.join("Caskroom/app/2").exists(), "{shown}");
 }
 
+/// `brew fetch` keeps what an installation then finds without its servers; what cannot be checked
+/// is not kept, and nothing is downloaded when one of those asked for cannot be had.
+#[test]
+fn what_is_fetched_is_installed_without_a_server() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let mut shop = Shop::open();
+    let alone = |shop: &Shop, args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said.concat())
+    };
+    let json = |shop: &Shop, args: &[&str]| -> serde_json::Value {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    for none in [&["tool", "nope"][..], &["--cask", "nope"]] {
+        let (good, said) = alone(&shop, &[&["brew", "fetch"], none].concat());
+        assert!(!good && said.contains("nope"), "{said}");
+    }
+    let kept = std::fs::read_dir(shop.home.join("cache"));
+    assert!(kept.is_ok_and(|mut kept| kept.next().is_none()));
+
+    // What `suite` needs too, once each, and nothing of it is run or put in place.
+    let args = ["--json", "brew", "fetch", "--deps", "tool", "suite", "app"];
+    let fetched = json(&shop, &args);
+    let fetched = fetched["fetched"].as_array().unwrap();
+    let names: Vec<&str> = fetched
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["tool", "app", "suite"], "{fetched:?}");
+    assert!(!shop.prefix.join("Cellar").exists() && !shop.prefix.join("Caskroom").exists());
+    assert!(!shop.dir.path().join("setup.ran").exists());
+    for one in fetched {
+        let path = one["path"].as_str().unwrap();
+        let there = std::fs::read(path).unwrap();
+        assert_eq!(sha256(&there), one["sha256"], "{one}");
+        assert_eq!(there.len(), one["size"], "{one}");
+        // Where scripts look for it.
+        let name = one["name"].as_str().unwrap();
+        assert_eq!(
+            json(&shop, &["--json", "brew", "--cache", name])["path"],
+            path
+        );
+    }
+    // One that was damaged is not taken for the right one.
+    std::fs::write(fetched[0]["path"].as_str().unwrap(), "other").unwrap();
+    let (good, said) = alone(&shop, &["brew", "fetch", "tool"]);
+    assert!(good && said.contains("1 is there"), "{said}");
+
+    // Its servers are gone.
+    for path in ["/app.tar.gz", "/link.tar.gz"] {
+        shop.server.serve(path, "gone");
+    }
+    let bottle = shop.catalog.formulas[0].bottle.as_ref().unwrap();
+    let bottle = format!("/bottles/tool/blobs/sha256:{}", bottle.sha256);
+    shop.server.serve(&bottle, "gone");
+    let (good, said) = alone(&shop, &["install", "--yes", "tool", "suite"]);
+    assert!(good, "{said}");
+    assert!(shop.prefix.join("Caskroom/suite/1").exists());
+
+    shop.catalog.casks[1].sha256 = None;
+    shop.publish(0, "1");
+    let (good, said) = alone(&shop, &["brew", "fetch", "tool", "link"]);
+    assert!(!good && said.contains("cannot be checked"), "{said}");
+    // Nothing would be kept.
+    let config = shop.home.join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[cache]\nenabled = false\n")).unwrap();
+    let (good, said) = alone(&shop, &["brew", "fetch", "tool"]);
+    assert!(!good && said.contains("the cache is off"), "{said}");
+}
+
+/// The other words of `brew`: those that only read, and those FERRO does not have, which are
+/// named with what to do. A mistyped one is still one.
+#[test]
+fn the_words_of_homebrew_are_all_answered() {
+    let mut shop = Shop::open();
+    shop.catalog.formulas[0].executables = vec!["tl".into()];
+    shop.publish(0, "1");
+    let said = |args: &[&str]| {
+        let output = shop.ferro(&[&["brew"], args].concat()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.code(), said)
+    };
+    assert_eq!(said(&["formulae"]).1[0], "tool\n");
+    assert_eq!(said(&["casks"]).1[0], "app\nlink\nsuite\n");
+    assert_eq!(
+        said(&["which-formula", "tl"]),
+        (Some(0), ["tool\n".into(), String::new()])
+    );
+    let (code, [out, err]) = said(&["which-formula", "tl", "nope"]);
+    assert_eq!((code, &*out), (Some(1), "tool\n"));
+    assert!(err.contains("nope"), "{err}");
+    let commands = said(&["commands"]).1[0].clone();
+    let commands: Vec<&str> = commands.lines().collect();
+    assert!(commands.contains(&"fetch") && commands.contains(&"which-formula"));
+    assert!(!commands.contains(&"not-here"), "{commands:?}");
+    assert_eq!(said(&["--config"]), said(&["config"]));
+
+    for args in [
+        &["log", "tool", "--oneline"][..],
+        &["untap", "a/b"],
+        &["audit"],
+        &["--env"],
+    ] {
+        let (code, [_, err]) = said(args);
+        let named = format!("`brew {}` is not a command of FERRO; ", args[0]);
+        assert!(code == Some(1) && err.contains(&named), "{args:?}: {err}");
+    }
+    let (code, [_, err]) = said(&["fetc"]);
+    assert!(code == Some(2) && err.contains("'fetch'"), "{err}");
+}
+
 /// What a removal takes away and runs is known before: FERRO's package, Homebrew's, and the
 /// application that a program of its vendor removes.
 #[test]

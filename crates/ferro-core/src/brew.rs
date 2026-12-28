@@ -1480,10 +1480,12 @@ impl Ferro {
         let downloads = self.paths.downloads();
         let workshop = Workshop {
             place,
-            downloader: &downloader,
-            cache: cache.as_ref(),
-            downloads: &downloads,
-            bottles: &self.config.homebrew.bottles,
+            bottles: Bottles {
+                downloader: &downloader,
+                cache: cache.as_ref(),
+                downloads: &downloads,
+                address: &self.config.homebrew.bottles,
+            },
             environments: (self.paths.environments().into_iter())
                 .map(|environment| environment.root)
                 .collect(),
@@ -1504,7 +1506,7 @@ impl Ferro {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         if i >= count
                             || stop.load(Ordering::Relaxed)
-                            || workshop.downloader.is_stopped()
+                            || workshop.bottles.downloader.is_stopped()
                         {
                             break;
                         }
@@ -2250,12 +2252,25 @@ fn unmade_note(failed: &Unmade) -> String {
 /// What the threads that prepare packages share.
 struct Workshop<'a> {
     place: &'a Place,
-    downloader: &'a Downloader,
-    cache: Option<&'a ArtifactCache>,
-    downloads: &'a Path,
-    bottles: &'a str,
+    bottles: Bottles<'a>,
     /// Where each environment of FERRO is.
     environments: Vec<PathBuf>,
+}
+
+/// Where compiled packages come from, and where they are kept.
+pub(crate) struct Bottles<'a> {
+    pub downloader: &'a Downloader,
+    pub cache: Option<&'a ArtifactCache>,
+    pub downloads: &'a Path,
+    pub address: &'a str,
+}
+
+/// A compiled package, checked.
+pub(crate) struct Archive {
+    pub path: PathBuf,
+    pub digest: Sha256Hex,
+    /// It was not in the cache.
+    pub downloaded: bool,
 }
 
 /// A package to prepare, and what its receipt will say.
@@ -2264,27 +2279,27 @@ struct Job<'a> {
     origin: Origin<'a>,
 }
 
-impl Workshop<'_> {
-    fn prepare(
+impl Bottles<'_> {
+    /// The compiled package of `formula`: the one of the cache, or downloaded.
+    pub(crate) fn get(
         &self,
-        job: &Job<'_>,
+        formula: &BrewFormula,
         tell: &dyn Fn(Step),
         received: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<Staged, Error> {
-        let formula = job.formula;
+    ) -> Result<Archive, Error> {
         let bottle = |problem: String| BrewError::Bottle {
             name: formula.name.clone(),
             problem,
         };
         let url = formula
-            .bottle_url(self.bottles)
+            .bottle_url(self.address)
             .ok_or_else(|| bottle("there is none for this system".to_owned()))?;
         let digest = formula.bottle.as_ref().map(|b| b.sha256.as_str());
         let digest = Sha256Hex::parse(digest.unwrap_or_default())
             .map_err(|_| bottle("its digest cannot be read".to_owned()))?;
         let cached = self.cache.and_then(|c| c.lookup(&digest));
         let downloaded = cached.is_none();
-        let archive = match cached {
+        let path = match cached {
             Some(path) => {
                 tell(Step::Cached);
                 path
@@ -2313,6 +2328,23 @@ impl Workshop<'_> {
                 path
             }
         };
+        Ok(Archive {
+            path,
+            digest,
+            downloaded,
+        })
+    }
+}
+
+impl Workshop<'_> {
+    fn prepare(
+        &self,
+        job: &Job<'_>,
+        tell: &dyn Fn(Step),
+        received: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Staged, Error> {
+        let formula = job.formula;
+        let archive = self.bottles.get(formula, tell, received)?;
         tell(Step::Extract);
         let place = self.place;
         // In this prefix, and in those FERRO made for its other environments.
@@ -2324,17 +2356,17 @@ impl Workshop<'_> {
             &place.prefix,
             &place.tag,
             formula,
-            &archive,
+            &archive.path,
             &job.origin,
             twins,
         )?;
-        if downloaded {
-            if let Some(cache) = self.cache
-                && let Err(error) = cache.store(&archive, &digest)
+        if archive.downloaded {
+            if let Some(cache) = self.bottles.cache
+                && let Err(error) = cache.store(&archive.path, &archive.digest)
             {
                 tracing::warn!("the package of {} is not kept: {error}", formula.name);
             }
-            let _ = std::fs::remove_file(&archive);
+            let _ = std::fs::remove_file(&archive.path);
         }
         Ok(staged)
     }

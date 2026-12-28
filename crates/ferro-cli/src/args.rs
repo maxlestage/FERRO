@@ -1280,6 +1280,36 @@ pub enum BrewCommand {
         #[arg(long, conflicts_with = "package")]
         installed: bool,
     },
+    /// Download packages and applications without installing them: checked, and kept for
+    /// their installation
+    #[command(arg_required_else_help = true)]
+    Fetch {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// All they need too
+        #[arg(long)]
+        deps: bool,
+        /// Accepted for the scripts that say it: what is there already is checked each time,
+        /// and downloaded again when it is not what it must be
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// The name of every package of the catalog
+    Formulae,
+    /// The name of every application and font of the catalog
+    Casks,
+    /// The packages that bring a command (exit code 1 when there is none)
+    #[command(arg_required_else_help = true)]
+    WhichFormula { commands: Vec<String> },
+    /// The commands `ferro brew` has
+    Commands,
+    /// One Homebrew has, and FERRO does not
+    #[command(hide = true)]
+    NotHere {
+        command: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
     /// The installed packages without all that they need (exit code 1 when there is one)
     Missing { packages: Vec<String> },
     /// The installed packages that need this one
@@ -1328,8 +1358,8 @@ pub enum BrewCommand {
     Cellar { packages: Vec<String> },
     /// Where applications are kept (also `--caskroom`)
     Caskroom { applications: Vec<String> },
-    /// Where downloads are kept (also `--cache`)
-    Cache,
+    /// Where downloads are kept, or those of some (also `--cache`)
+    Cache { packages: Vec<String> },
     /// FERRO sends nothing to anyone: accepted for the scripts that say `off`
     Analytics {
         #[arg(value_parser = ["on", "off", "state"])]
