@@ -2,3 +2,6 @@
 # optimization, need a little more than the first.
 [env]
 RUST_MIN_STACK = "8388608"
+# What a machine tells its own Homebrew is not about the tests: those of GitHub have it never
+# look for a newer catalog, which FERRO follows too.
+HOMEBREW_NO_AUTO_UPDATE = { value = "", force = true }
