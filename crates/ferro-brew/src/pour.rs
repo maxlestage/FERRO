@@ -274,13 +274,7 @@ fn put(
     if let Some(previous) = previous {
         link::unlink(prefix, previous, journal)?;
     }
-    for other in placement.unlink {
-        if let Some(other) = prefix.active(other) {
-            link::unlink(prefix, &other, journal)?;
-            // Still there for the packages that need it.
-            link::optlink(prefix, &other, journal)?;
-        }
-    }
+    give_way(prefix, placement.unlink, journal)?;
     let rack = prefix.rack(&keg.name);
     journal
         .create_dir_all(&rack)
@@ -735,18 +729,38 @@ fn finish(
 }
 
 /// Links a package in the prefix, or leaves only `opt/<name>`.
-pub fn relink(prefix: &Prefix, keg: &Keg, linked: bool, overwrite: bool) -> Result<(), BrewError> {
+/// `unlink`: the other versions that give it their place.
+pub fn relink(
+    prefix: &Prefix,
+    keg: &Keg,
+    linked: bool,
+    unlink: &[String],
+    overwrite: bool,
+) -> Result<(), BrewError> {
     in_a_journal(prefix, &keg.name, |journal| {
         journal
             .linking(&keg.path)
             .map_err(failed("write to", journal.directory()))?;
         link::unlink(prefix, keg, journal)?;
+        give_way(prefix, unlink, journal)?;
         if linked {
             link_or_fail(prefix, keg, overwrite, journal)
         } else {
             link::optlink(prefix, keg, journal)
         }
     })
+}
+
+/// Takes the links of other versions away.
+fn give_way(prefix: &Prefix, unlink: &[String], journal: &mut Journal) -> Result<(), BrewError> {
+    for other in unlink {
+        if let Some(other) = prefix.active(other) {
+            link::unlink(prefix, &other, journal)?;
+            // Still there for the packages that need it.
+            link::optlink(prefix, &other, journal)?;
+        }
+    }
+    Ok(())
 }
 
 /// Holds a package at its version (as `brew pin`), or releases it.
@@ -936,9 +950,9 @@ mod tests {
 
         pin(&prefix, &old, true).unwrap();
         assert_eq!(prefix.pinned("tool").as_deref(), Some("1.0"));
-        relink(&prefix, &old, false, false).unwrap();
+        relink(&prefix, &old, false, &[], false).unwrap();
         assert!(run(&prefix).is_none() && prefix.opt("tool").exists());
-        relink(&prefix, &old, true, false).unwrap();
+        relink(&prefix, &old, true, &[], false).unwrap();
 
         // A link its installation made goes with it; the configuration does not.
         std::os::unix::fs::symlink("../opt/tool/bin/tool", prefix.root().join("bin/tool-1"))

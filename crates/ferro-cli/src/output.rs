@@ -170,6 +170,8 @@ pub struct Output {
     casks: Vec<Coming>,
     /// What Homebrew puts before what it installed.
     badge: String,
+    /// What to do about the error that ends the command: said after it.
+    advice: RefCell<Option<String>>,
 }
 
 /// An application that is being installed, as `brew` says it.
@@ -231,6 +233,7 @@ impl Output {
             not_done: Vec::new(),
             next: Vec::new(),
             last: Vec::new(),
+            advice: RefCell::default(),
             casks: Vec::new(),
             badge: String::new(),
         }
@@ -462,6 +465,14 @@ impl Output {
             complain!("  {} {cause}", self.paint(DIM, "caused by:"));
             source = cause.source();
         }
+        if let Some(advice) = self.advice.take() {
+            self.hint(&advice);
+        }
+    }
+
+    /// What to do about the error that is coming: said once it is.
+    pub fn advise(&self, text: &str) {
+        self.advice.replace(Some(text.to_owned()));
     }
 
     pub fn banner(&self) {

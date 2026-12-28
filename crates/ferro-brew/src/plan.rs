@@ -90,7 +90,25 @@ pub struct Plan {
     pub warnings: Vec<String>,
 }
 
+impl Step {
+    /// Whether `name` is linked after this step; `None` when it changes nothing to it.
+    fn links(&self, name: &str) -> Option<bool> {
+        if self.formula.name == name {
+            return Some(self.linking == Linking::Full);
+        }
+        self.unlink
+            .iter()
+            .any(|other| other == name)
+            .then_some(false)
+    }
+}
+
 impl Plan {
+    /// The step that puts `name` in place, if one does.
+    fn brings(&self, name: &str) -> Option<&Step> {
+        self.steps.iter().find(|step| step.formula.name == name)
+    }
+
     /// Whether there is nothing to do.
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty() && self.to_keep.is_empty() && self.renames.is_empty()
@@ -889,11 +907,7 @@ impl<'a> Planner<'a> {
             None => Linking::OptOnly,
         };
         if linking == Linking::Full || (here.is_none() && on_request) {
-            let alias = |name: &str| match index.resolve(name) {
-                Ok(Lookup::Formula(formula)) => Some(formula.name),
-                _ => None,
-            };
-            family = link::family(&formula.name, names, &alias);
+            family = family_of(index, &formula.name, names);
         }
         if here.is_none()
             && link::auto_link(
@@ -901,26 +915,25 @@ impl<'a> Planner<'a> {
                 on_request,
                 &family,
                 &|name| index.get(name).ok()??.keg_only,
-                &|name| installed.contains_key(name),
+                &|name| installed.contains_key(name) || plan.brings(name).is_some(),
             )
         {
             linking = Linking::Full;
         }
-        let is_linked = |name: &str| installed.get(name).is_some_and(|p| p.linked);
+        // As they are once what comes before in the plan is in place.
+        let is_linked = |name: &str| match plan.steps.iter().rev().find_map(|s| s.links(name)) {
+            Some(linked) => linked,
+            None => installed.get(name).is_some_and(|p| p.linked),
+        };
         let mut unlink = Vec::new();
         if linking == Linking::Full {
-            for other in family {
-                let gives_way = formula.keg_only.is_some()
-                    || index.get(&other)?.is_some_and(|f| f.keg_only.is_some());
-                if gives_way && is_linked(&other) {
-                    unlink.push(other);
-                }
-            }
+            unlink = giving_way(index, &formula, family, &is_linked)?;
             for (other, why) in &formula.conflicts {
                 if !is_linked(other) || unlink.contains(other) {
                     continue;
                 }
-                if asked.contains(&formula.name) && here.is_none() {
+                let comes_too = plan.brings(other).is_some();
+                if asked.contains(&formula.name) && here.is_none() && !comes_too {
                     return Err(BrewError::Unavailable {
                         name: formula.name.clone(),
                         reason: format!(
@@ -946,6 +959,49 @@ impl<'a> Planner<'a> {
             kept: None,
         })
     }
+}
+
+/// The other versions of a formula, as [`link::family`]: `names` is every one of the catalog.
+fn family_of(index: &Index, name: &str, names: &[String]) -> Vec<String> {
+    let alias = |name: &str| match index.resolve(name) {
+        Ok(Lookup::Formula(formula)) => Some(formula.name),
+        _ => None,
+    };
+    link::family(name, names, &alias)
+}
+
+/// Those of `family` that are unlinked when `formula` is linked.
+fn giving_way(
+    index: &Index,
+    formula: &BrewFormula,
+    family: Vec<String>,
+    is_linked: &dyn Fn(&str) -> bool,
+) -> Result<Vec<String>, BrewError> {
+    let mut unlink = Vec::new();
+    for other in family {
+        let gives_way = formula.keg_only.is_some()
+            || index
+                .get(&other)?
+                .is_some_and(|other| other.keg_only.is_some());
+        if gives_way && is_linked(&other) {
+            unlink.push(other);
+        }
+    }
+    Ok(unlink)
+}
+
+/// The other versions of a package, linked, that give it their place when it is linked by
+/// itself. Of what the catalog does not have, nothing is known.
+pub fn unlinked_for(
+    index: &Index,
+    name: &str,
+    is_linked: &dyn Fn(&str) -> bool,
+) -> Result<Vec<String>, BrewError> {
+    let Some(formula) = index.get(name)? else {
+        return Ok(Vec::new());
+    };
+    let family = family_of(index, name, &index.names()?);
+    giving_way(index, &formula, family, is_linked)
 }
 
 #[cfg(test)]
@@ -1494,6 +1550,58 @@ mod tests {
         assert_eq!(plan.steps[0].linking, Linking::OptOnly);
         assert_eq!(plan.steps[1].linking, Linking::Full);
         assert_eq!(plan.warnings.len(), 1);
+    }
+
+    #[test]
+    fn what_comes_together_is_linked_as_if_it_came_one_by_one() {
+        let versioned = |name: &str| BrewFormula {
+            keg_only: Some(crate::api::VERSIONED.into()),
+            ..formula(name, "1", &[])
+        };
+        let machine = Machine::new(vec![
+            formula("llvm", "3", &[]),
+            versioned("llvm@1"),
+            versioned("llvm@2"),
+            formula("above", "1", &["llvm"]),
+            formula("one", "1", &[]),
+            BrewFormula {
+                conflicts: vec![("one".into(), "both install `x`".into())],
+                ..formula("two", "1", &[])
+            },
+        ]);
+        let links = |asked: &[&str]| {
+            let plan = machine.plan(asked, Mode::Install).unwrap();
+            let steps = plan.steps.into_iter();
+            let steps = steps.map(|s| (s.formula.name, s.linking == Linking::Full, s.unlink));
+            (steps.collect::<Vec<_>>(), plan.warnings.len())
+        };
+        let step = |name: &str, linked: bool, unlink: &[&str]| {
+            let unlink = unlink.iter().map(|name| (*name).to_owned()).collect();
+            (name.to_owned(), linked, unlink)
+        };
+        // The usual one takes the place of a version that came before it, and keeps it.
+        let (steps, _) = links(&["llvm@1", "above"]);
+        let above = step("above", true, &[]);
+        let first = [
+            step("llvm@1", true, &[]),
+            step("llvm", true, &["llvm@1"]),
+            above.clone(),
+        ];
+        assert_eq!(steps, first);
+        let (steps, _) = links(&["above", "llvm@1"]);
+        assert_eq!(
+            steps,
+            [step("llvm", true, &[]), above, step("llvm@1", false, &[])]
+        );
+        let (steps, _) = links(&["llvm@1", "llvm@2"]);
+        assert_eq!(
+            steps,
+            [step("llvm@1", true, &[]), step("llvm@2", false, &[])]
+        );
+        // Both asked for: the second one is there, without its commands, and it is told.
+        let (steps, told) = links(&["one", "two"]);
+        assert_eq!(steps, [step("one", true, &[]), step("two", false, &[])]);
+        assert_eq!(told, 1);
     }
 
     /// The machine, an Intel Mac now, with what was last compiled for them, asked for.

@@ -27,6 +27,7 @@ mod here;
 mod interrupt;
 mod mirror;
 mod named;
+mod near;
 mod othertap;
 mod output;
 mod policy;
@@ -341,10 +342,15 @@ fn answer(
         )?;
         return Ok(ExitCode::SUCCESS);
     }
-    if let Some(code) = general::run(&mut ferro, cli, out)? {
-        return Ok(code);
+    let done = match general::run(&mut ferro, cli, out) {
+        Ok(None) => own(&mut ferro, cli, &cli.command, out),
+        Ok(Some(code)) => Ok(code),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &done {
+        near::advise(&ferro, error, out);
     }
-    own(&mut ferro, cli, &cli.command, out)
+    done
 }
 
 /// The file of the policy of the machine, when there is one: the commands that change the
