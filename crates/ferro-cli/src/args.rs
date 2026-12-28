@@ -158,6 +158,9 @@ pub enum Command {
         /// Remove even when other packages need it
         #[arg(long)]
         force: bool,
+        /// Show what would be removed, and what that runs, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
         /// Accept what removing an application runs (a program of its own, commands of the
         /// administrator), which is shown, without asking
         #[arg(long)]
@@ -1201,6 +1204,9 @@ pub enum BrewCommand {
         /// Also put in the trash what an application wrote for you
         #[arg(long)]
         zap: bool,
+        /// Show what would be removed, and what that runs, and change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
         /// Accept what removing an application runs (a program of its own, commands of the
         /// administrator), which is shown, without asking
         #[arg(long)]

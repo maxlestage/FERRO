@@ -2357,6 +2357,15 @@ fn versions_side_by_side_from_the_command_line() {
         "2.0.0"
     );
     assert!(world.ok(&["doctor"]).contains("kept beside them"));
+    // Looked at first: the same is refused, in the same order, and nothing goes.
+    assert!(
+        world
+            .fails(&["uninstall", "--dry-run", "tool"])
+            .contains("versions kept side by side")
+    );
+    let dry = world.ok(&["uninstall", "-n", "tool@2.0.0", "tool"]);
+    assert!(dry.contains("tool 2.0.0\n  tool 1.0.0"), "{dry}");
+    assert!(dry.contains("nothing was changed"), "{dry}");
     assert!(
         world
             .ok(&["uninstall", "tool@2.0.0"])

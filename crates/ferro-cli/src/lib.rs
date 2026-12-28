@@ -441,7 +441,10 @@ fn own(
             }
         }
         Command::Uninstall {
-            packages, force, ..
+            packages,
+            force,
+            dry_run,
+            ..
         } => {
             if cli.explain {
                 let names: Vec<String> = packages
@@ -468,6 +471,18 @@ fn own(
             }
             // What is not here fails before anything is removed.
             targets.sort_by_key(|(here, ..)| *here);
+            if *dry_run {
+                let asked: Vec<_> = targets.iter().map(|(_, n, v)| (n.as_str(), *v)).collect();
+                let going = ferro.would_uninstall(&asked, *force)?;
+                for package in &going {
+                    out.note(&format!("  {} {}", package.name, package.version));
+                }
+                let plan = going
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "version": p.version }));
+                brew::would_go(plan.collect(), out);
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut removed = Vec::new();
             for (_, name, version) in targets {
                 let active = ferro.installed(name.as_str())?;

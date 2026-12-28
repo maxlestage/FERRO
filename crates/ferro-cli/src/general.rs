@@ -41,7 +41,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
     // is told when Homebrew's are changed.
     let changes = match &cli.command {
         Command::Install { dry_run, .. } | Command::Upgrade { dry_run, .. } => !dry_run,
-        Command::Uninstall { .. } => true,
+        Command::Uninstall { dry_run, .. } => !dry_run,
         Command::Rollback { dry_run, .. }
         | Command::Snapshot {
             command: SnapshotCommand::Restore { dry_run, .. },
@@ -177,6 +177,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         Command::Uninstall {
             packages,
             force,
+            dry_run,
             yes,
         } => {
             let (own, theirs) = split(packages, |name| {
@@ -186,13 +187,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             if theirs.is_empty() {
                 return Ok(None);
             }
-            if cli.explain {
-                return Err(not_for_homebrew("--explain", &theirs));
-            }
-            let yes = *yes;
+            let (yes, dry_run) = (*yes, *dry_run);
             let own = (!own.is_empty()).then_some(Command::Uninstall {
                 packages: own,
                 force: *force,
+                dry_run,
                 yes,
             });
             let kind = BrewKind::default();
@@ -206,6 +205,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 yes,
                 ..Removal::default()
             };
+            if dry_run || cli.explain {
+                return both(ferro, cli, own.as_ref(), out, |ferro, out| {
+                    brew::show_removal(ferro, &theirs, &kind, removal, out)
+                });
+            }
             let accepted = brew::agree_removal(ferro, &theirs, &kind, removal, out)?;
             let Some(accepted) = accepted else {
                 return Ok(Some(ExitCode::SUCCESS));

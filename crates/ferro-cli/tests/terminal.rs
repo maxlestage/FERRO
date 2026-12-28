@@ -329,6 +329,63 @@ fn all_is_accepted_before_anything_is_installed() {
     assert!(!shop.prefix.join("Caskroom/app/2").exists(), "{shown}");
 }
 
+/// What a removal takes away and runs is known before: FERRO's package, Homebrew's, and the
+/// application that a program of its vendor removes.
+#[test]
+fn a_removal_is_looked_at_before_it_is_done() {
+    let runtime = || ferro_core::homebrew::runtime::missing_runtime().any();
+    if cfg!(target_os = "linux") && runtime() {
+        return;
+    }
+    let shop = Shop::open();
+    let alone = |args: &[&str]| {
+        let output = shop.ferro(args).stdin(Stdio::null()).output().unwrap();
+        let said = [output.stdout, output.stderr].map(|said| String::from_utf8(said).unwrap());
+        (output.status.success(), said)
+    };
+    let (good, said) = alone(&["install", "--yes", "mine", "tool", "suite"]);
+    assert!(good, "{said:?}");
+    let ran = shop.ran();
+    for args in [
+        &["uninstall", "--dry-run", "mine", "tool", "suite", "app"][..],
+        &["uninstall", "--explain", "mine", "tool", "suite", "app"],
+        &["brew", "uninstall", "-n", "tool", "suite", "app"],
+    ] {
+        let (good, said) = alone(args);
+        let said = said.concat();
+        assert!(good, "{args:?}: {said}");
+        for name in [
+            "  tool 1",
+            "  suite 1 (homebrew cask)",
+            "  app 1 (homebrew cask)",
+        ] {
+            assert!(said.contains(name), "{args:?}: {said}");
+        }
+        assert_eq!(said.contains("mine"), args[0] == "uninstall", "{said}");
+        assert!(said.contains("Caskroom/app/1/setup.sh bye"), "{said}");
+        assert!(said.contains("nothing was changed"), "{said}");
+    }
+    let (good, [said, _]) = alone(&["--json", "uninstall", "-n", "mine", "tool", "suite", "app"]);
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert!(good, "{said}");
+    assert_eq!(said["dry_run"], true, "{said}");
+    let names = |plan: &serde_json::Value| {
+        let plan = plan["plan"].as_array().unwrap().iter();
+        plan.map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&said), ["mine"], "{said}");
+    assert_eq!(names(&said["homebrew"]), ["suite", "app", "tool"], "{said}");
+    assert_eq!(said["uninstalled"], serde_json::json!([]), "{said}");
+    // Refused as the removal is.
+    let (good, said) = alone(&["uninstall", "-n", "app"]);
+    assert!(!good && said.concat().contains("suite"), "{said:?}");
+    assert_eq!(shop.ran(), ran);
+    assert!(shop.home.join("bin/mine").exists());
+    assert!(shop.prefix.join("Cellar/tool").exists());
+    assert!(shop.prefix.join("Caskroom/app/1").exists());
+}
+
 /// The catalog can change once it was accepted, and while other things are installed.
 #[test]
 fn what_is_run_is_what_was_accepted() {

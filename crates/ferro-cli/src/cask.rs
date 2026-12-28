@@ -600,6 +600,45 @@ pub fn agree_removal(
     Ok(Some(runs))
 }
 
+/// Says what removing these applications takes away and runs, or why it would be refused, and
+/// changes nothing.
+pub fn show_removal(
+    ferro: &Ferro,
+    names: &[String],
+    removal: Removal,
+    out: &Output,
+) -> Result<Vec<Value>, Error> {
+    let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
+    // Nobody has to accept what is only looked at.
+    let options = CaskOptions {
+        administrator: true,
+        vendor_programs: true,
+        ..CaskOptions::default()
+    };
+    for cask in &casks {
+        ferro.cask_can_go(&cask.token, &options)?;
+    }
+    let runs = ferro.cask_removal_runs(&casks)?;
+    for cask in &casks {
+        let version = cask.version.as_deref().unwrap_or("of an unknown version");
+        let mut line = format!("  {} {version} (homebrew cask)", cask.token);
+        if removal.zap {
+            line.push_str(", and what it wrote for you, which goes to the trash");
+        }
+        out.note(&line);
+    }
+    let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
+    show_consents(consents, removal.yes || out.can_ask(), |line| {
+        out.note(line)
+    });
+    let plan = casks.iter().map(|cask| {
+        let own = runs.iter().find(|(name, _)| *name == cask.token);
+        let runs = own.map(|(_, consent)| consent.runs()).unwrap_or_default();
+        json!({ "name": cask.token, "version": cask.version, "runs": runs })
+    });
+    Ok(plan.collect())
+}
+
 /// Removes installed casks, of which `accepted` was.
 pub fn uninstall(
     ferro: &mut Ferro,

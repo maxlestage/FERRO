@@ -158,6 +158,7 @@ pub fn run(
             ignore_dependencies,
             force,
             zap,
+            dry_run,
             yes,
         } => {
             let removal = Removal {
@@ -166,6 +167,10 @@ pub fn run(
                 zap: *zap,
                 yes: *yes,
             };
+            if *dry_run {
+                show_removal(ferro, packages, kind, removal, out)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(accepted) = agree_removal(ferro, packages, kind, removal, out)? {
                 remove(ferro, packages, kind, removal, accepted, out)?;
             }
@@ -578,6 +583,58 @@ pub fn agree_removal(
     cask::agree_removal(ferro, &casks, removal, out)
 }
 
+/// Says what [`remove`] would take away, or why it would be refused, and changes nothing.
+pub fn show_removal(
+    ferro: &mut Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+    out: &Output,
+) -> Result<(), Error> {
+    put_right(ferro, true, out)?;
+    let (packages, casks) = to_remove(ferro, names, kind, removal)?;
+    let mut plan = cask::show_removal(ferro, &casks, removal, out)?;
+    for package in ferro.brew_removal(&packages, removal.ignore_dependencies)? {
+        let (name, version) = (package.full_name(), package.keg.version.to_string());
+        let mut versions = package.others.clone();
+        versions.push(version.clone());
+        out.note(&format!("  {name} {}", versions.join(", ")));
+        plan.push(json!({ "name": name, "version": version, "versions": versions }));
+    }
+    would_go(plan, out);
+    Ok(())
+}
+
+/// The end of what a dry run of a removal says.
+pub fn would_go(plan: Vec<Value>, out: &Output) {
+    if out.json {
+        out.json(&json!({ "dry_run": true, "plan": plan, "uninstalled": [] }));
+        return;
+    }
+    out.note(&match plan.len() {
+        1 => "Dry run: this would be removed, nothing was changed.".to_owned(),
+        count => format!("Dry run: these {count} would be removed, nothing was changed."),
+    });
+}
+
+/// The packages and the applications among `names`; with `--force`, only those that are here.
+fn to_remove(
+    ferro: &Ferro,
+    names: &[String],
+    kind: &BrewKind,
+    removal: Removal,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let (mut packages, casks) = cask::split_installed(ferro, names, kind)?;
+    if removal.force {
+        let there = ferro.brew_place()?.prefix;
+        packages.retain(|name| {
+            let name = ferro.brew_name(name);
+            name.is_ok_and(|name| there.installed(&name).is_some())
+        });
+    }
+    Ok((packages, casks))
+}
+
 /// Removes packages and applications, of which `accepted` was.
 pub fn remove(
     ferro: &mut Ferro,
@@ -587,14 +644,7 @@ pub fn remove(
     accepted: Accepted,
     out: &Output,
 ) -> Result<(), Error> {
-    let (mut packages, casks) = cask::split_installed(ferro, names, kind)?;
-    if removal.force {
-        let there = ferro.brew_place()?.prefix;
-        packages.retain(|name| {
-            let name = ferro.brew_name(name);
-            name.is_ok_and(|name| there.installed(&name).is_some())
-        });
-    }
+    let (packages, casks) = to_remove(ferro, names, kind, removal)?;
     let mut removed = Vec::new();
     if !casks.is_empty() {
         let casks = cask::uninstall(ferro, &casks, removal, accepted, out)?;

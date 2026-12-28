@@ -242,6 +242,10 @@ yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side
 side; a package with kept versions is uninstalled once they are gone (or after
 `ferro switch`).
 
+`--dry-run` (`-n`) shows what would go, with the versions, and what removing an application
+runs; it is refused where the removal would be, and changes nothing. `ferro brew uninstall`
+has it too. `--json` gives it in `plan` (those of Homebrew under `homebrew`).
+
 What removing an application of Homebrew runs (a program of its vendor, commands of the
 administrator) is shown before anything is removed, and accepted once: `--yes` accepts it
 without asking. With nobody to ask, see [what is refused, and what is left to
