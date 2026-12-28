@@ -268,9 +268,13 @@ fn a_package_of_a_line_is_the_one_that_has_this_name() {
     all.iter().for_each(|command| refused(command));
     let said = world.ferro("why homebrew/python@3.14", 0);
     assert!(!said.contains("24.1.0"), "{said}");
-    // It is looked for at Homebrew, whose catalog is not here.
-    let said = world.ferro("info python@3.14", 1);
-    assert!(said.contains("the catalog of Homebrew"), "{said}");
+    // It is looked for at Homebrew, whose catalog is not here. On an Intel Mac, FERRO knows what
+    // Homebrew last compiled for them.
+    let known = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+    let said = world.ferro("info python@3.14", i32::from(!known));
+    let theirs_is = ["the catalog of Homebrew", "(homebrew)"][usize::from(known)];
+    assert!(said.contains(theirs_is), "{said}");
+    assert!(!said.contains("24.1.0"), "{said}");
     world.ferro("uninstall --yes homebrew/python@3.14 homebrew/node@24", 0);
     assert!(!theirs("python@3.14") && !theirs("node@24"));
     assert!(ours("python3.14") && ours("node24") && ours("node"));
