@@ -2,7 +2,7 @@ schema = 1
 
 [package]
 name = "watchexec"
-version = "2.9.1"
+version = "2.10.0"
 description = "Runs a command when files change"
 homepage = "https://github.com/watchexec/watchexec"
 repository = "https://github.com/watchexec/watchexec"
@@ -16,29 +16,29 @@ arch = ["x86_64", "aarch64"]
 [[binary]]
 os = "macos"
 arch = "aarch64"
-url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1/watchexec-2.9.1-aarch64-apple-darwin.tar.xz"
-sha256 = "9aeb8297f52d7abb2f65fcd202fe7ea69de59fd1fe9f66352ba38d5dc93e5eb5"
+url = "https://github.com/watchexec/watchexec/releases/download/v2.10.0/watchexec-2.10.0-aarch64-apple-darwin.tar.xz"
+sha256 = "c04a738dea9c9e622a894063a57dcf2a244af74fc4be783d447385902e5751b3"
 strip_components = 1
 
 [[binary]]
 os = "macos"
 arch = "x86_64"
-url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1/watchexec-2.9.1-x86_64-apple-darwin.tar.xz"
-sha256 = "59d1698b9393c1596638dafbb52f01ee18fc4ca7845040e449e2473363041b8e"
+url = "https://github.com/watchexec/watchexec/releases/download/v2.10.0/watchexec-2.10.0-x86_64-apple-darwin.tar.xz"
+sha256 = "a84cc6d836958e231b79d62b3cfecb9d8d84661fb2fb00d718e2ee2513553cfa"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "x86_64"
-url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1/watchexec-2.9.1-x86_64-unknown-linux-musl.tar.xz"
-sha256 = "6f453d071770f175eae3114a43003b7d339831a72c14cfc35c05a149f07655c3"
+url = "https://github.com/watchexec/watchexec/releases/download/v2.10.0/watchexec-2.10.0-x86_64-unknown-linux-musl.tar.xz"
+sha256 = "95e205632a14ba97ed60b5de5079c1ff7234d902c5da8e9e64455d08b7490764"
 strip_components = 1
 
 [[binary]]
 os = "linux"
 arch = "aarch64"
-url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1/watchexec-2.9.1-aarch64-unknown-linux-musl.tar.xz"
-sha256 = "c03f68f2e810ffb5fe775779d3fd9f984955872c72cee983b5fe4c8ab2015420"
+url = "https://github.com/watchexec/watchexec/releases/download/v2.10.0/watchexec-2.10.0-aarch64-unknown-linux-musl.tar.xz"
+sha256 = "ccf74e143802bb4a173d2c2a0b47e8ea1acea6759639c7f76c0fd0424099b0f7"
 strip_components = 1
 
 [install]
