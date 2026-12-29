@@ -475,7 +475,20 @@ a change that cannot be undone; the other packages can still be changed.
 After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
 back to it, `ferro brew cleanup` removes it. Without the name of a package, it also removes the
 links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
-does (`--prune-prefix`: only these; `-n` shows them).
+does (`--prune-prefix`: only these; `-n` shows them), and what a Homebrew that was stopped left
+halfway: what it had opened, once an hour has passed and unless a Homebrew is at work, and the
+version it had put aside to install it again, when that version is there.
+
+## Homebrew and FERRO at the same moment
+
+Each takes the locks of the other: a package that one of them is changing is refused by the other,
+which says so. One case is not covered by these locks. When Homebrew is downloading a package that
+FERRO installs meanwhile, it does not look again, and puts its own copy *inside* the one that is
+there (`Cellar/ffmpeg/9.1/9.1`). The package works, and that copy does not: `ferro doctor` says
+it, and `ferro brew cleanup` removes it.
+
+Homebrew also remembers which libraries each package loads. FERRO takes out of that memory the
+packages it changes, so that `brew linkage` and `brew upgrade` look at what is there now.
 
 ## When the catalog has moved on
 

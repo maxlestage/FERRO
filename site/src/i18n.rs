@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 87],
+    pub history_list: [(&'static str, &'static str); 88],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.89 · ",
+        "Version 0.90 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.89: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.90: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1318,11 +1318,15 @@ pub const EN: Texts = Texts {
             "0.89",
             "A pinned package is no longer uninstalled by mistake, a script knows when the last step of an installation failed, and the brew command cleans up after an uninstallation as Homebrew does. Checked by having FERRO and the real Homebrew take turns on the same 127 packages.",
         ),
+        (
+            "0.90",
+            "FERRO and Homebrew can work at the same moment without leaving anything wrong. When Homebrew puts its own copy inside a package that FERRO has just installed, ferro doctor says it and ferro brew cleanup removes it, with what an interrupted Homebrew had left. And Homebrew no longer relies on what it remembered of a package that FERRO has changed.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.89.",
+        lead: "Short answers, true to FERRO 0.90.",
     },
     faq_list: [
         (
@@ -1460,7 +1464,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.89 · ",
+        "Version 0.90 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2392,7 +2396,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.89 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.90 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2917,11 +2921,15 @@ pub const FR: Texts = Texts {
             "0.89",
             "Un paquet épinglé n'est plus désinstallé par erreur, un script sait quand la dernière étape d'une installation a échoué, et la commande brew fait le ménage après une désinstallation, comme Homebrew. Vérifié en faisant travailler FERRO et le vrai Homebrew tour à tour sur les mêmes 127 paquets.",
         ),
+        (
+            "0.90",
+            "FERRO et Homebrew peuvent travailler au même moment sans rien laisser de travers. Quand Homebrew met sa propre copie à l'intérieur d'un paquet que FERRO vient d'installer, ferro doctor le dit et ferro brew cleanup l'enlève, avec ce qu'un Homebrew interrompu avait laissé. Et Homebrew ne se fie plus à ce qu'il avait retenu d'un paquet que FERRO a changé.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.89.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.90.",
     },
     faq_list: [
         (
@@ -3067,7 +3075,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.89 · ",
+        "Versión 0.90 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3987,7 +3995,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.89: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.90: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4509,11 +4517,15 @@ pub const ES: Texts = Texts {
             "0.89",
             "Un paquete fijado ya no se desinstala por error, un script sabe cuándo falló el último paso de una instalación, y el comando brew hace la limpieza después de una desinstalación, como Homebrew. Comprobado haciendo trabajar a FERRO y al Homebrew real por turnos sobre los mismos 127 paquetes.",
         ),
+        (
+            "0.90",
+            "FERRO y Homebrew pueden trabajar al mismo tiempo sin dejar nada mal. Cuando Homebrew pone su propia copia dentro de un paquete que FERRO acaba de instalar, ferro doctor lo dice y ferro brew cleanup la quita, junto con lo que un Homebrew interrumpido había dejado. Y Homebrew ya no se fía de lo que recordaba de un paquete que FERRO ha cambiado.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.89.",
+        lead: "Respuestas breves, fieles a FERRO 0.90.",
     },
     faq_list: [
         (

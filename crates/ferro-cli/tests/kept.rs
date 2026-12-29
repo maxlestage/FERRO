@@ -202,6 +202,7 @@ impl World {
         let mut command = Command::new(program);
         command
             .env_remove("FERRO_AS_BREW")
+            .env_remove("XDG_CONFIG_HOME")
             .env("FERRO_HOME", self.home())
             .env("HOME", self.dir.path())
             .env("PATH", format!("{}:{path}", bin.display()))
@@ -803,6 +804,39 @@ fn as_brew_what_nothing_needs_any_more_goes_too() {
     assert!(good && !library(), "{out}{err}");
     let told = "==> Autoremoving 1 unneeded formula:\nlibrary\n";
     assert!(out.contains(told), "{out}");
+}
+
+/// Homebrew puts its copy inside the one that came while it was downloading its own.
+#[test]
+fn what_homebrew_left_halfway_goes_and_what_it_remembers_too() {
+    let Some(world) = World::new() else { return };
+    let shown = world.ok("brew --cellar server");
+    let keg = PathBuf::from(shown.trim()).join("1");
+    let twice = keg.join("1");
+    std::fs::create_dir_all(twice.join(".brew")).unwrap();
+    std::fs::write(twice.join(".brew/server.rb"), "class").unwrap();
+    let path = twice.display().to_string();
+    let left = world.json("brew cleanup --dry-run --json");
+    assert_eq!(left["left_halfway"], json!([path]));
+    let (good, out, err) = world.brew("cleanup --dry-run");
+    let told = format!("Would remove: {path} (1 file, ");
+    assert!(good && out.contains(&told) && twice.is_dir(), "{out}{err}");
+    let out = world.ok("brew cleanup");
+    let told = format!("{path}  removed: Homebrew left it halfway");
+    assert!(out.contains(&told) && !twice.exists(), "{out}");
+    assert!(keg.join("bin/server").is_file());
+
+    let cache = world.dir.path().join("theirs");
+    std::fs::create_dir_all(&cache).unwrap();
+    let known = cache.join("linkage.json");
+    let library = keg.display().to_string().replace("server", "library");
+    let all = json!({ keg.display().to_string(): {}, library.as_str(): {} });
+    std::fs::write(&known, all.to_string()).unwrap();
+    let place = cache.display().to_string();
+    let (good, out, err) = world.run("brew uninstall server", &[("HOMEBREW_CACHE", &place)]);
+    assert!(good, "{out}{err}");
+    let read = std::fs::read_to_string(&known).unwrap();
+    assert_eq!(read, json!({ library: {} }).to_string());
 }
 
 /// Its files are there; whoever installs it in a script must know that it may not work.

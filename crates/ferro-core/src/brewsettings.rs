@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use ferro_brew::api::BrewFormula;
 use ferro_brew::cask::Greedy;
+use ferro_brew::halfway;
+use ferro_brew::prefix::Prefix;
 use ferro_brew::settings::{SYSTEM, Settings, Sources};
 use ferro_brew::tag::Tag;
 use ferro_config::HomebrewSettings;
@@ -133,6 +135,22 @@ fn alone(settings: &Settings) -> bool {
 }
 
 impl Ferro {
+    /// Makes Homebrew look again at the libraries of a package that changed.
+    pub(crate) fn brew_look_again(&self, prefix: &Prefix, name: &str) {
+        let own = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let cache = (self.brew_settings().get("CACHE").map(PathBuf::from))
+            .or_else(|| match cfg!(target_os = "macos") {
+                true => Some(home().join("Library/Caches/Homebrew")),
+                false => own("XDG_CACHE_HOME").map(|cache| cache.join("Homebrew")),
+            })
+            .unwrap_or_else(|| home().join(".cache/Homebrew"));
+        if cache.is_absolute()
+            && let Err(error) = halfway::forget_linkage(&cache, prefix, name)
+        {
+            tracing::debug!("{name}: {error}");
+        }
+    }
+
     /// What Homebrew was told here.
     pub fn brew_settings(&self) -> &Settings {
         self.brew_told.get_or_init(|| {

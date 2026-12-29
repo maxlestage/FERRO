@@ -1155,7 +1155,7 @@ pub fn run(
             let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
             let nothing = *prune_prefix || packages.is_empty() && !casks.is_empty();
             // `brew` says what it frees: it is weighed while it is there.
-            let weighed = match as_brew() && !out.json && !nothing {
+            let mut weighed = match as_brew() && !out.json && !nothing {
                 true => {
                     let old = ferro.brew_cleanup_of(&packages, true)?;
                     let cellar = ferro.brew_place()?.prefix.cellar().to_path_buf();
@@ -1172,6 +1172,19 @@ pub fn run(
                 true => Vec::new(),
                 false => ferro.brew_cleanup_of(&packages, *dry_run)?,
             };
+            let halves = match all && !nothing {
+                true => {
+                    if as_brew() && !out.json {
+                        let found = ferro.brew_clear(true)?.into_iter();
+                        weighed.extend(found.map(|path| {
+                            let (files, bytes) = brewsay::weight(&path);
+                            (path, files, bytes)
+                        }));
+                    }
+                    ferro.brew_clear(*dry_run)?
+                }
+                false => Vec::new(),
+            };
             let pruned = match all {
                 true => ferro.brew_prune(*dry_run)?,
                 false => Vec::new(),
@@ -1180,7 +1193,12 @@ pub fn run(
                 brewsay::pruned(ferro, &pruned, *dry_run, out)?;
             }
             if out.json {
-                let said = json!({ "removed": removed, "pruned": pruned, "dry_run": dry_run });
+                let said = json!({
+                    "removed": removed,
+                    "left_halfway": halves,
+                    "pruned": pruned,
+                    "dry_run": dry_run,
+                });
                 out.json(&said);
             } else if !weighed.is_empty() {
                 brewsay::cleanup(&weighed, *dry_run, out);
@@ -1189,7 +1207,12 @@ pub fn run(
                     let verb = if *dry_run { "would go" } else { "removed" };
                     out.line(&format!("{name} {version}  {verb}"));
                 }
-                if removed.is_empty() && pruned.is_empty() {
+                for path in &halves {
+                    let verb = if *dry_run { "would go" } else { "removed" };
+                    let path = path.display();
+                    out.line(&format!("{path}  {verb}: Homebrew left it halfway"));
+                }
+                if removed.is_empty() && pruned.is_empty() && halves.is_empty() {
                     out.hint(match prune_prefix {
                         true => "No link leads nowhere.",
                         false => "No previous version is left.",

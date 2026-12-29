@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use ferro_brew::cask::CaskEntry;
+use ferro_brew::halfway;
 use ferro_brew::plan::is_another;
 use ferro_brew::survey::Cask;
 use ferro_brew::{
@@ -355,10 +356,18 @@ impl Ferro {
         let names: Vec<&str> = lacking.iter().map(|(name, _)| *name).collect();
         let detail = format!("programs without a library they load may not start: {told}");
         let mut check = Check::new("libraries", Status::Warning, detail);
-        check.fix = Some(format!(
-            "`ferro brew upgrade`, then `ferro brew reinstall {}` if it is still so",
-            names.join(" ")
-        ));
+        // Homebrew put its copy inside the one that was there: that one finds its libraries.
+        let prefix = self.brew_place().ok()?.prefix;
+        let twice = halfway::halfway(&prefix).into_iter();
+        let twice: Vec<String> = twice.filter_map(|one| one.package).collect();
+        let is_twice = |name: &&str| twice.iter().any(|twice| twice == name);
+        check.fix = Some(match names.iter().all(is_twice) {
+            true => "`ferro brew cleanup` removes the copy that Homebrew left halfway".to_owned(),
+            false => format!(
+                "`ferro brew upgrade`, then `ferro brew reinstall {}` if it is still so",
+                names.join(" ")
+            ),
+        });
         Some(check)
     }
 
