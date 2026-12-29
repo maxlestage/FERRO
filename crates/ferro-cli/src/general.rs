@@ -317,6 +317,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let casks = ferro.cask_outdated(false)?;
             // Only told: without it, the rest is answered all the same.
             let leaving = ferro.on_their_way_out().unwrap_or_default();
+            let ended = ferro.without_project()?;
             let elsewhere =
                 othertap::compared(ferro, &BrewKind::default(), Greedy::default(), None)?;
             othertap::say(&elsewhere, out);
@@ -332,8 +333,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             let own = none
                 || !ferro.outdated()?.is_empty()
                 || !ferro.withdrawn()?.is_empty()
-                || !ferro.unfollowed()?.is_empty();
-            let over = leaving.iter().any(|package| package.retired.is_over());
+                || !ferro.unfollowed()?.is_empty()
+                || !ended.is_empty();
+            let over = !ended.is_empty() || leaving.iter().any(|package| package.retired.is_over());
             out.split();
             let shown = match own {
                 true => {
@@ -349,8 +351,9 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 } else if !none {
                     brew::show_outdated(&outdated, &casks, &elsewhere, not_all, out);
                 }
-                if !leaving.is_empty() {
-                    graph::on_their_way_out(&leaving, out);
+                let all = [ended, leaving].concat();
+                if !all.is_empty() && !out.json {
+                    graph::on_their_way_out(&all, out);
                 }
             }
             out.join();

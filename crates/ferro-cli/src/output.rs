@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use ferro_config::Color;
 use ferro_core::{
     Attestation, Autoremove, BrewDone, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left,
-    Official, Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
-    SignatureStatus, Status, Step, Stop, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
-    WithdrawnPackage,
+    Official, Outdated, Plan, Progress, ReleasedList, RetiredState, Rollback, RollbackAction,
+    SearchResult, SignatureStatus, Status, Step, Stop, TapInfo, TapProjects, TapUpdate, Unfollowed,
+    Verified, WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
 use serde_json::{Value, json};
@@ -688,6 +688,12 @@ impl Output {
             );
             if result.found.registry != "official" {
                 line.push_str(&format!("  [{}]", result.found.registry));
+            }
+            if let Some(retired) = &result.retired {
+                line.push_str(match retired.state {
+                    RetiredState::Archived => "  (its project is archived)",
+                    _ => "  (its project is not found any more)",
+                });
             }
             if let Some(version) = &result.installed {
                 line.push_str(&format!(
@@ -1407,6 +1413,9 @@ impl Output {
         );
         if let Some(release) = &info.release {
             row("Last release:", last_release(release));
+        }
+        if let Some(retired) = &info.retired {
+            row("Project:", retired.to_string());
         }
         for withdrawal in &info.withdrawn {
             let installed = info.installed.as_ref();
@@ -2136,14 +2145,18 @@ pub fn search_json(results: &[SearchResult]) -> serde_json::Value {
             .iter()
             .map(|result| {
                 let package = &result.found.formula.package;
-                json!({
+                let mut row = json!({
                     "name": package.name,
                     "version": package.version,
                     "description": package.description,
                     "categories": package.categories,
                     "registry": result.found.registry,
                     "installed": result.installed,
-                })
+                });
+                if let Some(retired) = &result.retired {
+                    row["retired"] = json!(retired);
+                }
+                row
             })
             .collect::<Vec<_>>()
     )
@@ -2191,6 +2204,9 @@ pub fn info_json(info: &Info) -> serde_json::Value {
     });
     if let Some(release) = &info.release {
         value["release"] = json!(release);
+    }
+    if let Some(retired) = &info.retired {
+        value["retired"] = json!(retired);
     }
     value
 }

@@ -13,6 +13,10 @@ pub enum RetiredState {
     Gone,
     /// Its registry withdrew it, and says why.
     Withdrawn,
+    /// Those who made it closed its project to any change.
+    Archived,
+    /// Its project is not found any more.
+    Missing,
 }
 
 /// What is wrong with a replacement: it is not there, or is on its way out too.
@@ -75,6 +79,8 @@ impl fmt::Display for Retirement {
             RetiredState::Disabled => "disabled",
             RetiredState::Gone => "no longer published",
             RetiredState::Withdrawn => "withdrawn",
+            RetiredState::Archived => "archived",
+            RetiredState::Missing => "without its project",
         })?;
         if let Some(since) = &self.since {
             write!(f, " since {since}")?;

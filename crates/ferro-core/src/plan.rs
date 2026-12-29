@@ -16,6 +16,7 @@ use ferro_resolver::{
     Action, Candidate, Failure, Installed, Mode, Provider, Request, Wanted, resolve,
 };
 
+use crate::ended::Ended;
 use crate::{Error, Ferro, Target, Unfollowed, WithdrawnPackage};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -668,8 +669,15 @@ impl Ferro {
                 plan.left_out.insert(name.clone(), why);
             }
         }
+        let mut ended = Ended::new(self);
         for step in &plan.steps {
             let name = &step.formula.package.name;
+            // Not at each upgrade: `ferro outdated` goes on saying it.
+            if step.replaces.is_none()
+                && let Some(retired) = ended.of(&step.registry, &step.formula)
+            {
+                plan.notes.push(format!("{name} is {retired}"));
+            }
             if step.registry == "file" {
                 let version = &step.formula.package.version;
                 plan.notes.extend(self.withdrawn_like(name, version));

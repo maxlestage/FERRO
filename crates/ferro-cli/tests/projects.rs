@@ -150,11 +150,16 @@ fn info_says_the_day_of_the_latest_release() {
     ] {
         assert_eq!(row(name).as_deref(), Some(expected), "{name}");
     }
-    // About another repository; and archived, which is not told to users yet.
+    // About another repository.
+    assert_eq!(row("former"), None);
+    assert!(!world.ok(&["info", "former"]).contains("archived"));
+    // Archived: that is what is said, and no day.
+    let archived = "Project:       archived since 2026-12-01: it comes from \
+                    github.com/acme/gone, which its authors closed to any change";
+    assert_eq!(row("gone").as_deref(), Some(archived));
     for name in ["former", "gone"] {
-        assert_eq!(row(name), None, "{name}");
         assert_eq!(world.json(&["info", name]).get("release"), None);
-        assert!(!world.ok(&["info", name]).contains("archived"));
+        assert!(!world.ok(&["info", name]).contains("Last release:"));
     }
     assert_eq!(
         world.json(&["info", "acme/go"])["release"],

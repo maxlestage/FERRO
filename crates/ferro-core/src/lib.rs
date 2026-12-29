@@ -31,6 +31,7 @@ mod conflict;
 mod desktop;
 mod diagnose;
 mod doctor;
+mod ended;
 mod environ;
 mod envs;
 mod error;
@@ -216,6 +217,8 @@ pub struct Info {
     pub unfollowed: Option<Unfollowed>,
     /// The latest release of its project, if its registry knows it.
     pub release: Option<LastRelease>,
+    /// Its project is archived, or is not found any more.
+    pub retired: Option<Retirement>,
 }
 
 /// Someone who may have what FERRO publishes.
@@ -905,6 +908,7 @@ impl Ferro {
         let unfollowed = own.map(|p| self.unfollowed_one(p)).transpose()?;
         Ok(Info {
             release: self.last_release(&registry, &formula),
+            retired: ended::Ended::new(self).of(&registry, &formula),
             unfollowed: unfollowed.flatten(),
             withdrawn: withdrawn
                 .map(|(_, withdrawal)| withdrawal.clone())

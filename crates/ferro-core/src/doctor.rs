@@ -50,7 +50,7 @@ impl Check {
 }
 
 /// What [`Ferro::doctor`] looks at. Some are only told when there is something to say.
-pub const CHECKS: [&str; 37] = [
+pub const CHECKS: [&str; 38] = [
     "system",
     "directories",
     "profile",
@@ -64,6 +64,7 @@ pub const CHECKS: [&str; 37] = [
     "withdrawn",
     "packages",
     "followed",
+    "projects",
     "leaving",
     "missing",
     "links",
@@ -312,6 +313,7 @@ impl Ferro {
 
         checks.push(self.check_packages());
         checks.extend(self.check_followed());
+        checks.extend(self.check_projects());
         checks.extend(self.check_leaving());
         checks.extend(self.check_brew_kegs());
         checks.extend(self.check_libraries());

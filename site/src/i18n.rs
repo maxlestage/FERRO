@@ -224,12 +224,12 @@ pub struct Texts {
     pub product_roles: [&'static str; 7],
     pub roadmap_title: &'static str,
     /// Phase, state, what it is.
-    pub roadmap: [(&'static str, &'static str, &'static str); 30],
+    pub roadmap: [(&'static str, &'static str, &'static str); 32],
     pub platforms: Head,
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 98],
+    pub history_list: [(&'static str, &'static str); 99],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -295,7 +295,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.101 · ",
+        "Version 0.102 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -806,7 +806,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.101: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.102: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -978,8 +978,18 @@ pub const EN: Texts = Texts {
         ),
         (
             "41 · Package health",
-            "First part done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Projects that are archived or gone come next.",
+            "Done",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.102, those whose project is archived or gone are told too, once it is sure.",
+        ),
+        (
+            "42 · FERRO Desktop",
+            "Done",
+            "A window for FERRO, installed by ferro desktop and signed by its CI: what is installed, what can be updated, what can be found, the services, and the plan before any change. It talks to the ferro you have.",
+        ),
+        (
+            "43 · Central policies",
+            "Done",
+            "The same rules for many machines: a file for the whole machine, or a signed registry that is followed once and carries them. Neither loosens the other, and a refusal says which one refuses.",
         ),
     ],
     platforms: Head {
@@ -1366,11 +1376,15 @@ pub const EN: Texts = Texts {
             "0.101",
             "FERRO has a window. ferro desktop installs FERRO Desktop, which the CI of FERRO built and signed, puts it among your applications and opens it: what is installed, what can be updated, what can be found, the services. Nothing is changed before you have seen the plan and agreed to it. It is in English, French and Spanish, in the dark and in the light, and it talks to the ferro you already have. For Macs with Apple silicon and for Linux.",
         ),
+        (
+            "0.102",
+            "FERRO tells you when the project of something you installed is over. When its authors have archived it, or when it cannot be found any more, ferro outdated, info, search, install, doctor and the window say so, with the day and what replaces it when that is known. It is said only once it is sure: seen on three days, over two weeks. Nothing is removed because of it: what you have goes on working.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.101.",
+        lead: "Short answers, true to FERRO 0.102.",
     },
     faq_list: [
         (
@@ -1508,7 +1522,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.101 · ",
+        "Version 0.102 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2442,7 +2456,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.101 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.102 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2614,8 +2628,18 @@ pub const FR: Texts = Texts {
         ),
         (
             "41 · Santé des paquets",
-            "Première partie faite",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Les projets archivés ou disparus viendront ensuite.",
+            "Fait",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.102, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+        ),
+        (
+            "42 · FERRO Desktop",
+            "Fait",
+            "Une fenêtre pour FERRO, installée par ferro desktop et signée par sa CI : ce qui est installé, ce qui peut être mis à jour, ce que l'on peut chercher, les services, et le plan avant tout changement. Elle parle au ferro que vous avez.",
+        ),
+        (
+            "43 · Règles centrales",
+            "Fait",
+            "Les mêmes règles pour plusieurs machines : un fichier pour toute la machine, ou un registre signé que l'on suit une fois et qui les apporte. Aucune n'assouplit l'autre, et un refus dit laquelle refuse.",
         ),
     ],
     platforms: Head {
@@ -3011,11 +3035,15 @@ pub const FR: Texts = Texts {
             "0.101",
             "FERRO a une fenêtre. ferro desktop installe FERRO Desktop, que la CI de FERRO a construit et signé, le range parmi vos applications et l'ouvre : ce qui est installé, ce qui peut être mis à jour, ce que l'on peut chercher, les services. Rien ne change avant que vous ayez vu le plan et accepté. Elle est en français, en anglais et en espagnol, sombre ou claire, et parle au ferro que vous avez déjà. Pour les Mac Apple silicon et pour Linux.",
         ),
+        (
+            "0.102",
+            "FERRO prévient quand le projet d'un paquet installé est terminé. Quand ses auteurs l'ont archivé, ou quand on ne le trouve plus, ferro outdated, info, search, install, doctor et la fenêtre le disent, avec la date et ce qui le remplace quand on le sait. Ce n'est dit qu'une fois certain : vu trois jours différents, sur deux semaines. Rien n'est retiré pour autant : ce que vous avez continue de marcher.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.101.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.102.",
     },
     faq_list: [
         (
@@ -3161,7 +3189,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.101 · ",
+        "Versión 0.102 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4083,7 +4111,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.101: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.102: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4255,8 +4283,18 @@ pub const ES: Texts = Texts {
         ),
         (
             "41 · Salud de los paquetes",
-            "Primera parte hecha",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Los proyectos archivados o desaparecidos vendrán después.",
+            "Hecho",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.102, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+        ),
+        (
+            "42 · FERRO Desktop",
+            "Hecho",
+            "Una ventana para FERRO, instalada por ferro desktop y firmada por su CI: lo que está instalado, lo que se puede actualizar, lo que se puede buscar, los servicios, y el plan antes de cualquier cambio. Habla con el ferro que usted tiene.",
+        ),
+        (
+            "43 · Reglas centrales",
+            "Hecho",
+            "Las mismas reglas para muchas máquinas: un archivo para toda la máquina, o un registro firmado que se sigue una vez y las trae. Ninguna suaviza a la otra, y un rechazo dice cuál rechaza.",
         ),
     ],
     platforms: Head {
@@ -4649,11 +4687,15 @@ pub const ES: Texts = Texts {
             "0.101",
             "FERRO tiene una ventana. ferro desktop instala FERRO Desktop, que la CI de FERRO construyó y firmó, la pone entre sus aplicaciones y la abre: lo que está instalado, lo que se puede actualizar, lo que se puede buscar, los servicios. Nada cambia antes de que usted haya visto el plan y lo haya aceptado. Está en español, inglés y francés, en oscuro y en claro, y habla con el ferro que usted ya tiene. Para los Mac con Apple silicon y para Linux.",
         ),
+        (
+            "0.102",
+            "FERRO avisa cuando el proyecto de un paquete instalado ha terminado. Cuando sus autores lo han archivado, o cuando ya no se encuentra, ferro outdated, info, search, install, doctor y la ventana lo dicen, con la fecha y lo que lo sustituye cuando se sabe. Solo se dice cuando es seguro: visto tres días distintos, a lo largo de dos semanas. Nada se quita por ello: lo que usted tiene sigue funcionando.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.101.",
+        lead: "Respuestas breves, fieles a FERRO 0.102.",
     },
     faq_list: [
         (

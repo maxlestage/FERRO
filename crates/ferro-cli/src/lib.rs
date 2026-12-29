@@ -601,7 +601,13 @@ fn own(
                 out.search(&results);
             }
         }
-        Command::Outdated => withdrawn::own_outdated(ferro, false, out)?,
+        Command::Outdated => {
+            let ended = ferro.without_project()?;
+            withdrawn::own_outdated(ferro, !ended.is_empty(), out)?;
+            if !out.json && !ended.is_empty() {
+                graph::on_their_way_out(&ended, out);
+            }
+        }
         Command::Upgrade {
             packages,
             dry_run,
@@ -2769,6 +2775,12 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
         if withdrawn > 0 {
             out.line(&format!(
                 "{withdrawn} installed version(s) were withdrawn: `ferro outdated` says why and what to do."
+            ));
+        }
+        let ended = ferro.without_project()?.len();
+        if ended > 0 {
+            out.line(&format!(
+                "{ended} installed package(s) come from a project that is archived or gone: `ferro outdated` says which."
             ));
         }
     }

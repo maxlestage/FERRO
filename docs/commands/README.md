@@ -2248,6 +2248,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | withdrawn | installed versions that their registry [withdrew](#withdrawn-versions): failure if one is dangerous | advice: FERRO takes none of them away |
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
+| projects | installed packages of the registries whose project is [archived or gone](#when-a-project-is-archived-or-gone) (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | missing | what installed packages and applications of Homebrew need, and is not here (only when there are some) | advice: `ferro brew install` |
 | links | links in the prefix of Homebrew that lead nowhere (only when there are some) | advice: `ferro brew cleanup` |
@@ -2420,6 +2421,40 @@ catalog` is added when it is so. One of the other kind is named as the commands 
 | `doctor` | Their names (`leaving`), always as a warning; `--fix` has nothing to do |
 | `graph` | The same list as `outdated`, with [what comes from the registries](#ferro-graph-package---reverse---tree---format-dotmermaidjson) |
 
+### When a project is archived or gone
+
+Since 0.102, the same is said of the packages of FERRO's own registries, from what each registry
+[knows of their projects](#what-the-projects-say-of-themselves):
+
+- `archived`: those who made it closed its repository to any change. Nothing new will come from it;
+- `without its project`: its repository is not found any more.
+
+```
+$ ferro outdated
+Nothing to upgrade.
+
+On their way out
+  tool  archived since 2026-12-07: it comes from github.com/acme/tool, which its authors closed to any change; other replaces it
+```
+
+It is said once it is sure: seen on three days, the last at least 14 days after the first. What was
+not found is no longer said when the registry has not looked for 45 days. What replaces a package
+is written by hand by those who look after the registry; without any, FERRO proposes none.
+
+| Command | What it says |
+|---|---|
+| `info` | The row `Project`; with `--json`, `retired` |
+| `search` | `(its project is archived)` or `(its project is not found any more)` beside the package; with `--json`, `retired` |
+| `install`, `--dry-run`, `--explain` | A warning for each one that was not there, what the others need included; an upgrade does not repeat it |
+| `outdated`, `graph` | The same list as for Homebrew; `outdated --json` has a row for each, with `retired` |
+| `update` | How many there are |
+| `doctor` | Their names (`projects`), always as a warning; `--fix` has nothing to do |
+| `ferro ui`, `ferro desktop` | `on its way out` beside the package |
+
+A version that a registry takes back is [withdrawn](#withdrawn-versions): that is said instead.
+
+### What is done of it, and what is not said
+
 **Nothing is ever removed, replaced or pinned because of it**, and no exit code changes: what
 is installed keeps working. FERRO gives no command either: what replaces a package is
 another program, which is for you to choose.
@@ -2429,9 +2464,6 @@ What is not said, and why:
 - that a package is old, or its project abandoned: a finished tool has no reason to change, and
   only what is published counts. [`ferro list --released`](#ferro-list) gives days, without
   judging them;
-- that the project of a package of FERRO's registries is archived or gone: only those who look
-  after the registry are [told](#what-the-projects-say-of-themselves), for now. `ferro info` gives
-  its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
 - anything, among what is installed, of what comes from another tap or from a file, which
   this catalog does not have, nor of a Homebrew that FERRO [does not take care
   of](../homebrew/README.md). `search` and `info homebrew/<name>` describe the package of
@@ -2918,8 +2950,8 @@ still there. The answers are written in `my-registry/formulas/PROJECTS.health`
 - When a delegation covers every package (`*`), it is the one that signs the file, and the last
   line names it: `ferro tap sign --delegation <name>`.
 - Nothing is written when nothing changed, except once in three weeks, for the day.
-- What a project says goes to those who look after the registry. Users see its latest release
-  only. A private repository answers as one that is not there.
+- Users see its latest release, and, once that is sure, that it is [archived or
+  gone](#when-a-project-is-archived-or-gone), with the package written in `instead`. A private repository answers as one that is not there.
 - The exit code is `1` only when the file, or the registry, cannot be read or written.
 
 GitHub answers about 60 requests an hour to who gives no name: enough for 30 packages. With a
