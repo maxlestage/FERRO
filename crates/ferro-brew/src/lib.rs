@@ -10,6 +10,7 @@ pub mod defaults;
 pub mod discover;
 pub mod fs;
 mod glob;
+pub mod halfway;
 pub mod index;
 pub mod jws;
 pub mod lastintel;

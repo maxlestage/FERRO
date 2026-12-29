@@ -272,6 +272,7 @@ fn inside(directory: &Path) -> Vec<String> {
 
 fn installed(keg: Keg) -> Installed {
     Installed {
+        halfway: false,
         receipt: keg.receipt().unwrap_or_default(),
         keg,
         linked: false,

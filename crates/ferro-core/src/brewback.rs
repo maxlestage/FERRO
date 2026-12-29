@@ -1913,6 +1913,7 @@ impl Ferro {
             }
             let from = format!("from {}", here.keg.version);
             self.brew_done(id, Some(&from), undone)?;
+            self.brew_look_again(prefix, name);
             done.push(format!("{name} {}", wanted.version));
         }
         let mut put = Vec::new();

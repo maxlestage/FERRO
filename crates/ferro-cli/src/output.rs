@@ -1,14 +1,14 @@
 //! What the user sees: plain lines, with colors on a terminal, or JSON.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{IsTerminal, Write};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ferro_config::Color;
 use ferro_core::{
-    Attestation, Autoremove, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left, Official,
-    Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
+    Attestation, Autoremove, BrewDone, CacheEntry, Check, Cleanup, Error, Info, LastRelease, Left,
+    Official, Outdated, Plan, Progress, ReleasedList, Rollback, RollbackAction, SearchResult,
     SignatureStatus, Status, Step, Stop, TapInfo, TapProjects, TapUpdate, Unfollowed, Verified,
     WithdrawnPackage,
 };
@@ -172,6 +172,8 @@ pub struct Output {
     badge: String,
     /// What to do about the error that ends the command: said after it.
     advice: RefCell<Option<String>>,
+    /// Something is there without all that comes after its files.
+    unfinished: Cell<bool>,
 }
 
 /// An application that is being installed, as `brew` says it.
@@ -234,6 +236,7 @@ impl Output {
             next: Vec::new(),
             last: Vec::new(),
             advice: RefCell::default(),
+            unfinished: Cell::default(),
             casks: Vec::new(),
             badge: String::new(),
         }
@@ -422,6 +425,22 @@ impl Output {
             let word = if as_brew() { "Warning:" } else { "warning:" };
             complain!("{} {text}", self.paint(YELLOW, word));
         }
+    }
+
+    /// Packages whose files are there without all that comes after: the command says so again at
+    /// its end, by its code.
+    pub fn unfinished<'a>(&self, packages: impl Iterator<Item = &'a BrewDone>) {
+        for package in packages {
+            self.unfinished.set(true);
+            self.warning(&format!(
+                "{} is installed, but what comes after its installation failed",
+                package.name
+            ));
+        }
+    }
+
+    pub fn is_unfinished(&self) -> bool {
+        self.unfinished.get()
     }
 
     /// A hint for a person, on standard error: the output stays usable by a script.

@@ -74,7 +74,8 @@ Options accepted by every command:
 | `--profile <name>` | Run in that isolated profile (`default`: the default environment), without switching to it |
 | `--explain` | `install`, `upgrade` and `uninstall` only: what would happen, step by step and why, and nothing is done (see [`--explain`](#--explain)) |
 
-Exit codes: `0` success, `1` failure, `2` wrong usage. An installation that
+Exit codes: `0` success, `1` failure, `2` wrong usage. It is also `1` when a package of
+Homebrew is there and a step that comes after its installation failed. An installation that
 [Ctrl+C stopped](#ctrlc-during-an-installation) ends by the signal, which shells show as
 `130`.
 

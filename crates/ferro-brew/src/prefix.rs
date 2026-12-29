@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::fs::{failed, is_link, is_real_dir, normalize, resolved};
+use crate::fs::{failed, is_link, is_real_dir, normalize, present, resolved};
 use crate::{BrewError, Receipt, Tag, version};
 
 /// The directories every prefix has, kept even when empty.
@@ -69,6 +69,9 @@ pub struct Installed {
     pub pinned: Option<String>,
     /// The other versions still there, oldest first.
     pub others: Vec<String>,
+    /// Its files are there, and nothing leads to them: what installed it was stopped before
+    /// it was ready to run. Whoever installs or unlinks a package leaves it in `opt`.
+    pub halfway: bool,
 }
 
 impl Installed {
@@ -286,6 +289,7 @@ impl Prefix {
         Some(Installed {
             linked: self.linked(name).as_deref() == Some(&keg.version),
             pinned: self.pinned(name),
+            halfway: !present(&self.opt(name)) && receipt.poured_from_bottle(),
             others: kegs
                 .into_iter()
                 .map(|k| k.version)

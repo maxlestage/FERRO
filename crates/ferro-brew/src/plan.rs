@@ -169,6 +169,21 @@ pub fn is_published(installed: &Installed) -> bool {
     !head && !is_another(installed)
 }
 
+/// Whether `here`, which the catalog describes as `formula`, was left halfway by an
+/// installation that was stopped: nothing leads to it; or it is linked in part, without what
+/// says that it is; or the version before was unlinked for a newer one that is not in use.
+/// One that somebody unlinked is none of these.
+pub fn is_halfway(prefix: &Prefix, here: &Installed, formula: &BrewFormula) -> bool {
+    if !is_published(here) {
+        return false;
+    }
+    let newer = |other: &String| version::compare(other, &here.keg.version).is_gt();
+    here.halfway
+        || !here.linked
+            && formula.keg_only.is_none()
+            && (here.others.iter().any(newer) || !link::links(prefix, &here.keg).is_empty())
+}
+
 /// Whether what the catalog says under its name is about another package. One compiled from
 /// its development version is the same package.
 pub fn is_another(installed: &Installed) -> bool {
@@ -284,13 +299,15 @@ pub fn again(
         return Err(refusal);
     }
     Ok(Step {
-        formula,
         on_request: here.receipt.on_request(),
         replaces: None,
-        linking: match here.linked {
+        linking: match here.linked
+            || formula.keg_only.is_none() && is_halfway(system.prefix, here, &formula)
+        {
             true => Linking::Full,
             false => Linking::OptOnly,
         },
+        formula,
         unlink: Vec::new(),
         kept,
     })
@@ -591,7 +608,12 @@ impl<'a> Planner<'a> {
                             ),
                         });
                     }
-                    Some(here) if !again && !is_outdated(here, &formula) => {
+                    Some(here)
+                        if !again
+                            && !is_outdated(here, &formula)
+                            && (self.held(here).is_some()
+                                || !is_halfway(system.prefix, here, &formula)) =>
+                    {
                         if named {
                             let version = here.keg.version.clone();
                             plan.already.push((formula.name.clone(), version));
@@ -913,6 +935,16 @@ impl<'a> Planner<'a> {
             Some(here) if here.receipt.on_request() => true,
             _ => asked.contains(&formula.name) && mode != Mode::Upgrade,
         };
+        // Nobody unlinked one that was never put in place whole: it is as if it was not there.
+        let half = here.filter(|here| is_halfway(system.prefix, here, &formula));
+        if half.is_some() {
+            plan.warnings.push(format!(
+                "{} was left halfway by an installation that was stopped: it is installed again",
+                formula.name
+            ));
+        }
+        let before = here;
+        let here = here.filter(|_| half.is_none());
         let mut family = Vec::new();
         let mut linking = match here {
             // As it is: someone may have unlinked it.
@@ -965,7 +997,7 @@ impl<'a> Planner<'a> {
         }
         Ok(Step {
             on_request,
-            replaces: here
+            replaces: before
                 .map(|h| h.keg.version.clone())
                 .filter(|v| *v != formula.version),
             linking,
@@ -1159,6 +1191,65 @@ mod tests {
             None => s.formula.name.clone(),
         };
         plan.steps.iter().map(name).collect()
+    }
+
+    #[test]
+    fn what_was_left_halfway_is_installed_again_as_if_it_was_not_there() {
+        let library = formula("library", "1", &[]);
+        let private = BrewFormula {
+            keg_only: Some(":provided_by_macos".into()),
+            ..formula("private", "1", &[])
+        };
+        let app = formula("app", "1", &["library", "private"]);
+        let mut machine = Machine::new(vec![library.clone(), private.clone(), app.clone()]);
+        let half = |formula: &BrewFormula, on_request| {
+            machine.has(formula, on_request);
+            std::fs::remove_file(machine.prefix.opt(&formula.name)).unwrap();
+        };
+        half(&library, false);
+        half(&private, false);
+        half(&app, true);
+        for mode in [Mode::Install, Mode::Upgrade] {
+            let plan = machine.plan(&["app"], mode).unwrap();
+            let steps = plan.steps.iter();
+            let steps: Vec<_> = steps
+                .map(|s| (&*s.formula.name, s.linking, s.on_request, &s.replaces))
+                .collect();
+            let expected = [
+                ("library", Linking::Full, false, &None),
+                ("private", Linking::OptOnly, false, &None),
+                ("app", Linking::Full, true, &None),
+            ];
+            assert_eq!(steps, expected);
+            assert!(plan.already.is_empty());
+            assert_eq!(plan.warnings.len(), 3, "{:?}", plan.warnings);
+        }
+        // Unlinked for a newer version, which was not put in use.
+        let newer = Machine::new(vec![formula("tool", "2", &[]), formula("other", "2", &[])]);
+        for name in ["tool", "other"] {
+            newer.has(&formula(name, "1", &[]), true);
+        }
+        let opt = newer.prefix.opt("tool");
+        std::fs::remove_file(&opt).unwrap();
+        newer.has(&formula("tool", "2", &[]), true);
+        std::fs::remove_file(&opt).unwrap();
+        std::os::unix::fs::symlink("../Cellar/tool/1", opt).unwrap();
+        let plan = newer.plan(&["tool", "other"], Mode::Upgrade).unwrap();
+        let steps = plan.steps.iter();
+        let steps: Vec<_> = steps
+            .map(|s| (&*s.formula.name, s.linking, s.replaces.as_deref()))
+            .collect();
+        let expected = [
+            ("tool", Linking::Full, Some("1")),
+            ("other", Linking::OptOnly, Some("1")),
+        ];
+        assert_eq!(steps, expected);
+
+        // Kept as it is, it keeps nothing else back.
+        let why = "disabled by Homebrew".to_owned();
+        machine.held = [("app".to_owned(), why)].into();
+        let plan = machine.plan(&["app"], Mode::Install).unwrap();
+        assert_eq!((plan.steps.len(), plan.already.len()), (2, 1));
     }
 
     #[test]

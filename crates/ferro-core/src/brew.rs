@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use ferro_brew::discover::{self, Env, Homebrew};
+use ferro_brew::halfway;
 use ferro_brew::linkage::Linkage;
 use ferro_brew::plan::{self, Mode, Plan, Planner, System, is_outdated};
 use ferro_brew::pour::{self, Alone, Placement, Staged};
@@ -104,6 +105,9 @@ pub struct BrewDone {
     /// Its commands are in the prefix.
     pub linked: bool,
     pub commands: Vec<String>,
+    /// A step that comes after its files failed, or a cache it needs: a note says which.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfinished: bool,
     /// What the user should know: a file kept beside theirs, a step that failed.
     pub notes: Vec<String>,
     /// What Homebrew says about using it.
@@ -1214,6 +1218,7 @@ impl Ferro {
                     }
                     let detail = step.replaces.as_ref().map(|v| format!("from {v}"));
                     self.brew_done(id, detail.as_deref(), undoes.packages.get(&formula.name))?;
+                    self.brew_look_again(&place.prefix, &formula.name);
                     if let Some(undone) = undoes.parts.get(&formula.name) {
                         self.db.mark_part(*undone, id)?;
                     }
@@ -1282,6 +1287,7 @@ impl Ferro {
             let wants = |p: &&mut Placed| failed.packages.contains(&p.package.name);
             if let Some(package) = placed.iter_mut().rev().find(wants) {
                 package.package.notes.push(note);
+                package.package.unfinished = true;
             }
         }
         let packages: Vec<_> = placed.iter().map(|p| &p.keg).zip(tasks).collect();
@@ -1868,6 +1874,7 @@ impl Ferro {
             on_request: step.on_request,
             linked,
             commands,
+            unfinished: false,
             notes,
             caveats: formula
                 .caveats
@@ -1897,7 +1904,10 @@ impl Ferro {
         let context = Context::new(prefix, &placed.keg, linux);
         match steps::run_sharing(&context, &formula.steps, &mut after.caches) {
             Ok(messages) => notes.extend(messages),
-            Err(error) => notes.push(step_note(&formula.name, &error)),
+            Err(error) => {
+                notes.push(step_note(&formula.name, &error));
+                placed.package.unfinished = true;
+            }
         }
         let installed = prefix.installed(&formula.name);
         notes.extend(installed.and_then(|installed| lacking(prefix, &installed)));
@@ -2106,6 +2116,7 @@ impl Ferro {
             return Err(error.into());
         }
         self.brew_done(id, None, undoes)?;
+        self.brew_look_again(&place.prefix, &keg.name);
         self.brew_forget(&keg.name);
         self.brew_unkeep::<BrewFormula>(&keg.name);
         Ok(())
@@ -2253,6 +2264,38 @@ impl Ferro {
         Ok(ferro_brew::link::prune(&place.prefix)?)
     }
 
+    /// Removes what Homebrew left when it was stopped, or when another one worked at the same
+    /// moment, and says where it was; or where it is, with `dry_run`.
+    pub fn brew_clear(&mut self, dry_run: bool) -> Result<Vec<PathBuf>, Error> {
+        if dry_run {
+            self.hold_to_look()?;
+        } else {
+            self.lock_to_clean()?;
+        }
+        let place = self.brew_place()?;
+        if !place.prefix.cellar().is_dir() {
+            return Ok(Vec::new());
+        }
+        let found = halfway::halfway(&place.prefix);
+        if dry_run {
+            return Ok(found.into_iter().map(|one| one.path).collect());
+        }
+        let _alone = self.brew_settle(&place)?;
+        let mut removed = Vec::new();
+        for one in found {
+            match halfway::remove(&place.prefix, &one) {
+                Ok(()) => {
+                    if let Some(name) = &one.package {
+                        self.brew_look_again(&place.prefix, name);
+                    }
+                    removed.push(one.path);
+                }
+                Err(error) => tracing::warn!("{} stays: {error}", one.path.display()),
+            }
+        }
+        Ok(removed)
+    }
+
     /// The same of these packages alone; of none, of all.
     pub fn brew_cleanup_of(
         &mut self,
@@ -2289,6 +2332,11 @@ impl Ferro {
             let kept = [package.pinned, place.prefix.in_opt(&package.keg.name)];
             for version in package.others.iter() {
                 if kept.iter().flatten().any(|kept| kept == version) {
+                    continue;
+                }
+                // Not one to go back to: `brew_clear` says what it is.
+                if names.is_empty() && halfway::is_aside(&place.prefix, &package.keg.name, version)
+                {
                     continue;
                 }
                 if !dry_run {
@@ -2376,6 +2424,9 @@ impl Ferro {
         let place = self.brew_place()?;
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
+        if link && installed.halfway {
+            return Err(Error::Halfway(installed.keg.name));
+        }
         let unlink = match link {
             true => self.brew_unlinked_for(&installed.keg.name)?,
             false => Vec::new(),

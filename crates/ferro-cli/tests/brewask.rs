@@ -624,6 +624,25 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     }
     let lines = out.lines().map(|line| line.trim().get(..6));
     assert!(lines.is_sorted(), "{out}");
+
+    // Options: only those that compile, and of what is not there yet.
+    let lines = "brew \"app\", args: [\"HEAD\"]\nbrew \"lib\", args: [\"force\"]\n";
+    std::fs::write(&file, lines).unwrap();
+    world.said(&args, 0);
+    let lines = "brew \"other\", args: [\"force\", \"overwrite\"]\n";
+    std::fs::write(&file, lines).unwrap();
+    let [out, _] = world.said(&args, 1);
+    assert!(
+        out.contains("other is not installed") && !out.contains(left),
+        "{out}"
+    );
+    let lines = "brew \"other\", args: [\"force\", \"HEAD\"]\n";
+    std::fs::write(&file, lines).unwrap();
+    let [out, _] = world.said(&args, 1);
+    assert!(
+        out.contains("line 1: other: compiled with HEAD, and"),
+        "{out}"
+    );
 }
 
 /// What a Brewfile does not list goes, and nothing that something it lists needs.

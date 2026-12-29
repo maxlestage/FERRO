@@ -202,6 +202,7 @@ impl World {
         let mut command = Command::new(program);
         command
             .env_remove("FERRO_AS_BREW")
+            .env_remove("XDG_CONFIG_HOME")
             .env("FERRO_HOME", self.home())
             .env("HOME", self.dir.path())
             .env("PATH", format!("{}:{path}", bin.display()))
@@ -750,6 +751,171 @@ fn as_brew_a_package_is_installed_again_as_homebrew_does() {
         good && err.contains("server is put back at 2"),
         "{out}{err}"
     );
+}
+
+#[test]
+fn a_pinned_package_is_not_uninstalled() {
+    let Some(world) = World::new() else { return };
+    world.ok("brew pin server");
+    for asked in ["", " --dry-run"] {
+        let (good, out, err) = world.ferro(&format!("brew uninstall server library{asked}"));
+        let told = err.contains("server is kept at version 1: `ferro unpin server` first");
+        assert!(!good && told, "{out}{err}");
+    }
+    assert!(!world.ferro("uninstall server").0);
+    let (good, out, err) = world.brew("uninstall server");
+    let told = err.contains("server is pinned. You must unpin it to uninstall.");
+    assert!(!good && told, "{out}{err}");
+    // Nothing went, the one that is not pinned included.
+    let there = "library 1\nserver 1\n";
+    assert!(
+        world
+            .ok("brew list --versions --formula")
+            .starts_with(there)
+    );
+    world.ok("brew uninstall --force server");
+    assert_eq!(world.ok("brew list --pinned"), "");
+}
+
+#[test]
+fn as_brew_what_nothing_needs_any_more_goes_too() {
+    let Some(world) = World::new() else { return };
+    let library = || {
+        world
+            .ok("brew list --versions --formula")
+            .contains("library")
+    };
+    world.ok("brew uninstall server library");
+    world.ok("brew install server");
+    // FERRO tells it, and leaves it.
+    let (good, _, err) = world.ferro("brew uninstall server");
+    let told = "1 package is needed by nothing any more: `ferro autoremove` removes it.";
+    assert!(good && err.contains(told) && library(), "{err}");
+
+    let settings = world.dir.path().join(".homebrew");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("brew.env"), "HOMEBREW_NO_AUTOREMOVE=1\n").unwrap();
+    world.ok("brew install server");
+    let (good, out, err) = world.brew("uninstall server");
+    assert!(good && library(), "{out}{err}");
+    std::fs::remove_file(settings.join("brew.env")).unwrap();
+    world.ok("brew install server");
+    let (good, out, err) = world.brew("uninstall server");
+    assert!(good && !library(), "{out}{err}");
+    let told = "==> Autoremoving 1 unneeded formula:\nlibrary\n";
+    assert!(out.contains(told), "{out}");
+}
+
+/// A Homebrew that is killed leaves the files of a package and its receipt, and nothing that
+/// leads to them.
+#[test]
+fn what_a_stopped_homebrew_left_halfway_is_installed_again() {
+    let Some(world) = World::new() else { return };
+    let prefix = world.dir.path().join("prefix");
+    let stopped = |name: &str| {
+        world.ok(&format!("brew unlink {name}"));
+        std::fs::remove_file(prefix.join("opt").join(name)).unwrap();
+        std::fs::write(prefix.join(format!("Cellar/{name}/1/bin/{name}")), "half").unwrap();
+    };
+    let is_whole = |name: &str| {
+        let command = prefix.join("bin").join(name);
+        prefix.join("opt").join(name).is_dir()
+            && std::fs::read_to_string(command).is_ok_and(|read| read != "half")
+    };
+    assert!(is_whole("server") && is_whole("library"));
+    stopped("server");
+    stopped("library");
+    let doctor = world.ferro("doctor --json").1;
+    assert!(
+        doctor.contains("`ferro brew reinstall library server`"),
+        "{doctor}"
+    );
+    assert!(!doctor.contains("ferro brew link"), "{doctor}");
+    let (good, _, err) = world.ferro("brew link server");
+    assert!(!good && err.contains("server was left halfway"), "{err}");
+    let (good, out, err) = world.brew("install server");
+    let told = "library was left halfway by an installation that was stopped";
+    assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
+    assert!(is_whole("server") && is_whole("library"), "{out}{err}");
+    assert_eq!(world.ok("brew leaves"), "server\n");
+
+    for words in ["brew reinstall library", "upgrade library"] {
+        stopped("library");
+        world.ok(words);
+        assert!(is_whole("library"), "{words}");
+    }
+    // Stopped while it was linking.
+    let record = prefix.join("var/homebrew/linked/library");
+    std::fs::remove_file(&record).unwrap();
+    let doctor = world.ferro("doctor --json").1;
+    assert!(
+        doctor.contains("`ferro brew reinstall library`"),
+        "{doctor}"
+    );
+    world.ok("brew install library");
+    assert!(record.is_dir() && is_whole("library"));
+    // Unlinked on purpose, it is whole.
+    world.ok("brew unlink library");
+    let (_, out, err) = world.ferro("brew install library");
+    assert!(out.contains("already installed"), "{out}{err}");
+    assert!(!prefix.join("bin/library").exists());
+}
+
+/// Homebrew puts its copy inside the one that came while it was downloading its own.
+#[test]
+fn what_homebrew_left_halfway_goes_and_what_it_remembers_too() {
+    let Some(world) = World::new() else { return };
+    let shown = world.ok("brew --cellar server");
+    let keg = PathBuf::from(shown.trim()).join("1");
+    let twice = keg.join("1");
+    std::fs::create_dir_all(twice.join(".brew")).unwrap();
+    std::fs::write(twice.join(".brew/server.rb"), "class").unwrap();
+    let path = twice.display().to_string();
+    let left = world.json("brew cleanup --dry-run --json");
+    assert_eq!(left["left_halfway"], json!([path]));
+    let (good, out, err) = world.brew("cleanup --dry-run");
+    let told = format!("Would remove: {path} (1 file, ");
+    assert!(good && out.contains(&told) && twice.is_dir(), "{out}{err}");
+    let out = world.ok("brew cleanup");
+    let told = format!("{path}  removed: Homebrew left it halfway");
+    assert!(out.contains(&told) && !twice.exists(), "{out}");
+    assert!(keg.join("bin/server").is_file());
+
+    let cache = world.dir.path().join("theirs");
+    std::fs::create_dir_all(&cache).unwrap();
+    let known = cache.join("linkage.json");
+    let library = keg.display().to_string().replace("server", "library");
+    let all = json!({ keg.display().to_string(): {}, library.as_str(): {} });
+    std::fs::write(&known, all.to_string()).unwrap();
+    let place = cache.display().to_string();
+    let (good, out, err) = world.run("brew uninstall server", &[("HOMEBREW_CACHE", &place)]);
+    assert!(good, "{out}{err}");
+    let read = std::fs::read_to_string(&known).unwrap();
+    assert_eq!(read, json!({ library: {} }).to_string());
+}
+
+/// Its files are there; whoever installs it in a script must know that it may not work.
+#[test]
+fn an_installation_whose_last_step_fails_says_so_by_its_code() {
+    let Some(world) = World::new() else { return };
+    let run = json!({ "type": "run", "command": { "base": "libexec", "path": "absent" } });
+    let half = BrewFormula {
+        steps: vec![run],
+        ..world.formula("half", "1", &[])
+    };
+    world.write(2, vec![half]);
+    let (good, out, err) = world.ferro("brew install half");
+    assert!(
+        !good && err.contains("what comes after its installation failed"),
+        "{out}{err}"
+    );
+    assert!(
+        out.contains("`ferro brew postinstall half` does it again"),
+        "{out}{err}"
+    );
+    assert!(world.ok("brew list --formula").contains("half"));
+    let (_, out, _) = world.ferro("brew reinstall half --json");
+    assert!(out.contains("\"unfinished\": true"), "{out}");
 }
 
 /// The lines by which programs follow an installation, and a service.

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use ferro_brew::api::BrewFormula;
 use ferro_brew::cask::Greedy;
+use ferro_brew::halfway;
+use ferro_brew::prefix::Prefix;
 use ferro_brew::settings::{SYSTEM, Settings, Sources};
 use ferro_brew::tag::Tag;
 use ferro_config::HomebrewSettings;
@@ -32,6 +34,7 @@ const FOLLOWED: [&str; 34] = [
     "FORBIDDEN_TAPS",
     "FORBID_CASKS",
     "INSTALL_BADGE",
+    "NO_AUTOREMOVE",
     "NO_AUTO_UPDATE",
     "NO_CLEANUP_FORMULAE",
     "NO_COLOR",
@@ -47,7 +50,6 @@ const FOLLOWED: [&str; 34] = [
     "ALLOWED_TAPS",
     "NO_INSTALL_UPGRADE",
     "NO_ANALYTICS",
-    "NO_AUTOREMOVE",
     "NO_INSTALL_CLEANUP",
 ];
 
@@ -133,6 +135,22 @@ fn alone(settings: &Settings) -> bool {
 }
 
 impl Ferro {
+    /// Makes Homebrew look again at the libraries of a package that changed.
+    pub(crate) fn brew_look_again(&self, prefix: &Prefix, name: &str) {
+        let own = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let cache = (self.brew_settings().get("CACHE").map(PathBuf::from))
+            .or_else(|| match cfg!(target_os = "macos") {
+                true => Some(home().join("Library/Caches/Homebrew")),
+                false => own("XDG_CACHE_HOME").map(|cache| cache.join("Homebrew")),
+            })
+            .unwrap_or_else(|| home().join(".cache/Homebrew"));
+        if cache.is_absolute()
+            && let Err(error) = halfway::forget_linkage(&cache, prefix, name)
+        {
+            tracing::debug!("{name}: {error}");
+        }
+    }
+
     /// What Homebrew was told here.
     pub fn brew_settings(&self) -> &Settings {
         self.brew_told.get_or_init(|| {
@@ -212,6 +230,12 @@ impl Ferro {
         let last = (!alone(settings)).then(|| url.to_owned());
         let vendor = last.is_some();
         (first.into_iter().chain(last).collect(), vendor)
+    }
+
+    /// Whether what nothing needs any more goes with the packages that are uninstalled, when it
+    /// is done as Homebrew does.
+    pub fn brew_autoremoves(&self) -> bool {
+        !self.brew_settings().is_set("NO_AUTOREMOVE")
     }
 
     /// Whether an application is also upgraded when it updates itself, or has no version.

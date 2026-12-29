@@ -414,6 +414,8 @@ fn nothing_is_up_to_date_without_a_catalog_of_homebrew() {
         "source": { "tap": "homebrew/core", "spec": "stable" },
     });
     std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+    std::fs::create_dir_all(world.prefix().join("opt")).unwrap();
+    std::os::unix::fs::symlink(&keg, world.prefix().join("opt/other")).unwrap();
     let casks = "Caskroom/font-one/.metadata/3/20260101000000.000/Casks";
     let casks = world.prefix().join(casks);
     std::fs::create_dir_all(&casks).unwrap();
