@@ -12,6 +12,7 @@ use ferro_core::homebrew::index::{Hit, Index};
 use ferro_core::homebrew::look::{Pattern, Where};
 use ferro_core::homebrew::plan::{Mode, Plan, other_tap};
 use ferro_core::homebrew::store::Refreshed;
+use ferro_core::homebrew::version::compare;
 use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
     BrewDone, BrewInfo, BrewOutdated, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
@@ -2200,9 +2201,12 @@ fn list(
             };
             if versions {
                 let others = package.others.iter().map(String::as_str);
-                let versions: Vec<&str> = std::iter::once(package.keg.version.as_str())
+                let mut versions: Vec<&str> = std::iter::once(package.keg.version.as_str())
                     .chain(others)
                     .collect();
+                if as_brew() {
+                    versions.sort_by(|a, b| compare(a, b));
+                }
                 out.line(&format!("{name} {}", versions.join(" ")));
             } else {
                 out.line(&name);

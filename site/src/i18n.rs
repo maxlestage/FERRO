@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 90],
+    pub history_list: [(&'static str, &'static str); 91],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.92 · ",
+        "Version 0.93 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.92: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.93: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1330,11 +1330,15 @@ pub const EN: Texts = Texts {
             "0.92",
             "Applications and fonts too are taken over from a Homebrew that was stopped: one without its receipt, or with the receipt of the version before, is installed again, or removed, where it was said to be there already and could not be removed. What an interrupted upgrade put aside is cleared. Checked with a real Homebrew stopped at different moments.",
         ),
+        (
+            "0.93",
+            "Called under the name brew, FERRO answers scripts more like Homebrew does: the versions from the oldest to the newest, the dependencies of what is installed in order, the file of a service that was not started yet, the sizes and the counts of files, and descriptions searched whatever separates the words. 94 questions were put to both on the same machine; what still differs is mostly the presentation, and is known.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.92.",
+        lead: "Short answers, true to FERRO 0.93.",
     },
     faq_list: [
         (
@@ -1472,7 +1476,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.92 · ",
+        "Version 0.93 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2404,7 +2408,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.92 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.93 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2941,11 +2945,15 @@ pub const FR: Texts = Texts {
             "0.92",
             "Les applications et les polices sont reprises elles aussi d'un Homebrew arrêté : sans son reçu, ou avec celui de la version précédente, l'une d'elles est installée de nouveau ou enlevée, alors qu'elle passait pour présente et ne pouvait pas être retirée. Ce qu'une mise à niveau interrompue avait mis de côté est nettoyé. Vérifié avec un vrai Homebrew arrêté à différents moments.",
         ),
+        (
+            "0.93",
+            "Appelé sous le nom brew, FERRO répond aux scripts davantage comme Homebrew : les versions de la plus ancienne à la plus récente, les dépendances de ce qui est installé dans l'ordre, le fichier d'un service pas encore démarré, les tailles et les nombres de fichiers, et des descriptions où l'on cherche quel que soit ce qui sépare les mots. 94 questions ont été posées aux deux sur la même machine ; ce qui diffère encore tient surtout à la présentation, et est connu.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.92.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.93.",
     },
     faq_list: [
         (
@@ -3091,7 +3099,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.92 · ",
+        "Versión 0.93 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4011,7 +4019,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.92: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.93: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4545,11 +4553,15 @@ pub const ES: Texts = Texts {
             "0.92",
             "También las aplicaciones y las fuentes se retoman de un Homebrew detenido: sin su recibo, o con el de la versión anterior, se instala de nuevo o se quita, cuando antes se daba por presente y no se podía quitar. Se limpia lo que una actualización interrumpida había apartado. Comprobado con un Homebrew real detenido en distintos momentos.",
         ),
+        (
+            "0.93",
+            "Llamado con el nombre brew, FERRO responde a los scripts de forma más parecida a Homebrew: las versiones de la más antigua a la más reciente, las dependencias de lo instalado en orden, el archivo de un servicio aún no iniciado, los tamaños y las cantidades de archivos, y descripciones en las que se busca sea cual sea lo que separa las palabras. Se hicieron 94 preguntas a ambos en la misma máquina; lo que aún difiere es sobre todo la presentación, y es conocido.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.92.",
+        lead: "Respuestas breves, fieles a FERRO 0.93.",
     },
     faq_list: [
         (

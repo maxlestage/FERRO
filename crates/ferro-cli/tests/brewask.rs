@@ -506,6 +506,21 @@ fn services_are_told_as_homebrew_does() {
             .brew("services info --all")
             .contains("At login      started")
     );
+    // Before it is started, Homebrew gives the file of the package.
+    let own = world
+        .prefix()
+        .join("opt/old")
+        .join(file.file_name().unwrap());
+    std::fs::write(&own, "").unwrap();
+    let moved = file.with_extension("aside");
+    std::fs::rename(&file, &moved).unwrap();
+    let [out, _] = world.called(Some("1"), "services list --json", 0);
+    let service = &serde_json::from_str::<Value>(&out).unwrap()[0];
+    assert_eq!(service["file"], json!(own));
+    assert_eq!(service["service_name"], "sh.brew.old");
+    assert_eq!(service["registered"], false);
+    assert_eq!(json("services --json")[0]["file"], Value::Null);
+    std::fs::rename(&moved, &file).unwrap();
     // The columns that scripts cut, under the name of `brew` alone.
     let [out, _] = world.called(Some("1"), "services list", 0);
     let lines: Vec<Vec<&str>> = out
@@ -828,6 +843,20 @@ fn links_and_sizes_are_shown_before_anything_is_changed() {
 
     let said = world.brew("info");
     assert!(said.starts_with("6 kegs, "), "{said}");
+    // Under the name of `brew`, by its words.
+    let brew = |asked: &str| world.called(Some("1"), asked, 0)[0].clone();
+    let said = brew("info");
+    assert!(
+        said.starts_with("5 kegs, ") && said.contains(" files, "),
+        "{said}"
+    );
+    let said = brew("info --sizes base app");
+    let rows: Vec<&str> = said.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(rows, ["==>", "app", "base", "Total"], "{said}");
+    assert_eq!(brew("list --multiple"), "old 1 2\n");
+    let said = brew("deps --installed");
+    let app = said.lines().find(|line| line.starts_with("app:"));
+    assert_eq!(app, Some("app: base lib"), "{said}");
     let said = world.brew("info --sizes base app");
     let names: Vec<&str> = said
         .split(", ")

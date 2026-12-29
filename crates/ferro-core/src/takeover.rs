@@ -52,6 +52,8 @@ pub struct BrewService {
     pub state: State,
     /// Started at login.
     pub registered: Option<Registered>,
+    /// The file that describes it in the package, when it has one.
+    pub file: Option<PathBuf>,
     /// It starts at given times.
     pub timed: bool,
     /// It has to be started by root.
@@ -555,6 +557,7 @@ impl Ferro {
                 state: manager.state(&name),
                 version: package.keg.version,
                 registered: known.cloned(),
+                file: manager.file_in(&place.prefix, &name),
                 timed: service.as_ref().is_some_and(Service::is_timed),
                 root: service.as_ref().is_some_and(Service::require_root),
                 name,

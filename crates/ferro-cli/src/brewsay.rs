@@ -1,6 +1,8 @@
 //! What `brew` prints that other programs read line by line: what an installation does or would
 //! do, `brew cleanup`, `brew config`.
 
+use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use ferro_core::homebrew::plan::{Mode, Plan};
@@ -121,6 +123,19 @@ pub fn size(bytes: u64) -> String {
     }
     let size = format!("{size:.1}");
     format!("{}{unit}", size.strip_suffix(".0").unwrap_or(&size))
+}
+
+/// A count, as Homebrew writes it: `1,749`.
+pub fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut said = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            said.push(',');
+        }
+        said.push(digit);
+    }
+    said
 }
 
 /// `a`, `a and b`, `a, b and c`.
@@ -251,29 +266,55 @@ pub fn autoremove(names: &[String], dry_run: bool, out: &Output) {
     }
 }
 
-/// The files under a directory, and their bytes.
+/// The files under a directory, and their bytes, as Homebrew counts them: the directories
+/// have some too, and a file under two names takes its place once.
 pub fn weight(directory: &Path) -> (u64, u64) {
-    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
-    entries.fold((0, 0), |(files, bytes), entry| {
-        let path = entry.path();
-        let (more, heavier) = match path.symlink_metadata() {
-            Ok(meta) if meta.is_dir() => weight(&path),
-            Ok(meta) => (1, meta.len()),
-            Err(_) => (0, 0),
+    fn add(path: &Path, seen: &mut HashSet<(u64, u64)>, found: &mut (u64, u64)) {
+        let Ok(meta) = path.symlink_metadata() else {
+            return;
         };
-        (files + more, bytes + heavier)
-    })
+        if meta.is_dir() || meta.is_symlink() && path.is_dir() {
+            found.1 += meta.len();
+        } else {
+            found.0 += u64::from(!path.ends_with(".DS_Store"));
+            found.1 += match seen.insert((meta.dev(), meta.ino())) {
+                true => meta.len(),
+                false => 0,
+            };
+        }
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                add(&entry.path(), seen, found);
+            }
+        }
+    }
+    let mut found = (0, 0);
+    add(directory, &mut HashSet::new(), &mut found);
+    found
+}
+
+/// What each of these takes, as `brew info --sizes` shows it.
+pub fn sizes(title: &str, all: &[(String, u64)], out: &Output) {
+    if all.is_empty() {
+        return;
+    }
+    let total = ("Total".to_owned(), all.iter().map(|(_, bytes)| bytes).sum());
+    let rows = || all.iter().chain([&total]);
+    let name = rows().map(|(name, _)| name.chars().count()).max();
+    let room = rows().map(|(_, bytes)| size(*bytes).len()).max();
+    let (name, room) = (name.unwrap_or(0), room.unwrap_or(0));
+    out.line(&format!("==> {title}"));
+    for (one, bytes) in rows() {
+        out.line(&format!("{one:<name$} {:>room$}", size(*bytes)));
+    }
 }
 
 /// The versions `brew cleanup` takes away, with their files and their bytes.
 pub fn cleanup(kegs: &[(PathBuf, u64, u64)], dry_run: bool, out: &Output) {
     for (path, files, bytes) in kegs {
         let path = path.display();
-        let files = counted(
-            usize::try_from(*files).unwrap_or(usize::MAX),
-            "file",
-            "files",
-        );
+        let s = if *files == 1 { "" } else { "s" };
+        let files = format!("{} file{s}", grouped(*files));
         let size = size(*bytes);
         out.line(&match dry_run {
             true => format!("Would remove: {path} ({files}, {size})"),
@@ -343,9 +384,26 @@ mod tests {
             sizes.map(size),
             ["0B", "999B", "1KB", "12.3MB", "1MB", "3GB"]
         );
+        let counts = [0, 999, 1000, 1_234_567].map(grouped);
+        assert_eq!(counts, ["0", "999", "1,000", "1,234,567"]);
         assert_eq!(sentence(&["a"]), "a");
         assert_eq!(sentence(&["a", "b"]), "a and b");
         assert_eq!(sentence(&["a", "b", "c"]), "a, b and c");
+    }
+
+    #[test]
+    fn a_file_under_two_names_is_weighed_once() {
+        let dir = ferro_testkit::TempDir::new("weight");
+        let (one, sub) = (dir.path().join("one"), dir.path().join("sub"));
+        std::fs::create_dir(&sub).unwrap();
+        let empty = weight(dir.path());
+        std::fs::write(&one, "12345").unwrap();
+        std::fs::hard_link(&one, sub.join("two")).unwrap();
+        std::fs::write(sub.join(".DS_Store"), "").unwrap();
+        let (files, bytes) = weight(dir.path());
+        assert_eq!((empty.0, files), (0, 2));
+        // The room of a directory is not the same on every system.
+        assert!(bytes >= 5 && (cfg!(target_os = "macos") || bytes == empty.1 + 5));
     }
 
     #[test]
