@@ -66,7 +66,7 @@ pub struct Reproduction {
     /// Both builds gave the same files.
     pub reproducible: bool,
     pub files: usize,
-    /// What was not the same for the two builds.
+    /// What was made to differ between the two builds.
     pub conditions: Vec<Condition>,
     pub differences: Vec<Difference>,
     /// What this comparison does not show, and that is worth knowing.

@@ -107,7 +107,7 @@ fn show(report: &Reproduction, out: &Output) {
     }
     out.line(&format!("  source: {}", report.source_url));
     out.line(&format!("          SHA-256 {}, verified", report.sha256));
-    out.line("  not the same for the two builds:");
+    out.line("  made to differ on purpose, to see that it changes nothing:");
     for condition in &report.conditions {
         out.line(&format!(
             "    {}: {} / {}",

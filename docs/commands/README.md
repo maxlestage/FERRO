@@ -2084,7 +2084,7 @@ $ ferro reproduce tree --yes
 ✓ tree 2.3.2 is reproducible: two builds gave the same file
   source: https://gitlab.com/OldManProgrammer/unix-tree/-/archive/2.3.2/unix-tree-2.3.2.tar.gz
           SHA-256 513a53cb…, verified
-  not the same for the two builds:
+  made to differ on purpose, to see that it changes nothing:
     directory: …/tmp/reproduce-30086/build-a/sources / …/tmp/reproduce-30086/build-b/sources
     time: 2026-12-23 16:34:35 UTC / 2026-12-23 16:34:38 UTC
     parallel jobs: 2 / 1
