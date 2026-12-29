@@ -58,6 +58,11 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             Some("--caskroom") => "caskroom",
             Some("--cache") => "cache",
             Some("--repository" | "--repo") => "repository",
+            Some("--taps") => {
+                *first = "repository".into();
+                arguments.insert(at + 1, "--taps".into());
+                return arguments;
+            }
             Some("--version" | "-v") => "version",
             Some("-S") => "search",
             Some("up" | "update-if-needed") => "update",
@@ -340,7 +345,6 @@ pub fn is_command(word: &str) -> bool {
 /// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
-        "--taps" => "`ferro brew tap` lists the sources a Homebrew has here",
         "verify" => "`ferro verify --deep` compares what is installed with what was signed",
         "completions" => "`ferro completions` prints those of a shell",
         "cat" | "formula" | "log" => {
@@ -527,7 +531,6 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
         | ("reinstall" | "upgrade", "--skip-cask-deps") => {
             "a package without what it needs does not work"
         }
-        ("install", "--skip-post-install") => "a package that is not finished may not work",
         (
             "search",
             "--pull-request" | "--open" | "--closed" | "--alpine" | "--repology" | "--macports"
@@ -610,6 +613,7 @@ pub fn run(
             only_dependencies,
             as_dependency,
             skip_link,
+            skip_post_install,
             casks,
         } => {
             let options = Asked {
@@ -618,6 +622,7 @@ pub fn run(
                 only_dependencies: *only_dependencies,
                 as_dependency: *as_dependency,
                 skip_link: *skip_link,
+                skip_steps: *skip_post_install,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -1427,12 +1432,13 @@ pub fn run(
             }
             _ => out.note("FERRO sends nothing to anyone."),
         },
-        BrewCommand::Repository { tap } => {
+        BrewCommand::Repository { tap, taps } => {
             let status = ferro.brew_status()?;
             let root = status.place.prefix.root().to_path_buf();
             let repository = status.survey.repository.unwrap_or(root);
             match tap {
                 Some(tap) => path(&brewtaps::place(&repository, tap)?, out),
+                None if *taps => path(&repository.join("Library/Taps"), out),
                 None => path(&repository, out),
             }
         }
@@ -1718,6 +1724,8 @@ pub struct Asked {
     pub as_dependency: bool,
     /// Without the links of those that are named.
     pub skip_link: bool,
+    /// Without what finishes their installation.
+    pub skip_steps: bool,
     pub require_sha: bool,
     pub adopt: bool,
     /// Without closing the applications that are open.
@@ -1877,12 +1885,29 @@ pub fn planned(ferro: &Ferro, names: &[String], mode: Mode, asked: &Asked) -> Re
         needed.retain(|name| seen.insert(name.clone()));
         return ferro.brew_plan_as_needed(&needed);
     }
-    match (asked.last_intel, asked.as_dependency) {
-        _ if asked.skip_link => ferro.brew_plan_unlinked(names, mode, asked.as_dependency),
-        (true, _) => ferro.brew_plan_last(names, mode),
-        (_, true) => ferro.brew_plan_as_needed(names),
-        _ => ferro.brew_plan(names, mode),
+    let mut plan = match (asked.last_intel, asked.as_dependency) {
+        _ if asked.skip_link => ferro.brew_plan_unlinked(names, mode, asked.as_dependency)?,
+        (true, _) => ferro.brew_plan_last(names, mode)?,
+        (_, true) => ferro.brew_plan_as_needed(names)?,
+        _ => ferro.brew_plan(names, mode)?,
+    };
+    if asked.skip_steps {
+        // Not those that they need: theirs are run, as with Homebrew.
+        for name in names {
+            plan.steps_later.push(ferro.brew_name(name)?);
+        }
+        let has = |name: &String| {
+            let mut steps = plan.steps.iter().map(|step| &step.formula);
+            steps.any(|formula| formula.name == *name && !formula.steps.is_empty())
+        };
+        plan.steps_later = plan
+            .steps_later
+            .iter()
+            .filter(|name| has(name))
+            .cloned()
+            .collect();
     }
+    Ok(plan)
 }
 
 /// Says what of a plan was last compiled for Intel Macs, and has it accepted, whoever asked
@@ -2074,6 +2099,14 @@ pub fn install(
                 show_done(&done, mode, nothing, out);
             }
             show_path(ferro, &done, out)?;
+            if !plan.steps_later.is_empty() && !done.is_empty() {
+                let program = if as_brew() { "brew" } else { "ferro brew" };
+                out.hint(&format!(
+                    "Their installation is not finished, as asked. To do it: `{program} \
+                     postinstall {}`",
+                    plan.steps_later.join(" ")
+                ));
+            }
             if asked.skip_link && !done.is_empty() {
                 let program = if as_brew() { "brew" } else { "ferro brew" };
                 out.hint(&format!(

@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 101],
+    pub history_list: [(&'static str, &'static str); 102],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.104 · ",
+        "Version 0.105 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -809,7 +809,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.104: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.105: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -982,7 +982,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "Done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.104, those whose project is archived or gone are told too, once it is sure.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.105, those whose project is archived or gone are told too, once it is sure.",
         ),
         (
             "42 · FERRO Desktop",
@@ -1391,11 +1391,15 @@ pub const EN: Texts = Texts {
             "0.104",
             "FERRO compiles for you what no project publishes ready to use for your machine: its CI makes it twice from the original source, keeps it only when both results are the same, signs it, and tries it on each kind of machine before offering it. No compiler is needed on yours any more, and anyone can compile it again and compare. Those who keep a registry can do the same: ferro reproduce --pack makes the archive, ferro formula binaries writes it in the formula.",
         ),
+        (
+            "0.105",
+            "The sources of Homebrew rename their packages, or leave them to Homebrew: FERRO now follows what they say. The former name of a package installs the new one; for what went elsewhere, FERRO gives the command to go on with it, instead of saying that it is not found. ferro brew install --skip-post-install leaves the end of an installation for later, in an image for instance, ferro brew --taps says where the sources are, and two more settings of Homebrew count: how many downloads at the same time, and how many more tries. The installation page of the site shows the window of FERRO as it is.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.104.",
+        lead: "Short answers, true to FERRO 0.105.",
     },
     faq_list: [
         (
@@ -1533,7 +1537,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.104 · ",
+        "Version 0.105 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2468,7 +2472,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.104 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.105 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2641,7 +2645,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Fait",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.104, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.105, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
         ),
         (
             "42 · FERRO Desktop",
@@ -3059,11 +3063,15 @@ pub const FR: Texts = Texts {
             "0.104",
             "FERRO compile pour vous ce qu'aucun projet ne publie tout prêt pour votre machine : sa CI le fabrique deux fois depuis la source d'origine, ne le garde que si les deux résultats sont identiques, le signe, et l'essaie sur chaque sorte de machine avant de le proposer. Plus besoin de compilateur chez vous, et chacun peut recompiler et comparer. Ceux qui tiennent un registre peuvent faire de même : ferro reproduce --pack prépare l'archive, ferro formula binaries l'inscrit dans la formule.",
         ),
+        (
+            "0.105",
+            "Les sources de Homebrew renomment leurs paquets, ou les laissent à Homebrew : FERRO suit maintenant ce qu'elles disent. L'ancien nom d'un paquet installe le nouveau ; pour ce qui est parti ailleurs, FERRO donne la commande pour continuer, au lieu de dire qu'il est introuvable. ferro brew install --skip-post-install laisse la fin d'une installation pour plus tard, dans une image par exemple, ferro brew --taps dit où sont les sources, et deux réglages de plus de Homebrew comptent : combien de téléchargements à la fois, et combien de nouveaux essais. La page d'installation du site montre la fenêtre de FERRO telle qu'elle est.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.104.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.105.",
     },
     faq_list: [
         (
@@ -3209,7 +3217,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.104 · ",
+        "Versión 0.105 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4132,7 +4140,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.104: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.105: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4305,7 +4313,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Hecho",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.104, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.105, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
         ),
         (
             "42 · FERRO Desktop",
@@ -4720,11 +4728,15 @@ pub const ES: Texts = Texts {
             "0.104",
             "FERRO compila por usted lo que ningún proyecto publica listo para su máquina: su CI lo fabrica dos veces desde la fuente original, solo lo conserva si los dos resultados son idénticos, lo firma, y lo prueba en cada tipo de máquina antes de ofrecerlo. Ya no hace falta un compilador en la suya, y cualquiera puede volver a compilarlo y comparar. Quienes mantienen un registro pueden hacer lo mismo: ferro reproduce --pack prepara el archivo, ferro formula binaries lo inscribe en la fórmula.",
         ),
+        (
+            "0.105",
+            "Las fuentes de Homebrew cambian el nombre de sus paquetes, o los dejan a Homebrew: FERRO sigue ahora lo que dicen. El nombre antiguo de un paquete instala el nuevo; para lo que se fue a otro sitio, FERRO da la orden para continuar, en vez de decir que no lo encuentra. ferro brew install --skip-post-install deja el final de una instalación para más tarde, en una imagen por ejemplo, ferro brew --taps dice dónde están las fuentes, y cuentan dos ajustes más de Homebrew: cuántas descargas a la vez, y cuántos intentos más. La página de instalación del sitio muestra la ventana de FERRO tal como es.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.104.",
+        lead: "Respuestas breves, fieles a FERRO 0.105.",
     },
     faq_list: [
         (

@@ -43,7 +43,7 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `fetch` (`--deps`), `which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
 `tap`, `untap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
-`--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
+`--taps`, `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
 `--json=v2`), for the scripts that read it. `--cache` followed by names says where the
 download of each is kept, once it is there.
 
@@ -137,6 +137,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
 | `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
+| `install --skip-post-install` | Leaves what finishes the installation of these packages for later, in an image for instance: `ferro brew postinstall` does it |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version. Without it, one that updates itself is upgraded when the one on your Mac is older for sure: it did not do it. `info` says which version it brought itself to |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
@@ -425,6 +426,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
 | `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` in these files | Goes through these proxies for all it downloads, `socks5://` too |
+| `HOMEBREW_DOWNLOAD_CONCURRENCY`, `HOMEBREW_CURL_RETRIES` | Prepares that many packages at the same time (16 at most), and tries a download again that many times (10 at most), unless `download.parallel` and `download.retries` say otherwise |
 | `HOMEBREW_NO_AUTO_UPDATE` | Keeps the catalog that is here until `ferro update` or `ferro brew update` |
 | `HOMEBREW_NO_UPDATE_REPORT_NEW` | Leaves out of `brew update` the packages and applications that are new |
 | `HOMEBREW_CASK_OPTS` | Uses its directories, its language, `--require-sha` and `--no-binaries` |
@@ -772,6 +774,9 @@ that it does not follow. Nothing is guessed.
 - **What its formula does after** (`post_install`, `postflight`) follows
   the same rules as for Homebrew's own; the programs a
   vendor's cask runs are shown, and wait for your yes.
+- **When its tap renamed it**, the former name gives the new one. When the tap left it to Homebrew,
+  to another tap, or has it as an application now, FERRO says which one to install; for one that is
+  installed, `ferro outdated` and `ferro upgrade` say how to go on with it.
 - The [policy](../policies/README.md) judges it by the name of its tap, as something no registry
   signed. The settings of Homebrew count too: `HOMEBREW_FORBIDDEN_TAPS`, `HOMEBREW_ALLOWED_TAPS`.
 

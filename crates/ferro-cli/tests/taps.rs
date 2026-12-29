@@ -1004,6 +1004,71 @@ fn a_package_of_another_tap_is_installed_by_its_full_name() {
     assert!(said.out.contains("Not to mix up"), "{said:?}");
 }
 
+#[test]
+fn what_a_tap_renamed_or_left_to_others_is_found() {
+    let world = World::new();
+    world.taps_at(&world.server.url("/raw"));
+    world.in_tap(
+        "formula_renames.json",
+        r#"{ "former": "newer", "only": "newer", "lost": "nowhere" }"#,
+    );
+    world.in_tap(
+        "tap_migrations.json",
+        r#"{ "app": "homebrew/core", "viewer": "other/set/viewer", "window": "window" }"#,
+    );
+    world.in_tap("Formula/newer.rb", &recipe(&world, "newer", "3", ""));
+    // What is here stays, and it is said how to follow it.
+    let why = [
+        "acme/tools left it to Homebrew: `ferro uninstall acme/tools/app`, then `ferro install \
+         homebrew/app`",
+        "acme/tools calls it newer now: `ferro uninstall acme/tools/only`, then `ferro install \
+         acme/tools/newer`",
+        "acme/tools left it to other/set: `ferro uninstall acme/tools/viewer`, then `ferro \
+         install other/set/viewer`",
+    ];
+    let asked = world.server.asked().len();
+    let said = world.ferro("outdated");
+    assert_eq!((said.code, said.out.as_str()), (Some(0), ""), "{said:?}");
+    for why in why {
+        assert!(said.err.contains(why), "{why}: {said:?}");
+    }
+    let first = world.server.asked().len();
+    assert!(first > asked);
+    let again = world.ferro("outdated");
+    assert!(again.err.contains(why[0]), "{again:?}");
+    assert_eq!(world.server.asked().len(), first, "it is kept for a day");
+    let said = world.ferro("upgrade acme/tools/app");
+    assert!((said.out.clone() + &said.err).contains(why[0]), "{said:?}");
+    assert_eq!(world.there(), ["app", "made", "only", "small", "viewer"]);
+
+    for (command, code) in [
+        ("uninstall acme/tools/only", Some(0)),
+        ("uninstall acme/tools/app", Some(0)),
+        // The other name of the same.
+        ("install acme/tools/former --yes", Some(0)),
+        ("install homebrew/app --dry-run", Some(0)),
+    ] {
+        let said = world.ferro(command);
+        assert_eq!(said.code, code, "{command}: {said:?}");
+    }
+    assert_eq!(world.there(), ["made", "newer", "small", "viewer"]);
+    for (name, why) in [
+        (
+            "app",
+            "acme/tools left it to Homebrew: `ferro install homebrew/app`",
+        ),
+        (
+            "window",
+            "acme/tools has it as an application now: `ferro install --cask acme/tools/window`",
+        ),
+        ("lost", "has no public file of this name"),
+    ] {
+        let said = world.ferro(&format!("install acme/tools/{name}"));
+        assert_eq!(said.code, Some(1), "{name}: {said:?}");
+        assert!(said.err.contains(why), "{name}: {said:?}");
+    }
+}
+
 /// `brew tap acme/tools`, then a name that only this source has.
 #[test]
 fn a_tap_that_is_added_is_looked_in() {

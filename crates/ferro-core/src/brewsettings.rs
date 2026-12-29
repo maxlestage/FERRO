@@ -1,5 +1,6 @@
 //! What Homebrew was told (its variables, its `brew.env`), followed by who takes its place.
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use ferro_brew::api::BrewFormula;
@@ -15,7 +16,7 @@ use crate::Ferro;
 use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
-const FOLLOWED: [&str; 38] = [
+const FOLLOWED: [&str; 40] = [
     "ALLOWED_TAPS",
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
@@ -24,8 +25,10 @@ const FOLLOWED: [&str; 38] = [
     "CASK_OPTS",
     "CLEANUP_MAX_AGE_DAYS",
     "COLOR",
+    "CURL_RETRIES",
     "DOCKER_REGISTRY_BASIC_AUTH_TOKEN",
     "DOCKER_REGISTRY_TOKEN",
+    "DOWNLOAD_CONCURRENCY",
     "EDITOR",
     "FORBIDDEN_CASKS",
     "FORBIDDEN_CASK_ARTIFACTS",
@@ -120,6 +123,13 @@ fn address<'a>(settings: &'a Settings, name: &str) -> Option<&'a str> {
         );
     }
     is.then_some(said)
+}
+
+/// `own`, or what Homebrew was told when it is still the `usual` one; within what FERRO accepts.
+fn number(own: u32, usual: u32, said: Option<&str>, within: RangeInclusive<u32>) -> u32 {
+    let said = said.filter(|_| own == usual);
+    let said = said.and_then(|said| said.trim().parse::<u32>().ok());
+    said.map_or(own, |said| said.clamp(*within.start(), *within.end()))
 }
 
 /// Where the registry of Homebrew is on this mirror, which may say it itself.
@@ -247,6 +257,19 @@ impl Ferro {
         !self.brew_settings().is_set("NO_AUTOREMOVE")
     }
 
+    /// How many packages of Homebrew are prepared at the same time.
+    pub(crate) fn brew_parallel(&self) -> usize {
+        let said = self.brew_settings().get("DOWNLOAD_CONCURRENCY");
+        // `auto` is what FERRO does.
+        number(self.config.download.parallel, 4, said, 1..=16) as usize
+    }
+
+    /// How many times what is downloaded is tried again.
+    pub(crate) fn brew_retries(&self) -> u32 {
+        let said = self.brew_settings().get("CURL_RETRIES");
+        number(self.config.download.retries, 3, said, 0..=10)
+    }
+
     /// Whether what is installed and asked for again is brought up to date.
     pub fn brew_install_upgrades(&self) -> bool {
         !self.brew_settings().is_set("NO_INSTALL_UPGRADE")
@@ -278,6 +301,19 @@ impl Ferro {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_homebrew_was_told_counts_when_ferro_was_told_nothing() {
+        let usual = ferro_config::Config::default().download;
+        assert_eq!((usual.parallel, usual.retries), (4, 3));
+        let of = |own, said| number(own, 4, said, 1..=16);
+        assert_eq!(of(4, None), 4);
+        assert_eq!(of(4, Some("8")), 8);
+        assert_eq!(of(4, Some("0")), 1);
+        assert_eq!(of(4, Some("99")), 16);
+        assert_eq!(of(4, Some("auto")), 4);
+        assert_eq!(of(2, Some("8")), 2);
+    }
 
     #[test]
     fn packages_are_asked_where_homebrew_was_told() {

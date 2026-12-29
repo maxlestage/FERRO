@@ -61,6 +61,7 @@ mod stopping;
 mod takeover;
 mod taps;
 mod tapversions;
+mod tapwent;
 mod tested;
 mod tools;
 mod verify;
@@ -752,7 +753,7 @@ impl Ferro {
     fn patience(&self) -> DownloadOptions {
         DownloadOptions {
             timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
-            retries: self.config.download.retries,
+            retries: self.brew_retries(),
         }
     }
 

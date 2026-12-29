@@ -62,7 +62,7 @@ runs it on the three machines, every Tuesday and by hand:
 1. `plan`: each official formula that has a `[source]` is brought to the latest release of its
    project. Those that lack an archive for a machine are to be compiled, on each one.
 2. `make`, on each machine: `ferro reproduce --pack`. An archive that asks for a glibc newer than
-   2.35 is thrown away.
+   2.35, or for a macOS newer than 11, is thrown away.
 3. The archives are signed, and [`pages.yml`](../../.github/workflows/pages.yml) publishes them under
    `dl/made/`. A deployment replaces the whole site: `keep` first takes back all those that are there,
    and nothing is deployed when one is missing or changed. They stay for good: a FERRO

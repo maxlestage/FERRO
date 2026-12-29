@@ -1271,6 +1271,9 @@ pub enum BrewCommand {
         /// Leave their commands out of the prefix: `ferro brew link` puts them there later
         #[arg(long, conflicts_with = "last_intel")]
         skip_link: bool,
+        /// Leave what finishes their installation for later: `ferro brew postinstall` does it
+        #[arg(long)]
+        skip_post_install: bool,
         /// On an Intel Mac, also take what Homebrew no longer compiles for these Macs, at
         /// the last version it compiled: nothing corrects it any more
         #[arg(long)]
@@ -1624,7 +1627,12 @@ pub enum BrewCommand {
         state: Option<String>,
     },
     /// Where Homebrew's own code is, or a source added to it (also `--repository`)
-    Repository { tap: Option<String> },
+    Repository {
+        tap: Option<String>,
+        /// Where its sources are (also `ferro brew --taps`)
+        #[arg(long, conflicts_with = "tap")]
+        taps: bool,
+    },
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
     Version,
     /// The sources of packages other than Homebrew's own, or add one (`acme/tools`): what it

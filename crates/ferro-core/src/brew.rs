@@ -1219,7 +1219,10 @@ impl Ferro {
         let task = |step: &plan::Step| Task {
             name: step.formula.name.clone(),
             version: step.formula.version.clone(),
-            steps: step.formula.steps.clone(),
+            steps: match plan.steps_later.contains(&step.formula.name) {
+                true => Vec::new(),
+                false => step.formula.steps.clone(),
+            },
             url: match step.theirs() {
                 Some(theirs) => theirs.source.url().to_owned(),
                 None => (addresses.of(&step.formula, tag).into_iter())
@@ -1234,6 +1237,7 @@ impl Ferro {
         let mut after = After {
             unfinished: Unfinished::begin(&place.prefix, tasks.clone())?,
             caches: Caches::default(),
+            later: plan.steps_later.clone(),
         };
         let certificates = certificates(&plan.steps, place.tag.is_linux());
         let mut placed: Vec<Placed> = Vec::new();
@@ -1674,7 +1678,7 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<(Vec<Staged>, Failed), Error> {
         let count = plan.steps.len();
-        let parallel = (self.config.download.parallel as usize).clamp(1, count.max(1));
+        let parallel = self.brew_parallel().clamp(1, count.max(1));
         let downloader = self.downloader()?;
         let cache = ArtifactCache::new(self.paths.cache());
         let cache = self.config.cache.enabled.then_some(cache);
@@ -1959,7 +1963,9 @@ impl Ferro {
         let home = home();
         let notes = &mut placed.package.notes;
         let context = Context::new(prefix, &placed.keg, linux);
-        match steps::run_sharing(&context, &formula.steps, &mut after.caches) {
+        let later = after.later.contains(&formula.name);
+        let last = if later { &[][..] } else { &formula.steps };
+        match steps::run_sharing(&context, last, &mut after.caches) {
             Ok(messages) => notes.extend(messages),
             Err(error) => {
                 notes.push(step_note(&formula.name, &error));
@@ -2640,6 +2646,8 @@ struct Placed {
 struct After {
     unfinished: Unfinished,
     caches: Caches,
+    /// Those whose last steps are not to be run.
+    later: Vec<String>,
 }
 
 /// Where `ca-certificates` is in a plan, and the `openssl` after which its step is to

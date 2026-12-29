@@ -863,6 +863,39 @@ fn skip_link_leaves_the_commands_of_a_package_out_of_the_prefix() {
 }
 
 #[test]
+fn skip_post_install_leaves_the_last_steps_for_later() {
+    let Some(world) = World::new() else { return };
+    let made = |name: &str| {
+        let directory = json!({ "path": name, "base": "var" });
+        json!({ "type": "mkdir_p", "path": directory })
+    };
+    let with = |name: &str, needs: &[&str]| BrewFormula {
+        steps: vec![made(name)],
+        ..world.formula(name, "1", needs)
+    };
+    world.write(
+        2,
+        vec![
+            with("half", &["whole"]),
+            with("whole", &[]),
+            world.formula("bare", "1", &[]),
+        ],
+    );
+    let there = |name: &str| world.dir.path().join("prefix/var").join(name).is_dir();
+    let (good, out, err) = world.ferro("brew install --skip-post-install half bare");
+    let all = out + &err;
+    assert!(good, "{all}");
+    // What it needs is finished.
+    assert!(there("whole") && !there("half"), "{all}");
+    assert!(all.contains("`ferro brew postinstall half`"), "{all}");
+    // Nothing takes it for one that was interrupted.
+    world.ok("brew uninstall bare");
+    assert!(!there("half"));
+    world.ok("brew postinstall half");
+    assert!(there("half"));
+}
+
+#[test]
 fn deps_says_what_needs_what_as_graphviz_reads_it() {
     let Some(world) = World::new() else { return };
     let formula = |name: &str, needs: &[&str]| world.formula(name, "1", needs);

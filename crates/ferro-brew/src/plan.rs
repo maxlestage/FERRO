@@ -91,6 +91,8 @@ pub struct Plan {
     /// and theirs in the catalog, under which they go on.
     pub renames: Vec<(String, String)>,
     pub warnings: Vec<String>,
+    /// Those whose last steps (`post_install`) are left for later, as asked.
+    pub steps_later: Vec<String>,
 }
 
 impl Step {

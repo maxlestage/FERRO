@@ -23,6 +23,7 @@ use crate::brewcask::{CaskInfo, Ground};
 use crate::graph::Kind;
 use crate::othertap::full_name;
 use crate::tapversions::{Look, PARALLEL, TIME, TapOutdated};
+use crate::tapwent::{Gone, Went};
 use crate::{Error, Ferro};
 
 /// How long a file that was read serves again: a command asks for it several times.
@@ -49,6 +50,8 @@ pub(crate) struct Wanted {
     from: Option<String>,
     /// It is installed.
     here: bool,
+    /// Its tap said that this is its name now.
+    renamed: bool,
 }
 
 impl Wanted {
@@ -58,6 +61,7 @@ impl Wanted {
             name: name.to_owned(),
             from: None,
             here: false,
+            renamed: false,
         }
     }
 
@@ -67,6 +71,7 @@ impl Wanted {
             name: here.keg.name.clone(),
             from: here.receipt.formula_file().map(str::to_owned),
             here: true,
+            renamed: false,
         }
     }
 
@@ -259,7 +264,29 @@ impl Ferro {
         let (at, content) = match answer {
             Some(Small::Found { at, content }) => (at, content),
             Some(Small::Absent) => {
-                let why = format!("github.com/{repository} has no public file of this name");
+                let gone = Gone {
+                    repository: &repository,
+                    name,
+                    sort: sort.unwrap_or(Sort::Formula),
+                };
+                let went = match wanted.renamed {
+                    false => self.brew_tap_went(&[gone])?.pop().flatten(),
+                    true => None,
+                };
+                let why = match went {
+                    // As for Homebrew: it is what was asked for.
+                    Some(Went::Renamed(new)) if !wanted.here => {
+                        let new = Wanted {
+                            renamed: true,
+                            ..Wanted::new(tap, &new)
+                        };
+                        let file = self.brew_tap_file(&new, sort)?;
+                        files().insert(key, (Instant::now(), Ok(file.clone())));
+                        return Ok(file);
+                    }
+                    Some(went) => went.told(tap, name, wanted.here),
+                    None => format!("github.com/{repository} has no public file of this name"),
+                };
                 files().insert(key, (Instant::now(), Err(why.clone())));
                 return Err(wanted.refused(why).into());
             }
@@ -589,6 +616,7 @@ impl Ferro {
                 }
                 Wanted {
                     here: true,
+                    renamed: false,
                     ..Wanted::new(tap, &here.token)
                 }
             }

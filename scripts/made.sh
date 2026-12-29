@@ -76,6 +76,15 @@ glibc() {
     tar xzf "$1" -O | strings | sed -n 's/^GLIBC_\([0-9][0-9.]*\)$/\1/p' | sort -V | tail -n 1
 }
 
+# The newest macOS that the programs of an archive ask for.
+macos() {
+    there=$(mktemp -d)
+    tar xzf "$1" -C "$there"
+    find "$there" -type f -exec otool -l {} + 2> /dev/null |
+        awk '$1 == "minos" { print $2 }' | sort -V | tail -n 1
+    rm -rf "$there"
+}
+
 make_() {
     machine=$(here)
     mkdir -p "$3"
@@ -90,14 +99,15 @@ make_() {
             failed=1
             continue
         fi
-        if [ "$os" = linux ]; then
-            needs=$(glibc "$archive")
-            echo "$name $version asks for glibc ${needs:-none}"
-            if [ "$(printf '%s\n2.35\n' "${needs:-0}" | sort -V | tail -n 1)" != 2.35 ]; then
-                echo "::warning::$name $version asks for glibc $needs, newer than 2.35"
-                rm -f "$archive"
-                failed=1
-            fi
+        case "$os" in
+            linux) what=glibc most=2.35 needs=$(glibc "$archive") ;;
+            *) what=macOS most=11.0 needs=$(macos "$archive") ;;
+        esac
+        echo "$name $version asks for $what ${needs:-none}"
+        if [ "$(printf '%s\n%s\n' "${needs:-0}" "$most" | sort -V | tail -n 1)" != "$most" ]; then
+            echo "::warning::$name $version asks for $what $needs, newer than $most"
+            rm -f "$archive"
+            failed=1
         fi
     done < "$2"
     return $failed
