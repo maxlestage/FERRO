@@ -83,7 +83,7 @@ fn in_words(text: &str) -> Option<(&'static str, bool)> {
 }
 
 /// An error and what it comes from.
-fn describe(error: &dyn std::error::Error) -> String {
+pub(crate) fn describe(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

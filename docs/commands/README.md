@@ -2495,6 +2495,7 @@ ferro brew deps --union --topological a b    # what either needs, in the order o
 ferro brew deps --missing wget               # what would come with it
 ferro brew uses --recursive openssl@3        # what stops working without it
 ferro brew uses --all jq                     # the same in the whole catalog
+ferro brew deps --include-build --annotate jq   # also what Homebrew compiles it with
 ferro brew desc --search 'web server'        # in the names and the descriptions
 ferro brew search '/^python@/'               # a regular expression
 ferro brew install --only-dependencies wget  # what it needs, and not it
@@ -2506,15 +2507,15 @@ ferro brew services run redis                # for now: not at the next login
 |---|---|
 | `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
 | `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite` |
-| `info` | `--sizes`: the place that packages and applications take, those named or all of them |
+| `info` | Without a name: how many packages there are, and their room; `--sizes`: the place that packages and applications take, those named or all of them |
 | `alias` | `--edit` |
 | `commands` | `--include-aliases` |
 | `outdated`, `upgrade` | `--vulnerable`: only the packages with a known vulnerability, `--severity high` from that rating on (one that nobody rated counts); those of which nothing can be told are named and left out. `--minimum-version 3.2 openssl@3`: only if the one installed is older |
 | `upgrade` | `--no-quit`: applications that are open are not closed |
 | `list` | `--versions`, `--pinned`, `--multiple`, `--full-name`, `--installed-on-request`, `--no-installed-on-request`, `--poured-from-bottle`, `--built-from-source`, `-t` (the last installed first), `-r` (in the opposite order) |
 | `leaves` | `--installed-on-request`, `--installed-as-dependency` |
-| `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name` |
-| `uses` | Of several packages, what needs them all; `--recursive`, `--missing`, `--all`. Among what is installed, unless `--all` or `--missing` says otherwise; under the name `brew`, as Homebrew: among the whole catalog unless `--installed` does, and then through other packages even without `--recursive` |
+| `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name`; `--include-build` and `--include-test`: with what it takes to compile them, which FERRO never installs, or to test them; `--annotate` says which are only for that |
+| `uses` | Of several packages, what needs them all; `--recursive`, `--missing`, `--all`. Among what is installed, unless `--all` or `--missing` says otherwise; under the name `brew`, as Homebrew: among the whole catalog unless `--installed` does, and then through other packages even without `--recursive`; `--include-build`, `--include-test` |
 | `desc` | `--search`, `--name`, `--description`: words, or `/a regular expression/` |
 | `search` | Words, or `/a regular expression/` for the names; `--desc` |
 | `outdated`, `upgrade` | `--greedy`, `--greedy-latest`, `--greedy-auto-updates` |
@@ -2525,14 +2526,13 @@ ferro brew services run redis                # for now: not at the next login
 
 Options that ask for what FERRO always does (`--force-bottle`, `--no-ask`, `cleanup -s`) are
 accepted. Those that ask for what it does not do are refused, and the reason is told:
-`--build-from-source` and `--HEAD`, as FERRO compiles no formula of Homebrew, or `deps
---include-build`, as the catalog says only what a package needs to run.
+`--build-from-source` and `--HEAD`, for instance, as FERRO compiles no formula of Homebrew.
 
 | JSON | What it is |
 |---|---|
 | `--json` | FERRO's own answer, as for every command |
 | `services --json` | With the words of `brew services` too: `name`, `status`, `user`, `file`, `running`, `pid`, `exit_code` |
-| `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts written for it (`--installed` for all) |
+| `info --json=v1`, `info --json=v2` | The document of `brew info`, for scripts and applications written for it, with every field it has (`--installed` for all) |
 | `outdated --json=v1`, `outdated --json=v2` | The document of `brew outdated` |
 
 Some applications run a program of their vendor, or need the administrator, when they are

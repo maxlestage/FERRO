@@ -193,6 +193,11 @@ fn left_without(prefix: &Prefix, placed: &mut [Placed]) {
 impl Ferro {
     // ----- Where they are ----------------------------------------------------------------
 
+    /// The system of the catalog.
+    pub fn brew_catalog_tag(&self) -> Result<Tag, Error> {
+        self.brew_tag()
+    }
+
     pub(crate) fn brew_tag(&self) -> Result<Tag, Error> {
         if !self.brew_enabled() {
             return Err(Error::HomebrewDisabled);

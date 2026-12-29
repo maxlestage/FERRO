@@ -26,7 +26,7 @@ mod small;
 pub use mirror::{Mirror, MirrorState};
 pub use small::Small;
 
-use reason::failure;
+use reason::{describe, failure};
 
 /// The target of what is logged when a download failed and is tried again: true for now only.
 pub const AGAIN: &str = "ferro_downloader::again";
@@ -423,7 +423,7 @@ fn client(
         .referer(false)
         .redirect(redirects)
         .build()
-        .map_err(|e| DownloadError::Setup(e.to_string()))
+        .map_err(|e| DownloadError::Setup(describe(&e)))
 }
 
 #[derive(Debug)]
@@ -457,7 +457,7 @@ impl Downloader {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|e| DownloadError::Setup(e.to_string()))?;
+            .map_err(|e| DownloadError::Setup(describe(&e)))?;
         Ok(Downloader {
             client: client(options.timeout, secure(), &proxies)?,
             direct: client(options.timeout, reqwest::redirect::Policy::none(), &proxies)?,

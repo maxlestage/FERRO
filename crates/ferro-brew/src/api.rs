@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::published::{Named, Published};
 use crate::{BrewError, CaskEntry, Tag, tag, version};
 
 /// Where the catalogs are.
@@ -212,6 +213,8 @@ pub struct Catalog {
     /// The version of Homebrew that made it.
     pub homebrew_version: String,
     pub formulas: Vec<BrewFormula>,
+    /// What else is said of each.
+    pub published: BTreeMap<String, Published>,
     /// Another name of a formula, and its name.
     pub aliases: BTreeMap<String, String>,
     /// The former name of a formula, and its name now.
@@ -279,7 +282,7 @@ pub(crate) fn shown(text: &str) -> String {
 }
 
 /// A list, or a single value as a list of one.
-fn list(value: Option<&Value>) -> Vec<&Value> {
+pub(crate) fn list(value: Option<&Value>) -> Vec<&Value> {
     match value {
         Some(Value::Array(items)) => items.iter().collect(),
         Some(value) => vec![value],
@@ -374,18 +377,29 @@ fn license(value: &Value, nested: bool) -> Option<String> {
 /// A dependency entry: its name, and whether it is needed to run. `None` for a
 /// requirement (a system, a processor, Xcode), which is not a package.
 fn dependency(entry: &Value) -> Option<(String, bool)> {
+    let Named { name, tags } = declared(entry)?;
+    let run = |tag: &String| !matches!(tag.as_str(), "build" | "test" | "optional");
+    let run = tags.iter().all(run);
+    Some((name, run))
+}
+
+/// The same, with its tags.
+pub(crate) fn declared(entry: &Value) -> Option<Named> {
     match entry {
         Value::String(name) => match decode(name) {
             (true, _) => None,
-            (false, name) => Some((name.to_owned(), true)),
+            (false, name) => Some(Named {
+                name: name.to_owned(),
+                tags: Vec::new(),
+            }),
         },
         Value::Object(map) => {
             // The name, then its kinds; other keys are bounds (`:since`).
-            let (name, kinds) = map.iter().find(|(key, _)| !key.starts_with(':'))?;
-            let run = !texts(Some(kinds))
-                .iter()
-                .any(|kind| matches!(kind.as_str(), "build" | "test" | "optional"));
-            Some((decode(name).1.to_owned(), run))
+            let (name, tags) = map.iter().find(|(key, _)| !key.starts_with(':'))?;
+            Some(Named {
+                name: decode(name).1.to_owned(),
+                tags: texts(Some(tags)),
+            })
         }
         _ => None,
     }
@@ -610,7 +624,11 @@ impl Catalog {
                 Err("this name cannot be a package's".to_owned())
             };
             match read {
-                Ok(formula) => catalog.formulas.push(formula),
+                Ok(formula) => {
+                    let published = Published::of(value);
+                    catalog.published.insert(name.clone(), published);
+                    catalog.formulas.push(formula);
+                }
                 Err(problem) => {
                     catalog.problems.push(format!("{name}: {problem}"));
                     catalog.unread.insert(name.clone());

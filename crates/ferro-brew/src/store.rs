@@ -113,7 +113,8 @@ impl Store {
         let current = self.open()?;
         let record = self.file("etag");
         let known = current
-            .is_some()
+            .as_ref()
+            .is_some_and(|current| !current.is_dated())
             .then(|| fs::read_to_string(&record).ok())
             .flatten()
             .map(|record| record.strip_prefix(GONE).unwrap_or(&record).to_owned())
@@ -171,6 +172,12 @@ impl Store {
     /// that it is the one that is published.
     pub fn is_mirrored(&self) -> bool {
         fs::read_to_string(self.file("etag")).is_ok_and(|record| record == MIRROR)
+    }
+
+    /// Whether an earlier FERRO made the one that is here, with less in it.
+    pub fn is_dated(&self) -> bool {
+        let here = self.open().ok().flatten();
+        here.is_some_and(|here| here.is_dated())
     }
 
     /// Whether none was published the last time it was looked at.
@@ -264,7 +271,11 @@ impl Store {
             true => self.checked(Some(MIRROR)).map(|()| refreshed),
             false => Ok(refreshed),
         };
-        if current.is_some_and(|c| catalog.generated_at <= c.generated_at()) {
+        let is_new = |here: &Index| {
+            let same = catalog.generated_at == here.generated_at();
+            catalog.generated_at > here.generated_at() || same && here.is_dated()
+        };
+        if !current.is_none_or(is_new) {
             return record(Refreshed::NotNewer);
         }
         // First: what it names would no longer be the one that is here.

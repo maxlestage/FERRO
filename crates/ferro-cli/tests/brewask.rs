@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use ferro_core::homebrew::cask::CaskEntry;
+use ferro_core::homebrew::published::Published;
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
 use ferro_testkit::{TempDir, TestServer};
 use serde_json::{Value, json};
@@ -161,6 +162,22 @@ impl World {
                     ..formula("other", "Compression program", &["lib"])
                 },
             ],
+            // `app` is compiled with `other` and `maker`, and tested with `base`.
+            published: [
+                (
+                    "app",
+                    json!(["lib", { "other": ":build" }, { "maker": ":build" }, { "base": ":test" }]),
+                ),
+                (
+                    "other",
+                    json!(["lib", { "shaper": [":build", ":test"] }, { "app": ":build" }]),
+                ),
+            ]
+            .map(|(name, needs)| {
+                let raw = json!({ "stable_dependencies": needs });
+                (name.to_owned(), Published::of(&raw))
+            })
+            .into(),
             casks: vec![
                 cask("viewer", "latest", json!({ "formulas": ["app"] })),
                 cask("suite", "3", json!({ "casks": ["viewer"] })),
@@ -221,6 +238,29 @@ fn what_packages_need_is_answered_as_homebrew_does() {
         ("deps --topological app", "base, lib"),
         ("deps -n suite", "base, lib, app, viewer"),
         ("deps viewer", "app, base, lib"),
+        // What it takes to compile it, and what it takes to compile that.
+        (
+            "deps --include-build app",
+            "base, lib, maker, other, shaper",
+        ),
+        (
+            "deps --include-build --annotate app",
+            "base, lib, maker [build], other [build], shaper [build] [test]",
+        ),
+        ("deps --include-build --direct app", "lib, maker, other"),
+        (
+            "deps --include-build --topological app",
+            "base, lib, shaper, other, maker",
+        ),
+        // How `other` is tested does not count for `app`.
+        ("deps --include-test app", "base, lib"),
+        ("deps --include-test other", "base, lib, shaper"),
+        ("deps --1 app", "lib"),
+        (
+            "deps --tree --include-build app",
+            "app, ├── lib, │   └── base, ├── other, │   ├── lib, │   │   └── base, \
+             │   ├── shaper, │   └── app (CIRCULAR DEPENDENCY), └── maker",
+        ),
         ("deps --direct app", "lib"),
         ("deps -1 suite", "viewer"),
         // Of several: what they share, unless it is said otherwise.
@@ -247,6 +287,9 @@ fn what_packages_need_is_answered_as_homebrew_does() {
         ("uses lib base", ""),
         ("uses --recursive lib base", "app, viewer"),
         ("uses --all lib", "app, other"),
+        ("uses --all other", ""),
+        ("uses --all --include-build other", "app"),
+        ("uses --include-test base", "app, lib"),
         ("uses --eval-all viewer", "suite"),
         ("uses --missing --recursive base", "other, suite"),
         ("uses old", ""),
@@ -367,6 +410,11 @@ fn the_catalog_is_searched_as_homebrew_does() {
     ] {
         assert_eq!(world.brew(asked), answer, "{asked}");
     }
+    // Under its name, in two parts, the second even without anything.
+    let [out, _] = world.called(Some("1"), "desc -s app", 0);
+    assert_eq!(out, "==> Formulae\napp: Writes documents\n\n==> Casks\n");
+    let [out, _] = world.called(Some("1"), "desc lib app", 0);
+    assert_eq!(out, "app: Writes documents\nlib: Reads documents\n");
     let names = |asked: &str| {
         let [out, _] = world.said(asked, 0);
         let first = |line: &str| line.split_whitespace().next().unwrap().to_owned();
@@ -387,10 +435,7 @@ fn an_option_that_ferro_does_not_have_is_answered() {
         ("install -s other", "compiles none"),
         ("reinstall --build-from-source app", "compiles none"),
         ("install --cc=gcc-9 other", "compiles none"),
-        (
-            "deps --include-build app",
-            "nothing of what it takes to compile",
-        ),
+        ("deps --include-optional app", "without options"),
         ("search --debian app", "no other place"),
         ("vulns --fix-type=patch", "only in the sources"),
         ("reinstall --zap viewer", "ferro brew uninstall --zap"),
@@ -762,6 +807,8 @@ fn links_and_sizes_are_shown_before_anything_is_changed() {
     assert!(!bin.join("app").exists());
     assert_eq!(world.brew("unlink -n app"), "app is unlinked already.");
 
+    let said = world.brew("info");
+    assert!(said.starts_with("6 kegs, "), "{said}");
     let said = world.brew("info --sizes base app");
     let names: Vec<&str> = said
         .split(", ")

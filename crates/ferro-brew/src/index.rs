@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::api::{BrewFormula, Catalog};
 use crate::fs::alone;
+use crate::published::Published;
 use crate::{BrewError, CaskEntry, Tag, api, leaving};
 
 /// Changes with the tables below, or with what a formula or a cask holds. What is kept of
@@ -76,6 +77,8 @@ pub struct Index {
     generated_at: i64,
     homebrew_version: String,
     last: Option<Last>,
+    /// An earlier FERRO made it: what is in the table `published` is not there.
+    dated: bool,
 }
 
 /// The last catalog for Intel Macs, beside the one of today.
@@ -173,11 +176,17 @@ impl Index {
                 db.query_row("SELECT tag, generated_at, homebrew FROM catalog", [], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })?;
+            let dated = db.query_row(
+                "SELECT count(*) = 0 FROM sqlite_master WHERE name = 'published'",
+                [],
+                |r| r.get(0),
+            )?;
             Ok((found == tag.as_str()).then_some(Index {
                 db,
                 generated_at,
                 homebrew_version,
                 last: None,
+                dated,
             }))
         };
         // Damaged: as if it were not there, it is downloaded again.
@@ -363,6 +372,10 @@ impl Index {
     }
 
     /// When Homebrew made this catalog (seconds since 1970).
+    pub fn is_dated(&self) -> bool {
+        self.dated
+    }
+
     pub fn generated_at(&self) -> i64 {
         self.generated_at
     }
@@ -370,6 +383,21 @@ impl Index {
     /// The version of Homebrew that made this catalog.
     pub fn homebrew_version(&self) -> &str {
         &self.homebrew_version
+    }
+
+    /// What the catalog says of how `name` is made: nothing when [`Index::is_dated`].
+    pub fn as_published(&self, name: &str) -> Result<Published, BrewError> {
+        if self.dated {
+            return Ok(Published::default());
+        }
+        let query = "SELECT data FROM published WHERE name = ?1";
+        let data = self.db.query_row(query, [name], |r| r.get::<_, Vec<u8>>(0));
+        let data = data
+            .optional()
+            .map_err(|e| BrewError::Catalog(e.to_string()))?;
+        Ok(data
+            .and_then(|data| Published::unpacked(&data))
+            .unwrap_or_default())
     }
 
     pub fn len(&self) -> Result<usize, BrewError> {
@@ -848,7 +876,8 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
          ) WITHOUT ROWID;
          CREATE TABLE cask_other_name (
              name TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL
-         ) WITHOUT ROWID;",
+         ) WITHOUT ROWID;
+         CREATE TABLE published (name TEXT PRIMARY KEY, data BLOB NOT NULL);",
     )?;
     let transaction = db.transaction()?;
     {
@@ -872,6 +901,13 @@ fn fill(path: &Path, catalog: &Catalog, tag: &Tag) -> rusqlite::Result<()> {
             for executable in &f.executables {
                 command.execute([executable, &f.name])?;
             }
+        }
+        let mut published = transaction.prepare("INSERT INTO published VALUES (?1,?2)")?;
+        for (name, one) in &catalog.published {
+            let data = one
+                .packed()
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            published.execute(rusqlite::params![name, data])?;
         }
         let mut other =
             transaction.prepare("INSERT OR IGNORE INTO other_name VALUES (?1,?2,?3)")?;
@@ -955,6 +991,28 @@ mod tests {
                 .is_none()
         );
         (dir, index)
+    }
+
+    /// Without what it takes to compile a package, and good for all the rest.
+    #[test]
+    fn the_catalog_of_an_earlier_version_goes_on() {
+        let (dir, index) = index();
+        assert!(!index.is_dated());
+        assert_ne!(
+            index.as_published("openssl@4").unwrap(),
+            Published::default()
+        );
+        let tag = Tag::of(Platform::new(Os::Linux, Arch::X86_64), None).unwrap();
+        let path = dir.path().join("catalog/linux.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE published").unwrap();
+        let before = Index::open(&path, &tag).unwrap().unwrap();
+        assert!(before.is_dated());
+        assert_eq!(before.len().unwrap(), index.len().unwrap());
+        assert_eq!(
+            before.as_published("openssl@4").unwrap(),
+            Published::default()
+        );
     }
 
     #[test]
