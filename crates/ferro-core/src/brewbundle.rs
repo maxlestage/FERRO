@@ -89,6 +89,16 @@ fn is_on(state: &State) -> bool {
     matches!(state, State::Running { .. } | State::Scheduled)
 }
 
+/// The options of `brew install` with which a compiled package is the same as without them.
+const SAME: [&str; 6] = [
+    "force",
+    "force-bottle",
+    "ignore-dependencies",
+    "overwrite",
+    "quiet",
+    "verbose",
+];
+
 impl Ferro {
     /// Where a Brewfile is: the one named, the one of the user, or that of the
     /// current directory.
@@ -188,15 +198,18 @@ impl Ferro {
                 }
                 continue;
             };
-            if !entry.args.is_empty() {
+            let installed = self.brew_installed(name)?;
+            // How it was compiled is not looked at once it is there, by Homebrew either.
+            let args = entry.args.iter().map(String::as_str);
+            let compiled: Vec<&str> = args.filter(|arg| !SAME.contains(arg)).collect();
+            if installed.is_none() && !compiled.is_empty() {
                 let what = format!(
                     "{name}: compiled with {}, and FERRO installs compiled packages",
-                    entry.args.join(", ")
+                    compiled.join(", ")
                 );
                 gap(entry.line, what, false);
                 continue;
             }
-            let installed = self.brew_installed(name)?;
             let old = installed
                 .as_ref()
                 .and_then(|i| outdated.iter().find(|o| o.name == i.keg.name));

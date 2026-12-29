@@ -104,6 +104,9 @@ pub struct BrewDone {
     /// Its commands are in the prefix.
     pub linked: bool,
     pub commands: Vec<String>,
+    /// A step that comes after its files failed, or a cache it needs: a note says which.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfinished: bool,
     /// What the user should know: a file kept beside theirs, a step that failed.
     pub notes: Vec<String>,
     /// What Homebrew says about using it.
@@ -1282,6 +1285,7 @@ impl Ferro {
             let wants = |p: &&mut Placed| failed.packages.contains(&p.package.name);
             if let Some(package) = placed.iter_mut().rev().find(wants) {
                 package.package.notes.push(note);
+                package.package.unfinished = true;
             }
         }
         let packages: Vec<_> = placed.iter().map(|p| &p.keg).zip(tasks).collect();
@@ -1868,6 +1872,7 @@ impl Ferro {
             on_request: step.on_request,
             linked,
             commands,
+            unfinished: false,
             notes,
             caveats: formula
                 .caveats
@@ -1897,7 +1902,10 @@ impl Ferro {
         let context = Context::new(prefix, &placed.keg, linux);
         match steps::run_sharing(&context, &formula.steps, &mut after.caches) {
             Ok(messages) => notes.extend(messages),
-            Err(error) => notes.push(step_note(&formula.name, &error)),
+            Err(error) => {
+                notes.push(step_note(&formula.name, &error));
+                placed.package.unfinished = true;
+            }
         }
         let installed = prefix.installed(&formula.name);
         notes.extend(installed.and_then(|installed| lacking(prefix, &installed)));

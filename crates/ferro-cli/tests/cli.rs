@@ -2855,7 +2855,7 @@ fn a_command_about_homebrew_has_one_answer_in_json() {
         "brew list tool other",
         "brew list --versions tool other",
         "brew pin tool other",
-        "brew unpin tool",
+        "brew unpin tool other",
         "brew unlink tool other",
         "brew link tool other",
         "brew shellenv bash",

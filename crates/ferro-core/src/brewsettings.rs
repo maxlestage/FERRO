@@ -32,6 +32,7 @@ const FOLLOWED: [&str; 34] = [
     "FORBIDDEN_TAPS",
     "FORBID_CASKS",
     "INSTALL_BADGE",
+    "NO_AUTOREMOVE",
     "NO_AUTO_UPDATE",
     "NO_CLEANUP_FORMULAE",
     "NO_COLOR",
@@ -47,7 +48,6 @@ const FOLLOWED: [&str; 34] = [
     "ALLOWED_TAPS",
     "NO_INSTALL_UPGRADE",
     "NO_ANALYTICS",
-    "NO_AUTOREMOVE",
     "NO_INSTALL_CLEANUP",
 ];
 
@@ -212,6 +212,12 @@ impl Ferro {
         let last = (!alone(settings)).then(|| url.to_owned());
         let vendor = last.is_some();
         (first.into_iter().chain(last).collect(), vendor)
+    }
+
+    /// Whether what nothing needs any more goes with the packages that are uninstalled, when it
+    /// is done as Homebrew does.
+    pub fn brew_autoremoves(&self) -> bool {
+        !self.brew_settings().is_set("NO_AUTOREMOVE")
     }
 
     /// Whether an application is also upgraded when it updates itself, or has no version.

@@ -249,6 +249,9 @@ ferro brew bundle exec -- make          # finds what the file lists before anyth
 eval "$(ferro brew bundle env)"         # the same in this shell
 ```
 
+- **`args:` holds for what is not there yet**, as for Homebrew. `force`, `overwrite` and the like
+  change nothing to a compiled package; one to be compiled (`HEAD`, `build-from-source`) is left to
+  you.
 - **`add` and `remove` leave the rest of the file as you wrote it.** A package or an application
   that Homebrew does not have is not added. An entry that shares its line with something else is
   left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,
@@ -308,6 +311,8 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
 - errors begin with `Error:` and warnings with `Warning:`. A package that others need is refused
   with who needs it (`because it is required by glib, which is currently installed`), and a
   command that `brew` does not have is an `Unknown command`;
+- `uninstall` also removes what came with a package and that nothing needs any more, unless
+  `HOMEBREW_NO_AUTOREMOVE` is set; `ferro uninstall` leaves it, and says so;
 - `cleanup` says what it frees, `autoremove` what goes, `services` the label of what it starts or
   stops, and `doctor` only what is to be looked at, or `Your system is ready to brew.`;
 - `brew home`, `brew source` and `brew docs` open the page (with `HOMEBREW_BROWSER`, else
@@ -421,6 +426,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_NO_AUTOREMOVE` | Under the name of `brew`: `uninstall` leaves what came with a package, even when nothing needs it any more |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
 
 - What a mirror sends is checked as ever: the catalog is signed by Homebrew and has the digest
@@ -435,8 +441,9 @@ config` shows what they say, and what is `for Homebrew only`.
 - It does not upgrade a database across versions that cannot read its files
   (PostgreSQL, MySQL, MariaDB). The package is held, and FERRO names the one that
   continues it.
-- It does not upgrade a pinned package, nor touch one compiled here or that comes from
-  another source.
+- It does not upgrade a pinned package or application, nor uninstall it (or anything that is to
+  go with it) before `ferro unpin`, unless `ferro brew uninstall --force` says so; and it does not
+  touch one compiled here or that comes from another source.
 - It does not work as root in a prefix that belongs to another user, and never runs
   `sudo` without showing the command. Each one is shown just before it runs, whole, with
   the paths it is given, on standard error: also with `--quiet`, and as

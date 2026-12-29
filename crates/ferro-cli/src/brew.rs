@@ -1393,7 +1393,7 @@ pub fn agree_removal(
     out: &Output,
 ) -> Result<Option<Accepted>, Error> {
     put_right(ferro, false, out)?;
-    let (_, casks) = cask::split_installed(ferro, names, kind)?;
+    let (_, casks) = to_remove(ferro, names, kind, removal)?;
     cask::agree_removal(ferro, &casks, removal, out)
 }
 
@@ -1461,8 +1461,67 @@ fn to_remove(
             let name = ferro.brew_name(name);
             name.is_ok_and(|name| there.installed(&name).is_some())
         });
+    } else {
+        not_pinned(ferro, &packages, &casks)?;
     }
     Ok((packages, casks))
+}
+
+/// Whoever pinned a package wants it as it is: nothing is removed when one of them is.
+fn not_pinned(ferro: &Ferro, packages: &[String], casks: &[String]) -> Result<(), Error> {
+    let mut held = Vec::new();
+    for name in packages {
+        let here = ferro.brew_installed(name)?;
+        held.extend(here.and_then(|here| Some((here.keg.name, here.pinned?))));
+    }
+    for name in casks {
+        let here = ferro.cask_installed(name)?;
+        held.extend(here.and_then(|here| Some((here.token, here.pinned?))));
+    }
+    if held.is_empty() {
+        return Ok(());
+    }
+    let each = held.iter().map(|(name, version)| match as_brew() {
+        true => format!("{name} is pinned. You must unpin it to uninstall."),
+        false => format!("{name} is kept at version {version}"),
+    });
+    let mut said = each
+        .collect::<Vec<_>>()
+        .join(if as_brew() { "\n" } else { ", " });
+    if !as_brew() {
+        let names: Vec<&str> = held.iter().map(|(name, _)| name.as_str()).collect();
+        let names = names.join(" ");
+        said = format!("{said}: `ferro unpin {names}` first");
+    }
+    Err(BrewError::Refused(said).into())
+}
+
+/// What came with packages that are gone, and that nothing needs any more: it goes too under the
+/// name of `brew`, as Homebrew does; otherwise it is told.
+fn orphans_go(ferro: &mut Ferro, out: &Output) -> Result<(), Error> {
+    let orphans = ferro.brew_orphans()?;
+    let orphans: Vec<String> = orphans.into_iter().map(|p| p.keg.name).collect();
+    if orphans.is_empty() || out.json {
+        return Ok(());
+    }
+    if !as_brew() {
+        let (are, them) = match orphans.len() {
+            1 => ("package is", "it"),
+            _ => ("packages are", "them"),
+        };
+        out.hint(&format!(
+            "{} {are} needed by nothing any more: `ferro autoremove` removes {them}.",
+            orphans.len()
+        ));
+        return Ok(());
+    }
+    if ferro.brew_autoremoves() {
+        brewsay::autoremove(&orphans, false, out);
+        let (removed, left) = ferro.brew_autoremove()?;
+        uninstalled(&removed, out);
+        out.left(&left);
+    }
+    Ok(())
 }
 
 /// Why something is not removed, in the words of `brew` under its name: programs that call it
@@ -1503,6 +1562,9 @@ pub fn remove(
         out.json(&json!({ "uninstalled": removed }));
     } else {
         out.summary(removed.len(), "removed");
+    }
+    if !packages.is_empty() || !casks.is_empty() {
+        orphans_go(ferro, out)?;
     }
     Ok(())
 }
@@ -1792,6 +1854,7 @@ pub fn install(
                 ferro.brew_install(&plan, asked.force, out)
             })?
         };
+        out.unfinished(done.iter().filter(|package| package.unfinished));
         if !asked.dry_run && !out.json {
             let nothing = done.is_empty() && mode == Mode::Upgrade;
             // The applications come after: what is said of all must be true of them too.

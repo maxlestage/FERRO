@@ -82,6 +82,7 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
     };
     let mut out = Output::new(cli.quiet, cli.json);
     let code = match answer(&mut cli, machine_policy, &mut out) {
+        Ok(code) if code == ExitCode::SUCCESS && out.is_unfinished() => ExitCode::FAILURE,
         Ok(code) => code,
         Err(ferro_core::Error::Stopped { .. }) => {
             out.stopped();

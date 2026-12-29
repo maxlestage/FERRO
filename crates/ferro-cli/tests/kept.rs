@@ -752,6 +752,83 @@ fn as_brew_a_package_is_installed_again_as_homebrew_does() {
     );
 }
 
+#[test]
+fn a_pinned_package_is_not_uninstalled() {
+    let Some(world) = World::new() else { return };
+    world.ok("brew pin server");
+    for asked in ["", " --dry-run"] {
+        let (good, out, err) = world.ferro(&format!("brew uninstall server library{asked}"));
+        let told = err.contains("server is kept at version 1: `ferro unpin server` first");
+        assert!(!good && told, "{out}{err}");
+    }
+    assert!(!world.ferro("uninstall server").0);
+    let (good, out, err) = world.brew("uninstall server");
+    let told = err.contains("server is pinned. You must unpin it to uninstall.");
+    assert!(!good && told, "{out}{err}");
+    // Nothing went, the one that is not pinned included.
+    let there = "library 1\nserver 1\n";
+    assert!(
+        world
+            .ok("brew list --versions --formula")
+            .starts_with(there)
+    );
+    world.ok("brew uninstall --force server");
+    assert_eq!(world.ok("brew list --pinned"), "");
+}
+
+#[test]
+fn as_brew_what_nothing_needs_any_more_goes_too() {
+    let Some(world) = World::new() else { return };
+    let library = || {
+        world
+            .ok("brew list --versions --formula")
+            .contains("library")
+    };
+    world.ok("brew uninstall server library");
+    world.ok("brew install server");
+    // FERRO tells it, and leaves it.
+    let (good, _, err) = world.ferro("brew uninstall server");
+    let told = "1 package is needed by nothing any more: `ferro autoremove` removes it.";
+    assert!(good && err.contains(told) && library(), "{err}");
+
+    let settings = world.dir.path().join(".homebrew");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("brew.env"), "HOMEBREW_NO_AUTOREMOVE=1\n").unwrap();
+    world.ok("brew install server");
+    let (good, out, err) = world.brew("uninstall server");
+    assert!(good && library(), "{out}{err}");
+    std::fs::remove_file(settings.join("brew.env")).unwrap();
+    world.ok("brew install server");
+    let (good, out, err) = world.brew("uninstall server");
+    assert!(good && !library(), "{out}{err}");
+    let told = "==> Autoremoving 1 unneeded formula:\nlibrary\n";
+    assert!(out.contains(told), "{out}");
+}
+
+/// Its files are there; whoever installs it in a script must know that it may not work.
+#[test]
+fn an_installation_whose_last_step_fails_says_so_by_its_code() {
+    let Some(world) = World::new() else { return };
+    let run = json!({ "type": "run", "command": { "base": "libexec", "path": "absent" } });
+    let half = BrewFormula {
+        steps: vec![run],
+        ..world.formula("half", "1", &[])
+    };
+    world.write(2, vec![half]);
+    let (good, out, err) = world.ferro("brew install half");
+    assert!(
+        !good && err.contains("what comes after its installation failed"),
+        "{out}{err}"
+    );
+    assert!(
+        out.contains("`ferro brew postinstall half` does it again"),
+        "{out}{err}"
+    );
+    assert!(world.ok("brew list --formula").contains("half"));
+    let (_, out, _) = world.ferro("brew reinstall half --json");
+    assert!(out.contains("\"unfinished\": true"), "{out}");
+}
+
 /// The lines by which programs follow an installation, and a service.
 #[test]
 fn as_brew_what_is_done_is_said_as_homebrew_does() {
