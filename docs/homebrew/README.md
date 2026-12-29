@@ -47,6 +47,10 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `--json=v2`), for the scripts that read it. `--cache` followed by names says where the
 download of each is kept, once it is there.
 
+Without `brew`, they are not commands of `ferro`, but for `remove`, `rm` and `ls`: it answers with
+the line to type, options included (`ferro deps jq`: `ferro brew deps jq`; `ferro install --cask zed`:
+`ferro brew install --cask zed`).
+
 `fetch` downloads packages and applications, checks them and keeps them in the cache, for an
 installation without a network; nothing is downloaded when one of those asked for cannot be
 installed here, or is refused by the policy. An application whose vendor's file has no SHA-256

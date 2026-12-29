@@ -23,6 +23,7 @@ mod complete;
 mod formula;
 mod general;
 mod graph;
+mod habits;
 mod here;
 mod interrupt;
 mod mirror;
@@ -77,7 +78,7 @@ pub fn run(arguments: Vec<OsString>, machine_policy: &Path) -> ExitCode {
     let mut cli = match Cli::try_parse_from(&words) {
         Ok(cli) => cli,
         Err(error) if brew::as_brew() => return brew::not_understood(&error, &words),
-        Err(error) => error.exit(),
+        Err(error) => habits::explained(error, &words).exit(),
     };
     let mut out = Output::new(cli.quiet, cli.json);
     let code = match answer(&mut cli, machine_policy, &mut out) {

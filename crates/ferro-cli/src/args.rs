@@ -151,7 +151,7 @@ pub enum Command {
         shell: crate::shell::Shell,
     },
     /// Remove installed packages (`name@version`: a version kept side by side)
-    #[command(arg_required_else_help = true)]
+    #[command(visible_aliases = ["remove", "rm"], arg_required_else_help = true)]
     Uninstall {
         #[arg(required = true)]
         packages: Vec<String>,
@@ -167,6 +167,7 @@ pub enum Command {
         yes: bool,
     },
     /// List the installed packages
+    #[command(visible_alias = "ls")]
     List {
         /// Show the versions
         #[arg(long)]

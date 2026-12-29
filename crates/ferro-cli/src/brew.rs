@@ -323,7 +323,7 @@ fn exec_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
 }
 
 /// Whether a word is a command of `brew` already, here or in Homebrew.
-fn is_command(word: &str) -> bool {
+pub fn is_command(word: &str) -> bool {
     // Those that `as_ferro` turns into others.
     let turned = [
         "up",
