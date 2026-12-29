@@ -346,7 +346,9 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   always so here are accepted (`--force-bottle`, `--retry`, `--no-wait`), and those about
   compiling, or about another system than this one, are refused. `list -l`, `deps --tree --prune`,
   `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
-- `brew vulns` takes `--severity`, `--fix-available`, `--no-fix-available` and
+- `brew deps --graph` writes the graph of what needs what, in the language of Graphviz, as with
+  `--dot`: Homebrew sends it to a web site that draws it, and FERRO sends it nowhere;
+- `brew vulns` takes `--brewfile`, `--severity`, `--fix-available`, `--no-fix-available` and
   `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
   sources, which FERRO does not read. One that nobody rated is never left out;
 - `brew vulns --json` has the form of Homebrew's, and exits with 1 when there are some. `complete`

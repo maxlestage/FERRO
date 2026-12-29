@@ -261,6 +261,11 @@ fn what_packages_need_is_answered_as_homebrew_does() {
             "app, ├── lib, │   └── base, ├── other, │   ├── lib, │   │   └── base, \
              │   ├── shaper, │   └── app (CIRCULAR DEPENDENCY), └── maker",
         ),
+        (
+            "deps --graph --direct --include-build app",
+            "digraph {,   \"app\" -> \"lib\",   \"app\" -> \"other\" [style = dotted] # :build,   \
+             \"app\" -> \"maker\" [style = dotted] # :build, }",
+        ),
         ("deps --direct app", "lib"),
         ("deps -1 suite", "viewer"),
         // Of several: what they share, unless it is said otherwise.

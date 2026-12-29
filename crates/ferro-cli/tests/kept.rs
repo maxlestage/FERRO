@@ -824,6 +824,80 @@ fn install_leaves_what_is_there_at_its_version_when_it_is_told_to() {
 }
 
 #[test]
+fn skip_link_leaves_the_commands_of_a_package_out_of_the_prefix() {
+    let Some(world) = World::new() else { return };
+    let prefix = world.dir.path().join("prefix");
+    let there = |path: &str| prefix.join(path).symlink_metadata().is_ok();
+    let publish = |version: &str| {
+        world.write(
+            2,
+            vec![
+                world.formula("server", version, &["library"]),
+                world.formula("library", version, &[]),
+                world.formula("more", version, &[]),
+                BrewFormula {
+                    conflicts: vec![("server".into(), "both have a server".into())],
+                    ..world.formula("rival", version, &["more"])
+                },
+            ],
+        );
+    };
+    publish("1");
+    let (good, _, err) = world.ferro("brew install rival");
+    assert!(!good && err.contains("it conflicts with server"), "{err}");
+    world.ok("brew install --skip-link rival");
+    assert!(there("opt/rival") && !there("bin/rival"));
+    // What it needs has its own.
+    assert!(there("bin/more"));
+    assert!(there("bin/server"));
+
+    // One that had its links loses them with the version they were of.
+    publish("2");
+    world.ok("brew install --skip-link server");
+    assert!(installed(&world).contains(&"server 2".to_owned()));
+    assert!(there("opt/server") && !there("bin/server") && there("bin/library"));
+    world.ok("brew link server");
+    assert!(there("bin/server"));
+}
+
+#[test]
+fn deps_says_what_needs_what_as_graphviz_reads_it() {
+    let Some(world) = World::new() else { return };
+    let formula = |name: &str, needs: &[&str]| world.formula(name, "1", needs);
+    world.write(
+        2,
+        vec![
+            formula("server", &["library", "more"]),
+            formula("library", &["base"]),
+            formula("more", &["base", "library"]),
+            formula("base", &[]),
+        ],
+    );
+    let all = [
+        "digraph {",
+        "  \"server\" -> \"library\"",
+        "  \"server\" -> \"more\"",
+        "  \"library\" -> \"base\"",
+        "  \"more\" -> \"base\"",
+        "  \"more\" -> \"library\"",
+        "}",
+        "",
+    ];
+    for asked in ["--graph", "--graph --dot", "--dot"] {
+        let said = world.ok(&format!("brew deps {asked} server"));
+        assert_eq!(said, all.join("\n"), "{asked}");
+    }
+    let said = world.ok("brew deps --graph --direct server");
+    assert_eq!(said, [&all[..3], &all[6..]].concat().join("\n"));
+    let said = world.json("brew deps --graph more library --json");
+    assert_eq!(
+        said,
+        json!({ "more": ["base", "library"], "base": [], "library": ["base"] })
+    );
+    assert!(!world.ferro("brew deps --graph --tree server").0);
+}
+
+#[test]
 fn a_pinned_package_is_not_uninstalled() {
     let Some(world) = World::new() else { return };
     world.ok("brew pin server");

@@ -86,7 +86,7 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
         }
     }
     let made = Made::of(ferro, options.include_build, options.include_test)?;
-    if asked.is_empty() && options.tree {
+    if asked.is_empty() && (options.tree || options.graph) {
         asked = ferro.brew_list()?.into_iter().map(|p| p.keg.name).collect();
         if asked.is_empty() {
             return Ok(());
@@ -94,6 +94,9 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
     }
     if asked.is_empty() {
         return deps_of_all(ferro, made.as_ref(), out);
+    }
+    if options.graph {
+        return graph(ferro, &asked, (kind, options.direct), made.as_ref(), out);
     }
     if options.tree {
         return trees(ferro, &asked, (kind, options.prune), made.as_ref(), out);
@@ -293,6 +296,21 @@ impl Made {
         Ok(all.filter(|name| seen.insert(name.clone())).collect())
     }
 
+    /// How Homebrew draws that `name` takes `need`, when it is not to run.
+    fn drawn(&self, name: &str, need: &str, test: bool) -> Result<&'static str, Error> {
+        let Some(formula) = self.index.get(name)? else {
+            return Ok("");
+        };
+        let all = self.direct(&formula, test)?;
+        let why = all.iter().find(|(other, _)| other == need);
+        Ok(match why.map(|(_, why)| (why.build, why.test)) {
+            Some((true, true)) => " [style = dotted, arrowhead = empty] # :build, :test",
+            Some((true, false)) => " [style = dotted] # :build",
+            Some((false, true)) => " [arrowhead = empty] # :test",
+            _ => "",
+        })
+    }
+
     fn annotated(&self, names: &[String]) -> Vec<String> {
         let why = self.why.borrow();
         let of = |name: &String| {
@@ -408,6 +426,95 @@ fn deps_of_all(ferro: &Ferro, made: Option<&Made>, out: &Output) -> Result<(), E
     Ok(())
 }
 
+/// What `name` needs itself, the packages and then the applications; the catalog says the rest.
+fn needs_itself(
+    ferro: &Ferro,
+    name: &str,
+    casks: &[String],
+    made: Option<&Made>,
+) -> Result<(String, Vec<String>, Vec<String>), Error> {
+    Ok(match casks.first() {
+        Some(cask) => {
+            let entry = ferro.cask_info(cask)?.cask;
+            (
+                entry.token,
+                entry.depends_on.formulas,
+                entry.depends_on.casks,
+            )
+        }
+        None => {
+            let formula = ferro.brew_info(name)?.formula;
+            let direct = match made {
+                Some(made) => made.direct_of(&formula.name, formula.dependencies, made.test)?,
+                None => formula.dependencies,
+            };
+            (formula.name, direct, Vec::new())
+        }
+    })
+}
+
+/// What needs what, as Graphviz reads it: each package once, before those it needs.
+fn graph(
+    ferro: &Ferro,
+    named: &[String],
+    (kind, only_direct): (&BrewKind, bool),
+    made: Option<&Made>,
+    out: &Output,
+) -> Result<(), Error> {
+    let index = ferro.brew_index().ok();
+    let mut edges: Vec<(String, Vec<String>)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut named = named.to_vec();
+    if as_brew() {
+        named.sort();
+    }
+    // The next one is the last: those a package needs come before what is beside it.
+    let mut next: Vec<(String, bool)> = named.iter().rev().map(|n| (n.clone(), true)).collect();
+    while let Some((name, is_named)) = next.pop() {
+        let (name, packages, casks) = match is_named {
+            true => {
+                let (_, casks) = cask::split(ferro, std::slice::from_ref(&name), kind)?;
+                needs_itself(ferro, &name, &casks, made)?
+            }
+            false if seen.contains(&name) => continue,
+            false => {
+                let direct = crate::brew::dependencies(ferro, index.as_ref(), &name)?;
+                let direct = match made {
+                    Some(made) => made.direct_of(&name, direct, false)?,
+                    None => direct,
+                };
+                (name, direct, Vec::new())
+            }
+        };
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if !only_direct {
+            next.extend(casks.iter().rev().map(|name| (name.clone(), true)));
+            next.extend(packages.iter().rev().map(|name| (name.clone(), false)));
+        }
+        edges.push((name, [packages, casks].concat()));
+    }
+    if out.json {
+        let all = edges.into_iter().map(|(name, needs)| (name, json!(needs)));
+        out.json(&all.collect::<serde_json::Map<_, _>>());
+        return Ok(());
+    }
+    out.line("digraph {");
+    for (name, needs) in &edges {
+        for need in needs {
+            let why = match made {
+                Some(made) => made.drawn(name, need, made.test && named.contains(name))?,
+                None => "",
+            };
+            out.line(&format!("  \"{name}\" -> \"{need}\"{why}"));
+        }
+    }
+    out.line("}");
+    out.hint("Graphviz draws it: add `| dot -Tsvg > graph.svg`.");
+    Ok(())
+}
+
 /// A tree for each of those that are named.
 fn trees(
     ferro: &Ferro,
@@ -420,25 +527,7 @@ fn trees(
     let mut said = Vec::new();
     for (at, name) in named.iter().enumerate() {
         let (_, casks) = cask::split(ferro, std::slice::from_ref(name), kind)?;
-        // What it needs itself; the catalog says the rest.
-        let (name, direct, casks) = match casks.first() {
-            Some(cask) => {
-                let entry = ferro.cask_info(cask)?.cask;
-                (
-                    entry.token,
-                    entry.depends_on.formulas,
-                    entry.depends_on.casks,
-                )
-            }
-            None => {
-                let formula = ferro.brew_info(name)?.formula;
-                let direct = match made {
-                    Some(made) => made.direct_of(&formula.name, formula.dependencies, made.test)?,
-                    None => formula.dependencies,
-                };
-                (formula.name, direct, Vec::new())
-            }
-        };
+        let (name, direct, casks) = needs_itself(ferro, name, &casks, made)?;
         let needs = |name: &str| match casks.iter().any(|cask| cask == name) {
             true => {
                 let needs = ferro.cask_info(name)?.cask.depends_on;

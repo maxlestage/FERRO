@@ -89,6 +89,7 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                     "--severity",
                     "--fix-available",
                     "--no-fix-available",
+                    "--brewfile",
                     "-d",
                     "--deps",
                     "--list-skipped",
@@ -100,7 +101,7 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
                     "--quiet",
                 ];
                 if let Some(option) =
-                    options.find(|a| !known.contains(a) && !a.starts_with("--severity="))
+                    options.find(|a| !known.contains(&a.split('=').next().unwrap_or_default()))
                 {
                     let option = option.split('=').next().unwrap_or_default();
                     let asked = format!("vulns {option}");
@@ -352,32 +353,56 @@ fn not_here(command: &str) -> Option<&'static str> {
         }
         "--env" | "sh" => "it gives a command the environment Homebrew makes for it",
         "as-brew-user" | "as-console-user" | "gist-logs" | "mcp-server" | "setup-ruby"
-        | "version-install" | "which-update" => "it is about Homebrew itself",
-        "audit"
+        | "update-report" | "vendor-install" | "version-install" | "which-update" => {
+            "it is about Homebrew itself"
+        }
+        "advisory-match"
+        | "audit"
         | "benchmark"
         | "bottle"
         | "bump"
         | "bump-cask-pr"
         | "bump-compatibility-version"
         | "bump-formula-pr"
+        | "bump-python-resources-pr"
         | "bump-revision"
         | "bump-unversioned-casks"
+        | "cask-ci"
         | "contributions"
         | "create"
         | "debugger"
+        | "determine-test-runners"
         | "developer"
+        | "dispatch-build-bottle"
         | "edit"
         | "extract"
         | "find-appcast"
+        | "formula-analytics"
+        | "formula-python-resources"
+        | "generate-advisories-api"
+        | "generate-analytics-api"
+        | "generate-bottle-ci-matrix"
+        | "generate-cask-api"
+        | "generate-cask-ci-matrix"
+        | "generate-cask-feeds"
         | "generate-cask-token"
+        | "generate-formula-api"
+        | "generate-formula-feeds"
+        | "generate-internal-api"
         | "generate-man-completions"
+        | "generate-vulns-advisories"
         | "generate-zap"
         | "install-bundler-gems"
         | "irb"
         | "lgtm"
         | "livecheck"
+        | "pr-automerge"
+        | "pr-publish"
+        | "pr-pull"
+        | "pr-upload"
         | "prof"
         | "readall"
+        | "release"
         | "rubocop"
         | "ruby"
         | "rubydoc"
@@ -390,8 +415,12 @@ fn not_here(command: &str) -> Option<&'static str> {
         | "typecheck"
         | "unbottled"
         | "unpack"
+        | "update-license-data"
+        | "update-maintainers"
         | "update-perl-resources"
+        | "update-portable-ruby"
         | "update-python-resources"
+        | "update-sponsors"
         | "update-test"
         | "vendor-gems" => {
             "it is for those who write Homebrew and its formulas; those of FERRO have `ferro \
@@ -498,13 +527,9 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
             | "--skip-recommended"
             | "--HEAD",
         ) => "a package is compiled already, without options, at its last version",
-        ("deps", "--graph" | "--dot") => "`--tree` shows what needs what",
         ("install", "--ignore-dependencies" | "--skip-cask-deps")
         | ("reinstall" | "upgrade", "--skip-cask-deps") => {
             "a package without what it needs does not work"
-        }
-        ("install", "--skip-link") => {
-            "`ferro brew unlink` takes the commands of a package out of the prefix"
         }
         ("install", "--skip-post-install") => "a package that is not finished may not work",
         (
@@ -588,6 +613,7 @@ pub fn run(
             last_intel,
             only_dependencies,
             as_dependency,
+            skip_link,
             casks,
         } => {
             let options = Asked {
@@ -595,6 +621,7 @@ pub fn run(
                 dry_run: *dry_run,
                 only_dependencies: *only_dependencies,
                 as_dependency: *as_dependency,
+                skip_link: *skip_link,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -1688,6 +1715,8 @@ pub struct Asked {
     pub only_dependencies: bool,
     /// As what another one needs.
     pub as_dependency: bool,
+    /// Without the links of those that are named.
+    pub skip_link: bool,
     pub require_sha: bool,
     pub adopt: bool,
     /// Without closing the applications that are open.
@@ -1848,6 +1877,7 @@ pub fn planned(ferro: &Ferro, names: &[String], mode: Mode, asked: &Asked) -> Re
         return ferro.brew_plan_as_needed(&needed);
     }
     match (asked.last_intel, asked.as_dependency) {
+        _ if asked.skip_link => ferro.brew_plan_unlinked(names, mode, asked.as_dependency),
         (true, _) => ferro.brew_plan_last(names, mode),
         (_, true) => ferro.brew_plan_as_needed(names),
         _ => ferro.brew_plan(names, mode),
@@ -2039,6 +2069,13 @@ pub fn install(
                 show_done(&done, mode, nothing, out);
             }
             show_path(ferro, &done, out)?;
+            if asked.skip_link && !done.is_empty() {
+                let program = if as_brew() { "brew" } else { "ferro brew" };
+                out.hint(&format!(
+                    "Their commands are not linked, as asked. To do it: `{program} link {}`",
+                    packages.join(" ")
+                ));
+            }
         }
         said = plan_json(&plan, &done);
     }

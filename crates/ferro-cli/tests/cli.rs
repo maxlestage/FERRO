@@ -3662,6 +3662,22 @@ fn audit_lists_the_known_vulnerabilities() {
     assert!(printed.contains("version 5.8.1 does not have it"));
     assert!(!text(&output.stderr).contains("ferro upgrade"));
 
+    // Those of a Brewfile that are here.
+    let file = world.dir.path().join("Brewfile");
+    std::fs::write(&file, "brew \"library\"\nbrew \"not-here\"\ncask \"app\"\n").unwrap();
+    let asked = format!("--brewfile={}", file.display());
+    let output = vulnerabilities(&world, &[&asked, "--json"]);
+    let report: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    assert!(packages.iter().any(|p| p["name"] == "library"), "{report}");
+    assert!(!packages.iter().any(|p| p["name"] == "other"), "{report}");
+    assert_eq!(report["not_installed"], serde_json::json!(["not-here"]));
+    std::fs::write(&file, "brew \"not-here\"\n").unwrap();
+    let output = vulnerabilities(&world, &[&asked]);
+    assert!(output.status.success() && text(&output.stdout).is_empty());
+    let said = text(&output.stderr);
+    assert!(said.contains("not looked at: not-here"), "{said}");
+
     // What nobody can be asked about is not said to be safe, and is not a failure.
     let output = vulnerabilities(&world, &["other"]);
     assert!(output.status.success());

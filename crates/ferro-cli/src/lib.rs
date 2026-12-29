@@ -1435,6 +1435,7 @@ fn own(
             packages,
             vulnerabilities: true,
             as_homebrew,
+            brewfile,
             severity,
             fix_available,
             no_fix_available,
@@ -1444,7 +1445,18 @@ fn own(
                 severity: severity.as_deref().map(vulns::severity),
                 corrected: (*fix_available || *no_fix_available).then_some(*fix_available),
             };
-            return vulns::run(ferro, packages, only, *as_homebrew, out);
+            let mut packages = packages.clone();
+            let mut absent = Vec::new();
+            if let Some(file) = brewfile {
+                let [here, others] = vulns::listed(ferro, file)?;
+                packages.extend(here);
+                absent = others;
+                if packages.is_empty() && absent.is_empty() {
+                    out.json_only(&serde_json::json!({ "packages": [] }));
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            return vulns::run(ferro, &packages, &absent, only, *as_homebrew, out);
         }
         Command::Audit { packages, deep, .. } => {
             let audits = if *deep {
