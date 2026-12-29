@@ -335,8 +335,8 @@ application() {
 # shows <application> <version>: what it says of itself.
 shows() { plutil -replace CFBundleShortVersionString -string "$2" "$1/Contents/Info.plist"; }
 
-# older <cask> <application>: as if its version 0.0.1 had been installed.
-older() {
+# late <cask> <application>: as if its version 0.0.1 had been installed.
+late() {
     local room="$prefix/Caskroom/$1" version
     version=$(brew list --cask --versions "$1" | awk '{ print $2 }')
     mv "$room/$version" "$room/0.0.1"
@@ -372,7 +372,7 @@ casks() {
     check "it runs no longer" not pgrep -x Rectangle
     # One that updates itself, and here did not.
     check "it comes back" "$ferro" brew install --cask rectangle
-    check "it is made older" older rectangle /Applications/Rectangle.app
+    check "it is made older" late rectangle /Applications/Rectangle.app
     check "FERRO finds it late" grep -qw rectangle <("$ferro" brew outdated --cask)
     check "unless told to leave it" not grep -qw rectangle \
         <(HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 "$ferro" brew outdated --cask)

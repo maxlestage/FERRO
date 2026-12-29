@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 95],
+    pub history_list: [(&'static str, &'static str); 96],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.97 · ",
+        "Version 0.98 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.97: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.98: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1350,11 +1350,15 @@ pub const EN: Texts = Texts {
             "0.97",
             "Three more options of Homebrew. ferro brew install --skip-link leaves the commands of a package out of the prefix, also when it conflicts with one that is there. ferro brew deps --graph writes what needs what for Graphviz: Homebrew sends the graph to a web site that draws it, and FERRO sends it nowhere. ferro audit --vulnerabilities --brewfile looks at the packages a Brewfile lists. All the options Homebrew documents for its commands, 1,377 in all, were gone through: FERRO takes those that make sense for packages already compiled, and says why for each of the others.",
         ),
+        (
+            "0.98",
+            "FERRO tells when another program comes before a command you just installed. The shell runs the first one it finds: /usr/bin/git can stay ahead of the git of Homebrew, or the node of node ahead of that of node@24. The installation and ferro info say which one runs and how to have the other, as Homebrew does. HOMEBREW_NO_PATH_SHADOW_CHECK turns it off.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.97.",
+        lead: "Short answers, true to FERRO 0.98.",
     },
     faq_list: [
         (
@@ -1492,7 +1496,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.97 · ",
+        "Version 0.98 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2424,7 +2428,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.97 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.98 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2981,11 +2985,15 @@ pub const FR: Texts = Texts {
             "0.97",
             "Trois options de Homebrew en plus. ferro brew install --skip-link laisse les commandes d'un paquet hors du préfixe, même s'il est en conflit avec un paquet présent. ferro brew deps --graph écrit ce qui a besoin de quoi pour Graphviz : Homebrew envoie ce graphe à un site qui le dessine, FERRO ne l'envoie nulle part. ferro audit --vulnerabilities --brewfile examine les paquets que liste un Brewfile. Toutes les options que Homebrew documente pour ses commandes, 1 377 au total, ont été passées en revue : FERRO prend celles qui ont un sens pour des paquets déjà compilés, et dit pourquoi pour chacune des autres.",
         ),
+        (
+            "0.98",
+            "FERRO dit quand un autre programme passe avant une commande que vous venez d'installer. Le terminal lance la première qu'il trouve : /usr/bin/git peut rester devant le git de Homebrew, ou le node de node devant celui de node@24. L'installation et ferro info disent laquelle se lance et comment avoir l'autre, comme Homebrew. HOMEBREW_NO_PATH_SHADOW_CHECK désactive ce contrôle.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.97.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.98.",
     },
     faq_list: [
         (
@@ -3131,7 +3139,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.97 · ",
+        "Versión 0.98 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4051,7 +4059,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.97: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.98: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4605,11 +4613,15 @@ pub const ES: Texts = Texts {
             "0.97",
             "Tres opciones más de Homebrew. ferro brew install --skip-link deja las órdenes de un paquete fuera del prefijo, también cuando está en conflicto con uno presente. ferro brew deps --graph escribe qué necesita qué para Graphviz: Homebrew envía ese grafo a un sitio que lo dibuja, y FERRO no lo envía a ninguna parte. ferro audit --vulnerabilities --brewfile examina los paquetes que lista un Brewfile. Se repasaron todas las opciones que Homebrew documenta para sus órdenes, 1377 en total: FERRO acepta las que tienen sentido para paquetes ya compilados, y dice por qué con cada una de las demás.",
         ),
+        (
+            "0.98",
+            "FERRO avisa cuando otro programa pasa antes que una orden que acaba de instalar. La terminal ejecuta la primera que encuentra: /usr/bin/git puede seguir delante del git de Homebrew, o el node de node delante del de node@24. La instalación y ferro info dicen cuál se ejecuta y cómo tener la otra, como Homebrew. HOMEBREW_NO_PATH_SHADOW_CHECK desactiva este control.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.97.",
+        lead: "Respuestas breves, fieles a FERRO 0.98.",
     },
     faq_list: [
         (

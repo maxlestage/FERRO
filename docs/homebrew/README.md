@@ -113,7 +113,9 @@ once it is accepted; without a terminal, or with `--yes`, it says so and changes
 `Brewfile` leaves out what cannot be installed yet, and says it.
 
 `eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
-`PATH`.
+`PATH`. When another program of the same name comes before one of them (`/usr/bin/git`, or the
+`node` of `node` for that of `node@24`), the installation and `ferro info` say which one runs, and
+how to have the other.
 
 A command of FERRO's own registry keeps its name: if FERRO's `jq` is installed,
 Homebrew's `jq` is reached through `opt/jq/bin/jq`.
@@ -429,6 +431,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS` | Leaves the applications that update themselves to do it, also when they are late |
 | `HOMEBREW_NO_INSTALL_UPGRADE` | Leaves what is installed at its version when `install` names it again: it is said how to upgrade it |
+| `HOMEBREW_NO_PATH_SHADOW_CHECK` | Does not look for the commands that others come before on the `PATH` |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
 | `HOMEBREW_CLEANUP_MAX_AGE_DAYS` | Removes in `cleanup` the downloads of Homebrew after that many days, 120 otherwise |
 | `HOMEBREW_NO_AUTOREMOVE` | Under the name of `brew`: `uninstall` leaves what came with a package, even when nothing needs it any more |

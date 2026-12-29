@@ -17,6 +17,7 @@ mod brewlinkage;
 mod brewnear;
 mod brewneeds;
 mod brewnews;
+mod brewpath;
 mod brewproof;
 mod brewsettings;
 mod bump;
@@ -92,6 +93,7 @@ pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use brewnear::Near;
 pub use brewneeds::{Among, BrewNeeds};
 pub use brewnews::{Newcomer, News};
+pub use brewpath::BrewShadow;
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
 pub use bundle::{
