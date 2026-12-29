@@ -499,15 +499,12 @@ fn option_not_here(command: &str, option: &str) -> Option<&'static str> {
         ("install", "--include-test") => runs,
         (
             "deps" | "uses",
-            "--include-build"
-            | "--include-test"
-            | "--include-optional"
+            "--include-optional"
             | "--include-implicit"
             | "--include-requirements"
             | "--skip-recommended"
-            | "--annotate"
             | "--HEAD",
-        ) => runs,
+        ) => "a package is compiled already, without options, at its last version",
         ("deps", "--graph" | "--dot") => "`--tree` shows what needs what",
         ("install", "--ignore-dependencies" | "--skip-cask-deps")
         | ("reinstall" | "upgrade", "--skip-cask-deps") => {
@@ -811,6 +808,11 @@ pub fn run(
                 format,
             )?);
         }
+        BrewCommand::Info {
+            packages,
+            installed: false,
+            ..
+        } if packages.is_empty() && !out.json => brewask::summary(ferro, out)?,
         BrewCommand::Info { packages, .. } => {
             let names = match packages.is_empty() {
                 true => installed_names(ferro, kind)?,
@@ -2226,6 +2228,9 @@ fn descriptions(
         let info = ferro.cask_info(name)?;
         said.push((info.cask.token, info.cask.description, info.from));
     }
+    if as_brew() {
+        said.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     let json = said
         .iter()
         .map(|(name, text, _)| json!({ "name": name, "description": text }));
@@ -2273,30 +2278,51 @@ pub type NeedsOf<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, Error>;
 pub fn show_tree(
     needs: NeedsOf<'_>,
     needed: &[String],
-    before: &str,
+    (before, above): (&str, &mut Vec<String>),
     mut seen: Option<&mut HashSet<String>>,
     out: &Output,
 ) -> Result<(), Error> {
     for (at, name) in needed.iter().enumerate() {
         let last = at + 1 == needed.len();
+        // Some packages take each other to be compiled.
+        let circular = above.contains(name);
         let is_new = (seen.as_deref_mut()).is_none_or(|seen| seen.insert(name.clone()));
         out.line(&format!(
             "{before}{} {name}{}",
             if last { "└──" } else { "├──" },
-            if is_new { "" } else { " (PRUNED)" }
+            match (circular, is_new) {
+                (true, _) => " (CIRCULAR DEPENDENCY)",
+                (_, true) => "",
+                (_, false) => " (PRUNED)",
+            }
         ));
-        if is_new {
+        if is_new && !circular {
             let before = format!("{before}{}", if last { "    " } else { "│   " });
-            show_tree(needs, &needs(name)?, &before, seen.as_deref_mut(), out)?;
+            above.push(name.clone());
+            let next = (before.as_str(), &mut *above);
+            show_tree(needs, &needs(name)?, next, seen.as_deref_mut(), out)?;
+            above.pop();
         }
     }
     Ok(())
 }
 
-pub fn tree_json(needs: NeedsOf<'_>, name: &str, needed: &[String]) -> Result<Value, Error> {
-    let needed = needed.iter();
-    let needed = needed.map(|name| tree_json(needs, name, &needs(name)?));
-    Ok(json!({ "name": name, "dependencies": needed.collect::<Result<Vec<_>, _>>()? }))
+pub fn tree_json(
+    needs: NeedsOf<'_>,
+    name: &str,
+    needed: &[String],
+    above: &mut Vec<String>,
+) -> Result<Value, Error> {
+    let mut all = Vec::new();
+    above.push(name.to_owned());
+    for name in needed {
+        all.push(match above.contains(name) {
+            true => json!({ "name": name, "dependencies": [], "circular": true }),
+            false => tree_json(needs, name, &needs(name)?, above)?,
+        });
+    }
+    above.pop();
+    Ok(json!({ "name": name, "dependencies": all }))
 }
 
 pub fn names(names: &[String], out: &Output) {

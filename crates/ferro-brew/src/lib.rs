@@ -21,6 +21,7 @@ pub mod look;
 pub mod plan;
 pub mod pour;
 pub mod prefix;
+pub mod published;
 pub mod receipt;
 pub mod relocate;
 pub mod retire;

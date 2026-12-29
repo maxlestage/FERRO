@@ -1,13 +1,14 @@
 //! What `ferro brew` is asked and only answers: what is installed, what needs what, and what
 //! the catalog has. With the options scripts give to `brew`.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::process::{Command, Stdio};
 
-use ferro_core::homebrew::Installed;
 use ferro_core::homebrew::index::Hit;
 use ferro_core::homebrew::look::{Pattern, Where};
 use ferro_core::homebrew::plan::is_another;
+use ferro_core::homebrew::{BrewError, BrewFormula, Index, Installed, Lookup, Tag};
 use ferro_core::{Among, BrewNeeds, Error, Ferro, Kind};
 use serde_json::json;
 
@@ -73,11 +74,18 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
             return Ok(());
         }
     }
+    let made = Made::of(ferro, options.include_build, options.include_test)?;
+    if asked.is_empty() && options.tree {
+        asked = ferro.brew_list()?.into_iter().map(|p| p.keg.name).collect();
+        if asked.is_empty() {
+            return Ok(());
+        }
+    }
     if asked.is_empty() {
-        return deps_of_all(ferro, out);
+        return deps_of_all(ferro, made.as_ref(), out);
     }
     if options.tree {
-        return trees(ferro, &asked, (kind, options.prune), out);
+        return trees(ferro, &asked, (kind, options.prune), made.as_ref(), out);
     }
     let (packages, casks) = cask::split(ferro, &asked, kind)?;
     let needs_of = |name: &String| match casks.contains(name) {
@@ -94,7 +102,13 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
     };
     let mut all = named
         .into_iter()
-        .map(needs_of)
+        .map(|name| {
+            let needs = needs_of(name)?;
+            match &made {
+                Some(made) if !casks.contains(name) => made.add_to(needs),
+                _ => Ok(needs),
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let here = match options.installed || options.missing || options.full_name {
         true => Here::of(ferro)?,
@@ -121,6 +135,9 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
         needed
     };
     if options.for_each {
+        if as_brew() {
+            all.sort_by(|a, b| a.name.cmp(&b.name));
+        }
         let mut said = serde_json::Map::new();
         for needs in all {
             let needed = shown(needs.all);
@@ -140,7 +157,173 @@ pub fn deps(ferro: &Ferro, options: &BrewDeps, kind: &BrewKind, out: &Output) ->
     }
     let mut seen = HashSet::new();
     needed.retain(|name| seen.insert(name.clone()));
-    names(&shown(needed), out);
+    let needed = shown(needed);
+    match &made {
+        Some(made) if options.annotate => names(&made.annotated(&needed), out),
+        _ => names(&needed, out),
+    }
+    Ok(())
+}
+
+/// What it takes to compile packages, and to test them, besides what they need to run.
+struct Made {
+    index: Index,
+    tag: Tag,
+    build: bool,
+    test: bool,
+    /// What each one that was found is for.
+    why: RefCell<BTreeMap<String, For>>,
+}
+
+/// What a package is for, to those that name it.
+#[derive(Clone, Copy)]
+struct For {
+    /// To be compiled, for all of them.
+    build: bool,
+    /// To be tested, for one of them.
+    test: bool,
+}
+
+impl Made {
+    fn of(ferro: &Ferro, build: bool, test: bool) -> Result<Option<Made>, Error> {
+        if !build && !test {
+            return Ok(None);
+        }
+        let index = ferro.brew_index()?;
+        if index.is_dated() {
+            return Err(BrewError::Refused(
+                "the catalog here is of an earlier FERRO, and does not say what it takes to \
+                 compile a package: `ferro update` brings one that does"
+                    .to_owned(),
+            )
+            .into());
+        }
+        Ok(Some(Made {
+            index,
+            tag: ferro.brew_catalog_tag()?,
+            build,
+            test,
+            why: RefCell::default(),
+        }))
+    }
+
+    /// Those that `formula` names itself, by their real names, and what each is for.
+    fn direct(&self, formula: &BrewFormula, test: bool) -> Result<Vec<(String, For)>, Error> {
+        let mut all = Vec::new();
+        let published = self.index.as_published(&formula.name)?;
+        for one in published.names(formula, &self.tag) {
+            let why = For {
+                build: one.is("build"),
+                test: one.is("test"),
+            };
+            if !one.runs() && !(why.build && self.build) && !(why.test && test) {
+                continue;
+            }
+            let name = match self.index.resolve(&one.name)? {
+                Lookup::Formula(found) | Lookup::Renamed { formula: found, .. } => found.name,
+                Lookup::Cask(_) | Lookup::Unknown => one.name,
+            };
+            all.push((name, why));
+        }
+        Ok(all)
+    }
+
+    fn add_to(&self, mut needs: BrewNeeds) -> Result<BrewNeeds, Error> {
+        let Some(formula) = self.index.get(&needs.name)? else {
+            return Ok(needs);
+        };
+        needs.direct = self.direct_of(&needs.name, needs.direct, self.test)?;
+        let mut seen = HashSet::from([needs.name.clone()]);
+        let mut all = Vec::new();
+        self.gather(&formula, self.test, &mut seen, &mut all)?;
+        needs.all.retain(|name| !seen.contains(name));
+        needs.all.extend(all);
+        Ok(needs)
+    }
+
+    /// Each one after what it takes itself.
+    fn gather(
+        &self,
+        formula: &BrewFormula,
+        test: bool,
+        seen: &mut HashSet<String>,
+        all: &mut Vec<String>,
+    ) -> Result<(), Error> {
+        for (name, reason) in self.direct(formula, test)? {
+            {
+                let mut why = self.why.borrow_mut();
+                let of_all = why.entry(name.clone()).or_insert(reason);
+                of_all.build &= reason.build;
+                of_all.test |= reason.test;
+            }
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if let Some(formula) = self.index.get(&name)? {
+                // How something else is tested says nothing of this one.
+                self.gather(&formula, false, seen, all)?;
+            }
+            all.push(name);
+        }
+        Ok(())
+    }
+
+    /// `direct`, with what it takes to compile `name` too. `test`: and to test it.
+    fn direct_of(&self, name: &str, direct: Vec<String>, test: bool) -> Result<Vec<String>, Error> {
+        let Some(formula) = self.index.get(name)? else {
+            return Ok(direct);
+        };
+        let named = self
+            .direct(&formula, test)?
+            .into_iter()
+            .map(|(name, _)| name);
+        let mut seen = HashSet::new();
+        let all = named.chain(direct);
+        Ok(all.filter(|name| seen.insert(name.clone())).collect())
+    }
+
+    fn annotated(&self, names: &[String]) -> Vec<String> {
+        let why = self.why.borrow();
+        let of = |name: &String| {
+            let why = why.get(name);
+            let build = why.is_some_and(|why| why.build).then_some(" [build]");
+            let test = why.is_some_and(|why| why.test).then_some(" [test]");
+            [Some(name.as_str()), build, test]
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        names.iter().map(of).collect()
+    }
+
+    /// The packages of the catalog that name `wanted` to be compiled or tested.
+    fn takers(&self, wanted: &str) -> Result<Vec<String>, Error> {
+        let mut found = Vec::new();
+        for name in self.index.names()? {
+            let Some(formula) = self.index.get(&name)? else {
+                continue;
+            };
+            let named = self.direct(&formula, self.test)?;
+            if named
+                .iter()
+                .any(|(name, why)| (why.build || why.test) && name == wanted)
+            {
+                found.push(name);
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// `info` alone: how many packages there are, and their room.
+pub fn summary(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+    let (mut kegs, mut bytes) = (0, 0);
+    for installed in ferro.brew_list()? {
+        kegs += 1 + installed.others.len();
+        bytes += ferro.brew_size(&installed.keg.name)?;
+    }
+    let s = if kegs == 1 { "" } else { "s" };
+    out.line(&format!("{kegs} keg{s}, {}", size(bytes)));
     Ok(())
 }
 
@@ -176,12 +359,23 @@ impl Here {
 }
 
 /// What each installed package needs.
-fn deps_of_all(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+fn deps_of_all(ferro: &Ferro, made: Option<&Made>, out: &Output) -> Result<(), Error> {
     let mut all = serde_json::Map::new();
     let index = index_or_receipts(ferro, out);
+    let here = Here::of(ferro)?;
     for installed in ferro.brew_list()? {
-        let needs = ferro.brew_needs_now(index.as_ref(), &installed)?;
+        let mut needs = ferro.brew_needs_now(index.as_ref(), &installed)?;
         let name = installed.keg.name;
+        if let Some(made) = made {
+            let all = BrewNeeds {
+                name: name.clone(),
+                direct: Vec::new(),
+                all: needs,
+            };
+            needs = made.add_to(all)?.all;
+            needs.retain(|name| here.names.contains(name));
+            needs.sort();
+        }
         out.line(&format!("{name}: {}", needs.join(" ")));
         all.insert(name, json!(needs));
     }
@@ -194,6 +388,7 @@ fn trees(
     ferro: &Ferro,
     named: &[String],
     (kind, prune): (&BrewKind, bool),
+    made: Option<&Made>,
     out: &Output,
 ) -> Result<(), Error> {
     let index = ferro.brew_index().ok();
@@ -212,7 +407,11 @@ fn trees(
             }
             None => {
                 let formula = ferro.brew_info(name)?.formula;
-                (formula.name, formula.dependencies, Vec::new())
+                let direct = match made {
+                    Some(made) => made.direct_of(&formula.name, formula.dependencies, made.test)?,
+                    None => formula.dependencies,
+                };
+                (formula.name, direct, Vec::new())
             }
         };
         let needs = |name: &str| match casks.iter().any(|cask| cask == name) {
@@ -220,18 +419,29 @@ fn trees(
                 let needs = ferro.cask_info(name)?.cask.depends_on;
                 Ok([needs.formulas, needs.casks].concat())
             }
-            false => crate::brew::dependencies(ferro, index.as_ref(), name),
+            false => {
+                let direct = crate::brew::dependencies(ferro, index.as_ref(), name)?;
+                match made {
+                    Some(made) => made.direct_of(name, direct, false),
+                    None => Ok(direct),
+                }
+            }
         };
         let direct = [direct, casks.clone()].concat();
         if out.json {
-            said.push(tree_json(&needs, &name, &direct)?);
+            said.push(tree_json(&needs, &name, &direct, &mut Vec::new())?);
         } else {
             if at > 0 {
                 out.line("");
             }
             out.line(&name);
             let mut seen = HashSet::from([name.clone()]);
-            show_tree(&needs, &direct, "", prune.then_some(&mut seen), out)?;
+            let mut above = vec![name.clone()];
+            let seen = prune.then_some(&mut seen);
+            show_tree(&needs, &direct, ("", &mut above), seen, out)?;
+            if as_brew() && at + 1 == named.len() {
+                out.line("");
+            }
         }
     }
     match said.as_slice() {
@@ -255,6 +465,11 @@ pub fn uses(ferro: &Ferro, options: &BrewUses, kind: &BrewKind, out: &Output) ->
     let (packages, casks) = cask::split(ferro, &options.packages, &BrewKind::default())?;
     let packages = packages.iter().map(|name| (Kind::Package, name.as_str()));
     let named = packages.chain(casks.iter().map(|name| (Kind::Cask, name.as_str())));
+    let made = Made::of(ferro, options.include_build, options.include_test)?;
+    let here = match made {
+        Some(_) => Here::of(ferro)?,
+        None => Here::default(),
+    };
     let mut found: Option<Vec<(Kind, String)>> = None;
     for one in named {
         let mut of_it = ferro.brew_dependents(one, options.recursive, among)?;
@@ -265,6 +480,25 @@ pub fn uses(ferro: &Ferro, options: &BrewUses, kind: &BrewKind, out: &Output) ->
             let through = through.into_iter().filter(|(of, _)| *of == Kind::Package);
             of_it.retain(|(of, _)| *of == Kind::Cask);
             of_it.splice(0..0, through);
+        }
+        if let (Some(made), (Kind::Package, name)) = (&made, one) {
+            let real = made
+                .index
+                .get(name)?
+                .map_or_else(|| name.to_owned(), |f| f.name);
+            for taker in made.takers(&real)? {
+                let taker = (Kind::Package, taker);
+                let is_here = here.names.contains(&taker.1);
+                let fits = match among {
+                    Among::Catalog => true,
+                    Among::Installed => is_here,
+                    Among::NotInstalled => !is_here,
+                };
+                if fits && !of_it.contains(&taker) {
+                    of_it.push(taker);
+                }
+            }
+            of_it.sort_by(|a, b| (a.0 != Kind::Package, &a.1).cmp(&(b.0 != Kind::Package, &b.1)));
         }
         found = Some(match found {
             Some(mut found) => {
@@ -312,8 +546,22 @@ pub fn described(
         out.json(&crate::brew::hits_json(&packages, &casks));
         return Ok(());
     }
-    for hit in packages.iter().chain(&casks) {
-        out.line(&format!("{}: {}", hit.name, hit.description));
+    // As Homebrew's command separates them.
+    let parts = [
+        ("Formulae", &packages, kind.cask),
+        ("Casks", &casks, kind.formula),
+    ];
+    let parts = parts.iter().filter(|(_, _, left_out)| !left_out);
+    for (at, (title, hits, _)) in parts.enumerate() {
+        if as_brew() {
+            if at > 0 {
+                out.line("");
+            }
+            out.line(&format!("==> {title}"));
+        }
+        for hit in *hits {
+            out.line(&format!("{}: {}", hit.name, hit.description));
+        }
     }
     if packages.is_empty() && casks.is_empty() {
         out.hint("No package of Homebrew matches.");

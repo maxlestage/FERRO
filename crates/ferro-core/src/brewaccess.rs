@@ -132,7 +132,11 @@ impl Ferro {
     /// Whether it was compared not long ago with the published one, or with that of the only
     /// mirror that may be asked. That none is published may be for a moment only.
     pub(crate) fn brew_is_fresh(&self, store: &Store) -> bool {
-        let fresh = if store.is_gone() { PAUSE } else { FRESH };
+        let fresh = if store.is_gone() || store.is_dated() && !store.is_mirrored() {
+            PAUSE
+        } else {
+            FRESH
+        };
         // `HOMEBREW_NO_AUTO_UPDATE`: only `update` asks for another one.
         let still = self.brew_settings().is_set("NO_AUTO_UPDATE");
         store.age().is_some_and(|age| still || age < fresh)

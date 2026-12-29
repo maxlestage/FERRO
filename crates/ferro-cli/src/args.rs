@@ -1314,7 +1314,6 @@ pub enum BrewCommand {
     /// Show what is known about a package
     #[command(visible_alias = "abv")]
     Info {
-        #[arg(required_unless_present_any = ["installed", "sizes"])]
         packages: Vec<String>,
         /// The place that these take on the disk, or all that is installed
         #[arg(long)]
@@ -1727,7 +1726,7 @@ pub struct BrewDeps {
     /// What needs what, as a tree
     #[arg(
         long,
-        conflicts_with_all = ["installed", "missing", "union", "direct", "for_each", "topological"]
+        conflicts_with_all = ["missing", "union", "direct", "for_each", "topological"]
     )]
     pub tree: bool,
     /// Each part of the tree once
@@ -1740,7 +1739,7 @@ pub struct BrewDeps {
     #[arg(long)]
     pub missing: bool,
     /// Those it asks for itself alone
-    #[arg(short = '1', long)]
+    #[arg(short = '1', long, alias = "1")]
     pub direct: bool,
     /// Of several packages, what any of them needs
     #[arg(long)]
@@ -1754,6 +1753,15 @@ pub struct BrewDeps {
     /// Those of other sources with their source (`acme/tools/app`)
     #[arg(long)]
     pub full_name: bool,
+    /// What it takes to compile them too: FERRO installs them compiled, and needs none of it
+    #[arg(long)]
+    pub include_build: bool,
+    /// What it takes to test them too
+    #[arg(long)]
+    pub include_test: bool,
+    /// Say of each one what it is for, when it is not to run
+    #[arg(long, conflicts_with_all = ["tree", "for_each"])]
+    pub annotate: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1790,6 +1798,12 @@ pub struct BrewUses {
     /// Those of the catalog that are not installed
     #[arg(long, conflicts_with = "all")]
     pub missing: bool,
+    /// Those that take it to be compiled too
+    #[arg(long, conflicts_with = "recursive")]
+    pub include_build: bool,
+    /// Those that take it to be tested too
+    #[arg(long, conflicts_with = "recursive")]
+    pub include_test: bool,
 }
 
 /// How applications are installed.

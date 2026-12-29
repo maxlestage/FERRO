@@ -2,6 +2,7 @@
 //! that read it (<https://docs.brew.sh/Querying-Brew>). FERRO's own `--json` says it
 //! in its own way.
 
+use ferro_core::homebrew::api::BOTTLES;
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::plan::is_another;
 use ferro_core::homebrew::survey::Cask;
@@ -43,6 +44,7 @@ pub fn info(
         let mut newer = elsewhere.newer.iter();
         newer.any(|one| one.kind == kind && one.name == name)
     };
+    let tag = ferro.brew_catalog_tag().ok();
     let mut formulae = Vec::new();
     for name in &packages {
         let here = |name: &str| all.iter().find(|p| p.keg.name == name);
@@ -92,7 +94,19 @@ pub fn info(
             Some(here) => is_behind(Kind::Package, &here.keg.name),
             None => outdated.iter().any(|o| o.name == formula.name),
         };
-        formulae.push(package(&formula, installed, old));
+        let mut said = package(&formula, installed, old);
+        if let (Value::Object(said), Some(tag)) = (&mut said, &tag) {
+            let published = match other {
+                None => index
+                    .map(|index| index.as_published(&formula.name))
+                    .transpose()?,
+                Some(_) => None,
+            };
+            published
+                .unwrap_or_default()
+                .add_to(&formula, said, BOTTLES, tag);
+        }
+        formulae.push(said);
     }
     if version == "v1" {
         return Ok(formulae.into());
@@ -153,7 +167,7 @@ fn package(formula: &BrewFormula, installed: Option<&Installed>, outdated: bool)
         "aliases": formula.aliases,
         "versioned_formulae": formula.versioned,
         "desc": formula.description,
-        "license": formula.license,
+        "license": formula.license.as_ref().map(|license| in_spdx(license)),
         "homepage": formula.homepage,
         "versions": {
             "stable": stable,
@@ -175,7 +189,8 @@ fn package(formula: &BrewFormula, installed: Option<&Installed>, outdated: bool)
         "conflicts_with": formula.conflicts.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "conflicts_with_reasons": formula.conflicts.iter().map(|(_, why)| why).collect::<Vec<_>>(),
         "link_overwrite": formula.link_overwrite,
-        "caveats": formula.caveats,
+        "caveats": formula.caveats.as_ref()
+            .map(|text| text.replace("$HOMEBREW_CELLAR", "$HOMEBREW_PREFIX/Cellar")),
         "installed": installed.map(kegs).unwrap_or_default(),
         "linked_keg": installed.filter(|i| i.linked).map(|i| &i.keg.version),
         "pinned": installed.is_some_and(|i| i.pinned.is_some()),
@@ -204,7 +219,9 @@ fn kegs(installed: &Installed) -> Vec<Value> {
     all.sort_by(|a, b| compare(a.0, b.0));
     let all = all.into_iter().map(|(version, receipt)| {
         let written = receipt.as_value();
+        let materials = rack.map(|rack| rack.join(version).join("sbom.spdx.json"));
         json!({
+            "sbom": materials.filter(|file| file.is_file()),
             "version": version,
             "used_options": receipt.options(),
             "built_as_bottle": written["built_as_bottle"],
@@ -328,6 +345,16 @@ pub fn outdated(
         said["not_compared"] = othertap::with_rows(Vec::new(), &elsewhere.rest).into();
     }
     Ok(said)
+}
+
+/// What has no name of its own there, as Homebrew's command writes it.
+fn in_spdx(license: &str) -> String {
+    ["public domain", "cannot represent"]
+        .iter()
+        .fold(license.to_owned(), |license, words| {
+            let name = format!("LicenseRef-Homebrew-{}", words.replace(' ', "-"));
+            license.replace(words, &name)
+        })
 }
 
 #[cfg(test)]
