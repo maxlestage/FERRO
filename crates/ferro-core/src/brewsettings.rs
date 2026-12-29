@@ -15,7 +15,7 @@ use crate::Ferro;
 use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
-const FOLLOWED: [&str; 35] = [
+const FOLLOWED: [&str; 36] = [
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
     "ARTIFACT_DOMAIN_NO_FALLBACK",
@@ -40,8 +40,10 @@ const FOLLOWED: [&str; 35] = [
     "NO_CLEANUP_FORMULAE",
     "NO_COLOR",
     "NO_EMOJI",
+    "NO_INSTALL_UPGRADE",
     "NO_SUDO",
     "NO_UPDATE_REPORT_NEW",
+    "NO_UPGRADE_AUTO_UPDATES_CASKS",
     "NO_UPGRADE_QUIT_CASKS",
     "PREFIX",
     "SYSTEM_ENV_TAKES_PRIORITY",
@@ -49,7 +51,6 @@ const FOLLOWED: [&str; 35] = [
     "UPGRADE_GREEDY_CASKS",
     // Always so here.
     "ALLOWED_TAPS",
-    "NO_INSTALL_UPGRADE",
     "NO_ANALYTICS",
     "NO_INSTALL_CLEANUP",
 ];
@@ -242,6 +243,11 @@ impl Ferro {
     /// is done as Homebrew does.
     pub fn brew_autoremoves(&self) -> bool {
         !self.brew_settings().is_set("NO_AUTOREMOVE")
+    }
+
+    /// Whether what is installed and asked for again is brought up to date.
+    pub fn brew_install_upgrades(&self) -> bool {
+        !self.brew_settings().is_set("NO_INSTALL_UPGRADE")
     }
 
     /// Whether an application is also upgraded when it updates itself, or has no version.

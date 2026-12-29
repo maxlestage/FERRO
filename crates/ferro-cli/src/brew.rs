@@ -657,6 +657,15 @@ pub fn run(
                 install(ferro, &chosen, Mode::Upgrade, kind, &options, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
+            // Homebrew upgrades those that are there before it says that the others are not.
+            let (there, absent) = match as_brew() && !kind.cask {
+                true => present(ferro, packages, kind)?,
+                false => (packages.clone(), Vec::new()),
+            };
+            if !there.is_empty() && !absent.is_empty() {
+                install(ferro, &there, Mode::Upgrade, kind, &options, out)?;
+                return Err(are_absent(&absent));
+            }
             install(ferro, packages, Mode::Upgrade, kind, &options, out)?;
             if packages.is_empty() {
                 othertap::say_all(ferro, kind, out)?;
@@ -697,15 +706,9 @@ pub fn run(
                 Err(error) => Err(error),
             };
             removed.map_err(|error| still_needed(ferro, packages, error))?;
-            let error = match &absent[..] {
-                [] => return Ok(ExitCode::SUCCESS),
-                [name] => BrewError::NotInstalled { name: name.clone() },
-                names => {
-                    let each = names.iter().map(|name| format!("{name} is not installed"));
-                    BrewError::Refused(each.collect::<Vec<_>>().join("\n"))
-                }
-            };
-            return Err(error.into());
+            if !absent.is_empty() {
+                return Err(are_absent(&absent));
+            }
         }
         BrewCommand::Update => {
             let (refreshed, news) = ferro.brew_update_with_news()?;
@@ -1539,6 +1542,17 @@ fn present(
     Ok((there, absent))
 }
 
+fn are_absent(names: &[String]) -> Error {
+    let error = match names {
+        [name] => BrewError::NotInstalled { name: name.clone() },
+        names => {
+            let each = names.iter().map(|name| format!("{name} is not installed"));
+            BrewError::Refused(each.collect::<Vec<_>>().join("\n"))
+        }
+    };
+    error.into()
+}
+
 /// The packages and the applications among `names`; with `--force`, only those that are here.
 fn to_remove(
     ferro: &Ferro,
@@ -1877,6 +1891,42 @@ fn accept_lasts(plan: &Plan, asked: &Asked, out: &Output) -> Result<(), Error> {
     .into())
 }
 
+/// Takes out of what is to be installed what is there already and has a newer version, whose
+/// user told Homebrew not to upgrade it so (`HOMEBREW_NO_INSTALL_UPGRADE`).
+fn stay_as_they_are(
+    ferro: &mut Ferro,
+    packages: &mut Vec<String>,
+    casks: &mut Vec<String>,
+    dry_run: bool,
+    out: &Output,
+) -> Result<(), Error> {
+    let program = if as_brew() { "brew" } else { "ferro brew" };
+    let told = |name: &str, here: &str, next: &str| {
+        out.line(&format!("{name} {here} is already installed"));
+        out.hint(&format!("To upgrade to {next}: `{program} upgrade {name}`"));
+    };
+    let mut staying = Vec::new();
+    for old in ferro.brew_outdated()? {
+        let is_it = |name: &String| ferro.brew_name(name).is_ok_and(|name| name == old.name);
+        if packages.extract_if(.., |name| is_it(name)).count() > 0 {
+            told(&old.name, &old.installed, &old.available);
+            staying.push(old.name);
+        }
+    }
+    for old in ferro.cask_outdated(Greedy::default())? {
+        let is_it = |name: &String| name.rsplit('/').next() == Some(&old.name);
+        if casks.extract_if(.., |name| is_it(name)).count() > 0 {
+            told(&old.name, &old.installed, &old.available);
+        }
+    }
+    if !dry_run {
+        for name in &staying {
+            ferro.brew_ask_for(name, true)?;
+        }
+    }
+    Ok(())
+}
+
 /// Installs, installs again or upgrades, and shows it.
 pub fn install(
     ferro: &mut Ferro,
@@ -1890,10 +1940,17 @@ pub fn install(
     out.go_on()?;
     put_right(ferro, asked.dry_run, out)?;
     let all = names.is_empty();
-    let (packages, casks) = match mode {
+    let (mut packages, mut casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
         _ => cask::split(ferro, names, kind)?,
     };
+    if mode == Mode::Install && !asked.only_dependencies && !ferro.brew_install_upgrades() {
+        stay_as_they_are(ferro, &mut packages, &mut casks, asked.dry_run, out)?;
+        if packages.is_empty() && casks.is_empty() {
+            out.json_only(&plan_json(&Plan::default(), &[]));
+            return Ok(());
+        }
+    }
     if let (true, Some(token)) = (asked.only_dependencies, casks.first()) {
         return Err(BrewError::Refused(format!(
             "`--only-dependencies` is for packages, and {token} is an application: `ferro brew \

@@ -798,6 +798,10 @@ fn a_font_comes_is_upgraded_and_goes() {
         ),
         ("1.0", "1.1")
     );
+    // To install it again is to upgrade it, as for a package.
+    let names = ["font-test".to_owned()];
+    let plan = ferro.cask_plan(&names, Mode::Install, &CaskOptions::default());
+    assert_eq!(plan.unwrap().steps.len(), 1);
     let done = cask(&mut ferro, Mode::Upgrade, &CaskOptions::default()).unwrap();
     assert_eq!(done[0].replaces.as_deref(), Some("1.0"));
     assert_eq!(read().unwrap(), "1.1");
@@ -870,7 +874,8 @@ fn an_application_comes_updates_itself_and_goes() {
 
     publish(&mut world, "1.1");
     let mut ferro = world.ferro();
-    assert!(ferro.cask_outdated(false).unwrap().is_empty());
+    // It did not update itself: it is late as the others are.
+    assert_eq!(ferro.cask_outdated(false).unwrap().len(), 1);
     assert_eq!(ferro.cask_outdated(true).unwrap().len(), 1);
     let kept = std::fs::read_to_string(&info).unwrap();
     // As its own updater writes it: in the binary form.
@@ -881,6 +886,7 @@ fn an_application_comes_updates_itself_and_goes() {
         .status();
     assert!(converted.unwrap().success());
     assert!(ferro.cask_outdated(true).unwrap().is_empty());
+    assert!(ferro.cask_outdated(false).unwrap().is_empty());
     let names = ["font-test".to_owned()];
     let plan = ferro.cask_plan(&names, Mode::Upgrade, &options).unwrap();
     assert!(plan.steps.is_empty());

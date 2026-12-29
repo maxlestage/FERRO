@@ -712,16 +712,23 @@ fn an_application_that_updated_itself_does_not_go_back() {
         let cask = installed(world.context().prefix, "x").unwrap();
         super::ahead(&world.context(), &cask, version)
     };
+    let behind = || {
+        let cask = installed(world.context().prefix, "x").unwrap();
+        super::behind(&world.context(), &cask, "1.10.0,80")
+    };
     // As it was installed.
     assert_eq!(ahead("1.9.0", "1.10.0,80"), None);
+    assert!(behind());
     // It brought itself to the one Homebrew has, or further.
     assert_eq!(ahead("1.10.0", "1.10.0,80").as_deref(), Some("1.10.0"));
+    assert!(!behind());
     assert_eq!(ahead("1.11.0", "1.10.0,80").as_deref(), Some("1.11.0"));
     assert_eq!(ahead("1.9.5", "1.10.0,80"), None);
     assert_eq!(ahead("2026.1", "1.10.0").as_deref(), Some("2026.1"));
     // Versions one cannot compare say nothing.
     assert_eq!(ahead("1.11.0-beta", "1.10.0"), None);
     fs::remove_file(&file).unwrap();
+    assert!(!behind());
     let cask = installed(world.context().prefix, "x").unwrap();
     assert_eq!(super::ahead(&world.context(), &cask, "1.9.0"), None);
 }
@@ -899,6 +906,74 @@ fn what_an_application_brought_itself_to_is_known_when_it_is_sure() {
         (("0.0", "0"), None, "1.0", "1.1"),
     ] {
         assert!(!ahead(case), "{case:?}");
+    }
+}
+
+/// Each of these is what Homebrew itself answers.
+#[test]
+fn an_application_that_did_not_update_itself_is_known_by_the_rules_of_homebrew() {
+    type Shown<'a> = (&'a str, &'a str);
+    let behind = |shown: Shown<'_>, recorded: Option<Shown<'_>>, installed, published| {
+        let both = |(short, build)| (Some(short), Some(build));
+        let recorded = recorded.map_or((None, None), both);
+        record::is_behind(both(shown), recorded, installed, published)
+    };
+    for (shown, recorded, installed, published) in [
+        // As it was installed.
+        (("1.0", "7"), Some(("1.0", "7")), "1.0", "1.1"),
+        (("1.0", "7"), Some(("1.0", "7")), "1.0,7", "1.0,8"),
+        // Without what an older Homebrew did not write.
+        (("1.9.0", "3"), None, "1.9.0", "1.10.0"),
+        // It updated itself, but not as far.
+        (("1.1", "8"), Some(("1.0", "7")), "1.0", "1.2"),
+        (
+            ("1.0", "1750"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        // Numbered in its own way, and untouched.
+        (
+            ("158.1.100.90", "200.90"),
+            Some(("158.1.100.90", "200.90")),
+            "1.100.90.0,200.90",
+            "1.101.68.0,201.68",
+        ),
+        (
+            ("2025.3", "IU-253.28294.334"),
+            None,
+            "2025.3,253.28294.334",
+            "2025.3.1,253.29346.138",
+        ),
+    ] {
+        let case = format!("{shown:?} {installed} {published}");
+        assert!(behind(shown, recorded, installed, published), "{case}");
+    }
+    for (shown, recorded, installed, published) in [
+        // Already there, or further.
+        (("1.1", "8"), Some(("1.0", "7")), "1.0", "1.1"),
+        (("1.2", "9"), Some(("1.0", "7")), "1.0", "1.1"),
+        (
+            ("1.0", "1800"),
+            Some(("1.0", "1700")),
+            "1.0,1700",
+            "1.0,1790",
+        ),
+        (
+            ("2025.3.1", "IU-253.29346.138"),
+            None,
+            "2025.3,253.28294.334",
+            "2025.3.1,253.29346.138",
+        ),
+        // One number for both.
+        (("2.61", "2057"), None, "2.60-2000", "2.61-2057"),
+        // It shows none, or none one can compare.
+        (("0.0", "0"), None, "1.0", "1.1"),
+        (("", ""), Some(("", "")), "1.0", "1.1"),
+        (("7", "x"), None, "1.0", "1.1"),
+    ] {
+        let case = format!("{shown:?} {installed} {published}");
+        assert!(!behind(shown, recorded, installed, published), "{case}");
     }
 }
 

@@ -2,6 +2,7 @@
 //! for byte but for the version of what wrote it: this is all it reads to update or
 //! remove it.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,6 +14,7 @@ use super::{Context, Order};
 use crate::BrewError;
 use crate::fs::{Journal, failed, normalize, present};
 use crate::receipt::FILE;
+use crate::version::compare;
 
 /// The names of the directories a cask can be told to use, in the order of Homebrew,
 /// with their places on macOS.
@@ -526,4 +528,149 @@ fn write(journal: &mut Journal, path: &Path, content: &str) -> Result<(), BrewEr
     journal
         .write(path, content.as_bytes())
         .map_err(failed("write", path))
+}
+
+/// Whether an application that updates itself is older than `published`, by the rules of
+/// Homebrew: it upgrades those that did not do it by themselves. The same words as
+/// [`is_ahead`]; when nothing is sure, it is not.
+pub(super) fn is_behind(
+    shown: (Option<&str>, Option<&str>),
+    recorded: (Option<&str>, Option<&str>),
+    installed: &str,
+    published: &str,
+) -> bool {
+    let usable = |version: &&str| !matches!(*version, "" | "0" | "0.0");
+    let (short, whole_build) = (shown.0.filter(usable), shown.1.filter(usable));
+    if short.is_none() && whole_build.is_none() {
+        return false;
+    }
+    let joined = |build: Option<&str>, separator: &str| {
+        let parts: Vec<&str> = short.into_iter().chain(build).collect();
+        parts.join(separator)
+    };
+    let offered: Vec<&str> = published.split(',').collect();
+    let (first, builds) = (offered[0], &offered[1..]);
+    let numbered = !builds.is_empty() && builds.iter().all(|build| is_plain(build));
+    // Those of JetBrains: `IU-253.29346.138`.
+    let build = whole_build.map(|build| match build.split_once('-') {
+        Some((product, number))
+            if numbered
+                && !product.is_empty()
+                && product.bytes().all(|b| b.is_ascii_uppercase())
+                && is_plain(number) =>
+        {
+            number
+        }
+        _ => build,
+    });
+    if short == Some(published)
+        || whole_build == Some(published)
+        || [",", "-"]
+            .map(|by| joined(whole_build, by))
+            .contains(&published.to_owned())
+        || numbered && builds.len() == 1 && joined(build, ",") == published
+    {
+        return false;
+    }
+    let by_short = order(short, first);
+    if !builds.is_empty() && by_short == Some(Ordering::Equal) {
+        let found: Vec<_> = builds.iter().map(|one| order(build, one)).collect();
+        if found.iter().any(|one| one.is_some_and(Ordering::is_ge)) {
+            return false;
+        }
+        if found.iter().all(|one| *one == Some(Ordering::Less)) {
+            return true;
+        }
+    }
+    // As it was installed, or as it was recorded: these versions are numbered alike.
+    let mut parts = installed.split(',');
+    let (then, then_build) = (parts.next(), parts.next());
+    let is_recorded =
+        then_build.is_some() && then == short && [whole_build, build].contains(&then_build);
+    if shown == recorded || is_recorded {
+        return is_older(installed, &offered);
+    }
+
+    let against = |version: Option<&str>| -> Vec<Ordering> {
+        offered
+            .iter()
+            .filter_map(|one| order(version, one))
+            .collect()
+    };
+    // `2.61-2057`: the two of them in one.
+    if short.is_some() && build.is_some() {
+        let found = against(Some(&joined(build, "-")));
+        if found.contains(&Ordering::Equal)
+            || !found.is_empty() && !found.contains(&Ordering::Less)
+            || found.is_empty() && short == first.rsplit_once('-').map(|(before, _)| before)
+        {
+            return false;
+        }
+    }
+    if order(build, first) == Some(Ordering::Equal) {
+        return false;
+    }
+    if let Some(by_short) = by_short {
+        return by_short.is_lt();
+    }
+    if builds.is_empty() && short == Some(installed) {
+        return compare(installed, first).is_lt();
+    }
+    let found = against(build);
+    if found.contains(&Ordering::Equal) {
+        return false;
+    }
+    let now: Vec<&str> = short
+        .map(|short| short.split('.').collect())
+        .unwrap_or_default();
+    let next: Vec<&str> = first.split('.').collect();
+    // A single number may be that of the build: this one says more, when it can.
+    if found.is_empty() || now.len() > 1 && next.len() > 1 {
+        let pairs = now
+            .iter()
+            .zip(&next)
+            .map_while(|(a, b)| number(a).zip(number(b)));
+        match pairs.map(|(a, b)| a.cmp(&b)).find(|one| one.is_ne()) {
+            Some(Ordering::Greater) => return false,
+            Some(Ordering::Less) => return found.iter().all(|one| one.is_lt()),
+            _ => {}
+        }
+    }
+    found.contains(&Ordering::Less)
+}
+
+/// `4.1.4`: the only ones that can be ordered for sure.
+fn is_plain(version: &str) -> bool {
+    version
+        .split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn number(part: &str) -> Option<u128> {
+    let digits = part.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| part.parse().ok()).flatten()
+}
+
+/// Versions of as many parts, compared; the others are not numbered alike.
+fn order(one: Option<&str>, other: &str) -> Option<Ordering> {
+    let one = one.filter(|one| !one.trim().is_empty() && !other.trim().is_empty())?;
+    let parts = |version: &str| version.trim_end_matches('.').split('.').count();
+    (parts(one) == parts(other)).then(|| compare(one, other))
+}
+
+/// Whether the version `installed` of a cask is older than the one `offered`.
+fn is_older(installed: &str, offered: &[&str]) -> bool {
+    let mut parts = installed.split(',');
+    let (short, build) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let (first, builds) = (offered[0], &offered[1..]);
+    if short.is_empty() || build.is_empty() || first.is_empty() || builds.is_empty() {
+        return compare(installed, &offered.join(",")).is_lt();
+    }
+    match compare(short, first) {
+        Ordering::Equal => builds.iter().all(|one| compare(build, one).is_lt()),
+        by_short => by_short.is_lt(),
+    }
 }
