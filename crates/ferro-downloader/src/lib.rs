@@ -20,10 +20,13 @@ use reqwest::header::{
 };
 
 mod mirror;
+mod reason;
 mod small;
 
 pub use mirror::{Mirror, MirrorState};
 pub use small::Small;
+
+use reason::failure;
 
 /// The target of what is logged when a download failed and is tried again: true for now only.
 pub const AGAIN: &str = "ferro_downloader::again";
@@ -158,12 +161,25 @@ impl From<Arc<AtomicBool>> for Stop {
     }
 }
 
+/// How many times an address where nobody was reached is tried again.
+const MUTE: u32 = 1;
+
+/// What an attempt brings, at least, when it was not in vain although it was cut.
+const FURTHER: u64 = 64 * 1024;
+
+/// How long to wait for a connection, for who waits `timeout` for more data: a server that is
+/// there accepts one within a second or two, however long what it sends then takes.
+fn connection(timeout: Duration) -> Duration {
+    timeout.min((timeout / 4).max(Duration::from_secs(5)))
+}
+
 /// How long a download may take to see that it is to stop, when nothing comes.
 const LOOK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
-    /// How long to wait for a connection, and for more data once connected.
+    /// How long to wait for more data once connected; for a connection, a quarter of it, but
+    /// not less than 5 seconds unless it is less itself.
     pub timeout: Duration,
     /// How many times a failed download is tried again.
     pub retries: u32,
@@ -273,9 +289,36 @@ fn public_token(url: &str) -> Option<&'static str> {
 /// Why an attempt failed, and whether another one may succeed.
 enum Failure {
     Retry(DownloadError),
+    /// Nobody was reached at this address in the time there was: that the server is slow, or in
+    /// trouble, would have been said sooner.
+    Mute(DownloadError),
+    /// Another attempt now comes to the same, but not one day: what was received stays.
+    Useless(DownloadError),
     Fatal(DownloadError),
     /// Not a failure of the file: what was received of it stays.
     Stopped,
+}
+
+impl Failure {
+    /// What to say of it, whatever comes next.
+    fn told(self) -> DownloadError {
+        match self {
+            Failure::Retry(error)
+            | Failure::Mute(error)
+            | Failure::Useless(error)
+            | Failure::Fatal(error) => error,
+            Failure::Stopped => DownloadError::Stopped,
+        }
+    }
+
+    /// The same, as an error when there is no attempt left after so many.
+    fn again(self, attempt: u32, retries: u32) -> Result<DownloadError, DownloadError> {
+        match self {
+            Failure::Retry(error) if attempt < retries => Ok(error),
+            Failure::Mute(error) if attempt < retries.min(MUTE) => Ok(error),
+            last => Err(last.told()),
+        }
+    }
 }
 
 /// Runs the requests. A name that is looked up is awaited by a thread of the system, which
@@ -373,7 +416,7 @@ fn client(
     proxies
         .on(reqwest::Client::builder())?
         .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(timeout)
+        .connect_timeout(connection(timeout))
         .read_timeout(timeout)
         // Where a file came from is nobody's business, and a `Referer` that is
         // asked for must stay the same through the redirections.
@@ -475,22 +518,8 @@ impl Downloader {
         check_url(url)?;
         self.allowed(url)?;
         self.runtime.block_on(async {
-            let response = self.client.head(url).send().await.map_err(|e| {
-                let mut source: Option<&dyn std::error::Error> = Some(&e);
-                while let Some(error) = source {
-                    if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
-                        return DownloadError::InsecureRedirect {
-                            url: url.to_owned(),
-                            target: target.clone(),
-                        };
-                    }
-                    source = error.source();
-                }
-                DownloadError::Network {
-                    url: url.to_owned(),
-                    message: describe(&e),
-                }
-            })?;
+            let response = self.client.head(url).send().await;
+            let response = response.map_err(|e| failure(url, &e).told())?;
             if !response.status().is_success() {
                 return Err(DownloadError::Status {
                     url: url.to_owned(),
@@ -603,7 +632,8 @@ impl Downloader {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
         }
-        let mut attempt = 0;
+        let size = || fs::metadata(&part).map_or(0, |part| part.len());
+        let (mut attempt, mut most) = (0, size());
         let said = loop {
             match self
                 .runtime
@@ -615,15 +645,17 @@ impl Downloader {
                     let _ = fs::remove_file(&part);
                     return Err(error);
                 }
-                Err(Failure::Retry(error)) if attempt >= retries => {
+                Err(failure) => {
                     // What was received stays in the `.part` file: the next run
                     // resumes from it.
-                    return Err(error);
-                }
-                Err(Failure::Stopped) => return Err(DownloadError::Stopped),
-                Err(Failure::Retry(error)) => {
+                    let now = size();
+                    if retries > 0 && now >= most + FURTHER {
+                        // It gets further each time: it ends, whatever cuts it.
+                        (attempt, most) = (0, now);
+                    }
+                    let error = failure.again(attempt, retries)?;
                     attempt += 1;
-                    tracing::warn!(target: AGAIN, %url, attempt, "download failed, trying again: {error}");
+                    tracing::warn!(target: AGAIN, "download failed, trying again: {error}");
                     let pause = self.backoff * 2u32.pow(attempt - 1);
                     let waited = async { self.unless_stopped(tokio::time::sleep(pause)).await };
                     if self.runtime.block_on(waited).is_err() {
@@ -785,25 +817,6 @@ impl Downloader {
     }
 }
 
-/// What a request that did not get an answer comes to.
-fn failure(url: &str, e: &reqwest::Error) -> Failure {
-    // The redirect policy's refusal travels inside the error.
-    let mut source: Option<&dyn std::error::Error> = Some(e);
-    while let Some(error) = source {
-        if let Some(InsecureTarget(target)) = error.downcast_ref::<InsecureTarget>() {
-            return Failure::Fatal(DownloadError::InsecureRedirect {
-                url: url.to_owned(),
-                target: target.clone(),
-            });
-        }
-        source = error.source();
-    }
-    Failure::Retry(DownloadError::Network {
-        url: url.to_owned(),
-        message: describe(e),
-    })
-}
-
 /// Another try may help when the server is in trouble, not when it says no.
 fn refused(url: &str, status: StatusCode) -> Failure {
     let error = DownloadError::Status {
@@ -851,12 +864,10 @@ async fn post(
     loop {
         match once().await {
             Ok(answer) => return Ok(answer),
-            Err(Failure::Fatal(error)) => return Err(error),
-            Err(Failure::Stopped) => return Err(DownloadError::Stopped),
-            Err(Failure::Retry(error)) if attempt >= retries => return Err(error),
-            Err(Failure::Retry(error)) => {
+            Err(failure) => {
+                let error = failure.again(attempt, retries)?;
                 attempt += 1;
-                tracing::warn!(%url, attempt, "no answer, asking again: {error}");
+                tracing::warn!("no answer, asking again: {error}");
                 tokio::time::sleep(backoff * 2u32.pow(attempt - 1)).await;
             }
         }
@@ -874,18 +885,6 @@ impl std::fmt::Display for InsecureTarget {
 }
 
 impl std::error::Error for InsecureTarget {}
-
-/// An error with its causes, on one line.
-fn describe(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    text
-}
 
 fn io_error(path: &Path, source: std::io::Error) -> DownloadError {
     DownloadError::Io {
@@ -1174,6 +1173,113 @@ mod tests {
         let start = std::time::Instant::now();
         drop(downloader);
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_download_that_gets_further_each_time_ends() {
+        let (server, dir) = (TestServer::start(), TempDir::new("cuts"));
+        let url = server.serve("/big", body());
+        server.cut_each_after("/big", 100_000);
+        let whole = dir.path().join("big");
+        let done = downloader(1).download(&url, &whole, &mut |_, _| {});
+        assert_eq!(done.unwrap().sha256.as_str(), sha256(&body()));
+        assert_eq!(server.hits("/big"), body().len().div_ceil(100_000));
+
+        // Too little each time: as many attempts as were wanted, no more.
+        let url = server.serve("/drops", body());
+        server.cut_each_after("/drops", 1000);
+        let whole = dir.path().join("drops");
+        let error = downloader(2).download(&url, &whole, &mut |_, _| {});
+        assert!(error.is_err());
+        assert_eq!(server.hits("/drops"), 3);
+        // Nobody wanted another one.
+        server.cut_each_after("/big", 100_000);
+        let once = downloader(0).download(&server.url("/big"), &whole, &mut |_, _| {});
+        assert!(once.is_err());
+    }
+
+    /// The proxies of companies, and the pages where one logs in to a network.
+    #[test]
+    fn what_a_proxy_refuses_is_said_in_words_and_once() {
+        let answers = [
+            (
+                "403 Forbidden",
+                "the proxy refuses to reach this address",
+                1,
+            ),
+            (
+                "407 Proxy Authentication Required",
+                "https_proxy=http://name",
+                1,
+            ),
+            ("", "the proxy closed the connection", 3),
+            ("200 OK", "", 3),
+        ];
+        for (answer, says, times) in answers {
+            let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}", proxy.local_addr().unwrap());
+            let asked = std::thread::spawn(move || {
+                for _ in 0..times {
+                    let (mut one, _) = proxy.accept().unwrap();
+                    let mut request = [0; 4096];
+                    std::io::Read::read(&mut one, &mut request).unwrap();
+                    if !answer.is_empty() {
+                        let head = format!("HTTP/1.1 {answer}\r\nContent-Length: 0\r\n\r\n");
+                        one.write_all(head.as_bytes()).unwrap();
+                    }
+                }
+                proxy
+            });
+            let proxies = Proxies {
+                https: Some(address),
+                ..Proxies::default()
+            };
+            let options = Options {
+                timeout: Duration::from_secs(20),
+                retries: 2,
+            };
+            let downloader = Downloader::through(options, proxies).unwrap();
+            let downloader = downloader.with_backoff(Duration::from_millis(5));
+            let to = std::env::temp_dir().join("ferro-never-written");
+            let error = downloader.download("https://nobody.invalid/x", &to, &mut |_, _| {});
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains(says), "{answer}: {error}");
+            let proxy = asked.join().unwrap();
+            proxy.set_nonblocking(true).unwrap();
+            assert!(proxy.accept().is_err(), "{answer}: asked again");
+        }
+    }
+
+    /// As in a train, or behind a wall that drops what is sent.
+    #[test]
+    fn who_does_not_answer_is_not_asked_for_minutes() {
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxies = Proxies {
+            https: Some(format!("http://{}", mute.local_addr().unwrap())),
+            ..Proxies::default()
+        };
+        let options = Options {
+            timeout: Duration::from_secs(12),
+            retries: 3,
+        };
+        let downloader = Downloader::through(options, proxies).unwrap();
+        let dir = TempDir::new("mute");
+        let url = "https://nobody.invalid/tool.tar.gz";
+        let begun = std::time::Instant::now();
+        let error = downloader.download(url, &dir.path().join("tool"), &mut |_, _| {});
+        // Twice 5 seconds, not 4 times 12.
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(30), "{took:?}");
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            format!("cannot download {url}: its server does not answer")
+        );
+        mute.set_nonblocking(true).unwrap();
+        assert_eq!(std::iter::from_fn(|| mute.accept().ok()).count(), 2);
+
+        let secs = Duration::from_secs;
+        let waited = [60, 24, 12, 3].map(|time| connection(secs(time)));
+        assert_eq!(waited, [secs(15), secs(6), secs(5), secs(3)]);
     }
 
     #[test]

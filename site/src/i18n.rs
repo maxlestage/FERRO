@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 83],
+    pub history_list: [(&'static str, &'static str); 85],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.85 · ",
+        "Version 0.87 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.85: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.87: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1302,11 +1302,19 @@ pub const EN: Texts = Texts {
             "0.85",
             "When Homebrew's server says nothing, FERRO no longer waits for minutes: after 5 seconds it goes on with the catalog it already has, says so, and the next commands do not wait at all.",
         ),
+        (
+            "0.86",
+            "On a network that no longer answers (a train, a hotel, a firewall), an installation, self update or audit --vulnerabilities gives up in about a minute instead of several, and says in a few words which server does not answer.",
+        ),
+        (
+            "0.87",
+            "A download that is cut again and again goes on from where it stopped until it is whole, as long as it moves forward. And when a company's proxy, or the login page of a hotel, stands in the way, FERRO says so in plain words, at once, with what to do.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.85.",
+        lead: "Short answers, true to FERRO 0.87.",
     },
     faq_list: [
         (
@@ -1444,7 +1452,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.85 · ",
+        "Version 0.87 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2376,7 +2384,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.85 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.87 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2885,11 +2893,19 @@ pub const FR: Texts = Texts {
             "0.85",
             "Quand le serveur de Homebrew ne répond pas, FERRO n'attend plus plusieurs minutes : au bout de 5 secondes, il continue avec le catalogue qu'il a déjà, le dit, et les commandes suivantes n'attendent pas du tout.",
         ),
+        (
+            "0.86",
+            "Sur un réseau qui ne répond plus (train, hôtel, pare-feu), une installation, « self update » ou « audit --vulnerabilities » renonce en une minute environ au lieu de plusieurs, et dit en quelques mots quel serveur ne répond pas.",
+        ),
+        (
+            "0.87",
+            "Un téléchargement sans cesse coupé reprend où il s'était arrêté jusqu'à être entier, tant qu'il avance. Et quand le proxy d'une entreprise ou la page de connexion d'un hôtel fait obstacle, FERRO le dit clairement, tout de suite, avec ce qu'il faut faire.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.85.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.87.",
     },
     faq_list: [
         (
@@ -3035,7 +3051,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.85 · ",
+        "Versión 0.87 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3955,7 +3971,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.85: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.87: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4461,11 +4477,19 @@ pub const ES: Texts = Texts {
             "0.85",
             "Cuando el servidor de Homebrew no responde, FERRO ya no espera varios minutos: a los 5 segundos sigue con el catálogo que ya tiene, lo dice, y las órdenes siguientes no esperan nada.",
         ),
+        (
+            "0.86",
+            "En una red que ya no responde (un tren, un hotel, un cortafuegos), una instalación, «self update» o «audit --vulnerabilities» se rinde en un minuto más o menos en lugar de varios, y dice en pocas palabras qué servidor no responde.",
+        ),
+        (
+            "0.87",
+            "Una descarga que se corta una y otra vez sigue desde donde se detuvo hasta completarse, mientras avance. Y cuando el proxy de una empresa o la página de acceso de un hotel se interpone, FERRO lo dice con claridad, enseguida, con lo que hay que hacer.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.85.",
+        lead: "Respuestas breves, fieles a FERRO 0.87.",
     },
     faq_list: [
         (

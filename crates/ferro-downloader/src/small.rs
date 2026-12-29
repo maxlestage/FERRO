@@ -6,7 +6,7 @@ use std::time::Duration;
 use ferro_security::check_url;
 use reqwest::StatusCode;
 
-use crate::{DownloadError, Downloader, Failure, LOOK, failure, refused};
+use crate::{DownloadError, Downloader, LOOK, failure, refused};
 
 /// What came of one of the files asked for.
 #[derive(Debug)]
@@ -99,16 +99,12 @@ async fn get(
     limit: usize,
 ) -> Result<Option<Vec<u8>>, DownloadError> {
     check_url(url)?;
-    let told = |failed| match failed {
-        Failure::Retry(error) | Failure::Fatal(error) => error,
-        Failure::Stopped => DownloadError::Stopped,
-    };
-    let network = |e| told(failure(url, &e));
+    let network = |e| failure(url, &e).told();
     let mut response = client.get(url).send().await.map_err(network)?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND | StatusCode::GONE => return Ok(None),
-        other => return Err(told(refused(url, other))),
+        other => return Err(refused(url, other).told()),
     }
     let mut content = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network)? {

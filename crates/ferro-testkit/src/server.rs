@@ -13,6 +13,7 @@ struct Route {
     failures: usize,
     /// Cut the connection after that many bytes of the body, once.
     cut_after: Option<usize>,
+    cut_each: Option<usize>,
     /// Say nothing, or nothing more after that many bytes of the body, until released.
     hold: Option<Option<usize>>,
     redirect: Option<String>,
@@ -133,6 +134,11 @@ impl TestServer {
     /// The first answer for `path` stops after `bytes` bytes of the body.
     pub fn cut_once_after(&self, path: &str, bytes: usize) {
         self.route(path, |route| route.cut_after = Some(bytes));
+    }
+
+    /// The same for all its answers.
+    pub fn cut_each_after(&self, path: &str, bytes: usize) {
+        self.route(path, |route| route.cut_each = Some(bytes));
     }
 
     /// The answers for `path` stop after `bytes` bytes of the body, the connection left
@@ -261,7 +267,8 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
                 if fail {
                     route.failures -= 1;
                 }
-                let cut = if fail { None } else { route.cut_after.take() };
+                let once = if fail { None } else { route.cut_after.take() };
+                let cut = once.or(route.cut_each);
                 (Some(route.clone()), fail, cut)
             }
         }

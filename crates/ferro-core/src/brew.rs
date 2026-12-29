@@ -508,10 +508,10 @@ impl Ferro {
                         if begun.elapsed() >= LONG {
                             store.miss(&problem);
                         }
-                        self.brew_access.note(problem);
                         if current.is_some() {
-                            tracing::warn!("Homebrew's catalog could not be refreshed: {error}");
+                            tracing::warn!("Homebrew's catalog could not be refreshed: {problem}");
                         }
+                        self.brew_access.note(problem);
                     }
                     current.ok_or_else(|| error.into())
                 }
