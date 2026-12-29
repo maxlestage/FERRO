@@ -341,6 +341,33 @@ pub fn installed(prefix: &Prefix, token: &str) -> Option<Cask> {
     there.then(|| survey::cask(prefix, &room))
 }
 
+/// Says what there is to remove of a cask that was left halfway, whose receipt does not:
+/// `artifacts`, of the catalog. Homebrew does the same.
+pub fn complete(context: &Context<'_>, cask: &mut Cask, artifacts: &[Value]) {
+    if cask.halfway && cask.artifacts.is_empty() {
+        cask.artifacts = record::uninstall_artifacts(context, artifacts);
+    }
+}
+
+/// The cask that `order` replaces, with what there is to remove of it.
+fn replaced(context: &Context<'_>, order: &Order<'_>) -> Option<Cask> {
+    let mut cask = installed(context.prefix, order.token)?;
+    complete(context, &mut cask, order.artifacts);
+    Some(cask)
+}
+
+/// What Homebrew puts aside for the time of an upgrade, and leaves when it is stopped.
+fn put_aside(context: &Context<'_>, token: &str) -> Vec<PathBuf> {
+    let places = [context.room(token), record::directory(context, token)];
+    let entries = places.iter().filter_map(|dir| std::fs::read_dir(dir).ok());
+    let entries = entries.flatten().flatten().map(|entry| entry.path());
+    entries
+        .filter(|path| {
+            path.extension().is_some_and(|kind| kind == "upgrading") && is_real_dir(path)
+        })
+        .collect()
+}
+
 /// Everything of an order, read; an error says what FERRO cannot do.
 fn read<'a>(context: &Context<'_>, order: &Order<'a>) -> Result<Vec<Artifact<'a>>, BrewError> {
     let refused = |reason: String| BrewError::Unavailable {
@@ -554,7 +581,7 @@ pub fn check_without(
     order: &Order<'_>,
     going: &[Cask],
 ) -> Result<(), BrewError> {
-    let cask = installed(context.prefix, order.token);
+    let cask = replaced(context, order);
     let old = cask
         .as_ref()
         .map(|cask| Old::of(context, cask))
@@ -698,8 +725,7 @@ pub fn upgrade(
     order: &Order<'_>,
     staged: Staged,
 ) -> Result<Done, BrewError> {
-    let cask = installed(context.prefix, order.token);
-    let cask = cask.ok_or_else(|| BrewError::NotInstalled {
+    let cask = replaced(context, order).ok_or_else(|| BrewError::NotInstalled {
         name: order.token.to_owned(),
     })?;
     let order = Order {
@@ -754,7 +780,13 @@ fn put(
                 }
                 kept = work.leave(&before, old, &artifacts)?;
             }
-            work.arrive(order, &artifacts, source, &kept)
+            work.arrive(order, &artifacts, source, &kept)?;
+            for path in put_aside(&new, order.token) {
+                work.journal
+                    .remove(&path)
+                    .map_err(|e| new.denied(&path, "remove", e))?;
+            }
+            Ok(())
         },
     );
     let mut done = result?;

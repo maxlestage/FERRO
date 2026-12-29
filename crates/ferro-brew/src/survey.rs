@@ -10,7 +10,7 @@ use std::{fmt, io};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::fs::{failed, is_link, is_real_dir, resolved};
+use crate::fs::{failed, is_link, is_real_dir, present, resolved};
 use crate::{BrewError, BrewFormula, Homebrew, Index, Installed, Lookup, Prefix, version};
 use crate::{receipt, shellenv, valid_name};
 
@@ -173,6 +173,10 @@ pub struct Cask {
     /// It was a file: Homebrew does not publish it.
     #[serde(skip)]
     pub from_file: bool,
+    /// An installation, or an upgrade, that was stopped left it so: its receipt, which comes
+    /// last, is not there, or is the one of the version before.
+    #[serde(skip)]
+    pub halfway: bool,
 }
 
 /// Another source of formulas.
@@ -566,14 +570,19 @@ pub(crate) fn read_json(path: &Path) -> Map<String, Value> {
 /// that file.
 pub(crate) fn installed_version(room: &Path, token: &str) -> Option<(String, PathBuf)> {
     // Not only the visible names: a version can start with a dot.
-    let latest = entries(&room.join(".metadata"))
+    let mut saves: Vec<PathBuf> = entries(&room.join(".metadata"))
         .iter()
         .flat_map(|version| entries(version))
-        .max_by(|a, b| a.file_name().cmp(&b.file_name()))?;
-    let saved = ["json", "internal.json", "rb"]
-        .iter()
-        .map(|kind| latest.join("Casks").join(format!("{token}.{kind}")))
-        .find(|file| file.is_file())?;
+        .collect();
+    saves.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    // The latest one that has something: a Homebrew that was stopped may have only made the
+    // directory of the next one.
+    let (latest, saved) = saves.iter().find_map(|save| {
+        let mut files = ["json", "internal.json", "rb"]
+            .iter()
+            .map(|kind| save.join("Casks").join(format!("{token}.{kind}")));
+        Some((save, files.find(|file| file.is_file())?))
+    })?;
     let version = name_of(latest.parent()?);
     (!version.is_empty()).then(|| (version.to_owned(), saved))
 }
@@ -601,6 +610,26 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
             list(read_json(file).get("artifacts"))
         })
         .unwrap_or_default();
+
+    let halfway = saved.as_ref().is_some_and(|(version, file)| {
+        let told = receipt
+            .get("source")
+            .and_then(|s| s.get("version")?.as_str());
+        match (receipt.is_empty(), told) {
+            (false, told) => told.is_some_and(|told| told != version),
+            // An older Homebrew wrote no receipt, and saved all of the definition: today's
+            // leaves to the receipt what there is to remove.
+            (true, _) => {
+                let there = present(&room.join(".metadata").join(crate::receipt::FILE));
+                let text = fs::read(file).unwrap_or_default();
+                let little =
+                    serde_json::from_slice(&text).is_ok_and(|saved: Map<String, Value>| {
+                        saved.keys().all(|key| key == "url_specs")
+                    });
+                !there && little
+            }
+        }
+    });
 
     let chosen = |kind: &str| -> BTreeMap<String, String> {
         config
@@ -650,6 +679,7 @@ pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
         needed,
         tells_direct,
         from_file: receipt::no_tap(&receipt),
+        halfway,
         chosen: chosen("explicit"),
         token,
         pinned,

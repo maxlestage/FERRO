@@ -353,7 +353,7 @@ pub(super) fn definition(
     if let Some(only) = order.only_path {
         content.insert("url_specs".to_owned(), json!({ "only_path": only }));
     }
-    let kept = uninstall_artifacts(context, order);
+    let kept = uninstall_artifacts(context, order.artifacts);
     let apps = order
         .artifacts
         .iter()
@@ -412,7 +412,7 @@ pub(super) fn receipt(
             bundle_version: build,
         },
         arch: order.arch,
-        uninstall_artifacts: uninstall_artifacts(context, order),
+        uninstall_artifacts: uninstall_artifacts(context, order.artifacts),
         built_on: None,
     };
     write(journal, &directory.join(FILE), &pretty(&receipt)?)?;
@@ -499,9 +499,8 @@ fn replaced(context: &Context<'_>, artifact: &Value) -> Value {
 }
 
 /// What there will be to remove. The place of an artifact is found again from it.
-fn uninstall_artifacts(context: &Context<'_>, order: &Order<'_>) -> Vec<Value> {
-    order
-        .artifacts
+pub(super) fn uninstall_artifacts(context: &Context<'_>, artifacts: &[Value]) -> Vec<Value> {
+    artifacts
         .iter()
         .filter(|artifact| {
             let only_installs = ["pkg", "installer", "generated_script", "stage_only"];

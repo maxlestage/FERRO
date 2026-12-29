@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::artifact::{self, Artifact, Phase, Site};
 use super::run::Call;
-use super::{Context, Old, Order, installed, read_installed, steps, uninstall};
+use super::{Context, Old, Order, read_installed, steps, uninstall};
 
 /// The commands, as the user would type them, and what they are.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -83,7 +83,7 @@ impl Context<'_> {
 /// What installing `order` runs: to take away the version that is there, then to put the new
 /// one in place. Nothing is refused here: see [`super::check`].
 pub fn foresee(context: &Context<'_>, order: &Order<'_>) -> (Foreseen, Foreseen) {
-    let cask = installed(context.prefix, order.token);
+    let cask = super::replaced(context, order);
     let old = cask.as_ref().and_then(|cask| Old::of(context, cask).ok());
     let places = match &cask {
         Some(cask) => context.places.keeping(&cask.chosen),

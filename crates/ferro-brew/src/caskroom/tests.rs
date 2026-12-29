@@ -452,6 +452,77 @@ fn commands_are_linked_and_written_as_homebrew_does() {
     assert_eq!(after, before);
 }
 
+/// As a Homebrew that was stopped leaves them: the receipt comes last.
+#[test]
+fn what_was_left_halfway_is_made_whole() {
+    let is_own = |call: &Call| call.program.ends_with("bin/tool");
+    let mut world = World::with(true, move |call| is_own(call).then(|| says("")).flatten());
+    world.vendor_programs = true;
+    let empty = world.state();
+    let mut artifacts = tool_artifacts();
+    artifacts.push(json!({"uninstall": [{"script": {"executable": "tool-1/bin/tool"}}]}));
+    let whole = order("tool", "2.0", &artifacts);
+    world.install(&whole, &tool("2")).unwrap();
+    assert!(!installed(&world.prefix, "tool").unwrap().halfway);
+    let room = world.path("brew/Caskroom/tool");
+    let receipt = room.join(".metadata/INSTALL_RECEIPT.json");
+    let stamped = fs::read_dir(room.join(".metadata/2.0")).unwrap().next();
+    let saved = stamped.unwrap().unwrap().path().join("Casks/tool.json");
+    let good = world.state();
+    let written = fs::read_to_string(&receipt).unwrap();
+
+    // Before its receipt. What it removes is told before, as for any other.
+    fs::remove_file(&receipt).unwrap();
+    fs::write(&saved, "{}").unwrap();
+    let cask = installed(&world.prefix, "tool").unwrap();
+    assert!(cask.halfway && cask.artifacts.is_empty());
+    assert!(
+        world
+            .runs(&whole)
+            .iter()
+            .any(|run| run.contains("tool-1/bin/tool"))
+    );
+    world.upgrade(&whole, &tool("2")).unwrap();
+    assert_eq!(world.state(), good);
+
+    // All of the definition, and no receipt: it is of an older Homebrew.
+    fs::remove_file(&receipt).unwrap();
+    let old = json!({"token": "tool", "artifacts": [{"binary": ["tool-1/bin/tool"]}]});
+    fs::write(&saved, old.to_string()).unwrap();
+    assert!(!installed(&world.prefix, "tool").unwrap().halfway);
+
+    // In an upgrade: the receipt is the one of the version before, which was put aside.
+    fs::write(&saved, "{}").unwrap();
+    fs::write(&receipt, written.replace("\"2.0\"", "\"1.0\"")).unwrap();
+    for aside in [
+        "1.0.upgrading/tool-1",
+        ".metadata/1.0.upgrading/20250101000000.000/Casks",
+    ] {
+        fs::create_dir_all(room.join(aside)).unwrap();
+        fs::write(room.join(aside).join("tool.json"), "{}").unwrap();
+    }
+    assert!(installed(&world.prefix, "tool").unwrap().halfway);
+    world.upgrade(&whole, &tool("2")).unwrap();
+    assert_eq!(world.state(), good);
+
+    // The directory of the next version was made, and nothing was written there.
+    fs::create_dir_all(room.join(".metadata/3.0/20990101000000.000/Casks")).unwrap();
+    let cask = installed(&world.prefix, "tool").unwrap();
+    assert_eq!(
+        (cask.version.as_deref(), cask.halfway),
+        (Some("2.0"), false)
+    );
+
+    // Removed with what the catalog says of it.
+    fs::remove_file(&receipt).unwrap();
+    let mut cask = installed(&world.prefix, "tool").unwrap();
+    complete(&world.context(), &mut cask, &artifacts);
+    uninstall(&world.context(), &cask).unwrap();
+    let mut left = world.state();
+    left.retain(|path, what| empty.contains_key(path) || what != "/");
+    assert_eq!(left, empty);
+}
+
 #[test]
 fn an_upgrade_that_fails_puts_the_old_version_back() {
     let world = World::new(true);
