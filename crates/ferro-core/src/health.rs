@@ -185,13 +185,15 @@ fn halves(names: &[&str]) -> Option<Check> {
 fn not_linked(
     prefix: &Prefix,
     index: Option<&Index>,
-    packages: &[Installed],
+    (packages, casks): (&[Installed], &[Cask]),
 ) -> Result<Vec<Check>, Error> {
+    let casks = casks.iter().filter(|cask| cask.halfway);
+    let mut half: Vec<&str> = casks.map(|cask| cask.token.as_str()).collect();
     let Some(index) = index else {
-        return Ok(Vec::new());
+        return Ok(halves(&half).into_iter().collect());
     };
     let is_linked = |name: &str| packages.iter().any(|p| p.linked && p.keg.name == name);
-    let (mut names, mut half) = (Vec::new(), Vec::new());
+    let mut names = Vec::new();
     for package in packages.iter().filter(|p| !p.linked && !is_another(p)) {
         let name = &package.keg.name;
         let Some(formula) = index.get(name)? else {
@@ -408,7 +410,11 @@ impl Ferro {
             let mut checks = Vec::new();
             checks.extend(self.lacking_needs(index.as_ref(), &packages)?);
             checks.extend(broken_links(&prefix));
-            checks.extend(not_linked(&prefix, index.as_ref(), &packages)?);
+            checks.extend(not_linked(
+                &prefix,
+                index.as_ref(),
+                (&packages, &Self::casks_in(&prefix)),
+            )?);
             Ok(checks)
         };
         look().unwrap_or_else(|error| {

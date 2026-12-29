@@ -494,6 +494,11 @@ installs it again, when it is asked for, needed by another package or upgraded, 
 `ferro doctor` names those there are. One that you unlinked yourself is none of these, and stays
 unlinked.
 
+The same goes for an application, a font or a command of a cask. Homebrew writes its receipt last:
+without it, or with the one of the version before, FERRO installs it again, or removes it with what
+the catalog says of it, and clears the `.upgrading` directories that an upgrade left. What its
+vendor's programs would run then is told before, as always.
+
 Homebrew also remembers which libraries each package loads. FERRO takes out of that memory the
 packages it changes, so that `brew linkage` and `brew upgrade` look at what is there now.
 

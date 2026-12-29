@@ -803,6 +803,27 @@ fn a_font_comes_is_upgraded_and_goes() {
     assert_eq!(read().unwrap(), "1.1");
 
     let names = ["font-test".to_owned()];
+    // A Homebrew that is stopped has not written its receipt yet.
+    let halfway = |ferro: &Ferro| ferro.doctor().into_iter().find(|c| c.name == "halfway");
+    let stopped = || {
+        std::fs::remove_file(&receipt).unwrap();
+        std::fs::write(place.join("Test.ttf"), "half").unwrap();
+    };
+    for mode in [Mode::Install, Mode::Upgrade, Mode::Reinstall] {
+        assert!(halfway(&ferro).is_none());
+        stopped();
+        let check = halfway(&ferro).unwrap();
+        assert_eq!(check.fix.unwrap(), "`ferro brew reinstall font-test`");
+        let plan = ferro.cask_plan(&names, mode, &CaskOptions::default());
+        let plan = plan.unwrap();
+        assert!(plan.already.is_empty() && plan.warnings[0].contains("left halfway"));
+        ferro
+            .cask_install(&plan, &CaskOptions::default(), &mut Silent)
+            .unwrap();
+        assert_eq!(read().unwrap(), "1.1");
+        assert!(receipt.is_file());
+    }
+    stopped();
     ferro
         .cask_uninstall(&names, false, false, &CaskOptions::default())
         .unwrap();

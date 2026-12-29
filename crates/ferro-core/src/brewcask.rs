@@ -565,6 +565,22 @@ impl Ferro {
 
     /// The installed cask `name`, under its name of today or a former one.
     pub fn cask_installed(&self, name: &str) -> Result<Option<Cask>, Error> {
+        let mut here = self.cask_there(name)?;
+        if let Some(cask) = here.as_mut().filter(|c| c.halfway && c.is_published())
+            && let Some(entry) = self
+                .brew_known()?
+                .and_then(|index| index.cask(&cask.token).transpose())
+                .transpose()?
+        {
+            let ground = self.cask_ground(CaskOptions::default())?;
+            let entry = entry.localised(&ground.spoken(Some(cask)))?;
+            caskroom::complete(&ground.context(), cask, &entry.artifacts);
+        }
+        Ok(here)
+    }
+
+    /// The same, as what is written of it says.
+    fn cask_there(&self, name: &str) -> Result<Option<Cask>, Error> {
         if !self.brew_enabled() {
             return Ok(None);
         }
@@ -955,7 +971,21 @@ impl Ferro {
             let index = index.ok_or(Error::NoHomebrew)?;
             let token = Self::cask_entry(index, name)?.token;
             let present = self.cask_installed(&token)?;
+            let half = present
+                .as_ref()
+                .filter(|c| c.halfway && c.pinned.is_none() && c.is_published());
+            let half = match half {
+                Some(_) => !Self::cask_entry(index, &token)?.is_disabled(&today()),
+                None => false,
+            };
+            if half {
+                plan.warnings.push(format!(
+                    "{token} was left halfway by an installation that was stopped: it is installed \
+                     again"
+                ));
+            }
             let upgrade = match (&present, mode) {
+                (Some(_), _) if half => true,
                 (None, Mode::Upgrade) => {
                     return Err(BrewError::NotInstalled { name: token }.into());
                 }
