@@ -57,6 +57,38 @@ pub struct Tried {
     pub sources: PathBuf,
     /// The files of its sources were really listed in another order.
     pub reordered: bool,
+    /// The texts of its licence, which its sources hold.
+    pub notices: Vec<PathBuf>,
+}
+
+/// The texts of the licence of a source, copied into `to`.
+fn notices(sources: &Path, to: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(single_directory(sources))? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = name.to_uppercase();
+        let starts = [
+            "LICENSE",
+            "LICENCE",
+            "COPYING",
+            "COPYRIGHT",
+            "NOTICE",
+            "UNLICENSE",
+        ];
+        let is_one = starts.iter().any(|start| name.starts_with(start));
+        if is_one && path.symlink_metadata()?.is_file() {
+            found.push(path);
+        }
+    }
+    found.sort();
+    std::fs::create_dir_all(to)?;
+    for path in &mut found {
+        let copy = to.join(path.file_name().unwrap_or_default());
+        std::fs::copy(&*path, &copy)?;
+        *path = copy;
+    }
+    Ok(found)
 }
 
 impl Installer<'_> {
@@ -104,12 +136,15 @@ impl Installer<'_> {
         let _ = ferro_platform::remove_tree(&package);
         let compiled = self.compile(db, formula, &workshop, &package, progress)?;
         crate::check_commands(&formula.package.name, &compiled.bins, &[], &package)?;
+        let notices = notices(&workshop.sources, &trial.directory.join("notices"))
+            .map_err(|e| io_error("read", &workshop.sources, e))?;
         let _ = ferro_platform::remove_tree(&workshop.sources);
         Ok(Tried {
             package,
             record: compiled.record,
             sources: workshop.sources,
             reordered: compiled.reordered,
+            notices,
         })
     }
 

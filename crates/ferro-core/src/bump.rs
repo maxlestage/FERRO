@@ -979,6 +979,12 @@ impl Ferro {
         if check {
             return Ok(done("available", Some(new), None));
         }
+        let made = |url: &str| url.starts_with(ferro_model::MADE_AT);
+        if formula.binaries.iter().any(|binary| made(&binary.url)) {
+            return skipped(format!(
+                "{new} is there: the CI of FERRO compiles it first (scripts/made.sh)"
+            ));
+        }
 
         // The formula rewritten: its version, then each artifact and its SHA-256.
         let downloader = self.downloader()?;

@@ -4553,6 +4553,24 @@ fn a_formula_is_brought_to_the_latest_release() {
         "--check writes nothing"
     );
 
+    // What FERRO compiled is compiled again first.
+    let made = formula.replace(
+        "/github.com/someone/tool/releases/download/v1.0.0/",
+        "/maxlestage.github.io/FERRO/dl/made/",
+    );
+    let of_ferro = world.dir.path().join("made.toml");
+    std::fs::write(&of_ferro, &made).unwrap();
+    let left = ferro
+        .formula_bump(&of_ferro, None, false, Some(&mirror))
+        .unwrap();
+    assert_eq!(left.status, "skipped");
+    assert!(
+        left.reason
+            .unwrap()
+            .contains("2.0.0 is there: the CI of FERRO compiles it first")
+    );
+    assert_eq!(std::fs::read_to_string(&of_ferro).unwrap(), made);
+
     let bump = ferro
         .formula_bump(&file, None, false, Some(&mirror))
         .unwrap();

@@ -350,6 +350,10 @@ pub enum Command {
         /// Accept the builds without asking
         #[arg(short, long)]
         yes: bool,
+        /// When both builds agree, write the package in this directory, as an archive to
+        /// publish: `ferro formula binaries` writes in the formula where it is
+        #[arg(long, value_name = "DIRECTORY")]
+        pack: Option<std::path::PathBuf>,
     },
     /// Keep a package that is no longer what was installed from running, until it
     /// is looked at: `ferro quarantine <package>`, `inspect`, `restore`, `list`
@@ -1143,6 +1147,19 @@ pub enum FormulaCommand {
     /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
     #[command(arg_required_else_help = true)]
     Digest { source: String },
+    /// Write in a formula where the archives of `ferro reproduce --pack` are published: they
+    /// replace all those it had at this address
+    #[command(arg_required_else_help = true)]
+    Binaries {
+        #[arg(value_name = "FORMULA")]
+        file: std::path::PathBuf,
+        /// The archives, one for each machine; none: those of this address are taken out
+        #[arg(value_name = "ARCHIVE")]
+        archives: Vec<std::path::PathBuf>,
+        /// The address of the directory they are published in
+        #[arg(long, value_name = "https://…")]
+        at: String,
+    },
     /// Bring formulas (files, or a directory) to the latest release of their project: the
     /// new version in their artifacts' addresses, each artifact downloaded and its SHA-256
     /// recomputed, the formula checked before it is written

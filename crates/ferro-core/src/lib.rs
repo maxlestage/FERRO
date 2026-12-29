@@ -44,6 +44,7 @@ mod maintain;
 mod mirror;
 mod offline;
 mod othertap;
+mod pack;
 mod plan;
 mod policy;
 mod profiles;
@@ -145,6 +146,7 @@ pub use mirror::{
 };
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
+pub use pack::Archived;
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{
     Followed, Following, InForce, NotJudged, Policy, PolicyCheck, PolicyUpdate, RuleChanges,

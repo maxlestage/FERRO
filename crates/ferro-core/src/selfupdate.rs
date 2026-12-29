@@ -52,8 +52,17 @@ impl Default for Signer {
 }
 
 impl Signer {
+    /// Who may sign a package that FERRO compiles: another workflow, of the same repository.
+    pub(crate) fn of_packages() -> Signer {
+        Signer {
+            workflow: "https://github.com/maxlestage/FERRO/.github/workflows/made.yml@refs/heads/"
+                .to_owned(),
+            ..Signer::default()
+        }
+    }
+
     /// Whether this verified attestation was made by this signer.
-    fn made(&self, attestation: &Attestation) -> bool {
+    pub(crate) fn made(&self, attestation: &Attestation) -> bool {
         attestation.from_repository(&self.repository)
             && attestation.issuer.as_deref() == Some(self.issuer.as_str())
             && attestation
@@ -502,6 +511,12 @@ mod tests {
             "https://github.com/maxlestage/ferro",
             &format!("{ci}master")
         )));
+        // What compiles packages signs them, and not FERRO.
+        let packages = attestation(
+            "https://github.com/maxlestage/FERRO",
+            "https://github.com/maxlestage/FERRO/.github/workflows/made.yml@refs/heads/master",
+        );
+        assert!(Signer::of_packages().made(&packages) && !signer.made(&packages));
         // Another branch, another workflow, another repository, another issuer.
         assert!(!signer.made(&attestation(
             "https://github.com/maxlestage/FERRO",

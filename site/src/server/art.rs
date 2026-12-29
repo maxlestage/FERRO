@@ -1,6 +1,7 @@
 //! The images of the site, drawn from the logo (`crate::brand`) and rasterized once:
 //! the favicon, the icons of the installable app and the image shared on social
-//! networks. No image file is stored in the repository.
+//! networks. The only images stored in the repository are those of the window
+//! (`images/`): FERRO Desktop itself, photographed in each language.
 
 use std::sync::OnceLock;
 
@@ -32,7 +33,7 @@ impl Image {
     }
 }
 
-pub static IMAGES: [Image; 6] = [
+pub static IMAGES: [Image; 9] = [
     Image::new("/icons/favicon.svg", "image/svg+xml", || {
         mark_svg(64, 15.0, 1.0).into_bytes()
     }),
@@ -51,6 +52,15 @@ pub static IMAGES: [Image; 6] = [
         png(&mark_svg(180, 0.0, 0.82))
     }),
     Image::new("/icons/social.png", "image/png", || png(&social_svg())),
+    Image::new("/images/window-en.png", "image/png", || {
+        include_bytes!("../../images/window-en.png").to_vec()
+    }),
+    Image::new("/images/window-fr.png", "image/png", || {
+        include_bytes!("../../images/window-fr.png").to_vec()
+    }),
+    Image::new("/images/window-es.png", "image/png", || {
+        include_bytes!("../../images/window-es.png").to_vec()
+    }),
 ];
 
 /// Rasterizes an SVG document at its own size.
@@ -83,6 +93,7 @@ mod tests {
                 "/icons/icon-192.png" => (192, 192),
                 "/icons/apple-touch-icon.png" => (180, 180),
                 "/icons/social.png" => (1200, 630),
+                path if path.starts_with("/images/window-") => (1960, 1360),
                 _ => (512, 512),
             };
             assert_eq!((width, height), expected, "{}", image.path);

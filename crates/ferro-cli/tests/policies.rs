@@ -987,6 +987,7 @@ const COMMANDS: &[(&str, Asks)] = &[
     ),
     ("formula new", Nothing),
     ("formula digest", Nothing),
+    ("formula binaries", Nothing),
     ("formula bump", Nothing),
     ("key generate", Nothing),
     ("key public", Nothing),

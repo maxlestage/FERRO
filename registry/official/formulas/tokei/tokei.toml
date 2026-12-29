@@ -13,7 +13,7 @@ categories = ["code", "cli"]
 os = ["macos", "linux"]
 arch = ["x86_64", "aarch64"]
 
-# No precompiled binary is published: built from source on every platform.
+# Its project publishes no binary: compiled from its crates.io package.
 [source]
 type = "archive"
 url = "https://static.crates.io/crates/tokei/tokei-15.0.0.crate"

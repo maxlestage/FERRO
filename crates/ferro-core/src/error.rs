@@ -316,6 +316,8 @@ pub enum Error {
         "operation #{id} was made by an older FERRO, which did not keep what it changed: it cannot be undone"
     )]
     NoSnapshot { id: i64 },
+    #[error("{file}: {problem}")]
+    NotPublishable { file: String, problem: String },
     #[error(
         "operation #{id} cannot be undone: FERRO does not have the formula of {name} {version}, which was installed by FERRO 0.3 or older (`ferro install {name}` installs it again from its registry)"
     )]

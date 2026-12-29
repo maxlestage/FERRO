@@ -314,6 +314,11 @@ fn attestations_are_found_where_projects_publish_them() {
         Some("https://pypi.org/integrity/some-tool/1.2/Some_Tool-1.2-py3-none-any.whl/provenance")
     );
     // Elsewhere, or not a release: nowhere FERRO knows.
+    let made = "https://maxlestage.github.io/FERRO/dl/made/tree-2.3.2-linux-x86_64.tar.gz";
+    assert_eq!(
+        published_at(made, &digest),
+        Some(format!("{made}.sigstore.json"))
+    );
     assert_eq!(
         published_at("https://example.org/tool.tar.gz", &digest),
         None

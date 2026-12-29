@@ -379,6 +379,7 @@ pub const CSS: &str = r###"
 .ticks{display:grid;gap:10px}
 .ticks li{display:flex;gap:10px;align-items:flex-start;color:var(--muted)}
 .ticks .icon{flex:none;width:18px;height:18px;margin-top:3px;color:var(--amber)}
+.doc__shot{display:block;width:100%;height:auto;margin:14px 0 4px;border:1px solid var(--line);border-radius:var(--r-sm)}
 .getdl{display:grid;gap:10px;margin-top:6px}
 .getdl__row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg-2)}
 .getdl__name{flex:1 1 160px;font-weight:700}

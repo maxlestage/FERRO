@@ -318,6 +318,52 @@ pub fn create_tar_gz(output: &Path, entries: &[(String, PathBuf)]) -> Result<(),
     Ok(())
 }
 
+/// Writes a `.tar.gz` of the package in `directory`: the same bytes for the same files, whoever
+/// makes it and when. Programs stay programs; nothing is kept of the owner or the time.
+pub fn create_package(output: &Path, directory: &Path) -> Result<(), ArchiveError> {
+    let mut found = Vec::new();
+    let mut left = vec![directory.to_path_buf()];
+    while let Some(place) = left.pop() {
+        for entry in std::fs::read_dir(&place).map_err(|e| io_error("read", &place, e))? {
+            let path = entry.map_err(|e| io_error("read", &place, e))?.path();
+            match path.is_dir() && !path.is_symlink() {
+                true => left.push(path),
+                false => found.push(path),
+            }
+        }
+    }
+    found.sort();
+    let file = File::create(output).map_err(|e| io_error("create", output, e))?;
+    let encoder = flate2::GzBuilder::new().write(file, flate2::Compression::best());
+    let mut builder = tar::Builder::new(encoder);
+    for path in found {
+        let name = path.strip_prefix(directory).unwrap_or(&path);
+        let mut header = tar::Header::new_gnu();
+        header.set_mtime(0);
+        let written = if path.is_symlink() {
+            let target = std::fs::read_link(&path).map_err(|e| io_error("read", &path, e))?;
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_mode(0o777);
+            header.set_size(0);
+            builder.append_link(&mut header, name, target)
+        } else {
+            let source = File::open(&path).map_err(|e| io_error("open", &path, e))?;
+            let known = source.metadata().map_err(|e| io_error("read", &path, e))?;
+            let program = std::os::unix::fs::PermissionsExt::mode(&known.permissions()) & 0o111;
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_mode(if program != 0 { 0o755 } else { 0o644 });
+            header.set_size(known.len());
+            builder.append_data(&mut header, name, source)
+        };
+        written.map_err(|e| io_error("write", output, e))?;
+    }
+    builder
+        .into_inner()
+        .and_then(|encoder| encoder.finish())
+        .and_then(|mut file| file.flush())
+        .map_err(|e| io_error("write", output, e))
+}
+
 fn io_error(action: &'static str, path: &Path, source: io::Error) -> ArchiveError {
     ArchiveError::Io {
         action,

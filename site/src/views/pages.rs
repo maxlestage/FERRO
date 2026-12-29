@@ -148,6 +148,19 @@ pub fn install(ctx: &Ctx) -> Page {
                     .class("card doc__part")
                     .child(h2().text(g.window_title))
                     .child(prose(p(), g.window))
+                    .child(
+                        img()
+                            .class("doc__shot")
+                            .attr(
+                                "src",
+                                link(&format!("/images/window-{}.png", ctx.lang().code())),
+                            )
+                            .attr("alt", g.window_picture)
+                            .attr("width", "1960")
+                            .attr("height", "1360")
+                            .attr("loading", "lazy")
+                            .attr("decoding", "async"),
+                    )
                     .child(copy_command("ferro desktop", g.copy, g.copied)),
                 "up",
                 0,

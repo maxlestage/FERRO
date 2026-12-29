@@ -293,14 +293,20 @@ pub enum Origin {
     /// From a package registry where the project publishes its sources
     /// (`crates.io`, `PyPI`, `npm`).
     Registry(String),
+    /// Compiled from its source by the CI of FERRO: its project publishes none.
+    Made,
     /// From another host than the declared repository (or none is declared).
     Elsewhere(String),
 }
 
+/// Where the packages that the CI of FERRO compiles are published. What it signs with each
+/// is beside it, under the same name and `.sigstore.json`.
+pub const MADE_AT: &str = "https://maxlestage.github.io/FERRO/dl/made/";
+
 impl Origin {
     /// Whether it comes from where the formula says the project lives.
     pub fn is_declared(&self) -> bool {
-        !matches!(self, Origin::Elsewhere(_))
+        matches!(self, Origin::Repository | Origin::Registry(_))
     }
 }
 
@@ -309,6 +315,7 @@ impl std::fmt::Display for Origin {
         match self {
             Origin::Repository => f.write_str("its repository"),
             Origin::Registry(name) => write!(f, "{name}"),
+            Origin::Made => f.write_str("the CI of FERRO, which compiled it from its source"),
             Origin::Elsewhere(host) => write!(f, "{host}, not its repository"),
         }
     }
@@ -331,6 +338,9 @@ fn host_and_path(url: &str) -> Option<(String, String)> {
 /// Where the artifact at `url` comes from, for a formula whose repository is
 /// `repository`.
 pub fn origin(url: &str, repository: Option<&str>) -> Origin {
+    if url.starts_with(MADE_AT) {
+        return Origin::Made;
+    }
     let Some((host, path)) = host_and_path(url) else {
         return Origin::Elsewhere(url.to_owned());
     };
@@ -382,6 +392,11 @@ mod origin_tests {
             origin("https://GitHub.com/BurntSushi/ripgrep/archive/x.tar.gz", rg),
             Origin::Repository
         );
+        let made = origin(&format!("{MADE_AT}rg-15.1.0-linux-x86_64.tar.gz"), rg);
+        assert_eq!(made, Origin::Made);
+        assert!(!made.is_declared());
+        let beside = "https://maxlestage.github.io/FERRO/dl/rg.tar.gz";
+        assert!(matches!(origin(beside, rg), Origin::Elsewhere(_)));
         // No repository declared: never from it.
         assert_eq!(
             origin(release, None),

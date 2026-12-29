@@ -11,6 +11,7 @@ pub fn run(
     ferro: &mut Ferro,
     packages: &[String],
     accepted: bool,
+    pack: Option<&std::path::Path>,
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
     out.banner();
@@ -36,7 +37,7 @@ pub fn run(
     crate::accept(accepted, out)?;
     let mut reports = Vec::new();
     for subject in &subjects {
-        match ferro.reproduce(subject, out) {
+        match ferro.reproduce_packed(subject, pack, out) {
             Ok(report) => {
                 show(&report, out);
                 reports.push(report);
@@ -100,6 +101,10 @@ fn show(report: &Reproduction, out: &Output) {
         ));
     }
     differences(&report.differences, ["first build", "second build"], out);
+    if let Some(packed) = &report.packed {
+        out.line(&format!("  packed: {}", packed.file.display()));
+        out.line(&format!("          SHA-256 {}", packed.sha256));
+    }
     out.line(&format!("  source: {}", report.source_url));
     out.line(&format!("          SHA-256 {}, verified", report.sha256));
     out.line("  not the same for the two builds:");

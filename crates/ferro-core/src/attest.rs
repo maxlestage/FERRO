@@ -14,6 +14,7 @@ use ferro_downloader::{DownloadError, Downloader, Mirror};
 use ferro_model::Formula;
 use ferro_security::Sha256Hex;
 
+use crate::selfupdate::Signer;
 use crate::{Error, Ferro};
 
 /// The artifact a step installs: its address, its digest, and where its formula
@@ -117,8 +118,12 @@ impl Ferro {
             let bytes = || self.artifact_bytes(url, sha256, downloader);
             judge(repository, sha256, text, bytes)
         };
-        let declared = formula.package.repository.as_deref();
         let project = project_of(formula, url);
+        let made = url.starts_with(ferro_model::MADE_AT);
+        let declared = match made {
+            true => project.as_deref(),
+            false => formula.package.repository.as_deref(),
+        };
         let unanswered = |error: DownloadError| -> Result<Option<String>, Error> {
             if mode == Attestations::Required {
                 return Err(error.into());
@@ -174,6 +179,14 @@ impl Ferro {
         let _ = std::fs::remove_file(&file);
 
         let attestation = match judged {
+            Judged::By(attestation) if made && !Signer::of_packages().made(&attestation) => {
+                return Err(Error::Attestation {
+                    name: name.to_owned(),
+                    problem: format!(
+                        "it is signed by {attestation}, not by what compiles the packages of FERRO"
+                    ),
+                });
+            }
             Judged::By(attestation) => attestation,
             Judged::Nothing => return missing(format!("{place} had none for it")),
             Judged::Unread => {
@@ -245,8 +258,11 @@ enum Judged {
 }
 
 /// The repository an artifact is to come from: the one its formula declares, else the one that
-/// its address is of.
+/// its address is of. That of FERRO for what it compiled itself.
 pub(crate) fn project_of(formula: &Formula, url: &str) -> Option<String> {
+    if url.starts_with(ferro_model::MADE_AT) {
+        return Some(Signer::of_packages().repository);
+    }
     let of_address = || {
         let path = url.strip_prefix("https://github.com/")?;
         let mut parts = path.splitn(3, '/');
