@@ -479,6 +479,13 @@ impl Ferro {
                 tracing::warn!("{name}: it is still pinned: {error}");
             }
         }
+        // Those on the packages of Homebrew are put right where these are, by whoever comes
+        // next, and nothing says there which line of the history they were. No other FERRO
+        // is running: none of them is under way. On a full disk, `cleanup` goes on.
+        match self.db.close_interrupted(&self.open) {
+            Ok(closed) => self.recovered += closed as u64,
+            Err(error) => tracing::debug!("the history could not be written: {error}"),
+        }
         Ok(())
     }
 

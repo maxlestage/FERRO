@@ -1636,10 +1636,12 @@ fn what_was_all_undone_is_said_and_nothing_older_goes() {
         let mut ferro = world.ferro();
         let shown = ferro.brew_plan_rollback(&BrewUndo::Last).unwrap();
         assert!(shown.finished, "{late}: {shown:?}");
+        assert_eq!(ferro.db.interrupted().unwrap().len(), usize::from(!late));
         ferro.brew_put_right().unwrap();
         command(&ferro);
         let back = undo(&mut ferro, &BrewUndo::Last).unwrap();
         assert!(back.finished && back.is_empty() && back.left.is_empty());
+        assert!(ferro.db.interrupted().unwrap().is_empty(), "{late}");
         assert_eq!(back.undoes[0].id, upgrade);
         assert_eq!(back.further.unwrap().operation.package, "old");
         assert_eq!(there(&ferro), ["app 1.0", "old 1.0"], "{late}");
