@@ -135,7 +135,7 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
 | `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
-| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version. Without it, one that updates itself is upgraded when the one on your Mac is older for sure: it did not do it |
+| `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version. Without it, one that updates itself is upgraded when the one on your Mac is older for sure: it did not do it. `info` says which version it brought itself to |
 | `uninstall --zap` | Also put in the trash what the application wrote for you |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
 
@@ -346,7 +346,9 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   always so here are accepted (`--force-bottle`, `--retry`, `--no-wait`), and those about
   compiling, or about another system than this one, are refused. `list -l`, `deps --tree --prune`,
   `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
-- `brew vulns` takes `--severity`, `--fix-available`, `--no-fix-available` and
+- `brew deps --graph` writes the graph of what needs what, in the language of Graphviz, as with
+  `--dot`: Homebrew sends it to a web site that draws it, and FERRO sends it nowhere;
+- `brew vulns` takes `--brewfile`, `--severity`, `--fix-available`, `--no-fix-available` and
   `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
   sources, which FERRO does not read. One that nobody rated is never left out;
 - `brew vulns --json` has the form of Homebrew's, and exits with 1 when there are some. `complete`

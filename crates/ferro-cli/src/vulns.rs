@@ -1,6 +1,7 @@
 //! `ferro audit --vulnerabilities`: what is known against the installed packages.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
 
 use ferro_core::{
@@ -65,17 +66,50 @@ fn leave_out(report: &mut Vulnerabilities, only: Only) -> LeftOut {
     left
 }
 
+/// The packages of a Brewfile that are installed, and those that are not: what is known is
+/// about the version there is.
+pub fn listed(ferro: &Ferro, file: &Path) -> Result<[Vec<String>; 2], Error> {
+    let file = ferro.brewfile(&ferro.brewfile_path(Some(file), false))?;
+    let mut here = Vec::new();
+    let mut absent = Vec::new();
+    for entry in file.formulas {
+        match ferro.brew_installed(&entry.name)? {
+            Some(package) => here.push(package.keg.name),
+            None => absent.push(entry.name),
+        }
+    }
+    Ok([here, absent])
+}
+
 pub fn run(
     ferro: &Ferro,
     packages: &[String],
+    absent: &[String],
     only: Only,
     as_homebrew: bool,
     out: &Output,
 ) -> Result<ExitCode, Error> {
+    if !absent.is_empty() {
+        out.warning(&format!(
+            "not installed, and not looked at: {}",
+            absent.join(", ")
+        ));
+    }
+    // No name would be all of them.
+    if packages.is_empty() && !absent.is_empty() {
+        out.json_only(&match as_homebrew {
+            true => json!({
+                "findings": [], "checked": 0, "complete": false, "skipped_formulae": absent,
+                "outdated_without_sbom": [], "unscanned_formulae": {},
+            }),
+            false => json!({ "checked": 0, "packages": [], "not_installed": absent }),
+        });
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut report = ferro.vulnerabilities(packages)?;
     let left = leave_out(&mut report, only);
     if as_homebrew && out.json {
-        let (answer, found) = homebrew_json(&report);
+        let (answer, found) = homebrew_json(&report, absent);
         out.json(&answer);
         return Ok(match found {
             true => ExitCode::FAILURE,
@@ -105,6 +139,7 @@ pub fn run(
             "with_notices": report.packages.iter().filter(|p| !p.notices.is_empty()).count(),
             "with_entries_not_compared": report.packages.iter().filter(|p| is_partial(p)).count(),
             "not_checked": skipped,
+            "not_installed": absent,
             "packages": report.packages,
         }));
     } else {
@@ -128,7 +163,7 @@ pub fn run(
 }
 
 /// The answer of `brew vulns --json`, and whether there are some.
-fn homebrew_json(report: &Vulnerabilities) -> (Value, bool) {
+fn homebrew_json(report: &Vulnerabilities, absent: &[String]) -> (Value, bool) {
     let theirs = || report.packages.iter().filter(|p| p.source != Owner::Ferro);
     let one = |finding: &Finding| {
         let severity = finding.severity.map(|severity| severity.as_str());
@@ -168,11 +203,16 @@ fn homebrew_json(report: &Vulnerabilities) -> (Value, bool) {
         })
         .collect();
     let is_skipped = |p: &&Checked| p.status == VulnerabilityStatus::NotChecked;
-    let skipped: Vec<&str> = theirs().filter(is_skipped).map(|p| &*p.name).collect();
+    let not_checked = theirs().filter(is_skipped).count();
+    let skipped: Vec<&String> = theirs()
+        .filter(is_skipped)
+        .map(|p| &p.name)
+        .chain(absent)
+        .collect();
     let unread = report.other_homebrews.iter().any(|other| !other.read);
     let answer = json!({
         "findings": findings,
-        "checked": theirs().count() - skipped.len(),
+        "checked": theirs().count() - not_checked,
         "complete": report.homebrew == HomebrewLooked::LookedAt
             && skipped.is_empty()
             && !unread

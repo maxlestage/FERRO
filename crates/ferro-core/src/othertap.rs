@@ -272,6 +272,7 @@ impl Ferro {
             elsewhere: false,
             from: health::cask_source(&here),
             namesake: found.is_some(),
+            moved_to: self.cask_moved_to(Some(&here)),
             installed: Some(here),
         }))
     }

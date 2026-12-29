@@ -887,6 +887,8 @@ fn an_application_comes_updates_itself_and_goes() {
     assert!(converted.unwrap().success());
     assert!(ferro.cask_outdated(true).unwrap().is_empty());
     assert!(ferro.cask_outdated(false).unwrap().is_empty());
+    let info = ferro.cask_info("font-test").unwrap();
+    assert_eq!(info.moved_to.as_deref(), Some("1.2"));
     let names = ["font-test".to_owned()];
     let plan = ferro.cask_plan(&names, Mode::Upgrade, &options).unwrap();
     assert!(plan.steps.is_empty());

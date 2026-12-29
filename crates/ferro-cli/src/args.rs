@@ -454,6 +454,17 @@ pub enum Command {
         /// `brew vulns --json`; exits with 1 when there are some
         #[arg(long, requires = "vulnerabilities")]
         as_homebrew: bool,
+        /// With `--vulnerabilities`: also what a Brewfile lists (`./Brewfile` by default), and
+        /// is installed
+        #[arg(
+            long,
+            value_name = "FILE",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "Brewfile",
+            requires = "vulnerabilities"
+        )]
+        brewfile: Option<std::path::PathBuf>,
         /// With `--vulnerabilities`: only those rated so, or worse, and those nobody rated
         #[arg(long, value_name = "LEVEL", requires = "vulnerabilities", ignore_case = true,
               value_parser = ["low", "medium", "high", "critical"])]
@@ -1224,6 +1235,9 @@ pub enum BrewCommand {
         /// As what another one needs: `ferro brew autoremove` removes them when nothing does
         #[arg(long, conflicts_with = "last_intel")]
         as_dependency: bool,
+        /// Leave their commands out of the prefix: `ferro brew link` puts them there later
+        #[arg(long, conflicts_with = "last_intel")]
+        skip_link: bool,
         /// On an Intel Mac, also take what Homebrew no longer compiles for these Macs, at
         /// the last version it compiled: nothing corrects it any more
         #[arg(long)]
@@ -1739,6 +1753,14 @@ pub struct BrewDeps {
     /// Each part of the tree once
     #[arg(long, requires = "tree")]
     pub prune: bool,
+    /// What needs what, as a graph in the language of Graphviz, which draws it (`dot -Tsvg`)
+    #[arg(
+        long,
+        alias = "dot",
+        overrides_with = "graph",
+        conflicts_with_all = ["tree", "missing", "union", "for_each", "topological", "annotate"]
+    )]
+    pub graph: bool,
     /// Those that are installed alone; with no package, what each installed one needs
     #[arg(long, conflicts_with = "missing")]
     pub installed: bool,

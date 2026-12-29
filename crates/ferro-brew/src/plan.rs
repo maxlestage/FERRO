@@ -336,6 +336,8 @@ pub struct Planner<'a> {
     names: Vec<String>,
     /// Those known to have nothing in their way.
     free: RefCell<HashSet<String>>,
+    /// Those that are named do not get their links.
+    unlinked: bool,
 }
 
 impl<'a> Planner<'a> {
@@ -371,7 +373,14 @@ impl<'a> Planner<'a> {
             renamed,
             names,
             free: RefCell::default(),
+            unlinked: false,
         })
+    }
+
+    /// Leaves what the packages that are named have out of the prefix, but for `opt`.
+    #[must_use]
+    pub fn unlinked(self, unlinked: bool) -> Planner<'a> {
+        Planner { unlinked, ..self }
     }
 
     /// The name in the catalog of what a receipt calls `name`.
@@ -966,6 +975,9 @@ impl<'a> Planner<'a> {
             )
         {
             linking = Linking::Full;
+        }
+        if self.unlinked && asked.contains(&formula.name) {
+            linking = Linking::OptOnly;
         }
         // As they are once what comes before in the plan is in place.
         let is_linked = |name: &str| match plan.steps.iter().rev().find_map(|s| s.links(name)) {

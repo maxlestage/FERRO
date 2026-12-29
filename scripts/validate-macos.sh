@@ -332,6 +332,21 @@ application() {
     check "$1: marked as downloaded" xattr -p com.apple.quarantine "$2"
 }
 
+# shows <application> <version>: what it says of itself.
+shows() { plutil -replace CFBundleShortVersionString -string "$2" "$1/Contents/Info.plist"; }
+
+# older <cask> <application>: as if its version 0.0.1 had been installed.
+older() {
+    local room="$prefix/Caskroom/$1" version
+    version=$(brew list --cask --versions "$1" | awk '{ print $2 }')
+    mv "$room/$version" "$room/0.0.1"
+    mv "$room/.metadata/$version" "$room/.metadata/0.0.1"
+    jq '.source.version = "0.0.1" | .source.bundle_short_version = "0.0.1"' \
+        "$room/.metadata/INSTALL_RECEIPT.json" > "$work/receipt.json"
+    cp "$work/receipt.json" "$room/.metadata/INSTALL_RECEIPT.json"
+    shows "$2" 0.0.1
+}
+
 casks() {
     part "Applications"
     check "a disk image (rectangle)" "$ferro" brew install --cask rectangle
@@ -355,6 +370,22 @@ casks() {
     check "uninstall closes and removes it" "$ferro" brew uninstall --cask rectangle
     check "it is gone" not test -e /Applications/Rectangle.app
     check "it runs no longer" not pgrep -x Rectangle
+    # One that updates itself, and here did not.
+    check "it comes back" "$ferro" brew install --cask rectangle
+    check "it is made older" older rectangle /Applications/Rectangle.app
+    check "FERRO finds it late" grep -qw rectangle <("$ferro" brew outdated --cask)
+    check "unless told to leave it" not grep -qw rectangle \
+        <(HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 "$ferro" brew outdated --cask)
+    echo "      Homebrew finds late: $(brew outdated --cask --quiet | tr '\n' ' ')"
+    check "it goes with the others" grep -qw rectangle <("$ferro" brew upgrade --cask --dry-run)
+    check "it is upgraded" "$ferro" brew upgrade --cask rectangle
+    application rectangle /Applications/Rectangle.app
+    check "it is late no more" not grep -qw rectangle <("$ferro" brew outdated --cask)
+    # Then it goes further than Homebrew knows.
+    check "it is made newer" shows /Applications/Rectangle.app 999.0.0
+    check "it is not taken back" not grep -qw rectangle <("$ferro" brew outdated --cask --greedy)
+    check "info tells it" grep -q "it updated itself to 999.0.0" <("$ferro" brew info --cask rectangle)
+    check "it goes for good" "$ferro" brew uninstall --cask rectangle
     check "Homebrew removes what FERRO installed" brew uninstall --cask hiddenbar
     check "Homebrew installs one" brew install --cask hiddenbar
     check "FERRO removes what Homebrew installed" "$ferro" brew uninstall --cask hiddenbar

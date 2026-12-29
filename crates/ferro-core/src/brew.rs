@@ -830,6 +830,18 @@ impl Ferro {
         self.brew_plan_for(&self.brew_index()?, names, Mode::Install, true)
     }
 
+    /// The same for packages that are named, and whose commands stay out of the prefix.
+    /// `needed`: as what another one needs.
+    pub fn brew_plan_unlinked(
+        &self,
+        names: &[String],
+        mode: Mode,
+        needed: bool,
+    ) -> Result<Plan, Error> {
+        self.policy_usable()?;
+        self.brew_plan_made(&self.brew_index()?, names, mode, (needed, true))
+    }
+
     /// Says of those Homebrew disabled at the version they have that they stay there, and
     /// why, rather than that they are up to date.
     fn brew_over(&self, index: &Index, plan: &mut Plan) -> Result<(), Error> {
@@ -879,6 +891,16 @@ impl Ferro {
         mode: Mode,
         needed: bool,
     ) -> Result<Plan, Error> {
+        self.brew_plan_made(index, names, mode, (needed, false))
+    }
+
+    fn brew_plan_made(
+        &self,
+        index: &Index,
+        names: &[String],
+        mode: Mode,
+        (needed, unlinked): (bool, bool),
+    ) -> Result<Plan, Error> {
         let names = names.iter().map(|name| self.brew_short(name));
         let names = &names.collect::<Result<Vec<_>, _>>()?;
         let place = self.brew_place()?;
@@ -887,7 +909,7 @@ impl Ferro {
         if names.is_empty() && mode == Mode::Upgrade {
             return self.brew_plan_all(index, &system);
         }
-        let planner = Planner::new(index, &system)?;
+        let planner = Planner::new(index, &system)?.unlinked(unlinked);
         let plan = planner.plan(names, mode);
         let mut plan = plan.map_err(|error| self.brew_or_ours(error, &planner, names, mode))?;
         if mode == Mode::Install {

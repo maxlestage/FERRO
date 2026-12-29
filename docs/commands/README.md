@@ -1918,6 +1918,9 @@ rated; `--fix-available` leaves only those that a published version corrects, or
 ferro audit --vulnerabilities --severity high --fix-available
 ```
 
+`--brewfile`, or `--brewfile=<file>`, looks at the packages a Brewfile lists, among those that are
+installed: the others are named, and left out.
+
 `--json --as-homebrew` gives the packages of Homebrew alone, in the form of `brew vulns --json`,
 for the programs that read it. It exits with 1, and not 3, when there are some.
 
@@ -2506,7 +2509,7 @@ ferro brew services run redis                # for now: not at the next login
 
 | Command | Options |
 |---|---|
-| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
+| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--skip-link`: their commands stay out of the prefix until `ferro brew link`; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
 | `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite` |
 | `info` | Without a name: how many packages there are, and their room; `--sizes`: the place that packages and applications take, those named or all of them |
 | `alias` | `--edit` |
@@ -2515,7 +2518,7 @@ ferro brew services run redis                # for now: not at the next login
 | `upgrade` | `--no-quit`: applications that are open are not closed |
 | `list` | `--versions`, `--pinned`, `--multiple`, `--full-name`, `--installed-on-request`, `--no-installed-on-request`, `--poured-from-bottle`, `--built-from-source`, `-t` (the last installed first), `-r` (in the opposite order) |
 | `leaves` | `--installed-on-request`, `--installed-as-dependency` |
-| `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--installed`, `--missing`, `--full-name`; `--include-build` and `--include-test`: with what it takes to compile them, which FERRO never installs, or to test them; `--annotate` says which are only for that |
+| `deps` | Of several packages, what they share; `--union`, `--for-each`, `--direct`, `--topological`, `--tree`, `--graph` (what [Graphviz](https://graphviz.org) draws: `ferro brew deps --graph git \| dot -Tsvg > git.svg`), `--installed`, `--missing`, `--full-name`; `--include-build` and `--include-test`: with what it takes to compile them, which FERRO never installs, or to test them; `--annotate` says which are only for that |
 | `uses` | Of several packages, what needs them all; `--recursive`, `--missing`, `--all`. Among what is installed, unless `--all` or `--missing` says otherwise; under the name `brew`, as Homebrew: among the whole catalog unless `--installed` does, and then through other packages even without `--recursive`; `--include-build`, `--include-test` |
 | `desc` | `--search`, `--name`, `--description`: words, or `/a regular expression/` |
 | `search` | Words, or `/a regular expression/` for the names; `--desc` |
