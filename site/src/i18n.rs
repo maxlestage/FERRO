@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 82],
+    pub history_list: [(&'static str, &'static str); 83],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.84 · ",
+        "Version 0.85 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.84: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.85: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1298,11 +1298,15 @@ pub const EN: Texts = Texts {
             "0.84",
             "Coming from Homebrew, you can type its commands from habit: ferro answers with the exact line that does the same, options included. ferro rm, remove and ls work as they do there.",
         ),
+        (
+            "0.85",
+            "When Homebrew's server says nothing, FERRO no longer waits for minutes: after 5 seconds it goes on with the catalog it already has, says so, and the next commands do not wait at all.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.84.",
+        lead: "Short answers, true to FERRO 0.85.",
     },
     faq_list: [
         (
@@ -1440,7 +1444,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.84 · ",
+        "Version 0.85 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2372,7 +2376,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.84 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.85 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2877,11 +2881,15 @@ pub const FR: Texts = Texts {
             "0.84",
             "Vous venez de Homebrew et tapez ses commandes par habitude : ferro répond avec la ligne exacte qui fait la même chose, options comprises. ferro rm, remove et ls fonctionnent comme chez lui.",
         ),
+        (
+            "0.85",
+            "Quand le serveur de Homebrew ne répond pas, FERRO n'attend plus plusieurs minutes : au bout de 5 secondes, il continue avec le catalogue qu'il a déjà, le dit, et les commandes suivantes n'attendent pas du tout.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.84.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.85.",
     },
     faq_list: [
         (
@@ -3027,7 +3035,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.84 · ",
+        "Versión 0.85 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3947,7 +3955,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.84: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.85: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4449,11 +4457,15 @@ pub const ES: Texts = Texts {
             "0.84",
             "Si viene de Homebrew y escribe sus órdenes por costumbre, ferro responde con la línea exacta que hace lo mismo, opciones incluidas. ferro rm, remove y ls funcionan igual que allí.",
         ),
+        (
+            "0.85",
+            "Cuando el servidor de Homebrew no responde, FERRO ya no espera varios minutos: a los 5 segundos sigue con el catálogo que ya tiene, lo dice, y las órdenes siguientes no esperan nada.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.84.",
+        lead: "Respuestas breves, fieles a FERRO 0.85.",
     },
     faq_list: [
         (

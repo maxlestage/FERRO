@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use ferro_brew::discover::{self, Env, Homebrew};
 use ferro_brew::linkage::Linkage;
@@ -31,7 +31,7 @@ use ferro_model::{Arch, Os, Retirement, TransactionStatus};
 use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
-use crate::brewaccess::{NO_CATALOG, unusable, without_catalog};
+use crate::brewaccess::{LONG, NO_CATALOG, unusable, without_catalog};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
@@ -396,7 +396,8 @@ impl Ferro {
         if let Some(current) = &before {
             self.brew_keep_all(current);
         }
-        let refreshed = self.brew_refresh(&store, &self.downloader()?)?;
+        let refreshed =
+            self.brew_refresh(&store, &self.downloader_with(self.brew_patience(false))?)?;
         let mut news = News::default();
         if let Some(index) = store.open()? {
             self.brew_keep_all(&index);
@@ -470,6 +471,14 @@ impl Ferro {
             if !self.brew_waits {
                 return current.ok_or_else(|| unusable("it is not downloaded yet"));
             }
+            // Nor do several commands, one after the other, for a server that says nothing.
+            if current.is_some()
+                && let Some(problem) = self.brew_access.missed(store)
+            {
+                tracing::warn!("Homebrew's catalog could not be refreshed: {problem}");
+                self.brew_access.note(problem);
+                return current.ok_or(Error::NoHomebrew);
+            }
             if turn.is_none() {
                 // Another one may bring it meanwhile.
                 turn = Some(self.brew_turn()?);
@@ -479,7 +488,9 @@ impl Ferro {
             if let Some(current) = &current {
                 self.brew_keep_all(current);
             }
-            return match self.brew_refresh(store, &self.downloader()?) {
+            let begun = Instant::now();
+            let patience = self.brew_patience(current.is_some());
+            return match self.brew_refresh(store, &self.downloader_with(patience)?) {
                 Ok(refreshed) => {
                     let index = store.open()?.ok_or(Error::NoHomebrew)?;
                     self.brew_keep_all(&index);
@@ -489,10 +500,15 @@ impl Ferro {
                 Err(error) => {
                     // That this one was stopped says nothing of the network.
                     if !self.stop.asked() {
-                        self.brew_access.note(match &error {
+                        let problem = match &error {
                             BrewError::Catalog(problem) => problem.clone(),
                             other => other.to_string(),
-                        });
+                        };
+                        // A network that is missing says so at once: it can be back at once.
+                        if begun.elapsed() >= LONG {
+                            store.miss(&problem);
+                        }
+                        self.brew_access.note(problem);
                         if current.is_some() {
                             tracing::warn!("Homebrew's catalog could not be refreshed: {error}");
                         }

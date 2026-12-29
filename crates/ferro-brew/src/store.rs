@@ -93,6 +93,20 @@ impl Store {
         SystemTime::now().duration_since(checked).ok()
     }
 
+    /// Why it could not be had, when who asked waited for nothing less than `within` ago.
+    pub fn missed(&self, within: Duration) -> Option<String> {
+        let file = self.file("missed");
+        let at = fs::metadata(&file).ok()?.modified().ok()?;
+        let age = SystemTime::now().duration_since(at).ok()?;
+        (age < within).then(|| fs::read_to_string(&file).ok())?
+    }
+
+    /// Records it for the next commands, which are not to wait as long for the same answer.
+    pub fn miss(&self, why: &str) {
+        // Without it, they wait.
+        let _ = write_atomically(&self.file("missed"), why.as_bytes());
+    }
+
     /// Takes the published catalog, if it is another one. Nothing changes unless it is
     /// signed by Homebrew, for this system, and not older than the one there is.
     pub fn refresh(&self, downloader: &Downloader, api: &str) -> Result<Refreshed, BrewError> {
@@ -266,6 +280,7 @@ impl Store {
 
     /// Records that the catalog here was compared just now, with what names it.
     fn checked(&self, etag: Option<&str>) -> Result<(), BrewError> {
+        let _ = fs::remove_file(self.file("missed"));
         write_atomically(&self.file("etag"), etag.unwrap_or_default().as_bytes())
     }
 }

@@ -2567,7 +2567,7 @@ ferro config path
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `download.timeout_secs` | `60` | Seconds without data before a download is given up |
+| `download.timeout_secs` | `60` | Seconds without data before a download is given up. The catalog of Homebrew has less: 5 when there is one here already, which serves then with a warning, and is asked for again after 5 minutes, or by `ferro update`; else 20, and two more attempts, unless you set these two |
 | `download.retries` | `3` | How many times a failed download is tried again |
 | `download.parallel` | `4` | Packages prepared at the same time (downloaded into the cache, extracted) before installing several (1 to 16; `1`: one after the other) |
 | `download.mirror` | (empty) | [A mirror](#ferro-mirror): a directory, or an HTTPS address, without a password in it. Once it is changed, a FERRO that does not know it (0.56 and before) refuses `config.toml` |

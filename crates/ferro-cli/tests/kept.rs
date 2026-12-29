@@ -7,6 +7,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant, SystemTime};
 
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
 use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
@@ -1051,4 +1052,34 @@ fn a_version_that_is_linked_takes_the_place_of_the_other() {
     assert!(!good && said.contains(advice), "{said}");
     world.ok("brew link --overwrite server@0");
     assert!(linked());
+}
+
+/// A server that takes what it is asked and says nothing holds nobody back for long when there
+/// is a catalog here, and the next command not at all.
+#[test]
+fn a_server_that_says_nothing_is_not_waited_for_when_there_is_a_catalog() {
+    let Some(world) = World::new() else { return };
+    // The system accepts for it.
+    let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = world.home().join("config.toml");
+    let settings = std::fs::read_to_string(&config).unwrap();
+    let address = mute.local_addr().unwrap().to_string();
+    let settings = settings.replace("127.0.0.1:9\"", &format!("{address}\""));
+    std::fs::write(&config, settings.replace("retries = 0", "retries = 3")).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(2 * 24 * 3600);
+    let checked = world.index().0.with_extension("etag");
+    let checked = std::fs::File::options().write(true).open(checked);
+    checked.unwrap().set_modified(old).unwrap();
+
+    let waited = |most: u64| {
+        let begun = Instant::now();
+        let (good, out, err) = world.brew("info server");
+        assert!(good && out.contains("server 1"), "{out}{err}");
+        assert!(err.contains("could not be refreshed"), "{err}");
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(most), "{took:?}: {err}");
+        took
+    };
+    assert!(waited(30) >= Duration::from_secs(4));
+    assert!(waited(4) < Duration::from_secs(4));
 }
