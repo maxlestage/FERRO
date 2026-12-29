@@ -47,6 +47,10 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `--json=v2`), for the scripts that read it. `--cache` followed by names says where the
 download of each is kept, once it is there.
 
+Without `brew`, they are not commands of `ferro`, but for `remove`, `rm` and `ls`: it answers with
+the line to type, options included (`ferro deps jq`: `ferro brew deps jq`; `ferro install --cask zed`:
+`ferro brew install --cask zed`).
+
 `fetch` downloads packages and applications, checks them and keeps them in the cache, for an
 installation without a network; nothing is downloaded when one of those asked for cannot be
 installed here, or is refused by the policy. An application whose vendor's file has no SHA-256
@@ -55,7 +59,9 @@ not installed.
 
 A name that the catalog does not have is answered with what you may have meant: the versions
 there are (`node@18`: `node`, `node@24`…), the package that has a command of this name
-(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`). When one of several packages
+(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`). A search that finds nothing says
+the latter, and a name that is not installed is looked for in the same way among what is
+(`ferro uninstall npm`: a command of `node@22`). When one of several packages
 cannot be installed, none is: FERRO names all those that cannot, with the reason of each, and
 gives the command for the rest.
 

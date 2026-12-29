@@ -317,6 +317,7 @@ pub fn described(
     }
     if packages.is_empty() && casks.is_empty() {
         out.hint("No package of Homebrew matches.");
+        ferro.brew_misspelt(text).iter().for_each(|m| out.hint(m));
     }
     Ok(())
 }

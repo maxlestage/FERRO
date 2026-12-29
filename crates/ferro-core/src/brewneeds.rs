@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use ferro_brew::CaskLookup;
 use ferro_brew::index::{Hit, Index};
 use ferro_brew::look::{NeedsItself, Pattern, Where};
 use ferro_brew::plan;
+use ferro_brew::{BrewError, CaskLookup, Lookup};
 
 use crate::brew::today;
 use crate::{Error, Ferro, Kind};
@@ -85,6 +85,15 @@ impl Ferro {
                 None => self.cask_info(name)?.cask.token,
             },
         };
+        // One there is not, unless something installed still names it.
+        let unknown = match (of.0, among, &index) {
+            (Kind::Package, Among::Installed, Some(index)) => {
+                self.brew_installed(&name)?.is_none()
+                    && !index.is_void()?
+                    && matches!(index.resolve(&name)?, Lookup::Unknown)
+            }
+            _ => false,
+        };
         let edges = match (among, index) {
             (Among::Installed, index) => self.needs_here(index.as_ref())?,
             (_, Some(index)) => [
@@ -94,7 +103,11 @@ impl Ferro {
             .concat(),
             (_, None) => Vec::new(),
         };
-        let mut found = needing(&edges, (of.0, name), all);
+        let mut found = needing(&edges, (of.0, name.clone()), all);
+        if unknown && found.is_empty() {
+            let needed_by = None;
+            return Err(BrewError::Missing { name, needed_by }.into());
+        }
         if among == Among::NotInstalled {
             let packages = self.brew_list()?.into_iter().map(|p| p.keg.name);
             let casks = self.cask_list()?.into_iter().map(|c| c.token);

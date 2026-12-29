@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 80],
+    pub history_list: [(&'static str, &'static str); 82],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.82 · ",
+        "Version 0.84 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.82: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.84: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1290,11 +1290,19 @@ pub const EN: Texts = Texts {
             "0.82",
             "When some of the packages you ask for cannot be installed, FERRO names them all at once, with the reason of each, and gives you the command for the rest. The lines of a Brewfile that are left to you come with what to do.",
         ),
+        (
+            "0.83",
+            "A slip in the name of a package is understood by every command: to remove, upgrade or start something, FERRO looks for what you meant among what is installed. A search that finds nothing suggests the closest name.",
+        ),
+        (
+            "0.84",
+            "Coming from Homebrew, you can type its commands from habit: ferro answers with the exact line that does the same, options included. ferro rm, remove and ls work as they do there.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.82.",
+        lead: "Short answers, true to FERRO 0.84.",
     },
     faq_list: [
         (
@@ -1432,7 +1440,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.82 · ",
+        "Version 0.84 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2364,7 +2372,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.82 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.84 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2861,11 +2869,19 @@ pub const FR: Texts = Texts {
             "0.82",
             "Quand certains des paquets demandés ne peuvent pas être installés, FERRO les nomme tous d'un coup, avec la raison de chacun, et vous donne la commande pour les autres. Les lignes d'un Brewfile qui vous sont laissées disent quoi faire.",
         ),
+        (
+            "0.83",
+            "Une faute dans le nom d'un paquet est comprise par toutes les commandes : pour retirer, mettre à jour ou démarrer quelque chose, FERRO cherche ce que vous vouliez dire parmi ce qui est installé. Une recherche sans résultat propose le nom le plus proche.",
+        ),
+        (
+            "0.84",
+            "Vous venez de Homebrew et tapez ses commandes par habitude : ferro répond avec la ligne exacte qui fait la même chose, options comprises. ferro rm, remove et ls fonctionnent comme chez lui.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.82.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.84.",
     },
     faq_list: [
         (
@@ -3011,7 +3027,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.82 · ",
+        "Versión 0.84 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3931,7 +3947,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.82: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.84: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4425,11 +4441,19 @@ pub const ES: Texts = Texts {
             "0.82",
             "Cuando algunos de los paquetes pedidos no se pueden instalar, FERRO los nombra todos de una vez, con el motivo de cada uno, y le da la orden para los demás. Las líneas de un Brewfile que quedan a su cargo dicen qué hacer.",
         ),
+        (
+            "0.83",
+            "Todas las órdenes entienden un error en el nombre de un paquete: para quitar, actualizar o iniciar algo, FERRO busca lo que quería decir entre lo que está instalado. Una búsqueda sin resultados propone el nombre más parecido.",
+        ),
+        (
+            "0.84",
+            "Si viene de Homebrew y escribe sus órdenes por costumbre, ferro responde con la línea exacta que hace lo mismo, opciones incluidas. ferro rm, remove y ls funcionan igual que allí.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.82.",
+        lead: "Respuestas breves, fieles a FERRO 0.84.",
     },
     faq_list: [
         (

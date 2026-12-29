@@ -323,7 +323,7 @@ fn exec_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
 }
 
 /// Whether a word is a command of `brew` already, here or in Homebrew.
-fn is_command(word: &str) -> bool {
+pub fn is_command(word: &str) -> bool {
     // Those that `as_ferro` turns into others.
     let turned = [
         "up",
@@ -942,6 +942,7 @@ pub fn run(
                     Some(why) => not_offered(query, &why, out),
                     None if hits.is_empty() && casks.is_empty() => {
                         out.hint("No package of Homebrew matches.");
+                        ferro.brew_misspelt(query).iter().for_each(|m| out.hint(m));
                     }
                     None => {}
                 }

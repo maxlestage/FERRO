@@ -236,6 +236,8 @@ false`. The sources are verified like any artifact; the output of the build is k
 
 ## `ferro uninstall <package>...`
 
+`ferro remove` and `ferro rm` are the same command.
+
 Removes the links, the files and the record of a package. A package that others need
 is kept, unless `--force`. A file you put in `bin/` under the name of a command is
 yours: FERRO leaves it. `ferro uninstall tool@1.2.0` removes a version kept side by
@@ -252,6 +254,8 @@ without asking. With nobody to ask, see [what is refused, and what is left to
 type](../homebrew/README.md#applications-and-fonts).
 
 ## `ferro list`
+
+`ferro ls` is the same command.
 
 One name per line. `--versions` adds the versions, `--dependencies` what each package
 needs and which ones were installed as dependencies. What was

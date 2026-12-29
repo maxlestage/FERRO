@@ -123,8 +123,8 @@ pub use ferro_installer::{Progress, Silent, Step};
 pub use ferro_model::{ReplacementState, RetiredState, Retirement};
 /// The versions a directory asks for: `ferro.toml`, and the commands they give.
 pub use ferro_project as project;
-pub use ferro_registry::RegistryError;
 pub use ferro_registry::withdrawn::Request as WithdrawalRequest;
+pub use ferro_registry::{RegistryError, distance};
 pub use ferro_registry::{
     Severity as WithdrawalSeverity, Verified, Withdrawal, Withdrew, manifest::out_of_place,
 };

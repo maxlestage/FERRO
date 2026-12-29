@@ -13,6 +13,7 @@ use crate::output::Output;
 /// Tells it once `error`, on which `command` ends, is.
 pub fn advise(ferro: &Ferro, command: &Command, error: &Error, out: &Output) {
     let mut said: Vec<String> = meant(ferro, error).into_iter().collect();
+    said.extend(here(ferro, command, error));
     said.extend(others(ferro, command, error, out));
     if !said.is_empty() {
         out.advise(&said.join("\n"));
@@ -23,6 +24,41 @@ pub fn advise(ferro: &Ferro, command: &Command, error: &Error, out: &Output) {
 fn meant(ferro: &Ferro, error: &Error) -> Option<String> {
     let (name, near) = ferro.brew_unknown(error)?;
     near.sentence(&name)
+}
+
+/// The same for a name that is not installed, among what is. To upgrade what is not there is
+/// to install it.
+fn here(ferro: &Ferro, command: &Command, error: &Error) -> Option<String> {
+    let (name, near) = ferro.installed_near(error)?;
+    let program = match command {
+        _ if brew::as_brew() => "brew install",
+        Command::Upgrade { .. } => "ferro install",
+        Command::Brew { .. } => "ferro brew install",
+        _ => "",
+    };
+    let upgrades = matches!(
+        command,
+        Command::Upgrade { .. }
+            | Command::Brew {
+                command: BrewCommand::Upgrade { .. } | BrewCommand::Reinstall { .. },
+                ..
+            }
+    );
+    if upgrades && near.versions.is_empty() && ferro.brew_offers(&name) {
+        return Some(format!("To install it: `{program} {name}`"));
+    }
+    if !near.versions.is_empty() {
+        return Some(match &*near.versions {
+            [one] => format!("{one} is installed."),
+            some => format!("{} are installed.", some.join(", ")),
+        });
+    }
+    match &*near.providers {
+        [] => near.sentence(&name),
+        [one, ..] => Some(format!(
+            "`{name}` is a command of {one}, which is installed."
+        )),
+    }
 }
 
 /// When one of several packages cannot be installed, the others that cannot be either, all at

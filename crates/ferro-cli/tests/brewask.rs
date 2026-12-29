@@ -679,6 +679,36 @@ fn after_an_unknown_name_comes_what_was_meant() {
     assert!(said["error"].as_str().unwrap().contains("othre"));
 }
 
+/// What is not installed is looked for among what is.
+#[test]
+fn after_what_is_not_installed_comes_what_is() {
+    let world = World::new();
+    let after = |args: &str| {
+        let [_, said] = world.said(args, 1);
+        let (error, advice) = said.trim_end().split_once('\n').unwrap_or((&said, ""));
+        assert!(error.contains("is not installed"), "{said}");
+        advice.to_owned()
+    };
+    assert_eq!(after("uninstall viewr"), "Did you mean viewer?");
+    assert_eq!(after("pin libb"), "Did you mean lib?");
+    assert_eq!(after("link base@3"), "base is installed.");
+    // `other` has it too, and is not there.
+    let command = "`both` is a command of old, which is installed.";
+    assert_eq!(after("uninstall both"), command);
+    let install = "To install it: `ferro brew install other`";
+    assert_eq!(after("upgrade other"), install);
+    // Said of an upgrade alone.
+    assert_eq!(after("uninstall other"), "");
+
+    // A search that finds nothing, and a name nothing can need.
+    let [out, err] = world.said("search othre", 0);
+    assert_eq!(out, "");
+    assert!(err.ends_with("matches.\nDid you mean other?\n"), "{err}");
+    let [out, err] = world.said("uses othre", 1);
+    assert_eq!(out, "");
+    assert!(err.ends_with("Did you mean other?\n"), "{err}");
+}
+
 #[test]
 fn all_that_keeps_an_installation_from_being_done_is_told_at_once() {
     let world = World::new();
