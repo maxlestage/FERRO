@@ -16,11 +16,13 @@ use ferro_archive::{ArchiveError, InPrefix, Limits};
 use ferro_model::ArchiveFormat;
 use ferro_platform::Twins;
 
+use crate::elsewhere::Source;
 use crate::fs::{Journal, failed, is_real_dir, present, relative, remove_any, resolved};
 use crate::link::{self, Conflict, Links};
 use crate::relocate::{self, Recipe, Relocation};
 use crate::{
-    BrewError, BrewFormula, Keg, Origin, Prefix, Receipt, Tag, defaults, runtime, service,
+    BrewError, BrewFormula, Keg, Origin, Prefix, Receipt, Tag, defaults, elsewhere, runtime,
+    service,
 };
 
 /// The largest package of Homebrew (`texlive`) has 200,000 files and 4.5 GB; its
@@ -134,6 +136,18 @@ fn prepare(
         problem,
     };
     let unpacked = directory.join("new");
+    if let Some(theirs) = origin.theirs
+        && matches!(theirs.source, Source::Archive { .. })
+    {
+        let path = elsewhere::prepared(formula, theirs, archive, directory)?;
+        Receipt::poured(formula, origin).write(&path)?;
+        return Ok(Staged {
+            directory: directory.to_path_buf(),
+            path,
+            relocation: Relocation::default(),
+            keep: false,
+        });
+    }
     let mut twins = twins.below(Path::new(&formula.name).join(&formula.version));
     ferro_archive::extract_beside(
         archive,
@@ -186,6 +200,9 @@ fn prepare(
         &Recipe::new(formula, prefix, tag)?,
         &mut twins.below(""),
     )?;
+    if let Some(theirs) = origin.theirs {
+        elsewhere::prepared(formula, theirs, archive, directory)?;
+    }
     Receipt::poured(formula, origin).write(&path)?;
     Ok(Staged {
         directory: directory.to_path_buf(),

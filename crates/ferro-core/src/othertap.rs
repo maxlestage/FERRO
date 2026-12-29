@@ -51,7 +51,7 @@ pub struct NotCompared {
     pub pinned: bool,
     /// Whether Homebrew's catalog, under its name, has another one.
     pub another: bool,
-    /// `it comes from acme/tools, which only Homebrew can install from`.
+    /// `it comes from acme/tools`.
     pub why: String,
     /// Whether FERRO would have looked at its tap: `why` then says what prevented it.
     pub looked_for: bool,
@@ -66,7 +66,7 @@ impl NotCompared {
         }
     }
 
-    /// Those of `all` that only Homebrew follows, then the others, each with its reason:
+    /// Those of `all` that FERRO did not look for, then the others, each with its reason:
     /// `acme/tools/app, acme/tools/more (acme/tools could not be reached)`.
     pub fn told(all: &[NotCompared]) -> (Option<String>, Option<String>) {
         let is_theirs = |one: &&NotCompared| one.tap.is_some() && !one.looked_for;
@@ -128,11 +128,19 @@ impl Ferro {
         if let Some(cask) = self.cask_installed(text)? {
             return Ok(Some(format!("{tap}/{}", cask.token)));
         }
-        Err(BrewError::Refused(format!(
-            "{text} is not installed, and FERRO does not install it: what {tap} has is written \
-             in Ruby, which only Homebrew runs"
-        ))
+        Err(BrewError::NotInstalled {
+            name: text.to_owned(),
+        }
         .into())
+    }
+
+    /// The same for what installs: it keeps its full name, by which it is looked for in its
+    /// tap.
+    pub fn brew_named(&self, text: &str) -> Result<Option<String>, Error> {
+        match full_name(text) {
+            Some((tap, name)) => Ok(Some(format!("{tap}/{name}"))),
+            None => self.brew_called(text),
+        }
     }
 
     /// Refuses `homebrew/app` and `homebrew/cask/viewer` where only what is installed is meant,
@@ -209,9 +217,7 @@ impl Ferro {
     /// What is known of a package that is not of Homebrew's catalog: what its receipt says.
     pub(crate) fn brew_other_info(&self, name: &str) -> Result<Option<BrewInfo>, Error> {
         let Some(here) = self.brew_other(name)? else {
-            // Not another one that would have the end of this name.
-            self.brew_called(name)?;
-            return Ok(None);
+            return self.brew_tap_info(name);
         };
         let needed = here.receipt.needed().unwrap_or_default().into_iter();
         let direct = here.receipt.tells_direct();
@@ -221,13 +227,15 @@ impl Ferro {
         // Only told: without the catalog, the rest is.
         let index = self.brew_known().ok().flatten();
         let found = index.and_then(|index| index.resolve(&here.keg.name).ok());
+        // What its formula, kept beside it, says of itself.
+        let told = self.brew_tap_told(&here.keg).unwrap_or_default();
         Ok(Some(BrewInfo {
             last_intel: None,
             formula: BrewFormula {
                 name: here.keg.name.clone(),
                 version: here.keg.version.clone(),
                 dependencies: named,
-                ..BrewFormula::default()
+                ..told
             },
             refusal: None,
             closure: self.brew_needs(&here)?,
@@ -252,8 +260,7 @@ impl Ferro {
     /// The same as [`Ferro::brew_other_info`] for an application.
     pub(crate) fn cask_other_info(&self, name: &str) -> Result<Option<CaskInfo>, Error> {
         let Some(here) = self.cask_other(name)? else {
-            self.brew_called(name)?;
-            return Ok(None);
+            return self.brew_tap_cask_info(name);
         };
         let index = self.brew_known().ok().flatten();
         let found = index.and_then(|index| index.cask(&here.token).ok()?);

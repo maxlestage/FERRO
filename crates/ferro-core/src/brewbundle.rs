@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use ferro_brew::brewfile::{
     self, Brewfile, Dumped, FormulaEntry, Link, OtherEntry, Restart, Trusted,
 };
+use ferro_brew::cask::Greedy;
 use ferro_brew::index::Index;
 use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
@@ -15,7 +16,8 @@ use crate::brew::{home, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::brewnear;
 use crate::brewneeds::Node;
-use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, ServiceAction};
+use crate::othertap::full_name;
+use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, Look, ServiceAction};
 
 /// A line of a Brewfile that is not as it asks.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -142,6 +144,43 @@ impl Ferro {
             .map_err(|e| BrewError::Refused(format!("{}: {e}", path.display())).into())
     }
 
+    /// Adds the sources that `file` names, for what comes from them to be found. Those that
+    /// cannot be are returned, with the reason.
+    pub fn brew_bundle_taps(&mut self, file: &Brewfile) -> Result<Vec<String>, Error> {
+        let mut refused = Vec::new();
+        let known = match file.taps.is_empty() {
+            true => Vec::new(),
+            false => self.brew_status()?.survey.taps,
+        };
+        for tap in &file.taps {
+            let name = &tap.name;
+            let is_here = known.iter().any(|t| t.path.is_some() && t.name == *name);
+            if name.starts_with("homebrew/") || is_here || self.brew_tap_is_added(name) {
+                continue;
+            }
+            if let Err(error) = self.brew_tap_add(name, tap.url.as_deref()) {
+                refused.push(error.to_string());
+            }
+        }
+        Ok(refused)
+    }
+
+    /// `file` with the full names of what only a source that was added has.
+    pub fn brew_bundle_in_full(&self, file: &Brewfile) -> Result<Brewfile, Error> {
+        let mut file = file.clone();
+        let names: Vec<String> = file.formulas.iter().map(|f| f.name.clone()).collect();
+        for (entry, name) in file.formulas.iter_mut().zip(self.brew_in_full(&names)?) {
+            entry.name = name;
+        }
+        let tokens: Vec<String> = file.casks.iter().map(|c| c.token.clone()).collect();
+        for (cask, name) in file.casks.iter_mut().zip(self.brew_in_full(&tokens)?) {
+            if let (None, Some((tap, _))) = (&cask.tap, full_name(&name)) {
+                cask.tap = Some(tap);
+            }
+        }
+        Ok(file)
+    }
+
     /// What `file` asks for that is not there; `upgrade`: or is not the newest.
     pub fn brew_bundle_needs(
         &self,
@@ -177,27 +216,35 @@ impl Ferro {
         };
         let has = |tap: &str| here.iter().any(|t| t.path.is_some() && t.name == tap);
         for tap in &file.taps {
-            if !tap.name.starts_with("homebrew/") && !has(&tap.name) {
-                gap(
-                    tap.line,
-                    format!(
-                        "tap {}: only Homebrew's own packages are installed",
-                        tap.name
-                    ),
-                    false,
-                );
+            if !tap.name.starts_with("homebrew/")
+                && !has(&tap.name)
+                && !self.brew_tap_is_added(&tap.name)
+            {
+                gap(tap.line, format!("tap {} is not added", tap.name), true);
             }
         }
+        let file = &self.brew_bundle_in_full(file)?;
+        // What another tap has that is newer.
+        let is_there = |kind: Kind, name: &str| {
+            let of = |named: &str| named.rsplit('/').next() == Some(name) && upgrade(named);
+            match kind {
+                Kind::Cask => file.casks.iter().any(|cask| of(&cask.token)),
+                _ => file.formulas.iter().any(|entry| of(&entry.name)),
+            }
+        };
+        let look = Look {
+            wanted: &is_there,
+            greedy: Greedy::default(),
+            ask: true,
+        };
+        let newer = self.brew_elsewhere(&look)?.newer;
+        let newer_of = |kind: Kind, name: &str| {
+            let mut newer = newer.iter();
+            newer.find(|one| one.kind == kind && one.name == name && !one.pinned)
+        };
         for entry in &file.formulas {
-            let Some(name) = core_name(&entry.name) else {
-                let short = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-                let installed = self.brew_installed(short)?;
-                if installed.is_none_or(|here| here.full_name() != entry.name) {
-                    let what = format!("{}: from another source", entry.name);
-                    gap(entry.line, what, false);
-                }
-                continue;
-            };
+            let core = core_name(&entry.name);
+            let name = core.unwrap_or(&entry.name);
             // One left halfway is installed again, as if it was not there.
             let installed = self.brew_installed(name)?.filter(|here| !here.halfway);
             // How it was compiled is not looked at once it is there, by Homebrew either.
@@ -214,7 +261,24 @@ impl Ferro {
             let old = installed
                 .as_ref()
                 .and_then(|i| outdated.iter().find(|o| o.name == i.keg.name));
+            let theirs = installed.as_ref().filter(|here| !plan::is_published(here));
+            let theirs = theirs.and_then(|here| newer_of(Kind::Package, &here.keg.name));
+            if let Some(newer) = theirs {
+                let what = format!("{name} {} can be {}", newer.installed, newer.available);
+                gap(entry.line, what, true);
+                needs.packages.push(newer.full_name());
+            }
             match (&installed, old) {
+                (None, _) if core.is_none() => {
+                    let names = [name.to_owned()];
+                    if let Err(error) = self.brew_plan(&names, Mode::Install) {
+                        let why = crate::brewtaps::reason(&error);
+                        gap(entry.line, refused(name, &why), false);
+                        continue;
+                    }
+                    gap(entry.line, format!("{name} is not installed"), true);
+                    needs.packages.push(name.to_owned());
+                }
                 (None, _) => {
                     // One that cannot be installed here, or that needs one that cannot,
                     // is said, and does not keep the others back.
@@ -265,7 +329,7 @@ impl Ferro {
                 }
             }
             if let Some(command) = &entry.postinstall
-                && (installed.is_none() || old.is_some())
+                && (installed.is_none() || old.is_some() || theirs.is_some())
             {
                 needs
                     .commands
@@ -273,19 +337,11 @@ impl Ferro {
             }
         }
         for cask in &file.casks {
-            let token = &cask.token;
-            if cask
-                .tap
-                .as_deref()
-                .is_some_and(|tap| tap != "homebrew/cask")
-            {
-                let installed = self.cask_installed(token)?;
-                if installed.is_none_or(|here| here.tap != cask.tap) {
-                    let what = format!("{}: from another source", cask.full_name());
-                    gap(cask.line, what, false);
-                }
-                continue;
-            }
+            let tap = cask.tap.as_deref().filter(|tap| *tap != "homebrew/cask");
+            let token = &match tap {
+                Some(_) => cask.full_name(),
+                None => cask.token.clone(),
+            };
             let installed = self.cask_installed(token)?.filter(|here| !here.halfway);
             let places = cask.args.iter().filter_map(|(key, value)| {
                 if key == "language" {
@@ -298,6 +354,10 @@ impl Ferro {
             match &installed {
                 None => {
                     let refusal = match self.cask_has(token)? {
+                        _ if tap.is_some() => match self.cask_info(token) {
+                            Ok(info) => info.refusal,
+                            Err(error) => Some(crate::brewtaps::reason(&error)),
+                        },
                         false => Some(match index.resolve(token)? {
                             Lookup::Formula(_) => {
                                 format!("it is a package, not an application: `brew \"{token}\"`")
@@ -312,6 +372,14 @@ impl Ferro {
                     }
                     gap(cask.line, format!("{token} is not installed"), true);
                     needs.casks.push((token.clone(), places));
+                }
+                Some(installed) if installed.other_tap().is_some() => {
+                    if let Some(newer) = newer_of(Kind::Cask, &installed.token) {
+                        let what =
+                            format!("{token} {} can be {}", newer.installed, newer.available);
+                        gap(cask.line, what, true);
+                        needs.casks.push((newer.full_name(), places));
+                    }
                 }
                 Some(installed) if upgrade(token) && installed.pinned.is_none() => {
                     let outdated = self.cask_outdated(cask.greedy)?;
@@ -362,8 +430,8 @@ impl Ferro {
         }
         let mut unlinked = Vec::new();
         for entry in &file.formulas {
-            let wanted =
-                core_name(&entry.name).is_some_and(|n| needs.packages.iter().any(|p| p == n));
+            let name = core_name(&entry.name).unwrap_or(&entry.name);
+            let wanted = needs.packages.iter().any(|package| package == name);
             for name in entry.conflicts_with.iter().filter(|_| wanted) {
                 if self.brew_installed(name)?.is_some_and(|i| i.linked) {
                     self.brew_link(name, false, false)?;
@@ -412,9 +480,7 @@ impl Ferro {
         let mut said = Vec::new();
         self.brew_bundle_ask_for(file)?;
         for entry in &file.formulas {
-            let Some(name) = core_name(&entry.name) else {
-                continue;
-            };
+            let name = core_name(&entry.name).unwrap_or(&entry.name);
             let Some(installed) = self.brew_installed(name)? else {
                 continue;
             };
@@ -493,7 +559,8 @@ impl Ferro {
     pub fn brew_bundle_ask_for(&mut self, file: &Brewfile) -> Result<(), Error> {
         self.lock()?;
         let prefix = self.brew_place()?.prefix;
-        for name in file.formulas.iter().filter_map(|e| core_name(&e.name)) {
+        for name in file.formulas.iter() {
+            let name = core_name(&name.name).unwrap_or(&name.name);
             let Some(mut here) = self.brew_installed(name)? else {
                 continue;
             };

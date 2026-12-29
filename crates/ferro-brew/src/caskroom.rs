@@ -11,7 +11,7 @@
 
 mod approval;
 mod artifact;
-mod container;
+pub(crate) mod container;
 mod foresight;
 mod protected;
 mod record;
@@ -60,6 +60,8 @@ pub struct Order<'a> {
     pub digest: Option<&'a str>,
     /// `homebrew/cask`.
     pub tap: &'a str,
+    /// Its file in the copy of this tap, when that is not Homebrew's own.
+    pub tap_file: Option<&'a str>,
     pub tap_git_head: Option<&'a str>,
     /// The version of Homebrew the catalog comes from.
     pub homebrew_version: &'a str,

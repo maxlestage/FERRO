@@ -1,0 +1,59 @@
+//! Not a command of FERRO: what it would install of formulas and casks of other taps than
+//! Homebrew's own, or why it cannot, one JSON a file and a system.
+//!
+//! ```sh
+//! cargo run -p ferro-brew --example tap-install -- arm64_tahoe Formula/vault.rb Casks/viewer.rb
+//! ```
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use ferro_brew::elsewhere::{Item, System, read};
+use ferro_brew::{Prefix, Tag};
+use serde_json::json;
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let Some(tag) = args.next().as_deref().and_then(Tag::parse) else {
+        eprintln!("which system? (arm64_tahoe, x86_64_linux…)");
+        return ExitCode::from(2);
+    };
+    let root = if tag.is_linux() {
+        "/home/linuxbrew/.linuxbrew"
+    } else {
+        "/opt/homebrew"
+    };
+    let prefix = Prefix::new(Path::new(root));
+    let system = System {
+        tag: &tag,
+        prefix: &prefix,
+        avx2: true,
+    };
+    let mut code = ExitCode::SUCCESS;
+    for file in args {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("{file}: {error}");
+                code = ExitCode::FAILURE;
+                continue;
+            }
+        };
+        let name = Path::new(&file).file_stem().and_then(|name| name.to_str());
+        let mut said = match read(name.unwrap_or_default(), &text, &system) {
+            Ok(Item::Package(package)) => json!({
+                "package": package.formula.version,
+                "url": package.source.url(),
+                "notes": package.notes,
+            }),
+            Ok(Item::Application(cask)) => json!({
+                "application": cask.version,
+                "url": cask.urls,
+            }),
+            Err(why) => json!({ "refused": why.to_string() }),
+        };
+        said["file"] = json!(file);
+        println!("{said}");
+    }
+    code
+}

@@ -241,6 +241,9 @@ pub enum BackBy {
 pub struct BackStep {
     pub name: String,
     pub application: bool,
+    /// The tap it is from, when that is not Homebrew's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The version that is here.
     pub now: Option<String>,
     /// The one that will be.
@@ -1140,6 +1143,10 @@ impl Ferro {
         let step = |name: &str, by: BackBy, then: Option<&str>| BackStep {
             name: name.to_owned(),
             application: false,
+            from: match todo.wanted.packages.get(name) {
+                Some(Some(wanted)) => wanted.from.clone(),
+                _ => here.get(name).and_then(plan::other_tap),
+            },
             now: here.get(name).map(|here| here.keg.version.clone()),
             then: then.map(str::to_owned),
             also: match (&by, here.get(name), todo.wanted.packages.get(name)) {
@@ -1221,6 +1228,7 @@ impl Ferro {
             back.steps.push(BackStep {
                 name: step.cask.token.clone(),
                 application: true,
+                from: step.file.as_ref().map(|file| file.tap.clone()),
                 now: step.replaces.clone(),
                 then: Some(step.cask.version.clone()),
                 by: BackBy::Installing {
@@ -1235,11 +1243,14 @@ impl Ferro {
             });
         }
         for token in &gone {
-            let now = caskroom::installed(&place.prefix, token).and_then(|cask| cask.version);
+            let now = caskroom::installed(&place.prefix, token);
             back.steps.push(BackStep {
                 name: token.clone(),
                 application: true,
-                now,
+                from: now
+                    .as_ref()
+                    .and_then(|now| now.other_tap().map(str::to_owned)),
+                now: now.and_then(|cask| cask.version),
                 then: None,
                 by: BackBy::Removing,
                 also: Vec::new(),
@@ -1309,6 +1320,7 @@ impl Ferro {
                 back.steps.push(BackStep {
                     name: token.clone(),
                     application: true,
+                    from: now.other_tap().map(str::to_owned),
                     now: now.version.clone(),
                     then: now.version,
                     by: BackBy::Marking { to },
@@ -1388,7 +1400,8 @@ impl Ferro {
     ) -> Result<Way, String> {
         let BrewState { name, version, .. } = wanted;
         if let Some(here) = here {
-            if !plan::is_published(here) {
+            let same = plan::other_tap(here).is_some() && plan::other_tap(here) == wanted.from;
+            if !plan::is_published(here) && !same {
                 return Err(plan::why_other(here));
             }
             if let Some(why) = survey::root_has(&place.as_homebrew(), here) {
@@ -1409,7 +1422,13 @@ impl Ferro {
             return Err(match from.as_str() {
                 "file" => "it was installed from a file, which FERRO does not have".to_owned(),
                 "HEAD" => "it was compiled from its development version".to_owned(),
-                tap => format!("it came from {tap}, which only Homebrew can install from"),
+                tap => {
+                    if let Some(why) = without.get(&(name.clone(), version.clone())) {
+                        return Err(why.clone());
+                    }
+                    let (formula, kept) = self.brew_tap_again(index, system, tap, wanted)?;
+                    return Ok(Way::Pour(Box::new(formula), kept, false));
+                }
             });
         }
         if let Some(why) = without.get(&(name.clone(), version.clone())) {
@@ -1425,6 +1444,7 @@ impl Ferro {
                     made: kept.made,
                     homebrew_version: kept.homebrew_version,
                     needs: Vec::new(),
+                    theirs: None,
                 };
                 (kept.entry, of, old)
             }
@@ -1434,6 +1454,7 @@ impl Ferro {
                         made: index.generated_at(),
                         homebrew_version: index.homebrew_version().to_owned(),
                         needs: Vec::new(),
+                        theirs: None,
                     };
                     (now, of, false)
                 }
@@ -1623,14 +1644,25 @@ impl Ferro {
         (without, going): (&BTreeMap<(String, String), String>, &[Cask]),
     ) -> Result<CaskStep, String> {
         let BrewState { name, version, .. } = wanted;
-        if here.is_some_and(|here| !here.is_published()) || wanted.from.is_some() {
+        let tap = (wanted.from.as_deref()).filter(|from| !matches!(*from, "file" | "HEAD"));
+        let same = tap.is_some() && here.is_some_and(|here| here.other_tap() == tap);
+        if here.is_some_and(|here| !here.is_published() && !same)
+            || (wanted.from.is_some() && tap.is_none())
+        {
             return Err("Homebrew does not publish it".to_owned());
         }
         if let Some(why) = without.get(&(name.clone(), version.clone())) {
             return Err(why.clone());
         }
         let current = index.and_then(|index| index.cask(name).ok().flatten());
-        let (entry, homebrew_version) = match self.brew_kept::<CaskEntry>(name, version) {
+        let theirs = tap.map(|tap| self.brew_tap_cask_again(tap, wanted));
+        let (theirs, file) = theirs.transpose()?.unzip();
+        let made = index.map(|index| index.homebrew_version().to_owned());
+        let kept = theirs
+            .is_none()
+            .then(|| self.brew_kept::<CaskEntry>(name, version));
+        let (entry, homebrew_version) = match kept.flatten() {
+            _ if let Some(cask) = theirs => (cask, made.unwrap_or_default()),
             Some(kept) => (kept.entry, kept.homebrew_version),
             None => match (current, index) {
                 (Some(now), Some(index)) if now.version == *version => {
@@ -1640,7 +1672,10 @@ impl Ferro {
             },
         };
         let of_today = index.and_then(|index| index.cask(name).ok().flatten());
-        if entry.auto_updates && of_today.is_none_or(|now| now.version != *version) {
+        if entry.auto_updates
+            && file.is_none()
+            && of_today.is_none_or(|now| now.version != *version)
+        {
             return Err("it updates itself, and would leave this version at once".to_owned());
         }
         if !has_digest(&entry) {
@@ -1663,6 +1698,7 @@ impl Ferro {
             replaces: here.and_then(|here| here.version.clone()),
             on_request: wanted.explicit,
             kept: Some(homebrew_version),
+            file,
             // One that has something to accept is refused below.
             consent: None,
         };
@@ -1794,7 +1830,7 @@ impl Ferro {
         let mut fetched: Vec<Fetched> = Vec::new();
         for step in &todo.applications {
             self.go_on(0, of)?;
-            match self.cask_fetch(&step.cask, progress) {
+            match self.cask_fetch(&step.cask, step.file.as_ref(), progress) {
                 Ok(file) => fetched.push(file),
                 Err(error) => failed.push((step.cask.token.clone(), error)),
             }

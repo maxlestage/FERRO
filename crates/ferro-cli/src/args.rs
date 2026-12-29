@@ -1610,27 +1610,30 @@ pub enum BrewCommand {
     Repository { tap: Option<String> },
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
     Version,
-    /// The sources of packages a Homebrew has here. FERRO installs those of Homebrew
-    /// itself: the others are programs in Ruby, which only Homebrew runs
+    /// The sources of packages other than Homebrew's own, or add one (`acme/tools`): what it
+    /// has is then found by its name
     Tap {
         name: Option<String>,
-        /// Where it is: Homebrew takes one
+        /// Where it is on GitHub, when its name does not say it
         address: Option<String>,
     },
-    /// What is known of the sources a Homebrew has here, or of some
+    /// Take away a source that was added
+    #[command(arg_required_else_help = true)]
+    Untap { names: Vec<String> },
+    /// What is known of these sources, or of some
     TapInfo {
         names: Vec<String>,
         /// Those that are here: what it does without any name
         #[arg(long, conflicts_with = "names")]
         installed: bool,
     },
-    /// What is trusted among these sources: nothing, FERRO takes nothing from them
+    /// Accepted for the scripts that say it: FERRO runs no program of these sources
     Trust {
         names: Vec<String>,
         #[command(flatten)]
         kind: TrustKind,
     },
-    /// No longer trust one of these sources: none ever is
+    /// Accepted too: there is nothing to take back
     Untrust {
         names: Vec<String>,
         #[command(flatten)]

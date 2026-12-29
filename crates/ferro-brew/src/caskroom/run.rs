@@ -24,6 +24,10 @@ pub struct Call {
     pub clean: bool,
     /// How long it may take.
     pub limit: Option<Duration>,
+    /// Where it is run; where FERRO is, otherwise.
+    pub directory: Option<PathBuf>,
+    /// The file it reads, when it is not `input`.
+    pub reads: Option<PathBuf>,
 }
 
 impl Call {
@@ -70,6 +74,13 @@ impl Call {
                 Some(rest) => format!("sudo /usr/bin/env {set} {rest}"),
                 None => format!("{set} {command}"),
             };
+        }
+        if let Some(file) = &self.reads {
+            command = format!("{command} < {}", word(&file.to_string_lossy()));
+        }
+        if let Some(directory) = &self.directory {
+            let directory = word(&directory.to_string_lossy());
+            command = format!("cd {directory} && {command}");
         }
         if self.input.is_empty() {
             return command;
@@ -245,6 +256,9 @@ pub(super) fn command(call: &Call) -> Command {
         command.env_clear();
     }
     command.args(&call.args);
+    if let Some(directory) = &call.directory {
+        command.current_dir(directory);
+    }
     if !call.root {
         command.envs(call.env.iter().map(|(name, value)| (name, value)));
     }
@@ -257,7 +271,9 @@ fn run_once(call: &Call) -> io::Result<(ExitStatus, Answer)> {
     // open, and be waited for.
     let (mut out, mut err) = (scratch()?, scratch()?);
     command.stdout(out.try_clone()?).stderr(err.try_clone()?);
-    if call.input.is_empty() {
+    if let Some(file) = &call.reads {
+        command.stdin(fs::File::open(file)?);
+    } else if call.input.is_empty() {
         command.stdin(Stdio::null());
     } else {
         let mut input = scratch()?;

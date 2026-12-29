@@ -312,15 +312,11 @@ fn theirs(ferro: &Ferro) -> Result<Vec<Row>, Error> {
     }
     // As far as it is known already: nothing waits for the taps here.
     let elsewhere = ferro.brew_elsewhere(&look_at_all(false))?;
-    let newer = elsewhere.newer.into_iter().map(|one| {
-        let text = one.told();
-        (one.kind, one.name, What::InItsTap, text)
-    });
     let rest = elsewhere.rest.into_iter().map(|other| {
         let text = format!("not compared with a newer version: {}", other.why);
         (other.kind, other.name, What::Unfollowed, text)
     });
-    for (kind, name, what, text) in newer.chain(rest) {
+    for (kind, name, what, text) in rest {
         let kind = match kind {
             ferro_core::Kind::Cask => Kind::Application,
             _ => Kind::Package,
@@ -406,6 +402,16 @@ fn newer(ferro: &Ferro, rows: &mut [Row]) -> Result<(), Error> {
             && !package.last_intel
         {
             rows[at].newer = Some(package.available);
+        }
+    }
+    // As far as it is known already: nothing waits for the taps here.
+    for one in ferro.brew_elsewhere(&look_at_all(false))?.newer {
+        let kind = match one.kind {
+            ferro_core::Kind::Cask => Kind::Application,
+            _ => Kind::Package,
+        };
+        if let Some(at) = find(rows, kind, &one.name) {
+            rows[at].newer = Some(one.available);
         }
     }
     if rows.iter().all(|row| row.id.kind != Kind::Application) {

@@ -249,6 +249,8 @@ pub struct Ferro {
     policy_noticed: std::cell::Cell<bool>,
     /// The other names of the packages of Homebrew, which its rules cover too.
     renamed: policy::Renamed,
+    /// The files of other taps that were read, for all that a command asks of them.
+    tap_read: brewtaps::TapFiles,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -416,6 +418,7 @@ impl Ferro {
             policy_moved: false,
             policy_noticed: std::cell::Cell::new(false),
             renamed: policy::Renamed::default(),
+            tap_read: brewtaps::TapFiles::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,
             brew_latest: false,
@@ -980,6 +983,7 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
     path.starts_with(directory)
 }
 
+mod brewtaps;
 #[cfg(test)]
 mod brewtests;
 #[cfg(test)]

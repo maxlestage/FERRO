@@ -74,6 +74,8 @@ impl World {
         ferro
             .set_config("homebrew.bottles", &self.server.url("/bottles"))
             .unwrap();
+        // What is not of Homebrew's own catalog is not asked for on GitHub.
+        ferro.set_config("homebrew.taps", "off").unwrap();
         let tag = ferro.brew_place().unwrap().tag;
         let store = ferro_brew::store::Store::new(&self.root().join("homebrew"), &tag);
         std::fs::create_dir_all(self.root().join("homebrew")).unwrap();

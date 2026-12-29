@@ -147,6 +147,7 @@ fn written(step: &Value) -> Option<&Value> {
     match kind(step) {
         "mkdir_p" | "touch" | "write" | "inreplace" => step.get("path"),
         "move" | "move_contents" | "copy" | "symlink" => step.get("target"),
+        "run" => step.get("stdout_path"),
         _ => None,
     }
 }
@@ -208,7 +209,9 @@ pub(super) fn check(
                 steps::check(&[plain], context.linux).map_err(|e| problem(e.problem))?;
             }
         }
-        if let Some(location) = written(&step).filter(|_| !flag(&step, "sudo")) {
+        // What a program prints is written by FERRO, whoever ran it.
+        let own = |_: &&Value| !flag(&step, "sudo") || kind(&step) == "run";
+        if let Some(location) = written(&step).filter(own) {
             let own = [context.home, context.prefix.root(), context.appdir()];
             let temporary = std::env::temp_dir();
             let path = runner.path(location).map_err(problem)?;
@@ -268,8 +271,11 @@ fn program(context: &Context<'_>, runner: &Runner<'_>, step: &Value, there: bool
     if !sudo && !set.iter().any(|(name, _)| name == "PATH") {
         set.push(("PATH".to_owned(), context.path()));
     }
+    let one = |key: &str| step.get(key).map(|at| runner.path(at)).transpose();
     Ok(Call {
         env: set,
+        directory: one("chdir")?,
+        reads: one("stdin_path")?,
         ..Call::new(command).args(args).root(sudo)
     })
 }
@@ -639,7 +645,17 @@ impl Work<'_> {
                         self.notes.push(error.to_string());
                         Ok(())
                     }
-                    Ok(_) => Ok(()),
+                    Ok(answer) => match step.get("stdout_path") {
+                        Some(path) => {
+                            let path = runner.path(path)?;
+                            let parent = path.parent().unwrap_or(&path);
+                            self.journal
+                                .create_dir_all(parent)
+                                .map_err(because("create", parent))?;
+                            fs::write(&path, answer.stdout).map_err(because("write", &path))
+                        }
+                        None => Ok(()),
+                    },
                 }
             }
             "terminate_process" => {

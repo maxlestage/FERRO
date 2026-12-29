@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_brew::cask::{self, CaskEntry, CaskSystem, Greedy};
 use ferro_brew::caskroom::{self, Context, Done, Order, Places, Runner};
+use ferro_brew::elsewhere::TapFile;
 use ferro_brew::plan::{Mode, Plan};
 use ferro_brew::survey::{self, Cask};
 use ferro_brew::{BrewError, CaskLookup, Consent, Hit, Index, Prefix, leaving, pour};
@@ -100,6 +101,8 @@ pub struct CaskStep {
     /// The version of Homebrew that made the catalog it is from, when that is not the one
     /// there is now, but an older one: it was kept for the version that is installed.
     pub kept: Option<String>,
+    /// Its file, when it is of another tap than Homebrew's own.
+    pub file: Option<TapFile>,
     /// What it runs that the user has to accept first, if anything.
     pub consent: Option<Consent>,
 }
@@ -197,7 +200,7 @@ struct Again {
 }
 
 /// Where casks are installed, and for whom.
-struct Ground {
+pub(crate) struct Ground {
     prefix: Prefix,
     places: Places,
     home: PathBuf,
@@ -217,7 +220,7 @@ impl Ground {
         }
     }
 
-    fn context(&self) -> Context<'_> {
+    pub(crate) fn context(&self) -> Context<'_> {
         Context {
             prefix: &self.prefix,
             places: &self.places,
@@ -889,6 +892,23 @@ impl Ferro {
                     false => wanted.push(cask.name),
                 }
             }
+            match self.brew_tap_casks_behind(options.greedy) {
+                Ok(newer) => {
+                    for one in newer {
+                        match one.pinned {
+                            true => plan.warnings.push(format!(
+                                "{} is pinned at {}: left alone",
+                                one.full_name(),
+                                one.installed
+                            )),
+                            false => wanted.push(one.full_name()),
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!("what comes from other sources stays as it is: {error}");
+                }
+            }
         }
         // Each with what it brings: one that is refused brings nothing.
         let mut parts = Vec::new();
@@ -981,12 +1001,32 @@ impl Ferro {
         name: &str,
         mode: Mode,
     ) -> Result<CaskPlan, Error> {
-        if let Some(plan) = self.cask_stays(index, name, mode)? {
+        let mut plan = CaskPlan::default();
+        let theirs = match self.brew_tap_cask(name, mode) {
+            Ok(theirs) => theirs,
+            // It goes on as it is.
+            Err(error) if mode != Mode::Reinstall => {
+                let Some(here) = self.cask_installed(name)? else {
+                    return Err(error);
+                };
+                let (token, why) = (here.token, crate::brewtaps::reason(&error));
+                plan.warnings.push(format!("{token} stays as it is: {why}"));
+                if mode == Mode::Upgrade {
+                    plan.over.push(token.clone());
+                }
+                plan.already.push((token, here.version.unwrap_or_default()));
+                return Ok(plan);
+            }
+            Err(error) => return Err(error),
+        };
+        if theirs.is_none()
+            && let Some(plan) = self.cask_stays(index, name, mode)?
+        {
             return Ok(plan);
         }
-        let mut plan = CaskPlan::default();
+        let from = theirs.as_ref().map(|theirs| theirs.file.clone());
         let again = match mode {
-            Mode::Reinstall => self.cask_again(index, ground, name)?,
+            Mode::Reinstall if theirs.is_none() => self.cask_again(index, ground, name)?,
             _ => None,
         };
         let (casks, present, upgrade, kept) = if let Some(again) = again {
@@ -1003,6 +1043,45 @@ impl Ferro {
                 None => Ok(()),
             })?;
             (vec![cask], Some(again.here), true, again.kept)
+        } else if let Some(theirs) = theirs {
+            let index = index.ok_or(Error::NoHomebrew)?;
+            let cask = theirs.cask;
+            if let Some(here) = &theirs.here {
+                if mode != Mode::Reinstall && !self.cask_goes_on(ground, here, &cask)? {
+                    let version = here.version.clone().unwrap_or_default();
+                    plan.already.push((cask.token, version));
+                    return Ok(plan);
+                }
+                if here.pinned.is_some() && here.version.as_ref() != Some(&cask.version) {
+                    let version = here.version.as_deref().unwrap_or("?");
+                    let reason = format!(
+                        "it is pinned at {version}: `ferro unpin {}` releases it",
+                        cask.token
+                    );
+                    let name = name.to_owned();
+                    return Err(BrewError::Unavailable { name, reason }.into());
+                }
+            }
+            let mut casks = Vec::new();
+            for need in &cask.depends_on.casks {
+                if self.cask_installed(need)?.is_none() {
+                    let needed = self
+                        .cask_system(place, |system| Ok(cask::installable(index, need, system)?));
+                    let needed = needed.map_err(|error| because_of(error, name))?;
+                    for need in needed {
+                        casks.push(need.localised(&ground.spoken(None))?);
+                    }
+                }
+            }
+            let cask = cask.localised(&ground.spoken(theirs.here.as_ref()))?;
+            self.cask_system(place, |system| match cask::refusal(&cask, system) {
+                Some(error) => Err(error.into()),
+                None => Ok(()),
+            })?;
+            let upgrade = theirs.here.is_some();
+            casks.push(cask);
+            let made = index.homebrew_version().to_owned();
+            (casks, theirs.here, upgrade, Some(made))
         } else {
             let index = index.ok_or(Error::NoHomebrew)?;
             let token = Self::cask_entry(index, name)?.token;
@@ -1076,7 +1155,9 @@ impl Ferro {
             // One that another needed stays so when it is upgraded.
             let needed = !asked || present.as_ref().is_some_and(|here| !here.on_request);
             let refused = |error: BrewError| because_of(error.into(), &token);
-            self.cask_allowed(&cask, needed).map_err(refused)?;
+            let from = from.clone().filter(|_| asked);
+            let tap = from.as_ref().map(|file| file.tap.as_str());
+            self.cask_allowed(tap, &cask, needed).map_err(refused)?;
             for other in &cask.conflicts {
                 if self.cask_installed(other)?.is_some() {
                     return Err(refused(BrewError::Unavailable {
@@ -1088,6 +1169,7 @@ impl Ferro {
             let before = present.as_ref().and_then(|here| here.version.as_ref());
             if let Some(before) = before
                 && (asked && mode == Mode::Reinstall && !self.brew_latest)
+                && from.is_none()
                 && !(cask.auto_updates || *before == cask.version)
             {
                 plan.warnings.push(format!(
@@ -1131,6 +1213,7 @@ impl Ferro {
                 },
                 on_request: asked && !ground.options.needed,
                 kept: kept.clone().filter(|_| asked),
+                file: from,
                 consent: None,
                 cask,
             };
@@ -1238,7 +1321,8 @@ impl Ferro {
             Some(error) => Err(error.into()),
             None => Ok(()),
         })?;
-        self.cask_allowed(&cask, !step.on_request)?;
+        let tap = step.file.as_ref().map(|file| file.tap.as_str());
+        self.cask_allowed(tap, &cask, !step.on_request)?;
         let step = CaskStep { cask, ..step };
         let consent = self.cask_consent(&step, &ground);
         ground.options.accepts(&step.cask.token, consent)?;
@@ -1276,6 +1360,7 @@ impl Ferro {
             replaces: None,
             on_request: true,
             kept: None,
+            file: None,
             consent: None,
         };
         let consent = self.cask_consent(&step, ground);
@@ -1305,7 +1390,11 @@ impl Ferro {
             container_type: container.and_then(|c| c.kind.as_deref()),
             only_path: cask.url_specs.only_path.as_deref(),
             auto_updates: cask.auto_updates,
-            tap: "homebrew/cask",
+            tap: step
+                .file
+                .as_ref()
+                .map_or("homebrew/cask", |f| f.tap.as_str()),
+            tap_file: step.file.as_ref().map(|file| file.place.as_str()),
             on_request: step.on_request,
             arch,
             now: SystemTime::now()
@@ -1355,7 +1444,7 @@ impl Ferro {
         let ground = self.cask_ground(options.clone())?;
         for step in &plan.steps[fetched.len()..] {
             self.go_on(first, of)?;
-            let file = self.cask_fetch(&step.cask, progress);
+            let file = self.cask_fetch(&step.cask, step.file.as_ref(), progress);
             fetched.push(file.map_err(|error| self.or_stopped(error, first, of))?);
         }
         self.go_on(first, of)?;
@@ -1441,6 +1530,11 @@ impl Ferro {
                 }
             }
         }
+        for step in plan.steps.iter().take(done.len()) {
+            if let Some(file) = &step.file {
+                self.brew_tap_remember(file, &step.cask.token, &step.cask.version);
+            }
+        }
         if !done.is_empty() && !self.brew_adopted()? {
             self.brew_adopt()?;
         }
@@ -1475,7 +1569,8 @@ impl Ferro {
     /// Keeps what is known of the applications about to be put in place, in every language.
     fn cask_keep_steps(&self, index: Option<&Index>, plan: &CaskPlan) -> Result<(), Error> {
         let mut current = Vec::new();
-        for step in &plan.steps {
+        // What another tap has is not to be mixed with what Homebrew has under the same name.
+        for step in plan.steps.iter().filter(|step| step.file.is_none()) {
             let (token, version) = (&step.cask.token, &step.cask.version);
             match index.filter(|_| step.kept.is_none()) {
                 Some(index) => current.extend(index.cask(token)?.filter(|c| c.version == *version)),
@@ -1581,9 +1676,11 @@ impl Ferro {
     pub(crate) fn cask_fetch(
         &self,
         cask: &CaskEntry,
+        from: Option<&TapFile>,
         progress: &mut dyn Progress,
     ) -> Result<Fetched, Error> {
         let token = &cask.token;
+        let theirs = from.is_some();
         let refused = |reason: String| BrewError::Unavailable {
             name: token.clone(),
             reason,
@@ -1650,7 +1747,10 @@ impl Ferro {
             }
         };
         let answer = answer.map_err(|error| match cask.languages.is_empty() {
-            true => error.of(&format!("homebrew/cask/{token}")),
+            true => match from {
+                Some(file) => error.of(&format!("{}/{token}", file.tap)),
+                None => error.of(&format!("homebrew/cask/{token}")),
+            },
             false => error.of_languages(),
         })?;
         let Answer::File {
@@ -1671,12 +1771,13 @@ impl Ferro {
         progress.step(token, Step::Verify);
         if let Some(digest) = &digest {
             if file.sha256 != *digest {
+                let said = match theirs {
+                    true => "its cask says",
+                    false => "Homebrew signed",
+                };
                 return Err(BrewError::Bottle {
                     name: token.clone(),
-                    problem: format!(
-                        "its SHA-256 is {}, and Homebrew signed {digest}",
-                        file.sha256
-                    ),
+                    problem: format!("its SHA-256 is {}, and {} {digest}", file.sha256, said),
                 }
                 .into());
             }

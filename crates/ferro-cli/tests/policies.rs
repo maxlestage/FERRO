@@ -919,6 +919,7 @@ const COMMANDS: &[(&str, Asks)] = &[
     ("brew analytics", Nothing),
     ("brew repository", Nothing),
     ("brew version", Nothing),
+    ("brew untap", Nothing),
     ("brew tap", Nothing),
     ("brew tap-info", Nothing),
     ("brew trust", Nothing),

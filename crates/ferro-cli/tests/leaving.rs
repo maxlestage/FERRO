@@ -297,7 +297,7 @@ fn outdated_says_what_is_on_its_way_out() {
         (told.out.as_str(), told.err.as_str()),
         (
             section,
-            "Not compared: someone/tap/private, from other sources than Homebrew's own. Only Homebrew follows them.\nNothing to upgrade.\n"
+            "Not compared: someone/tap/private, from other sources than Homebrew's own.\nNothing to upgrade.\n"
         )
     );
 
@@ -324,7 +324,7 @@ fn outdated_says_what_is_on_its_way_out() {
     let private = json!({
         "name": "private", "installed": "1", "available": null, "pinned": false,
         "source": "homebrew", "tap": "someone/tap", "compared": false,
-        "because": "it comes from someone/tap, which only Homebrew can install from",
+        "because": "it comes from someone/tap",
     });
     assert_eq!(
         world.ferro("outdated --json").json(),

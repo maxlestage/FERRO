@@ -166,7 +166,7 @@ fn title(graph: &Graph) -> String {
 /// What is said beside a package at the top of a tree.
 fn note(package: &GraphPackage) -> String {
     let mut note = String::new();
-    if let Some(origin) = package.origin() {
+    if let Some(origin) = package.comes_from() {
         note.push_str(&format!("  ({origin})"));
     }
     if package.installed && !package.explicit {

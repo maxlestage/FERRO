@@ -9,7 +9,7 @@ use std::process::Command;
 
 use ferro_core::homebrew::cask::CaskEntry;
 use ferro_core::homebrew::{Bottle, BrewFormula, Catalog, Index, Tag, store::Store};
-use ferro_testkit::{TempDir, TestServer, publish_tool};
+use ferro_testkit::{TempDir, TestServer, output, publish_tool, sha256, tool_archive};
 use serde_json::{Value, json};
 
 struct World {
@@ -263,8 +263,7 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-const NAMESAKE: &str = "app stays as it is: it comes from acme/tools, which only Homebrew \
-                        can install from. The app of Homebrew's own catalog is another package";
+const NAMESAKE: &str = "app stays as it is: it comes from acme/tools. The app of Homebrew's own catalog is another package";
 
 #[test]
 fn what_its_namesake_needs_is_not_planned() {
@@ -274,10 +273,7 @@ fn what_its_namesake_needs_is_not_planned() {
         ("app", NAMESAKE),
         ("acme/tools/app", NAMESAKE),
         ("homebrew/app", NAMESAKE),
-        (
-            "only",
-            "only stays as it is: it comes from acme/tools, which only Homebrew can install from",
-        ),
+        ("only", "only stays as it is: it comes from acme/tools"),
     ] {
         for command in commands {
             let said = world.ferro(&format!("{command} {name} --dry-run"));
@@ -544,13 +540,17 @@ fn a_full_name_is_a_name() {
 
     // From this tap, not from another one, and not one that is not there.
     for name in ["other/tools/app", "acme/tools/none"] {
-        for command in ["info", "install", "upgrade", "why", "uninstall"] {
+        for (command, why) in [
+            ("info", "`homebrew.taps` is off"),
+            ("install", "`homebrew.taps` is off"),
+            ("upgrade", "is not installed"),
+            ("why", "is not installed"),
+            ("uninstall", "is not installed"),
+        ] {
             let said = world.ferro(&format!("{command} {name}"));
             assert_eq!(said.code, Some(1), "{said:?}");
-            assert!(
-                said.err.contains(&format!("{name} is not installed")),
-                "{said:?}"
-            );
+            assert!(said.err.contains(name), "{said:?}");
+            assert!(said.err.contains(why), "{said:?}");
         }
     }
     assert!(world.there().contains(&"app".to_owned()));
@@ -673,7 +673,7 @@ fn what_its_namesake_does_is_not_done_for_it() {
 #[test]
 fn what_is_not_compared_is_told() {
     let world = World::new();
-    let end = "from other sources than Homebrew's own. Only Homebrew follows them.\n";
+    let end = "from other sources than Homebrew's own.\n";
     let made = "Not compared: made (it was compiled from its development version).\n";
     let packages = "acme/tools/app, acme/tools/only";
     let none = "Nothing to upgrade.\n";
@@ -717,7 +717,7 @@ fn what_is_not_compared_is_told() {
         assert_eq!(words.matches(nothing).count(), 1, "{said:?}");
     }
 
-    let theirs = "it comes from acme/tools, which only Homebrew can install from";
+    let theirs = "it comes from acme/tools";
     let row = |name: &str, why: &str| {
         json!({
             "name": name, "installed": "1", "available": null, "pinned": false,
@@ -744,24 +744,46 @@ fn what_is_not_compared_is_told() {
     assert_eq!(said, json!({ "formulae": [], "casks": [] }));
 }
 
+/// The formula of an archive that `world` serves, with a program that says its version.
+fn recipe(world: &World, name: &str, version: &str, more: &str) -> String {
+    let archive = tool_archive(name, version);
+    let digest = sha256(&archive);
+    let file = format!("{name}-{version}.tar.gz");
+    let url = world.server.serve(&format!("/files/{file}"), archive);
+    let class = name[..1].to_uppercase() + &name[1..];
+    format!(
+        "class {class} < Formula\n  desc \"The {name} of Acme\"\n  version \"{version}\"\n  \
+         url \"{url}\"\n  sha256 \"{digest}\"\n{more}\n  def install\n    \
+         bin.install \"bin/{name}\"\n  end\nend\n"
+    )
+}
+
+/// The cask of the same archive.
+fn cask_file(world: &World, name: &str, version: &str) -> String {
+    let archive = tool_archive(name, version);
+    let digest = sha256(&archive);
+    let url = world
+        .server
+        .serve(&format!("/files/{name}-cask-{version}.tar.gz"), archive);
+    format!(
+        "cask \"{name}\" do\n  version \"{version}\"\n  sha256 \"{digest}\"\n  url \"{url}\"\n  \
+         name \"Viewer\"\n  desc \"The {name} of Acme\"\n  \
+         binary \"{name}-{version}/bin/{name}\"\nend\n"
+    )
+}
+
 /// Where `app`, `only` and `viewer` are published: the last two have a newer version.
 fn published(world: &World) -> [String; 3] {
     world.taps_at(&world.server.url("/raw"));
-    let formula = |class: &str, version: &str| {
-        format!("class {class} < Formula\n  version \"{version}\"\nend\n")
-    };
     [
-        world.in_tap("Formula/app.rb", &formula("App", "1")),
-        world.in_tap("Formula/only.rb", &formula("Only", "2.2.2")),
-        world.in_tap(
-            "Casks/viewer.rb",
-            "cask \"viewer\" do\n  version \"2,5\"\nend\n",
-        ),
+        world.in_tap("Formula/app.rb", &recipe(world, "app", "1", "")),
+        world.in_tap("Formula/only.rb", &recipe(world, "only", "2.2.2", "")),
+        world.in_tap("Casks/viewer.rb", &cask_file(world, "viewer", "2,5")),
     ]
 }
 
 #[test]
-fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
+fn a_newer_version_in_a_tap_is_told_then_installed() {
     let world = World::new();
     let [app, only, viewer] = published(&world);
     // Only what is asked about.
@@ -774,15 +796,15 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
     assert_eq!(world.server.asked().len(), 1);
 
     let rows = "only           1 → 2.2.2  (acme/tools)\nviewer         1 → 2,5  (acme/tools)\n";
-    let hint = "Only Homebrew can install what comes from these taps for now.\n";
     let made = "Not compared: made (it was compiled from its development version).\n";
-    for (command, err) in [
-        ("outdated", format!("{made}{hint}")),
-        ("brew outdated", format!("{hint}{made}")),
-    ] {
+    for (command, err) in [("outdated", made), ("brew outdated", made)] {
         let said = world.ferro(command);
         assert_eq!(said.code, Some(0), "{said:?}");
-        assert_eq!((said.out.as_str(), said.err), (rows, err), "{command}");
+        assert_eq!(
+            (said.out.as_str(), said.err.as_str()),
+            (rows, err),
+            "{command}"
+        );
     }
     let (package, application) = rows.split_at(rows.find("viewer").unwrap());
     for (command, code, out) in [
@@ -798,35 +820,10 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
             "{command}"
         );
     }
-    let said = world.ferro("upgrade");
-    assert_eq!(said.code, Some(0), "{said:?}");
-    let newer = "Newer: acme/tools/only 2.2.2, acme/tools/viewer 2,5. Only Homebrew can";
-    assert!(said.err.contains(newer), "{said:?}");
-    // Asked for by its name: what installs it, and not that there is nothing.
-    for (command, name, newer) in [
-        ("upgrade", "only", "only 2.2.2"),
-        ("brew upgrade", "only", "only 2.2.2"),
-        ("upgrade", "acme/tools/only", "only 2.2.2"),
-        ("upgrade", "viewer", "viewer 2,5"),
-        ("brew upgrade --cask", "viewer", "viewer 2,5"),
-    ] {
-        let said = world.ferro(&format!("{command} {name}"));
-        assert_eq!(said.code, Some(0), "{said:?}");
-        let short = name.rsplit('/').next().unwrap();
-        let how = format!("acme/tools has {newer}: `brew upgrade acme/tools/{short}` installs it.");
-        assert!(said.err.contains(&how), "{said:?}");
-        assert!(said.err.contains("stays as it is"), "{said:?}");
-        assert!(!said.out.contains("Nothing to upgrade"), "{said:?}");
-    }
-    let said = world.ferro("upgrade app");
-    assert!(said.out.contains("Nothing to upgrade."), "{said:?}");
-    assert!(!said.err.contains("`brew upgrade"), "{said:?}");
-
     let row = |name: &str, available: &str| {
         json!({
             "name": name, "installed": "1", "available": available, "pinned": false,
             "source": "homebrew", "tap": "acme/tools", "compared": true,
-            "because": "only Homebrew can install it for now",
         })
     };
     let mut cask = row("viewer", "2,5");
@@ -862,20 +859,211 @@ fn a_newer_version_in_a_tap_is_told_and_nothing_is_installed() {
     assert_eq!(outdated("formulae"), [false, true, false]);
     assert_eq!(outdated("casks"), [true]);
 
-    // Its files were read today: nobody is asked again.
-    world.retire();
-    let said = world.ferro("upgrade only");
-    let how = "acme/tools has only 2.2.2: `ferro brew restore` puts Homebrew back, which can \
-               install it.";
-    assert!(said.err.contains(how), "{said:?}");
-    // One file each, once, and nothing is changed.
+    // One file each, once: they were read today.
     let mut asked = world.server.asked();
     asked.sort();
     assert_eq!(asked, [viewer, app, only]);
-    for (room, other) in [("Cellar/only", "2.2.2"), ("Caskroom/viewer", "2,5")] {
-        let room = world.prefix().join(room);
-        assert!(room.join("1").is_dir() && !room.join(other).exists());
+
+    // With Homebrew or without it.
+    world.retire();
+    let said = world.ferro("upgrade --dry-run");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    let plan = said.out + &said.err;
+    for step in [
+        "only 2.2.2 (acme/tools), replaces 1",
+        "viewer 2,5 (acme/tools cask), replaces 1",
+    ] {
+        assert!(plan.contains(step), "{plan}");
     }
+    let said = world.ferro("upgrade --yes");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    // The one that was here was not linked: it stays so.
+    let run = |program: &str| text(&output(&world.prefix().join(program)).stdout);
+    let programs = ["Cellar/only/2.2.2/bin/only", "bin/viewer"];
+    assert_eq!(programs.map(run), ["only 2.2.2\n", "viewer 2,5\n"]);
+    let said = world.ferro("outdated");
+    let made = "Not compared: made (it was compiled from its development version).\n";
+    assert_eq!(said.err, format!("{made}Nothing to upgrade.\n"));
+    let said = world.ferro("upgrade only viewer");
+    assert!(said.out.contains("is already installed"), "{said:?}");
+    assert!(!said.err.contains("stays as it is"), "{said:?}");
+    let receipt = world
+        .prefix()
+        .join("Cellar/only/2.2.2/INSTALL_RECEIPT.json");
+    let receipt: Value = serde_json::from_slice(&std::fs::read(receipt).unwrap()).unwrap();
+    assert_eq!(receipt["source"]["tap"], "acme/tools");
+    assert_eq!(receipt["poured_from_bottle"], false);
+
+    // What was there before is back, from what was kept of it.
+    let only = world
+        .server
+        .url("/raw/acme/homebrew-tools/HEAD/Formula/only.rb");
+    let only = only.rsplit_once("/raw").unwrap().1.to_owned();
+    world
+        .server
+        .serve(&format!("/raw{only}"), recipe(&world, "only", "3", ""));
+    assert_eq!(world.ferro("uninstall only viewer --yes").code, Some(0));
+    let said = world.ferro("rollback --yes");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    assert_eq!(programs.map(run), ["only 2.2.2\n", "viewer 2,5\n"]);
+    // What was here before that is not known, and its tap has another one.
+    let said = world.ferro("rollback --yes");
+    assert!(
+        said.err
+            .contains("it came from acme/tools, which only has 3 now"),
+        "{said:?}"
+    );
+}
+
+/// On a machine where nothing of `acme/tools` is known.
+#[test]
+fn a_package_of_another_tap_is_installed_by_its_full_name() {
+    let world = World::new();
+    published(&world);
+    for name in ["app", "only", "viewer"] {
+        assert_eq!(
+            world.ferro(&format!("uninstall acme/tools/{name}")).code,
+            Some(0)
+        );
+    }
+    std::fs::remove_dir_all(world.prefix().join("Library/Taps")).unwrap();
+    world.in_tap("Aliases/only%402", "../Formula/only.rb");
+    world.in_tap(
+        "Formula/needy.rb",
+        &recipe(
+            &world,
+            "needy",
+            "1",
+            "  depends_on \"only\"\n  depends_on \"other/set/tool\"\n",
+        ),
+    );
+    world.in_tap(
+        "Formula/whole.rb",
+        &recipe(
+            &world,
+            "whole",
+            "1",
+            "  depends_on \"only\"\n  service do\n    run [opt_bin/\"whole\", \"--serve\"]\n    \
+             keep_alive true\n  end\n  def post_install\n    (var/\"whole\").mkpath\n  end\n",
+        ),
+    );
+    let computed = "class Computed < Formula\n  version \"1\"\n  url `cat /etc/hosts`\nend\n";
+    world.in_tap("Formula/computed.rb", computed);
+
+    let fails = |args: &str, why: &str| {
+        let said = world.ferro(args);
+        assert_eq!(said.code, Some(1), "{args}: {said:?}");
+        assert!(said.err.contains(why), "{args}: {said:?}");
+    };
+    let none = "github.com/acme/homebrew-tools has no public file of this name";
+    fails("install acme/tools/none", none);
+    fails("info acme/tools/none", none);
+    fails(
+        "install acme/tools/computed",
+        "it has a command, which is not read here",
+    );
+    fails(
+        "install acme/tools/needy",
+        "it needs other/set/tool, which is of another source: `ferro install other/set/tool` first",
+    );
+    // Its short name says nothing of where it is.
+    assert_eq!(world.ferro("install only").code, Some(1));
+    assert_eq!(world.there(), ["made", "small"]);
+
+    let said = world.ferro("info acme/tools/only@2");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    assert_eq!(
+        [said.row("Comes from"), said.row("Installed")],
+        ["acme/tools", "no"]
+    );
+    assert!(said.out.contains("The only of Acme"), "{said:?}");
+    let said = world.ferro("--json install acme/tools/whole --yes").json();
+    assert_eq!(said["plan"][0]["tap"], "acme/tools");
+    assert_eq!(world.there(), ["made", "only", "small", "whole"]);
+    // Its service and its steps are those of its formula.
+    assert_eq!(
+        world.ferro("brew services").out,
+        "whole                not started\n"
+    );
+    assert!(world.prefix().join("var/whole").is_dir());
+    std::fs::remove_dir(world.prefix().join("var/whole")).unwrap();
+    assert_eq!(world.ferro("brew postinstall whole").code, Some(0));
+    assert!(world.prefix().join("var/whole").is_dir());
+    let graph = world.ferro("graph whole");
+    assert!(graph.out.contains("whole 1  (acme/tools)"), "{graph:?}");
+    let needs = world.ferro("brew deps whole --installed");
+    assert!(needs.out.contains("only"), "{needs:?}");
+    let said = world.ferro("uninstall only");
+    assert!(said.err.contains("whole"), "{said:?}");
+
+    // Homebrew has another one of this name.
+    let said = world.ferro("install acme/tools/viewer --yes");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    let said = world.ferro("info viewer");
+    assert_eq!(said.row("Comes from"), "acme/tools", "{said:?}");
+    assert!(said.out.contains("Not to mix up"), "{said:?}");
+}
+
+/// `brew tap acme/tools`, then a name that only this source has.
+#[test]
+fn a_tap_that_is_added_is_looked_in() {
+    let world = World::new();
+    published(&world);
+    for name in ["app", "only", "viewer"] {
+        assert_eq!(
+            world.ferro(&format!("uninstall acme/tools/{name}")).code,
+            Some(0)
+        );
+    }
+    std::fs::remove_dir_all(world.prefix().join("Library/Taps")).unwrap();
+    let ok = |args: &str| {
+        let said = world.ferro(args);
+        assert_eq!(said.code, Some(0), "{args}: {said:?}");
+        said
+    };
+    assert_eq!(ok("brew tap").out, "");
+    assert_eq!(world.ferro("install only").code, Some(1));
+    ok("brew tap acme/tools");
+    ok("brew tap acme/tools");
+    ok("brew trust acme/tools");
+    assert_eq!(ok("brew tap").out, "acme/tools\n");
+    let info = ok("brew tap-info --json=v1 acme/tools").json();
+    assert_eq!(info[0]["installed"], true);
+    assert_eq!(info[0]["remote"], "https://github.com/acme/homebrew-tools");
+
+    // Homebrew's own first.
+    let plan = ok("brew install --dry-run small only");
+    assert!(plan.out.contains("only 2.2.2 (acme/tools)"), "{plan:?}");
+    let plan = ok("--json brew install --dry-run user").json();
+    assert_eq!(plan["plan"][0]["tap"], Value::Null);
+    ok("install only --yes");
+    assert_eq!(world.there(), ["made", "only", "small"]);
+    let said = world.ferro("brew untap acme/tools");
+    assert!(said.err.contains("only came from it"), "{said:?}");
+
+    // As a Brewfile asks for them.
+    let brewfile = world.dir.path().join("Brewfile");
+    let file = "tap \"acme/tools\"\nbrew \"only\"\nbrew \"acme/tools/app\"\n\
+                cask \"acme/tools/viewer\"\nbrew \"acme/tools/none\"\n";
+    std::fs::write(&brewfile, file).unwrap();
+    let file = brewfile.display();
+    let said = world.ferro(&format!("brew bundle check --file={file}"));
+    assert_eq!(said.code, Some(1), "{said:?}");
+    let all = said.out + &said.err;
+    for gap in [
+        "line 3: acme/tools/app is not installed",
+        "line 4: acme/tools/viewer is not installed",
+        "line 5: acme/tools/none: github.com/acme/homebrew-tools has no public file",
+    ] {
+        assert!(all.contains(gap), "{all}");
+    }
+    world.ferro(&format!("brew bundle --yes --file={file}"));
+    assert_eq!(world.there(), ["app", "made", "only", "small", "viewer"]);
+    let said = world.ferro("brew bundle dump --file=-");
+    assert!(said.out.contains("brew \"acme/tools/only\""), "{said:?}");
+
+    let said = world.ferro("brew tap acme/other https://git.example.com/acme/other");
+    assert!(said.err.contains("is not on GitHub"), "{said:?}");
 }
 
 #[test]
@@ -1002,10 +1190,10 @@ fn what_nobody_updates_once_homebrew_is_aside_is_told() {
     let said = world.ferro("brew retire");
     assert!(said.out.contains("Nothing was changed"), "{said:?}");
     let expected = "nobody updates these any more, unless they do it themselves:\n\
-        \x20   app 1: from acme/tools, whose formulas are in Ruby\n\
+        \x20   app 1: from acme/tools, which FERRO does not read\n\
         \x20   made 1: compiled from its development version\n\
-        \x20   only 1: from acme/tools, whose formulas are in Ruby\n\
-        \x20   viewer 1: from acme/tools, whose casks are in Ruby\n";
+        \x20   only 1: from acme/tools, which FERRO does not read\n\
+        \x20   viewer 1: from acme/tools, which FERRO does not read\n";
     assert!(said.err.contains(expected), "{said:?}");
     let said = world.ferro("brew retire --json --yes").json();
     let left = &said["not_updated"];
@@ -1014,7 +1202,7 @@ fn what_nobody_updates_once_homebrew_is_aside_is_told() {
         left[3],
         json!({
             "name": "viewer", "version": "1", "kind": "cask",
-            "because": "from acme/tools, whose casks are in Ruby",
+            "because": "from acme/tools, which FERRO does not read",
         })
     );
 }

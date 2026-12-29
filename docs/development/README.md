@@ -42,6 +42,18 @@ form, made up, to `crates/ferro-brew/tests/fixtures/tap-versions.txt`, which the
 read, and correct that one. [`taps.yml`](../../.github/workflows/taps.yml) runs it each week. On 26
 December 2026, 96 of the formulas (98.8 % of their installs) and 99 of the casks (99.5 %) were read.
 
+That is their version. What FERRO would install of them on a system, or why it refuses, is shown by:
+
+```sh
+cargo run -p ferro-brew --example tap-install -- arm64_tahoe FILE…
+```
+
+On 29 December 2026, 79 of the formulas (91.2 %) and 97 of the casks (99.6 %) were followed to the end
+for a Mac with Apple Silicon, 76 (89.2 %) and 96 (99.1 %) for Linux x86_64: this reads their files, and installs nothing. The reader is
+`crates/ferro-brew/src/elsewhere`: `syntax` reads the text, `eval` follows it, and `formula` and
+`cask` hold the words of each. A word that is not there is refused; it is never passed over, but for
+those of `ASIDE`, which change nothing of what is installed.
+
 The CI runs the tests on the four supported platforms (macOS Apple Silicon and
 Intel, Linux x86_64 and ARM64), then installs and runs the official packages with
 the freshly built binary, and audits the dependencies with cargo-deny

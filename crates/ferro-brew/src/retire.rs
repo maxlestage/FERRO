@@ -1243,12 +1243,14 @@ mod tests {
             blocking[0].paths,
             [foo.join("libexec/foo"), pc, root.join("etc/tool.conf")]
         );
-        let left = crate::left::left(&brew, None, "").unwrap();
+        let left = crate::left::left(&brew, None, "", &|_| false).unwrap();
         let left: Vec<String> = left.iter().map(ToString::to_string).collect();
         assert!(
-            left.contains(&"foo 1.0: from acme/tools, whose formulas are in Ruby".to_owned()),
+            left.contains(&"foo 1.0: from acme/tools, which FERRO does not read".to_owned()),
             "{left:?}"
         );
+        let left = crate::left::left(&brew, None, "", &|tap| tap == "acme/tools").unwrap();
+        assert!(!left.iter().any(|left| left.name == "foo"), "{left:?}");
 
         // Homebrew at work: refused, whatever is said.
         let lock = survey::locked(&brew.prefix, &["jq".to_owned()]).unwrap();

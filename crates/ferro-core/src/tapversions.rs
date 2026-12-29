@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ferro_brew::cask::{self, CaskEntry, Greedy};
 use ferro_brew::survey::Cask;
-use ferro_brew::tapfiles::{self, NoRepository, Repository};
+use ferro_brew::tapfiles::{self, NoRepository};
 use ferro_brew::tapversion::{self, Found, LARGEST, Sort};
 use ferro_brew::{Installed, plan, retire};
 use ferro_downloader::{DownloadError, Small};
@@ -26,10 +26,10 @@ use crate::othertap::NotCompared;
 use crate::{Error, Ferro};
 
 /// How long all the files together may take.
-const TIME: Duration = Duration::from_secs(5);
+pub(crate) const TIME: Duration = Duration::from_secs(5);
 /// How long a file that could not be had is not asked for again.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
-const PARALLEL: usize = 8;
+pub(crate) const PARALLEL: usize = 8;
 
 /// What has a newer version in the tap it comes from.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -45,12 +45,6 @@ pub struct TapOutdated {
 }
 
 impl TapOutdated {
-    /// `2.2.2 is there in hashicorp/tap: only Homebrew can install it for now`.
-    pub fn told(&self) -> String {
-        let (version, tap) = (&self.available, &self.tap);
-        format!("{version} is there in {tap}: only Homebrew can install it for now")
-    }
-
     /// Its name, with its source: `acme/tools/app`.
     pub fn full_name(&self) -> String {
         format!("{}/{}", self.tap, self.name)
@@ -286,7 +280,7 @@ impl Ferro {
             }
             One::Cask(here) => (here.token.as_str(), Sort::Cask, None),
         };
-        let repository = tapfiles::repository(homebrews, tap).map_err(|why| match why {
+        let repository = self.brew_tap_repository(tap).map_err(|why| match why {
             NoRepository::NotOnGithub => {
                 format!("{tap} is not on GitHub, and FERRO only reads the public taps that are")
             }
@@ -301,7 +295,7 @@ impl Ferro {
                 .iter()
                 .map(|file| {
                     let base = &self.config.homebrew.taps;
-                    let (repository, file) = (repository.as_str(), encoded(file));
+                    let file = encoded(file);
                     format!("{base}/{repository}/HEAD/{file}")
                 })
                 .collect(),
@@ -319,7 +313,7 @@ impl Ferro {
 
     /// Where Homebrew's code is on this machine, with the copies of the taps: in its place,
     /// then where `ferro brew retire` put it.
-    fn homebrews(&self) -> Result<Vec<PathBuf>, Error> {
+    pub(crate) fn homebrews(&self) -> Result<Vec<PathBuf>, Error> {
         let place = self.brew_place()?;
         let aside = retire::put_aside_code(&place.prefix);
         let here = place.homebrew.and_then(|homebrew| homebrew.repository);
@@ -459,12 +453,12 @@ fn seconds(time: Duration) -> i64 {
     i64::try_from(time.as_secs()).unwrap_or(i64::MAX)
 }
 
-fn key(repository: &Repository, sort: Sort, name: &str) -> String {
+fn key(repository: &str, sort: Sort, name: &str) -> String {
     let sort = match sort {
         Sort::Formula => "formula",
         Sort::Cask => "cask",
     };
-    format!("{} {sort} {name}", repository.as_str())
+    format!("{repository} {sort} {name}")
 }
 
 #[cfg(test)]

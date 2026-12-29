@@ -347,10 +347,10 @@ reason and what needs it.
 
 The packages and the applications that Homebrew installed from another tap than its own are
 listed with that tap when [it has a newer version](../homebrew/README.md#newer-versions-in-another-tap),
-which only Homebrew can install for now. Those whose version cannot be known, and what was
+which `ferro upgrade` installs. Those whose version cannot be known, and what was
 installed from a file or from a development version, are named as not compared, with the reason.
 In JSON, their rows have `compared`, `because` and, when there is one, `tap`: `compared` is
-`true` for a newer version, which `ferro upgrade` does not install; it is `false`, and
+`true` for a newer version; it is `false`, and
 `available` is `null`, for what is not compared. When a tap does not answer and what was read of
 it before is used, `read_on` is the day it was read. In `ferro brew outdated --json=v2`, a newer
 version is with the others, under the full name of the package (`acme/tools/app`), and what is
@@ -2623,7 +2623,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
-| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [the version of what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
+| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
@@ -2679,8 +2679,7 @@ from:
 
 - **Updates**: what has a newer version (`↑`), and what its registry withdrew;
 - **Installed**: everything. A word on the line says what is pinned, withdrawn, held, not
-  followed (FERRO does not know its newer versions), newer in its tap (the tap it comes from has
-  a newer version, which only Homebrew can install) or on its way out, or can only be updated in
+  followed (FERRO does not know its newer versions) or on its way out, or can only be updated in
   a terminal; the whole of it is under the list, for the line that is selected;
 - **Find**: the packages of the registries, then those of Homebrew as soon as something is
   typed; `✓` when installed. The first hundred of each kind are shown, the one of that very

@@ -229,7 +229,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 99],
+    pub history_list: [(&'static str, &'static str); 100],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -295,7 +295,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.102 · ",
+        "Version 0.103 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -806,7 +806,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.102: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.103: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -979,7 +979,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "Done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.102, those whose project is archived or gone are told too, once it is sure.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.103, those whose project is archived or gone are told too, once it is sure.",
         ),
         (
             "42 · FERRO Desktop",
@@ -1380,11 +1380,15 @@ pub const EN: Texts = Texts {
             "0.102",
             "FERRO tells you when the project of something you installed is over. When its authors have archived it, or when it cannot be found any more, ferro outdated, info, search, install, doctor and the window say so, with the day and what replaces it when that is known. It is said only once it is sure: seen on three days, over two weeks. Nothing is removed because of it: what you have goes on working.",
         ),
+        (
+            "0.103",
+            "FERRO installs from the other sources of Homebrew too, those of companies and projects: ferro install hashicorp/tap/vault, by its full name, or by its short one after ferro brew tap. A program in Ruby describes each package there: FERRO reads it without running it, and refuses, with the line, what it cannot follow. The SHA-256 is checked, ferro upgrade and ferro rollback work as for the others, and Homebrew finds everything as if it had installed it. Of the 200 most installed, FERRO can follow 176 on a Mac with Apple Silicon.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.102.",
+        lead: "Short answers, true to FERRO 0.103.",
     },
     faq_list: [
         (
@@ -1393,7 +1397,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "Does FERRO replace Homebrew?",
-            "It can. FERRO installs the compiled packages of Homebrew, its applications and its fonts without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. The packages of third-party taps, programs in Ruby, stay with Homebrew. On Intel Macs, for which Homebrew no longer compiles new versions, FERRO installs its own current packages and, only if you ask with --last-intel, the last ones Homebrew made, which get no corrections any more. FERRO is an independent project, not affiliated with Homebrew.",
+            "It can. FERRO installs the compiled packages of Homebrew, its applications and its fonts without Homebrew, and takes over those already on your machine where they are. ferro brew retire puts Homebrew aside, ferro brew restore puts it back. Those of other sources (taps) are installed by their full name: FERRO reads their file without running it, and refuses, with the reason, what it cannot follow. On Intel Macs, for which Homebrew no longer compiles new versions, FERRO installs its own current packages and, only if you ask with --last-intel, the last ones Homebrew made, which get no corrections any more. FERRO is an independent project, not affiliated with Homebrew.",
         ),
         (
             "Which systems does it run on?",
@@ -1522,7 +1526,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.102 · ",
+        "Version 0.103 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2456,7 +2460,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.102 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.103 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2629,7 +2633,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Fait",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.102, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.103, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
         ),
         (
             "42 · FERRO Desktop",
@@ -3039,11 +3043,15 @@ pub const FR: Texts = Texts {
             "0.102",
             "FERRO prévient quand le projet d'un paquet installé est terminé. Quand ses auteurs l'ont archivé, ou quand on ne le trouve plus, ferro outdated, info, search, install, doctor et la fenêtre le disent, avec la date et ce qui le remplace quand on le sait. Ce n'est dit qu'une fois certain : vu trois jours différents, sur deux semaines. Rien n'est retiré pour autant : ce que vous avez continue de marcher.",
         ),
+        (
+            "0.103",
+            "FERRO installe aussi depuis les autres sources de Homebrew, celles des entreprises et des projets : ferro install hashicorp/tap/vault, par son nom complet, ou par son nom court après ferro brew tap. Un programme en Ruby y décrit chaque paquet : FERRO le lit sans l'exécuter, et refuse, en montrant la ligne, ce qu'il ne sait pas suivre. Le SHA-256 est contrôlé, ferro upgrade et ferro rollback marchent comme pour les autres, et Homebrew retrouve tout comme s'il l'avait installé. Sur les 200 plus installés, FERRO sait en suivre 176 sur un Mac Apple Silicon.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.102.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.103.",
     },
     faq_list: [
         (
@@ -3052,7 +3060,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "FERRO remplace-t-il Homebrew ?",
-            "Il le peut. FERRO installe les paquets compilés de Homebrew, ses applications et ses polices sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Les paquets des dépôts tiers, qui sont des programmes en Ruby, restent à Homebrew. Sur les Mac Intel, pour lesquels Homebrew ne compile plus de nouvelles versions, FERRO installe ses propres paquets à jour et, seulement si vous le demandez avec --last-intel, les derniers que Homebrew avait faits, qui ne reçoivent plus de correctifs. FERRO est un projet indépendant, sans lien avec Homebrew.",
+            "Il le peut. FERRO installe les paquets compilés de Homebrew, ses applications et ses polices sans Homebrew, et reprend ceux de votre machine là où ils sont. ferro brew retire met Homebrew de côté, ferro brew restore le remet. Ceux des autres sources (taps) s'installent par leur nom complet : FERRO lit leur fichier sans l'exécuter, et refuse, en disant pourquoi, ce qu'il ne sait pas suivre. Sur les Mac Intel, pour lesquels Homebrew ne compile plus de nouvelles versions, FERRO installe ses propres paquets à jour et, seulement si vous le demandez avec --last-intel, les derniers que Homebrew avait faits, qui ne reçoivent plus de correctifs. FERRO est un projet indépendant, sans lien avec Homebrew.",
         ),
         (
             "Sur quels systèmes fonctionne-t-il ?",
@@ -3189,7 +3197,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.102 · ",
+        "Versión 0.103 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4111,7 +4119,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.102: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.103: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4284,7 +4292,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Hecho",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.102, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.103, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
         ),
         (
             "42 · FERRO Desktop",
@@ -4691,11 +4699,15 @@ pub const ES: Texts = Texts {
             "0.102",
             "FERRO avisa cuando el proyecto de un paquete instalado ha terminado. Cuando sus autores lo han archivado, o cuando ya no se encuentra, ferro outdated, info, search, install, doctor y la ventana lo dicen, con la fecha y lo que lo sustituye cuando se sabe. Solo se dice cuando es seguro: visto tres días distintos, a lo largo de dos semanas. Nada se quita por ello: lo que usted tiene sigue funcionando.",
         ),
+        (
+            "0.103",
+            "FERRO instala también desde las otras fuentes de Homebrew, las de empresas y proyectos: ferro install hashicorp/tap/vault, por su nombre completo, o por el corto después de ferro brew tap. Un programa en Ruby describe allí cada paquete: FERRO lo lee sin ejecutarlo, y rechaza, mostrando la línea, lo que no sabe seguir. El SHA-256 se comprueba, ferro upgrade y ferro rollback funcionan como con los demás, y Homebrew lo encuentra todo como si lo hubiera instalado. De los 200 más instalados, FERRO sabe seguir 176 en un Mac con Apple Silicon.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.102.",
+        lead: "Respuestas breves, fieles a FERRO 0.103.",
     },
     faq_list: [
         (
@@ -4704,7 +4716,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "¿FERRO sustituye a Homebrew?",
-            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew, sus aplicaciones y sus fuentes sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los paquetes de repositorios de terceros, que son programas en Ruby, siguen siendo de Homebrew. En los Mac Intel, para los que Homebrew ya no compila versiones nuevas, FERRO instala sus propios paquetes al día y, solo si lo pides con --last-intel, los últimos que hizo Homebrew, que ya no reciben correcciones. FERRO es un proyecto independiente, sin relación con Homebrew.",
+            "Puede hacerlo. FERRO instala los paquetes compilados de Homebrew, sus aplicaciones y sus fuentes sin Homebrew, y toma los que ya están en tu máquina donde están. ferro brew retire aparta Homebrew, ferro brew restore lo devuelve. Los de otras fuentes (taps) se instalan por su nombre completo: FERRO lee su archivo sin ejecutarlo, y rechaza, diciendo por qué, lo que no sabe seguir. En los Mac Intel, para los que Homebrew ya no compila versiones nuevas, FERRO instala sus propios paquetes al día y, solo si lo pides con --last-intel, los últimos que hizo Homebrew, que ya no reciben correcciones. FERRO es un proyecto independiente, sin relación con Homebrew.",
         ),
         (
             "¿En qué sistemas funciona?",

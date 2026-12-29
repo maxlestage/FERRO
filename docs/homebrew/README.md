@@ -42,7 +42,7 @@ out](../commands/README.md#when-a-package-is-on-its-way-out).
 `desc`, `home`, `deps` (`--tree`, `--installed`), `uses`, `missing`, `linkage`,
 `fetch` (`--deps`), `which-formula`, `formulae`, `casks`, `commands`, `alias`, `unalias`, `exec`, `tab`, `autoremove`,
 `cleanup`, `switch`, `pin`, `unpin`, `link`, `unlink`, `postinstall`, `services`, `bundle`,
-`tap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
+`tap`, `untap`, `shellenv`, `--prefix`, `--cellar`, `--caskroom`, `--cache`, `--repository`,
 `--version`. `info` and `outdated` also print Homebrew's own JSON (`--json=v1`,
 `--json=v2`), for the scripts that read it. `--cache` followed by names says where the
 download of each is kept, once it is there.
@@ -80,7 +80,7 @@ the prefix, FERRO leaves them and says so: `ferro brew link --overwrite <package
 them.
 
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
-`audit`, `bump`…), and `untap`, for the sources added to it, are not here.
+`audit`, `bump`…) are not here.
 Each says so, with what to use instead when there is something.
 
 ## Where they go
@@ -331,10 +331,10 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
 - when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
   `install` print nothing on the standard output: they say it on the standard error;
 - `brew --repository <user>/<name>` is where a source would be, also when it is not here;
-- `brew tap-info` (with `--json=v1`, `--installed`) says which sources are here. `brew tap <name>`
-  is done when this one is, and refused otherwise: FERRO runs nothing of the
-  [other sources](#what-comes-from-another-source), so `brew trust` lists none, and `brew
-  untrust` has nothing to take back;
+- `brew tap-info` (with `--json=v1`, `--installed`) says which sources are here. `brew tap <name>
+  [address]` [adds one](#add-a-source), without a copy of it, and `brew untap <name>` takes it
+  away. FERRO runs nothing of the other sources, so `brew trust` lists none, and `brew untrust`
+  has nothing to take back;
 - `brew services info <package> --json` answers also for a package that never runs in the
   background, and errors are plain text, even with `--json`;
 - `brew install`, `reinstall` and `upgrade` with `--dry-run` say what they would do in the lines
@@ -419,6 +419,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | Variable | What FERRO does |
 | --- | --- |
 | `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
+| `HOMEBREW_ALLOWED_TAPS` | Installs nothing from the other sources than these |
 | `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
 | `HOMEBREW_NO_UPGRADE_QUIT_CASKS` | Upgrades an application without closing it, as `--no-quit`: it is the old one until it is opened again |
 | `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
@@ -672,8 +673,7 @@ Do this? [y/N]
 - **What someone changed since is left alone**: another version, one that `brew` installed again, one
   that is pinned (at the version it is to have, it stays pinned), or a dependency that was asked for
   since. So is a library that a program was put
-  in place with, if the program stays and an older library may not do; and what comes from another
-  tap.
+  in place with, if the program stays and an older library may not do.
 - **Homebrew understands the result**: links, pins and receipts are those it writes.
 
 How long one can come back:
@@ -687,8 +687,8 @@ How long one can come back:
 
 A snapshot does not hold the files: without them in the cache, it needs a network, and that they
 are still published. `snapshot create` names what it already knows could not be put back: what
-comes from another tap, what nothing was kept of (Homebrew installed it, and its catalog has
-another version already), and the applications that update themselves or have no digest.
+nothing was kept of (Homebrew installed it, and its catalog or its tap has another version
+already), and the applications that update themselves or have no digest.
 
 An installation script of an application is not undone, and the steps that Homebrew runs after an
 installation are not run again for a version that is still in the prefix, as `brew switch` did.
@@ -746,65 +746,112 @@ last one that is there, says its date, and [goes on with the rest](../commands/R
 
 ## What comes from another source
 
-A package or an application that Homebrew installed from another tap than its own can have
-the name of one of Homebrew's catalog, which is another one. FERRO does not mix them up:
+Homebrew has other sources of packages than its own, the *taps*: those of companies and of
+projects. FERRO installs from them too, packages and applications:
 
-- `ferro install`, `upgrade` and `brew reinstall` leave the installed one as it is, say
-  where it comes from, and plan nothing of what the other one needs. `install` says how to have
+```sh
+ferro install hashicorp/tap/vault          # by its full name
+ferro install --cask nikitabobko/tap/aerospace
+```
+
+A formula or a cask of a tap is a program in Ruby. **FERRO does not run it: it reads it**, follows
+what it understands, for this system, and refuses the rest before anything changes, with the line
+that it does not follow. Nothing is guessed.
+
+- **To name it in full is to ask for it.** A tap is never looked in for a name you did not
+  give in full, unless [you added it](#add-a-source).
+- **What it can be:** a program already made, whose file gives the address and the SHA-256, or a
+  package that the tap compiled (its *bottle*). One that has no SHA-256, that is compiled on
+  your machine, that takes its files from Git, or that carries other sources is refused.
+- **What it needs** comes from Homebrew's own catalog, or from the same tap. What comes from
+  a third one is to be installed first, by its full name: you are told which.
+- **It is installed as Homebrew does it**, with the same files, links, modes and receipt:
+  Homebrew lists it, upgrades it and removes it like its own.
+- **Its completions for the shell** are there when its archive has them. When its formula runs the
+  program to make them, FERRO does not run it, and says so.
+- **What its formula does after** (`post_install`, `postflight`) follows
+  the same rules as for Homebrew's own; the programs a
+  vendor's cask runs are shown, and wait for your yes.
+- The [policy](../policies/README.md) judges it by the name of its tap, as something no registry
+  signed. The settings of Homebrew count too: `HOMEBREW_FORBIDDEN_TAPS`, `HOMEBREW_ALLOWED_TAPS`.
+
+A tap is not signed as Homebrew's catalog is: what protects you is its address on GitHub, read
+over HTTPS, and the SHA-256 in its file. Whoever can write there chooses what you install, as
+with Homebrew.
+
+Of the 100 formulas and the 100 casks that people install most from other taps, FERRO follows, on a Mac
+with Apple Silicon, 79 formulas (91 % of their installs) and 97 casks (99 %), read on 29 December
+2026. What remains is mostly compiled on the machine, or taken from Git.
+
+### Add a source
+
+```sh
+$ ferro brew tap acme/tools
+acme/tools is added: github.com/acme/homebrew-tools
+$ ferro install app
+```
+
+From then on, a name that neither FERRO's registries nor Homebrew's catalog have is looked for
+there too. An address on GitHub can follow the name, when the repository has another one. Nothing
+is copied on the machine. `ferro brew tap` lists the sources, `ferro brew untap acme/tools` takes
+one away; what was installed from it stays.
+
+### Never mixed up
+
+A package or an application of another tap can have the name of one of Homebrew's catalog, which is
+another one. FERRO does not mix them up:
+
+- `ferro install app` leaves the installed one as it is, says where it comes from, and how to have
   the other one: uninstall this one first;
 - its full name is a name for every command that is about packages of Homebrew:
-  `ferro uninstall acme/tools/app`, `ferro pin acme/tools/app`. It is the one of this tap or
-  none: FERRO does not install `acme/tools/app` when it is not there, and says so.
-  `homebrew/app` is never this one: `ferro uninstall homebrew/app` refuses, and gives its name;
+  `ferro uninstall acme/tools/app`, `ferro pin acme/tools/app`. `homebrew/app` is never this one:
+  `ferro uninstall homebrew/app` refuses, and gives its name;
 - `ferro info app` describes the one that is installed, with what its receipt says.
   `ferro info homebrew/app` (`homebrew/cask/app` for an application) describes the one of
-  Homebrew's catalog;
-- `ferro outdated` and `ferro upgrade` say [when its tap has a newer version](#newer-versions-in-another-tap),
-  or why that cannot be known, as they do for what was installed from a file or compiled
-  from its development version. `ferro upgrade app` gives the command that installs it:
-  `brew upgrade acme/tools/app`, or `ferro brew restore` first when Homebrew was put aside;
-- its service and what is done after its installation are not known to FERRO, which does
-  not use those of the other one.
+  Homebrew's catalog.
 
 ### Newer versions in another tap
 
 ```sh
 $ ferro outdated
 vault          1.0.0 → 2.2.2  (hashicorp/tap)
-Only Homebrew can install what comes from these taps for now.
 ```
 
 For each package and each application installed from another tap, and for these alone,
 `ferro outdated`, `ferro brew outdated`, `ferro upgrade` and `ferro ui` read one file, its
-formula or its cask, in the public repository of the tap on GitHub.
+formula or its cask, in the public repository of the tap on GitHub. `ferro upgrade` installs the
+new version, whoever installed the one before, and `ferro rollback` puts that one back. When the
+new version is made in a way FERRO does not follow, it says why, keeps the one that is there, and
+upgrades the rest.
 
-- **Only its version is read, as text.** The Ruby of the file is never run, and nothing is
-  installed. What a source, a test or the development version says is not taken for it. When
-  a formula does not say it, it is the one in its address, as for Homebrew, if there is only
-  one way to read it. A version that is computed, that is not the same for every system, or
-  that comes from an address changed on the way (`url "…".sub(…)`, `**options`) is said to be
-  unknown: FERRO does not guess.
+- **To compare, only its version is read, as text.** What a source, a test or the development
+  version says is not taken for it. When a formula does not say it, it is the one in its address, as
+  for Homebrew, if there is only one way to read it. One that FERRO cannot read is said to be unknown.
 - **The repository** is the one Homebrew recorded for the tap, in its copy of it, also once
-  `ferro brew retire` put that aside. When it is not recorded (a tap made on this machine, one
-  whose copy is gone), nobody is asked: the repository that has the usual name can be of someone
-  else. A private tap, or one of another host, is said not to be readable: FERRO sends no
-  password, no key and no cookie, and follows no redirection.
+  `ferro brew retire` put that aside, or the one you gave to `ferro brew tap`. When it is not known
+  (a tap made on this machine, one whose copy is gone), nobody is asked: the repository that has the
+  usual name can be of someone else. `ferro brew tap <name>` says that it is that one. A private tap,
+  or one of another host, is said not to be readable: FERRO sends no password, no key and no
+  cookie, and follows no redirection.
 - **It does not make you wait.** All the files have 5 seconds together. What was read serves
   for a day, or until `ferro update`; a tap that does not answer is told, is no failure, and
   is left alone for 5 minutes. What was read of it before is still used, with its date.
 - **Who knows it:** GitHub is asked for the file of each of these packages, and so can tell
   that they are probably installed; nothing else is sent. Nothing is asked when there are none.
 
-`ferro config set homebrew.taps off` turns it off: these packages are then named as not
-compared. An address there is that of a mirror of `https://raw.githubusercontent.com`.
+What was installed from a file, or compiled from its development version, is not compared, and
+said so.
+
+`ferro config set homebrew.taps off` turns all of this off: nothing is installed from other taps
+any more, and what comes from them is named as not compared. An address there is that of a mirror of
+`https://raw.githubusercontent.com`.
 
 ## What it does not do
 
-- **Other sources of packages** (`brew tap someone/tools`): their packages are programs
-  in Ruby, which only Homebrew runs. Those already installed, applications too, are
-  listed, compared with [the version of their tap](#newer-versions-in-another-tap) and
-  [left alone](#what-comes-from-another-source), and never taken for the package of the
-  same name in Homebrew's own catalog.
+- **Running the Ruby of other sources**: their packages are installed
+  [from what their file says](#what-comes-from-another-source). One that is compiled on your
+  machine, or that does what FERRO does not follow, is refused, with the line. Only the public
+  sources that are on GitHub are read.
 - **Compiling with options, or `--HEAD`**: FERRO installs the compiled packages.
   A formula without a compiled package for your system is refused, with the reason.
 - **New versions on Intel Macs**: Homebrew no longer compiles for them, and says it will

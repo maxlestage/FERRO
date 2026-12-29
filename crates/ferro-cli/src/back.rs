@@ -10,6 +10,7 @@ use ferro_core::{
 use ferro_model::TransactionRecord;
 use serde_json::{Value, json};
 
+use crate::othertap;
 use crate::output::{Output, Whose};
 
 /// What `ferro rollback` is asked for.
@@ -292,9 +293,10 @@ fn show_left(left: &[BackLeft], out: &Output) {
 }
 
 fn line(step: &BackStep) -> String {
+    let from = step.from.as_deref().map_or("homebrew", othertap::source);
     let what = match step.application {
-        true => "homebrew cask",
-        false => "homebrew",
+        true => format!("{from} cask"),
+        false => from.to_owned(),
     };
     let name = &step.name;
     let then = step.then.as_deref().unwrap_or_default();

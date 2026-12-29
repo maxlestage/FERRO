@@ -481,12 +481,7 @@ fn the_words_of_homebrew_are_all_answered() {
     assert!(!commands.contains(&"not-here"), "{commands:?}");
     assert_eq!(said(&["--config"]), said(&["config"]));
 
-    for args in [
-        &["log", "tool", "--oneline"][..],
-        &["untap", "a/b"],
-        &["audit"],
-        &["--env"],
-    ] {
+    for args in [&["log", "tool", "--oneline"][..], &["audit"], &["--env"]] {
         let (code, [_, err]) = said(args);
         let named = format!("`brew {}` is not a command of FERRO; ", args[0]);
         assert!(code == Some(1) && err.contains(&named), "{args:?}: {err}");

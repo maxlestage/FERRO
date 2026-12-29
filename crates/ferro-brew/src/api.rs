@@ -495,7 +495,8 @@ const SERVICE: [&str; 4] = [
     "service_args",
 ];
 
-fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
+/// Reads a formula as the catalog of `tag` has it.
+pub(crate) fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula, String> {
     let get = |field: &str| raw.get(field);
     let string = |field: &str| get(field).and_then(text);
     let stable = string("stable_version").ok_or("no version")?;

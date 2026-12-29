@@ -16,6 +16,7 @@ use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
 const FOLLOWED: [&str; 38] = [
+    "ALLOWED_TAPS",
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
     "ARTIFACT_DOMAIN_NO_FALLBACK",
@@ -51,7 +52,6 @@ const FOLLOWED: [&str; 38] = [
     "UPGRADE_GREEDY",
     "UPGRADE_GREEDY_CASKS",
     // Always so here.
-    "ALLOWED_TAPS",
     "NO_ANALYTICS",
     "NO_ENV_HINTS",
     "NO_INSTALL_CLEANUP",

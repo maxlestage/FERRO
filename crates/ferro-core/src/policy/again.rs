@@ -85,7 +85,8 @@ impl Ferro {
         for step in &plan.steps {
             let there = self.cask_installed(&step.cask.token)?;
             let needed = !step.on_request || there.is_some_and(|here| !here.on_request);
-            self.cask_allowed(&step.cask, needed)?;
+            let tap = step.file.as_ref().map(|file| file.tap.as_str());
+            self.cask_allowed(tap, &step.cask, needed)?;
         }
         Ok(())
     }
@@ -93,15 +94,18 @@ impl Ferro {
     /// Refuses an application that the policy does not let in.
     pub(crate) fn cask_allowed(
         &self,
+        tap: Option<&str>,
         cask: &CaskEntry,
         needed: bool,
     ) -> Result<(), ferro_brew::BrewError> {
         let asked = Asked {
+            registry: tap.unwrap_or(super::HOMEBREW),
             others: &self.brew_other_names(&self.policies(), &cask.token, true),
             ..Asked::application(&cask.token, &cask.version, needed)
         };
         let digest = crate::brewcask::has_digest(cask);
-        let refused = self.brew_settings().forbids_cask(cask);
+        let refused = self.brew_settings().forbids_cask_of(tap, cask);
+        let refused = refused.or_else(|| tap.and_then(|tap| self.brew_tap_refusal(tap)));
         let refused = refused.or_else(|| self.brew_refusal(asked));
         match refused.or_else(|| self.vendor_refusal().filter(|_| !digest)) {
             Some(reason) => Err(ferro_brew::BrewError::Unavailable {

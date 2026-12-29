@@ -600,6 +600,11 @@ fn options(stanza: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Whether a cask says what it installs, or removes, with this word.
+pub(crate) fn is_stanza(word: &str) -> bool {
+    options(word).is_some()
+}
+
 /// Whether a stanza is a link to what the cask holds, rather than a file moved out of
 /// it.
 fn is_link(stanza: &str) -> bool {

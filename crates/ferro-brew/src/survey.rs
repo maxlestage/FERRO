@@ -78,7 +78,7 @@ impl fmt::Display for Reason {
                 write!(f, "compiled with {}", options.join(" "))
             }
             Reason::File => f.write_str("installed from a file"),
-            Reason::Tap { tap } => write!(f, "from {tap}, whose formulas are in Ruby"),
+            Reason::Tap { tap } => write!(f, "from {tap}, which FERRO does not read"),
             // Homebrew stopped compiling for them: it is not one package that is missing.
             Reason::NoBottle if cfg!(all(target_os = "macos", target_arch = "x86_64")) => {
                 f.write_str("Homebrew no longer compiles it for Intel Macs")
@@ -704,7 +704,7 @@ impl Cask {
     /// Why nothing of Homebrew's catalog takes its place, when it is not of it.
     pub fn why_other(&self) -> String {
         match self.other_tap() {
-            Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
+            Some(tap) => format!("it comes from {tap}"),
             None => "it was installed from a file".to_owned(),
         }
     }

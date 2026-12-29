@@ -341,10 +341,6 @@ pub fn is_command(word: &str) -> bool {
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
         "--taps" => "`ferro brew tap` lists the sources a Homebrew has here",
-        "untap" => {
-            "the sources added to Homebrew are its own: FERRO takes nothing from them, and \
-             removes none"
-        }
         "verify" => "`ferro verify --deep` compares what is installed with what was signed",
         "completions" => "`ferro completions` prints those of a shell",
         "cat" | "formula" | "log" => {
@@ -1453,12 +1449,11 @@ pub fn run(
             }
         }
         BrewCommand::Tap {
-            name: Some(name), ..
-        } => brewtaps::tap(ferro, name)?,
-        BrewCommand::Tap { .. } => {
-            let taps = ferro.brew_status()?.survey.taps;
-            names(&taps.into_iter().map(|t| t.name).collect::<Vec<_>>(), out);
-        }
+            name: Some(name),
+            address,
+        } => brewtaps::tap(ferro, name, address.as_deref(), out)?,
+        BrewCommand::Tap { .. } => names(&ferro.brew_taps()?, out),
+        BrewCommand::Untap { names } => brewtaps::untap(ferro, names, out)?,
         BrewCommand::TapInfo { names, .. } => brewtaps::info(ferro, names, out)?,
         BrewCommand::Trust { names, kind } => brewtaps::trust(*kind, names, out)?,
         BrewCommand::Untrust { names, kind } => brewtaps::untrust(ferro, *kind, names, out)?,
@@ -1976,6 +1971,11 @@ pub fn install(
     out.go_on()?;
     put_right(ferro, asked.dry_run, out)?;
     let all = names.is_empty();
+    // A name that only a source the user added has.
+    let names = &match mode {
+        Mode::Upgrade => names.to_vec(),
+        _ => ferro.brew_in_full(names)?,
+    };
     let (mut packages, mut casks) = match mode {
         Mode::Upgrade => cask::split_installed(ferro, names, kind)?,
         _ => cask::split(ferro, names, kind)?,
@@ -2066,8 +2066,7 @@ pub fn install(
                         last || !plan.over.is_empty() || !next.over.is_empty()
                     }
                 };
-            // Not even that there is nothing: another one has it, which is said below.
-            if next.steps.is_empty() && !(nothing && !elsewhere.newer.is_empty()) {
+            if next.steps.is_empty() {
                 let nothing = match over {
                     true => NOTHING_NEWER,
                     false => othertap::up_to_date(ferro, &packages),
@@ -2089,7 +2088,7 @@ pub fn install(
         out.go_on()?;
         said["casks"] = cask::install(ferro, &casks, mode, asked, !any, out)?;
     }
-    othertap::say_named(ferro, &elsewhere, out)?;
+    othertap::say(&elsewhere, out);
     if out.json {
         out.json(&said);
     }
@@ -2240,9 +2239,10 @@ pub fn show_plan(ferro: &Ferro, plan: &Plan, dry: Option<Mode>, out: &Output) ->
     }
     for step in &plan.steps {
         let formula = &step.formula;
-        let from = match formula.last {
-            Some(_) => "homebrew, the last one for Intel Macs",
-            None => "homebrew",
+        let from = match (formula.last.is_some(), step.theirs()) {
+            (true, _) => "homebrew, the last one for Intel Macs",
+            (_, Some(theirs)) => &theirs.file.tap,
+            _ => "homebrew",
         };
         let mut line = format!("  {} {} ({from})", formula.name, formula.version);
         if !step.on_request {
@@ -2305,7 +2305,11 @@ pub fn plan_json(plan: &Plan, done: &[BrewDone]) -> Value {
                 "version": step.formula.version,
                 "replaces": step.replaces,
                 "on_request": step.on_request,
-                "described_on": step.kept.as_ref().map(|kept| kept.day()),
+                "described_on": match step.theirs() {
+                    None => step.kept.as_ref().map(|kept| kept.day()),
+                    Some(_) => None,
+                },
+                "tap": step.theirs().map(|theirs| &theirs.file.tap),
                 "last_intel": step.formula.last,
             })
         })
@@ -2941,7 +2945,7 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
         formula.version,
         info.from.as_deref().map_or("homebrew", othertap::source)
     ));
-    if info.from.is_none() {
+    if !formula.description.is_empty() {
         out.line(&formula.description);
     }
     let row = |name: &str, value: &str| {
@@ -3376,6 +3380,10 @@ pub fn bundle_install(
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
     put_right(ferro, false, out)?;
+    for refused in ferro.brew_bundle_taps(file)? {
+        out.warning(&refused);
+    }
+    let file = &ferro.brew_bundle_in_full(file)?;
     bundle_in_its_place(ferro, file, yes, out)?;
     let needs = ferro.brew_bundle_needs(file, upgrade)?;
     // All that is to be accepted, before anything changes: the plan takes away the links of

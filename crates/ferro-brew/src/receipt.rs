@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::elsewhere::{Source, Theirs};
 use crate::{BrewError, BrewFormula, fs};
 
 pub const FILE: &str = "INSTALL_RECEIPT.json";
@@ -28,6 +29,8 @@ pub struct Origin<'a> {
     /// `arm64` or `x86_64`.
     pub arch: &'a str,
     pub dependencies: Vec<Need>,
+    /// It is a package of another tap than Homebrew's own.
+    pub theirs: Option<&'a Theirs>,
 }
 
 /// A package another one needs, as the catalog has it when that one is installed.
@@ -88,20 +91,26 @@ impl Receipt {
         }
     }
 
-    /// The receipt of a bottle just put in place, as Homebrew writes it.
+    /// The receipt of a package just put in place, as Homebrew writes it.
     pub fn poured(formula: &BrewFormula, origin: &Origin<'_>) -> Receipt {
         let mut map = Map::new();
         let (stable, _) = crate::version::split(&formula.version);
+        let ours = origin.theirs.is_none();
+        let bottle = (origin.theirs).is_none_or(|t| matches!(t.source, Source::Bottle { .. }));
+        let path = origin.theirs.map(|theirs| theirs.file.place.as_str());
+        let tap = origin
+            .theirs
+            .map_or("homebrew/core", |t| t.file.tap.as_str());
         let mut put = |key: &str, value: Value| {
             map.insert(key.to_owned(), value);
         };
         put("homebrew_version", json!(origin.homebrew_version));
         put("used_options", json!([]));
         put("unused_options", json!([]));
-        put("built_as_bottle", json!(true));
-        put("poured_from_bottle", json!(true));
-        put("loaded_from_api", json!(true));
-        put("loaded_from_internal_api", json!(true));
+        put("built_as_bottle", json!(bottle));
+        put("poured_from_bottle", json!(bottle));
+        put("loaded_from_api", json!(ours));
+        put("loaded_from_internal_api", json!(ours));
         put("installed_on_request", json!(origin.on_request));
         put("time", json!(origin.time));
         put("aliases", json!(formula.aliases));
@@ -119,8 +128,8 @@ impl Receipt {
                         n => json!(n),
                     },
                 },
-                "path": null,
-                "tap": "homebrew/core",
+                "path": path,
+                "tap": tap,
                 "tap_git_head": null,
             }),
         );
@@ -389,6 +398,7 @@ mod tests {
                 time: 12,
                 arch: "x86_64",
                 dependencies: receipt.needs(),
+                theirs: None,
             };
             Receipt::poured(&BrewFormula::default(), &origin).as_value()["runtime_dependencies"]
                 .clone()
@@ -442,6 +452,7 @@ mod tests {
                     compatibility: 4,
                     direct: true,
                 }],
+                theirs: None,
             },
         );
         let dir = TempDir::new("receipt-new");

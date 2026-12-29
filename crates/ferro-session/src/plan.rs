@@ -487,9 +487,6 @@ fn upgrade_all(ferro: &Ferro, planned: &mut Planned) -> Result<(), Refusal> {
             applications_outdated(ferro, planned)?;
         }
         let elsewhere = ferro.brew_elsewhere(&look_at_all(true))?;
-        let newer = elsewhere.newer.iter();
-        let newer = newer.map(|one| format!("{}: {}", one.name, one.told()));
-        planned.warnings.extend(newer);
         planned.warnings.extend(elsewhere.notes);
         let (theirs, others) = NotCompared::told(&elsewhere.rest);
         let theirs = theirs.map(|names| format!("{names}, from other sources than Homebrew's own"));

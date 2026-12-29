@@ -65,7 +65,7 @@ pub use machine::InForce;
 use versions::{Covers, VersionRule};
 
 /// The registry of Homebrew's packages and applications, for a policy.
-const HOMEBREW: &str = "homebrew";
+pub(crate) const HOMEBREW: &str = "homebrew";
 
 /// The longest file of a policy, in bytes.
 const MOST: u64 = 1024 * 1024;
@@ -724,6 +724,23 @@ impl Ferro {
             ));
         }
         self.refusal_by_name(policy, asked)
+    }
+
+    /// Why nothing of the tap `tap`, that nobody signs, is let in.
+    pub(crate) fn brew_tap_refusal(&self, tap: &str) -> Option<String> {
+        if self.config.security.require_signatures {
+            return Some(format!(
+                "security.require_signatures is on, and nobody signs what {tap} has"
+            ));
+        }
+        self.first_refusal(|policy| {
+            policy.security.require_signed_registry.then(|| {
+                format!(
+                    "{} requires signed registries, and nobody signs what {tap} has",
+                    policy.named()
+                )
+            })
+        })
     }
 
     /// Why the policy refuses an application whose vendor gives no digest.
