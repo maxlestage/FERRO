@@ -754,6 +754,76 @@ fn as_brew_a_package_is_installed_again_as_homebrew_does() {
 }
 
 #[test]
+fn as_brew_those_that_are_there_are_upgraded_before_the_others_are_refused() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &["2"]);
+    let before = installed(&world);
+    // Under its own name, FERRO does all of it or nothing.
+    for name in ["nosuchthing", "more"] {
+        let (good, out, err) = world.ferro(&format!("brew upgrade library {name}"));
+        assert!(!good && err.contains(name), "{out}{err}");
+        assert_eq!(installed(&world), before);
+    }
+    let (good, out, err) = world.brew("upgrade more library nosuchthing");
+    assert!(
+        !good && installed(&world).contains(&"library 2".to_owned()),
+        "{out}{err}"
+    );
+    for name in ["more", "nosuchthing"] {
+        assert!(
+            err.contains(&format!("{name} is not installed")),
+            "{out}{err}"
+        );
+    }
+}
+
+#[test]
+fn install_leaves_what_is_there_at_its_version_when_it_is_told_to() {
+    let Some(world) = World::new() else { return };
+    world.publish(2, &["2"]);
+    let before = installed(&world);
+    let told = [("HOMEBREW_NO_INSTALL_UPGRADE", "1")];
+    let on_request = || world.json("brew info library --json")["installed"]["on_request"].clone();
+    let was = on_request();
+    let (good, out, err) = world.run("brew install library --dry-run", &told);
+    assert!(
+        good && out.contains("library 1 is already installed"),
+        "{out}{err}"
+    );
+    assert_eq!(on_request(), was);
+    let (good, out, err) = world.run("brew install library", &told);
+    assert!(
+        good && out.contains("library 1 is already installed"),
+        "{out}{err}"
+    );
+    assert!(
+        format!("{out}{err}").contains("brew upgrade library"),
+        "{out}{err}"
+    );
+    assert_eq!(installed(&world), before);
+    let leaves = world.ok("brew leaves --installed-on-request");
+    let list = world.ok("brew list --installed-on-request");
+    assert!(list.contains("library"), "{leaves}{list}");
+    let (good, out, err) = world.run("brew install library --json", &told);
+    assert!(
+        good && serde_json::from_str::<Value>(&out).is_ok(),
+        "{out}{err}"
+    );
+    // What is not there comes, and an upgrade is one.
+    let (good, out, err) = world.run("brew install library more", &told);
+    assert!(
+        good && installed(&world).contains(&"more 2".to_owned()),
+        "{out}{err}"
+    );
+    assert!(installed(&world).contains(&"library 1".to_owned()));
+    let (good, out, err) = world.run("brew upgrade library", &told);
+    assert!(
+        good && installed(&world).contains(&"library 2".to_owned()),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn a_pinned_package_is_not_uninstalled() {
     let Some(world) = World::new() else { return };
     world.ok("brew pin server");

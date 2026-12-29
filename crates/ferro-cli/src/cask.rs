@@ -808,7 +808,7 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
     if cask.auto_updates {
         row(
             "Updates",
-            "itself (`ferro brew upgrade --greedy` does it too)",
+            "itself (`ferro brew upgrade` does it when it did not)",
         );
     }
     let version = info.installed.as_ref().map(|here| {

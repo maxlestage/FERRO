@@ -737,7 +737,10 @@ impl Ferro {
                 _ => continue,
             };
             let greedy = self.brew_greedy(greedy, &entry.token);
-            if entry.is_disabled(&today) || !cask::is_outdated(&installed, &entry, greedy) {
+            let is_late = || self.cask_is_late(&ground, &installed, &entry, greedy);
+            if entry.is_disabled(&today)
+                || !cask::is_outdated(&installed, &entry, greedy) && !is_late()
+            {
                 continue;
             }
             // What updates itself may be there already.
@@ -754,6 +757,29 @@ impl Ferro {
             });
         }
         Ok(outdated)
+    }
+
+    /// Whether an application that updates itself did not, and is older than what is published:
+    /// it is upgraded as the others, unless its user told Homebrew not to.
+    fn cask_is_late(&self, ground: &Ground, here: &Cask, entry: &CaskEntry, asked: Greedy) -> bool {
+        let of_app = |artifact: &&serde_json::Value| artifact.get("app").is_some();
+        entry.auto_updates
+            && !asked.auto_updates
+            && !(self.brew_settings()).is_set("NO_UPGRADE_AUTO_UPDATES_CASKS")
+            && cask::is_outdated(here, entry, true)
+            && entry.version != "latest"
+            && entry.artifacts.iter().filter(of_app).count() == 1
+            && caskroom::behind(&ground.context(), here, &entry.version)
+            && caskroom::ahead(&ground.context(), here, &entry.version).is_none()
+    }
+
+    /// Whether this application, which is asked for by its name, is to be brought up to date.
+    fn cask_has_newer(&self, ground: &Ground, index: &Index, here: &Cask) -> Result<bool, Error> {
+        let entry = Self::cask_entry(index, &here.token)?;
+        let greedy = Greedy::default();
+        Ok(!entry.is_disabled(&today())
+            && (cask::is_outdated(here, &entry, greedy)
+                || self.cask_is_late(ground, here, &entry, greedy)))
     }
 
     /// Whether an application that updates itself is at `version` already, or after it.
@@ -1004,6 +1030,12 @@ impl Ferro {
                         plan.already.push((token, version));
                         return Ok(plan);
                     }
+                    true
+                }
+                // As a package that is not up to date.
+                (Some(cask), Mode::Install)
+                    if cask.pinned.is_none() && self.cask_has_newer(ground, index, cask)? =>
+                {
                     true
                 }
                 (Some(cask), Mode::Install) => {

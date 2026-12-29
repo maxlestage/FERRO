@@ -842,10 +842,15 @@ pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> 
     Ok(done)
 }
 
-/// The version the application of an installed cask brought itself to, when it is the one
-/// Homebrew publishes, `version`, or a later one: to replace it would be to go back.
-/// Only when that is sure: many applications number their versions in their own way.
-pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String> {
+/// What the only application of an installed cask shows now, and what it showed when it was
+/// installed as the version `then`.
+struct Shown {
+    now: (Option<String>, Option<String>),
+    recorded: (Option<String>, Option<String>),
+    then: String,
+}
+
+fn shown(context: &Context<'_>, cask: &Cask) -> Option<Shown> {
     // Whether it is kept at a version changes nothing to the one it has.
     let cask = Cask {
         pinned: None,
@@ -860,21 +865,54 @@ pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String
     let [application] = applications.as_slice() else {
         return None;
     };
-    let (shown, build) = artifact::versions(&before, application);
     let receipt =
         survey::read_json(&record::directory(context, &cask.token).join(crate::receipt::FILE));
     let recorded = |key: &str| {
         let text = receipt.get("source")?.get(key)?.as_str()?;
         Some(text.to_owned())
     };
-    let recorded = (recorded("bundle_short_version"), recorded("bundle_version"));
+    Some(Shown {
+        now: artifact::versions(&before, application),
+        recorded: (recorded("bundle_short_version"), recorded("bundle_version")),
+        then: old.version.to_owned(),
+    })
+}
+
+/// The version the application of an installed cask brought itself to, when it is the one
+/// Homebrew publishes, `version`, or a later one: to replace it would be to go back.
+/// Only when that is sure: many applications number their versions in their own way.
+pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String> {
+    let Shown {
+        now,
+        recorded,
+        then,
+    } = shown(context, cask)?;
     let is_ahead = record::is_ahead(
-        (shown.as_deref()?, build.as_deref()),
+        (now.0.as_deref()?, now.1.as_deref()),
         (recorded.0.as_deref(), recorded.1.as_deref()),
-        old.version,
+        &then,
         version,
     );
-    is_ahead.then_some(shown?)
+    is_ahead.then_some(now.0?)
+}
+
+/// Whether the application of an installed cask, which updates itself, did not do it: it is
+/// older than `version`, as Homebrew judges it.
+pub fn behind(context: &Context<'_>, cask: &Cask, version: &str) -> bool {
+    shown(context, cask).is_some_and(
+        |Shown {
+             now,
+             recorded,
+             then,
+         }| {
+            record::is_behind(
+                (now.0.as_deref(), now.1.as_deref()),
+                (recorded.0.as_deref(), recorded.1.as_deref()),
+                &then,
+                version,
+            )
+        },
+    )
 }
 
 /// What the applications of a cask wrote for the user, that its vendor says can go: what
