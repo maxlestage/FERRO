@@ -55,7 +55,9 @@ not installed.
 
 A name that the catalog does not have is answered with what you may have meant: the versions
 there are (`node@18`: `node`, `node@24`…), the package that has a command of this name
-(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`). When one of several packages
+(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`). A search that finds nothing says
+the latter, and a name that is not installed is looked for in the same way among what is
+(`ferro uninstall npm`: a command of `node@22`). When one of several packages
 cannot be installed, none is: FERRO names all those that cannot, with the reason of each, and
 gives the command for the rest.
 

@@ -942,6 +942,7 @@ pub fn run(
                     Some(why) => not_offered(query, &why, out),
                     None if hits.is_empty() && casks.is_empty() => {
                         out.hint("No package of Homebrew matches.");
+                        ferro.brew_misspelt(query).iter().for_each(|m| out.hint(m));
                     }
                     None => {}
                 }

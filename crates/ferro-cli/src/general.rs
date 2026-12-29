@@ -285,6 +285,11 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
                 false => ferro.brew_refused(query, true, true),
             };
             if hits.is_empty() && casks.is_empty() && refused.is_none() {
+                if own.is_empty() && !out.json {
+                    out.search(&own);
+                    ferro.brew_misspelt(query).iter().for_each(|m| out.hint(m));
+                    return Ok(Some(ExitCode::SUCCESS));
+                }
                 return Ok(None);
             }
             let own = (!own.is_empty()).then_some(&cli.command);

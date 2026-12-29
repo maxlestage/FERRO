@@ -32,9 +32,15 @@ apart = {
   "zerotier-one": "it changes the network"
 }
 
-fn answer_of(url) = match http_get(url {"user-agent": "ferro-validation"})
-  Err(why) -> Err("{url}: {slice(why 0 200)}")
+## What a server answers, asked again when it does not: a Mac of the CI is too long to have for
+## one answer that does not come.
+fn answer_of(url tries = 4) = match http_get(url {"user-agent": "ferro-validation"})
   Ok(answer) -> parse_json(answer)
+  Err(why) if tries <= 1 -> Err("{url}: {slice(why 0 200)}")
+  Err(_) -> do
+    sleep(15)
+    answer_of(url tries - 1)
+  end
 end
 
 ## Whether it is a name of Homebrew's own, and only that: it goes to commands. Those of other
