@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 91],
+    pub history_list: [(&'static str, &'static str); 92],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.93 · ",
+        "Version 0.94 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.93: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.94: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1334,11 +1334,15 @@ pub const EN: Texts = Texts {
             "0.93",
             "Called under the name brew, FERRO answers scripts more like Homebrew does: the versions from the oldest to the newest, the dependencies of what is installed in order, the file of a service that was not started yet, the sizes and the counts of files, and descriptions searched whatever separates the words. 94 questions were put to both on the same machine; what still differs is mostly the presentation, and is known.",
         ),
+        (
+            "0.94",
+            "What Homebrew downloaded is cleaned too: once FERRO works in its place, nobody else did it. ferro brew cleanup follows the rules of Homebrew, with -s and --prune, and says what it frees; putting Homebrew aside says how much its old downloads take. Under the name brew, uninstall removes the packages that are there even when another name of the list is not. 122 commands that install, remove, link or clean were given to both on two copies of the same installation, and the files left were compared after each.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.93.",
+        lead: "Short answers, true to FERRO 0.94.",
     },
     faq_list: [
         (
@@ -1476,7 +1480,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.93 · ",
+        "Version 0.94 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2408,7 +2412,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.93 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.94 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2949,11 +2953,15 @@ pub const FR: Texts = Texts {
             "0.93",
             "Appelé sous le nom brew, FERRO répond aux scripts davantage comme Homebrew : les versions de la plus ancienne à la plus récente, les dépendances de ce qui est installé dans l'ordre, le fichier d'un service pas encore démarré, les tailles et les nombres de fichiers, et des descriptions où l'on cherche quel que soit ce qui sépare les mots. 94 questions ont été posées aux deux sur la même machine ; ce qui diffère encore tient surtout à la présentation, et est connu.",
         ),
+        (
+            "0.94",
+            "Les téléchargements de Homebrew sont nettoyés aussi : une fois FERRO à sa place, plus personne ne le faisait. ferro brew cleanup suit les règles de Homebrew, avec -s et --prune, et dit ce qu'il libère ; mettre Homebrew de côté dit quelle place prennent ses vieux téléchargements. Sous le nom brew, uninstall retire les paquets présents même quand un autre nom de la liste ne l'est pas. 122 commandes qui installent, retirent, lient ou nettoient ont été données aux deux sur deux copies de la même installation, et les fichiers restants comparés après chacune.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.93.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.94.",
     },
     faq_list: [
         (
@@ -3099,7 +3107,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.93 · ",
+        "Versión 0.94 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4019,7 +4027,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.93: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.94: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4557,11 +4565,15 @@ pub const ES: Texts = Texts {
             "0.93",
             "Llamado con el nombre brew, FERRO responde a los scripts de forma más parecida a Homebrew: las versiones de la más antigua a la más reciente, las dependencias de lo instalado en orden, el archivo de un servicio aún no iniciado, los tamaños y las cantidades de archivos, y descripciones en las que se busca sea cual sea lo que separa las palabras. Se hicieron 94 preguntas a ambos en la misma máquina; lo que aún difiere es sobre todo la presentación, y es conocido.",
         ),
+        (
+            "0.94",
+            "También se limpian las descargas de Homebrew: una vez que FERRO ocupa su lugar, nadie más lo hacía. ferro brew cleanup sigue las reglas de Homebrew, con -s y --prune, y dice lo que libera; al apartar Homebrew se dice cuánto ocupan sus descargas antiguas. Con el nombre brew, uninstall quita los paquetes presentes aunque otro nombre de la lista no lo esté. Se dieron a ambos 122 órdenes que instalan, quitan, enlazan o limpian en dos copias de la misma instalación, y se compararon los archivos restantes después de cada una.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.93.",
+        lead: "Respuestas breves, fieles a FERRO 0.94.",
     },
     faq_list: [
         (

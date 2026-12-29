@@ -39,7 +39,7 @@ use crate::brewsync;
 use crate::brewtaps;
 use crate::cask;
 use crate::othertap;
-use crate::output::{NOTHING_NEWER, Output};
+use crate::output::{NOTHING_NEWER, Output, size};
 
 /// The options of `brew` that are commands (`brew --prefix jq`), as commands of ours.
 pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
@@ -146,7 +146,6 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
         // is kept.
         let idle: &[&str] = match command {
             "list" | "ls" => &["-1"],
-            "cleanup" => &["-s", "--scrub"],
             // It has nothing else than compiled packages, and asks only what has to be accepted.
             "install" | "reinstall" | "upgrade" | "fetch" => &[
                 "--force-bottle",
@@ -212,13 +211,6 @@ pub fn as_ferro(arguments: impl Iterator<Item = OsString>) -> Vec<OsString> {
             let asked = format!("{command} {option}");
             arguments.splice(at.., ["not-here", "--", &asked].map(OsString::from));
             return arguments;
-        }
-        if command == "cleanup" {
-            // `--prune 30`, `--prune=all`.
-            if let Some(prune) = arguments.iter().position(|a| a == "--prune") {
-                arguments.drain(prune..(prune + 2).min(arguments.len()));
-            }
-            arguments.retain(|a| !a.to_str().is_some_and(|a| a.starts_with("--prune=")));
         }
         arguments.retain(|a| !a.to_str().is_some_and(|a| idle.contains(&a)));
     }
@@ -688,6 +680,16 @@ pub fn run(
                 show_removal(ferro, packages, kind, removal, out)?;
                 return Ok(ExitCode::SUCCESS);
             }
+            // Homebrew removes those that are there before it says that the others are not:
+            // scripts count on it. Of applications alone, it removes all or none.
+            let (there, absent) = match as_brew() && !removal.force && !kind.cask {
+                true => present(ferro, packages, kind)?,
+                false => (packages.clone(), Vec::new()),
+            };
+            let (packages, absent) = match there.is_empty() {
+                true => (packages, Vec::new()),
+                false => (&there, absent),
+            };
             let agreed = agree_removal(ferro, packages, kind, removal, out);
             let removed = match agreed {
                 Ok(None) => Ok(()),
@@ -695,6 +697,15 @@ pub fn run(
                 Err(error) => Err(error),
             };
             removed.map_err(|error| still_needed(ferro, packages, error))?;
+            let error = match &absent[..] {
+                [] => return Ok(ExitCode::SUCCESS),
+                [name] => BrewError::NotInstalled { name: name.clone() },
+                names => {
+                    let each = names.iter().map(|name| format!("{name} is not installed"));
+                    BrewError::Refused(each.collect::<Vec<_>>().join("\n"))
+                }
+            };
+            return Err(error.into());
         }
         BrewCommand::Update => {
             let (refreshed, news) = ferro.brew_update_with_news()?;
@@ -1150,11 +1161,23 @@ pub fn run(
             packages,
             dry_run,
             prune_prefix,
+            scrub,
+            prune,
         } => {
             let all = packages.is_empty();
+            // The names as Homebrew has its downloads: without their source.
+            let short = |name: &String| name.rsplit('/').next().unwrap_or_default().to_owned();
+            let named: Vec<String> = packages.iter().map(short).collect();
+            let there = match as_brew() {
+                // Homebrew says nothing of those that are not there.
+                true => present(ferro, packages, kind)?.0,
+                false => packages.clone(),
+            };
+            let none_there = !all && there.is_empty();
+            let packages = &there;
             // Nothing is kept of the applications that were there before.
             let (packages, casks) = cask::split_installed(ferro, packages, kind)?;
-            let nothing = *prune_prefix || packages.is_empty() && !casks.is_empty();
+            let nothing = *prune_prefix || packages.is_empty() && !casks.is_empty() || none_there;
             // `brew` says what it frees: it is weighed while it is there.
             let mut weighed = match as_brew() && !out.json && !nothing {
                 true => {
@@ -1190,13 +1213,32 @@ pub fn run(
                 true => ferro.brew_prune(*dry_run)?,
                 false => Vec::new(),
             };
+            let downloads = match prune_prefix {
+                true => Vec::new(),
+                false => {
+                    let only = (!all).then_some(&*named);
+                    ferro.brew_clear_downloads(*scrub, *prune, only, *dry_run)?
+                }
+            };
+            // Its own as well: who asks for this wants the room.
+            let own = match all && !prune_prefix && (*scrub || *prune == Some(0)) {
+                true => Some(ferro.cleanup(*prune == Some(0), *dry_run)?),
+                false => None,
+            };
             if !out.json {
                 brewsay::pruned(ferro, &pruned, *dry_run, out)?;
+            }
+            if as_brew() && !out.json {
+                weighed.extend(downloads.iter().map(|one| (one.path.clone(), 1, one.bytes)));
+                let own = own.iter().filter(|own| own.cache_files > 0);
+                weighed.extend(own.map(|own| (ferro.paths().cache(), own.cache_files, own.bytes)));
             }
             if out.json {
                 let said = json!({
                     "removed": removed,
                     "left_halfway": halves,
+                    "downloads": downloads,
+                    "own_cache": own,
                     "pruned": pruned,
                     "dry_run": dry_run,
                 });
@@ -1213,7 +1255,18 @@ pub fn run(
                     let path = path.display();
                     out.line(&format!("{path}  {verb}: Homebrew left it halfway"));
                 }
-                if removed.is_empty() && pruned.is_empty() && halves.is_empty() {
+                if !downloads.is_empty() {
+                    let count = brewsay::counted(downloads.len(), "download", "downloads");
+                    let bytes = downloads.iter().map(|one| one.bytes).sum();
+                    let verb = if *dry_run { "would go" } else { "removed" };
+                    let bytes = size(bytes);
+                    out.line(&format!("Homebrew's cache: {count} {verb}, {bytes}"));
+                }
+                if let Some(own) = &own {
+                    out.cleanup(own, *dry_run);
+                }
+                let nothing = removed.is_empty() && pruned.is_empty() && halves.is_empty();
+                if nothing && downloads.is_empty() && own.is_none() {
                     out.hint(match prune_prefix {
                         true => "No link leads nowhere.",
                         false => "No previous version is left.",
@@ -1469,6 +1522,21 @@ pub fn would_go(plan: Vec<Value>, out: &Output) {
         1 => "Dry run: this would be removed, nothing was changed.".to_owned(),
         count => format!("Dry run: these {count} would be removed, nothing was changed."),
     });
+}
+
+/// Those of `names` that are installed, and those that are not.
+fn present(
+    ferro: &Ferro,
+    names: &[String],
+    kind: &BrewKind,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let (mut there, mut absent) = (Vec::new(), Vec::new());
+    for name in names {
+        let is_package = !kind.cask && ferro.brew_installed(name)?.is_some();
+        let is_there = is_package || !kind.formula && ferro.cask_installed(name)?.is_some();
+        if is_there { &mut there } else { &mut absent }.push(name.clone());
+    }
+    Ok((there, absent))
 }
 
 /// The packages and the applications among `names`; with `--force`, only those that are here.
@@ -3086,6 +3154,9 @@ fn shell(line: &str, out: &Output) -> bool {
     command.status().is_ok_and(|status| status.success())
 }
 
+/// Less than that of old downloads is not worth a word.
+const WORTH_SAYING: u64 = 50_000_000;
+
 fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error> {
     let findings = ferro.brew_check_retire()?;
     let left = ferro.brew_left_behind()?;
@@ -3136,6 +3207,15 @@ fn retire(ferro: &mut Ferro, yes: bool, out: &Output) -> Result<ExitCode, Error>
             "homebrew",
             &format!("is aside, in {}", retired.directory.display()),
         );
+        let downloads = ferro.brew_clear_downloads(false, Some(0), None, true)?;
+        let bytes = downloads.iter().map(|one| one.bytes).sum();
+        if bytes >= WORTH_SAYING {
+            out.hint(&format!(
+                "What it downloaded takes {}, and serves nobody any more: \
+                 `ferro brew cleanup --prune=all` removes it.",
+                size(bytes)
+            ));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -3478,7 +3558,7 @@ mod tests {
         );
         assert_eq!(
             read("ferro brew cleanup -s --prune=all"),
-            "ferro brew cleanup"
+            "ferro brew cleanup -s --prune=all"
         );
         assert_eq!(read("ferro brew up"), "ferro brew update");
         assert_eq!(

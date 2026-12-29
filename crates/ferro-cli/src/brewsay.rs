@@ -22,7 +22,7 @@ pub fn rows(plan: &Plan, on_request: bool) -> Vec<Row<'_>> {
         .collect()
 }
 
-fn counted(count: usize, one: &str, many: &str) -> String {
+pub fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
@@ -313,12 +313,14 @@ pub fn sizes(title: &str, all: &[(String, u64)], out: &Output) {
 pub fn cleanup(kegs: &[(PathBuf, u64, u64)], dry_run: bool, out: &Output) {
     for (path, files, bytes) in kegs {
         let path = path.display();
-        let s = if *files == 1 { "" } else { "s" };
-        let files = format!("{} file{s}", grouped(*files));
+        let files = match *files {
+            0 | 1 => String::new(),
+            files => format!("{} files, ", grouped(files)),
+        };
         let size = size(*bytes);
         out.line(&match dry_run {
-            true => format!("Would remove: {path} ({files}, {size})"),
-            false => format!("Removing: {path}... ({files}, {size})"),
+            true => format!("Would remove: {path} ({files}{size})"),
+            false => format!("Removing: {path}... ({files}{size})"),
         });
     }
     let all: u64 = kegs.iter().map(|(.., bytes)| bytes).sum();

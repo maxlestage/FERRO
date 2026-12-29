@@ -1509,6 +1509,13 @@ pub enum BrewCommand {
         /// Only the links that lead nowhere, and the empty directories
         #[arg(long, conflicts_with = "packages")]
         prune_prefix: bool,
+        /// Remove the downloads of what is not installed too, those of the latest versions
+        /// included
+        #[arg(short = 's', long)]
+        scrub: bool,
+        /// Remove the downloads that are older, whatever they are; `all`: all of them
+        #[arg(long, value_name = "DAYS", value_parser = days)]
+        prune: Option<u64>,
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
@@ -1918,6 +1925,14 @@ impl CaskArgs {
 }
 
 /// A language, for clap.
+/// `30`, or `all`.
+fn days(text: &str) -> Result<u64, String> {
+    match text {
+        "all" => Ok(0),
+        _ => (text.parse()).map_err(|_| "a number of days, or `all`".to_owned()),
+    }
+}
+
 fn language(name: &str) -> Result<String, String> {
     match ferro_core::is_language(name) {
         true => Ok(name.to_owned()),

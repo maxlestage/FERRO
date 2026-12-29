@@ -437,6 +437,8 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
         // The versions kept to go back to are not leftovers: only `--all` takes them.
         Command::Cleanup { all: true, dry_run } if ferro.brew_adopted()? => {
             let command = BrewCommand::Cleanup {
+                scrub: false,
+                prune: None,
                 packages: Vec::new(),
                 prune_prefix: false,
                 dry_run: *dry_run,

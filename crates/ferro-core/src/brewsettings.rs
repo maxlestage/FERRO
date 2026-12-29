@@ -15,12 +15,13 @@ use crate::Ferro;
 use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
-const FOLLOWED: [&str; 34] = [
+const FOLLOWED: [&str; 35] = [
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
     "ARTIFACT_DOMAIN_NO_FALLBACK",
     "BOTTLE_DOMAIN",
     "CASK_OPTS",
+    "CLEANUP_MAX_AGE_DAYS",
     "COLOR",
     "DOCKER_REGISTRY_BASIC_AUTH_TOKEN",
     "DOCKER_REGISTRY_TOKEN",
@@ -135,8 +136,8 @@ fn alone(settings: &Settings) -> bool {
 }
 
 impl Ferro {
-    /// Makes Homebrew look again at the libraries of a package that changed.
-    pub(crate) fn brew_look_again(&self, prefix: &Prefix, name: &str) {
+    /// Where Homebrew keeps what it downloads.
+    pub(crate) fn brew_cache(&self) -> Option<PathBuf> {
         let own = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let cache = (self.brew_settings().get("CACHE").map(PathBuf::from))
             .or_else(|| match cfg!(target_os = "macos") {
@@ -144,7 +145,12 @@ impl Ferro {
                 false => own("XDG_CACHE_HOME").map(|cache| cache.join("Homebrew")),
             })
             .unwrap_or_else(|| home().join(".cache/Homebrew"));
-        if cache.is_absolute()
+        cache.is_absolute().then_some(cache)
+    }
+
+    /// Makes Homebrew look again at the libraries of a package that changed.
+    pub(crate) fn brew_look_again(&self, prefix: &Prefix, name: &str) {
+        if let Some(cache) = self.brew_cache()
             && let Err(error) = halfway::forget_linkage(&cache, prefix, name)
         {
             tracing::debug!("{name}: {error}");

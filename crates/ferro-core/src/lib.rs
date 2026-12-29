@@ -8,6 +8,7 @@ mod brew;
 mod brewaccess;
 mod brewback;
 mod brewbundle;
+mod brewcache;
 mod brewcask;
 mod brewfetch;
 mod brewkept;
