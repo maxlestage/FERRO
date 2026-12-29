@@ -716,13 +716,19 @@ fn an_application_that_updated_itself_does_not_go_back() {
         let cask = installed(world.context().prefix, "x").unwrap();
         super::behind(&world.context(), &cask, "1.10.0,80")
     };
+    let moved = || {
+        let cask = installed(world.context().prefix, "x").unwrap();
+        super::moved_to(&world.context(), &cask)
+    };
     // As it was installed.
     assert_eq!(ahead("1.9.0", "1.10.0,80"), None);
+    assert_eq!(moved(), None);
     assert!(behind());
     // It brought itself to the one Homebrew has, or further.
     assert_eq!(ahead("1.10.0", "1.10.0,80").as_deref(), Some("1.10.0"));
     assert!(!behind());
     assert_eq!(ahead("1.11.0", "1.10.0,80").as_deref(), Some("1.11.0"));
+    assert_eq!(moved().as_deref(), Some("1.11.0"));
     assert_eq!(ahead("1.9.5", "1.10.0,80"), None);
     assert_eq!(ahead("2026.1", "1.10.0").as_deref(), Some("2026.1"));
     // Versions one cannot compare say nothing.

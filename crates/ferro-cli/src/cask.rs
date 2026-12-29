@@ -744,6 +744,7 @@ pub fn info_json(info: &CaskInfo) -> Value {
         "kind": "cask",
         "cask": info.cask,
         "installed": info.installed.as_ref().map(json),
+        "updated_itself_to": info.moved_to,
         "refusal": info.refusal,
     });
     let said = othertap::with_tap(said, othertap::tap(info.from.as_deref()));
@@ -817,6 +818,10 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
             true => othertap::another(version, here.other_tap().unwrap_or("file")),
             false => version.to_owned(),
         }
+    });
+    let version = version.map(|version| match &info.moved_to {
+        Some(now) => format!("{version}, and it updated itself to {now}"),
+        None => version,
     });
     row("Installed", version.as_deref().unwrap_or("no"));
     if let Some(from) = &info.from {

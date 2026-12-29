@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 93],
+    pub history_list: [(&'static str, &'static str); 94],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.95 · ",
+        "Version 0.96 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.95: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.96: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1342,11 +1342,15 @@ pub const EN: Texts = Texts {
             "0.95",
             "An application that updates itself is upgraded with the others when it did not do it: Homebrew does so by default now, and FERRO follows the same rule. It reads the version of the application on your Mac, compares it with the one Homebrew publishes, and leaves it alone when nothing is sure; HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS leaves them all to it. The rule was compared with the code of Homebrew on 48,000 versions. HOMEBREW_NO_INSTALL_UPGRADE is followed too, ferro brew install upgrades an application that is late as it does a package, and under the name brew, upgrade brings up to date the packages that are there even when another name of the list is not.",
         ),
+        (
+            "0.96",
+            "ferro brew info says when an application updated itself since it was installed, and to which version. The rule of 0.95 is now tried on a real Mac at each change of these trials: an application is made older, found late, upgraded, then made newer and left alone.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.95.",
+        lead: "Short answers, true to FERRO 0.96.",
     },
     faq_list: [
         (
@@ -1484,7 +1488,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.95 · ",
+        "Version 0.96 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2416,7 +2420,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.95 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.96 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2965,11 +2969,15 @@ pub const FR: Texts = Texts {
             "0.95",
             "Une application qui se met à jour seule est mise à jour avec les autres quand elle ne l'a pas fait : Homebrew le fait désormais par défaut, et FERRO suit la même règle. Il lit la version de l'application sur votre Mac, la compare à celle que publie Homebrew, et n'y touche pas quand rien n'est sûr ; HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS les laisse toutes faire. La règle a été comparée au code de Homebrew sur 48 000 versions. HOMEBREW_NO_INSTALL_UPGRADE est suivi aussi, ferro brew install met à jour une application en retard comme il le fait d'un paquet, et sous le nom brew, upgrade met à jour les paquets présents même quand un autre nom de la liste ne l'est pas.",
         ),
+        (
+            "0.96",
+            "ferro brew info dit quand une application s'est mise à jour seule depuis son installation, et à quelle version. La règle de la 0.95 est désormais essayée sur un vrai Mac à chaque changement de ces essais : une application est vieillie, trouvée en retard, mise à jour, puis rendue plus récente et laissée telle quelle.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.95.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.96.",
     },
     faq_list: [
         (
@@ -3115,7 +3123,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.95 · ",
+        "Versión 0.96 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4035,7 +4043,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.95: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.96: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4581,11 +4589,15 @@ pub const ES: Texts = Texts {
             "0.95",
             "Una aplicación que se actualiza sola se actualiza con las demás cuando no lo hizo: Homebrew lo hace ahora por defecto, y FERRO sigue la misma regla. Lee la versión de la aplicación en su Mac, la compara con la que publica Homebrew y no la toca cuando nada es seguro; HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS deja que todas lo hagan. La regla se comparó con el código de Homebrew en 48 000 versiones. También se sigue HOMEBREW_NO_INSTALL_UPGRADE, ferro brew install actualiza una aplicación atrasada como hace con un paquete, y con el nombre brew, upgrade actualiza los paquetes presentes aunque otro nombre de la lista no lo esté.",
         ),
+        (
+            "0.96",
+            "ferro brew info dice cuándo una aplicación se actualizó sola desde su instalación, y a qué versión. La regla de la 0.95 se prueba ahora en un Mac real con cada cambio de estas pruebas: una aplicación se envejece, se detecta atrasada, se actualiza, y después se hace más reciente y se deja como está.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.95.",
+        lead: "Respuestas breves, fieles a FERRO 0.96.",
     },
     faq_list: [
         (

@@ -168,6 +168,8 @@ pub struct CaskDone {
 pub struct CaskInfo {
     pub cask: CaskEntry,
     pub installed: Option<Cask>,
+    /// The version the installed one brought itself to since, when it did.
+    pub moved_to: Option<String>,
     /// Why it cannot be installed here.
     pub refusal: Option<String>,
     /// Why it is on its way out, if it is, and the day of the catalog that says it.
@@ -679,10 +681,17 @@ impl Ferro {
             elsewhere: installed.as_ref().is_some_and(|here| {
                 !health::is_homebrews(health::cask_source(here).as_deref(), Kind::Cask)
             }),
+            moved_to: self.cask_moved_to(installed.as_ref()),
             installed,
             refusal: refusal.map(|error| error.to_string()),
             cask,
         })
+    }
+
+    /// The version an installed application brought itself to, when it is another one.
+    pub(crate) fn cask_moved_to(&self, here: Option<&Cask>) -> Option<String> {
+        let ground = self.cask_ground(CaskOptions::default()).ok()?;
+        caskroom::moved_to(&ground.context(), here?)
     }
 
     /// The same of an installed application that the catalog there is does not describe, as
@@ -703,6 +712,7 @@ impl Ferro {
         Ok(Some(CaskInfo {
             kept: Some(kept.day()),
             cask: kept.entry.localised(&languages)?,
+            moved_to: self.cask_moved_to(Some(&here)),
             installed: Some(here),
             refusal: None,
             retired: None,

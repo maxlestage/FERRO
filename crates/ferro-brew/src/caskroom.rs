@@ -896,6 +896,14 @@ pub fn ahead(context: &Context<'_>, cask: &Cask, version: &str) -> Option<String
     is_ahead.then_some(now.0?)
 }
 
+/// The version the only application of an installed cask shows, when it is another one than
+/// at its installation: it updated itself.
+pub fn moved_to(context: &Context<'_>, cask: &Cask) -> Option<String> {
+    let Shown { now, recorded, .. } = shown(context, cask)?;
+    let (now, then) = (now.0?, recorded.0?);
+    (now != then && !matches!(now.as_str(), "" | "0" | "0.0")).then_some(now)
+}
+
 /// Whether the application of an installed cask, which updates itself, did not do it: it is
 /// older than `version`, as Homebrew judges it.
 pub fn behind(context: &Context<'_>, cask: &Cask, version: &str) -> bool {
