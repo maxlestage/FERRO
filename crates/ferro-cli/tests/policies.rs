@@ -1067,6 +1067,10 @@ const COMMANDS: &[(&str, Asks)] = &[
         ]),
     ),
     ("self update", Not("FERRO itself, which no rule is about")),
+    (
+        "desktop",
+        Not("FERRO itself, which no rule is about: its window asks `ferro session`"),
+    ),
     ("version", Nothing),
     ("completions", Nothing),
 ];

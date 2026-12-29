@@ -28,6 +28,7 @@ mod changes;
 mod check;
 mod clean;
 mod conflict;
+mod desktop;
 mod diagnose;
 mod doctor;
 mod environ;
@@ -107,6 +108,7 @@ pub use changes::{
 pub use check::{ArtifactCheck, ArtifactOrigin, CheckOptions, FormulaCheck, Given};
 pub use clean::{CleanItem, CleanPlan, Cleaned};
 pub use conflict::Conflict;
+pub use desktop::{Desktop, DesktopInstalled};
 pub use diagnose::Fix;
 pub use doctor::{CHECKS, Check, Status, check_named};
 pub use environ::{

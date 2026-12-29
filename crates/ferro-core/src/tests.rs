@@ -4221,7 +4221,16 @@ fn publish_ferro(
     archive: &[u8],
     bundle: Option<&str>,
 ) -> String {
-    let name = ferro.self_archive();
+    publish(world, &ferro.self_archive(), version, archive, bundle)
+}
+
+fn publish(
+    world: &World,
+    name: &str,
+    version: &str,
+    archive: &[u8],
+    bundle: Option<&str>,
+) -> String {
     let digest = ferro_testkit::sha256(archive);
     world.server.serve(&format!("/dl/{name}"), archive.to_vec());
     world
@@ -4403,6 +4412,87 @@ fn self_update_refuses_a_download_that_is_not_the_one_published() {
         .to_string();
     assert!(error.contains("published SHA-256"), "{error}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "in use");
+}
+
+// ----- ferro desktop --------------------------------------------------------------
+
+/// An archive of FERRO Desktop as the CI makes it, whose program says it is `says`.
+fn desktop_archive(says: &str) -> Vec<u8> {
+    let inside = match cfg!(target_os = "macos") {
+        true => "FERRO.app/Contents/MacOS/ferro-desktop",
+        false => "ferro-desktop",
+    };
+    let program = format!("#!/bin/sh\necho {says}\n");
+    ferro_testkit::tar_gz(&[ferro_testkit::Entry::bin(inside, &program)])
+}
+
+#[test]
+fn the_window_is_installed_updated_and_taken_away() {
+    let world = World::new();
+    let mut ferro = world.ferro();
+    if ferro.platform.os == ferro_model::Os::Macos {
+        // It is published for no other Mac.
+        ferro.platform.arch = ferro_model::Arch::Aarch64;
+    }
+    let home = world.dir.path().join("user");
+    let engine = std::path::Path::new("/somewhere/ferro");
+    let sigstore = ferro_testkit::Sigstore::new(1);
+    let trust = ferro_attest::TrustRoot::parse(&sigstore.trusted_root()).unwrap();
+    let ci = ferro_testkit::Workflow {
+        repository: "https://github.com/maxlestage/FERRO".to_owned(),
+        path: ".github/workflows/ci.yml".to_owned(),
+        branch: "dev".to_owned(),
+    };
+    let name = ferro.desktop_archive().unwrap();
+    let install = |version: &str, says: &str, signed_as: &str| {
+        let archive = desktop_archive(says);
+        let bundle = sigstore.attest(signed_as, &archive, &ci);
+        let base = publish(&world, &name, version, &archive, Some(&bundle));
+        let (published, _) = ferro.desktop_check(&[base]).unwrap();
+        let places = ferro.desktop_places_in(&home, None);
+        let signer = crate::Signer::default();
+        ferro.desktop_install_in(&places, &published, &signer, &trust, engine)
+    };
+    let refused = |version: &str, says: &str, signed_as: &str| {
+        let error = install(version, says, signed_as).unwrap_err().to_string();
+        assert!(error.starts_with("FERRO Desktop: "), "{error}");
+        error
+    };
+
+    // FERRO itself is not taken for it, nor one that says something else.
+    let error = refused("1.2.0", "ferro-desktop 1.2.0", &ferro.self_archive());
+    assert!(error.contains("not as ferro-desktop-"), "{error}");
+    let error = refused("1.2.0", "ferro-desktop 1.1.0", &name);
+    assert!(error.contains("says it is 1.1.0, not 1.2.0"), "{error}");
+    let error = refused("1.2.0", "ferro 1.2.0", &name);
+    assert!(error.contains("does not run on this machine"), "{error}");
+    let places = || ferro.desktop_places_in(&home, None);
+    assert_eq!(ferro.desktop_remove_from(places()).unwrap(), None);
+
+    let first = install("1.2.0", "ferro-desktop 1.2.0", &name).unwrap();
+    assert_eq!((first.from, &*first.desktop.version), (None, "1.2.0"));
+    let entry = home.join(".local/share/applications/ferro.desktop");
+    if cfg!(target_os = "macos") {
+        assert_eq!(first.desktop.path, home.join("Applications/FERRO.app"));
+        assert!(!entry.exists());
+    } else {
+        assert_eq!(first.desktop.path, world.paths().base.join("desktop"));
+        let text = std::fs::read_to_string(&entry).unwrap();
+        assert!(text.contains("--engine \"/somewhere/ferro\"\n"), "{text}");
+    }
+    let next = install("1.3.0", "ferro-desktop 1.3.0", &name).unwrap();
+    assert_eq!(next.from.as_deref(), Some("1.2.0"));
+    let removed = ferro.desktop_remove_from(places()).unwrap();
+    assert_eq!(removed.as_deref(), Some(&*next.desktop.path));
+    assert!(!next.desktop.path.exists() && !entry.exists());
+
+    // Something else of that name, among the applications of the user.
+    if cfg!(target_os = "macos") {
+        std::fs::create_dir_all(home.join("Applications/FERRO.app/Contents")).unwrap();
+        let error = refused("1.3.0", "ferro-desktop 1.3.0", &name);
+        assert!(error.contains("is not FERRO Desktop"), "{error}");
+        assert!(home.join("Applications/FERRO.app/Contents").is_dir());
+    }
 }
 
 // ----- ferro formula bump ---------------------------------------------------------

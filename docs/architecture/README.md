@@ -183,10 +183,30 @@ downloaded, is refused.
 - *An installation that cannot be opened* (settings that cannot be read, a newer database) is
   told in the answer to what needed it, and looked at again the next time.
 
-Not promised: this protocol is private to FERRO until an interface uses it. It can change with
-any version, its number included, and nothing else should be built on it: `--json` is there for
-scripts. What `ferro ui` does not do is not done here either: builds from source, registries,
+Not promised: this protocol is that of FERRO and its window. It can change with any version, its
+number included, and nothing else should be built on it: `--json` is there for scripts. What `ferro ui` does not do is not done here either: builds from source, registries,
 profiles, `sudo`.
+
+<a id="the-window"></a>
+**FERRO Desktop** (`desktop/`, 0.101) is that interface: a window drawn with
+[egui](https://github.com/emilk/egui). It is a Cargo workspace of its own, which shares
+`ferro-messages` with FERRO and nothing else: what draws a window is nowhere in `ferro`, which
+stays one static file on Linux, and the window has no way to change a package but to ask.
+
+| | |
+|---|---|
+| `engine.rs` | Finds the `ferro` to talk to, starts `ferro session`, reads it on a thread; closes its input to end it |
+| `state.rs` | What the window knows: what is told and clicked comes in, what to ask comes out. It draws nothing |
+| `window.rs`, `look.rs` | The lists, the plan, the progress; the colors of the site, dark and light |
+| `texts.rs` | Every sentence, in the three languages: the session tells facts |
+
+A session of another protocol is asked for nothing: the window says which of the two to update.
+The tests draw everything the window can show, in each language, in the dark and in the light, on
+a small window and on a large one, without a screen, and check that no text is cut and no letter
+is missing from the fonts; one talks to a real session. `ferro desktop`
+(`crates/ferro-core/src/desktop.rs`) installs what the job `desktop` of the CI packaged
+(`scripts/desktop-package.sh`) and signed, as `ferro self update` does with FERRO, and that job
+tries it whole on each platform before it is published (`scripts/desktop-check.sh`).
 
 The command line asks at the first Ctrl+C, and gives the signal back what the system does
 with it for the second one. A terminal sends Ctrl+C to the programs FERRO runs as well: a

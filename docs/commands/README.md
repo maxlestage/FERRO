@@ -59,6 +59,7 @@ ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
 ferro services start web      # run a package in the background
 ferro ui                      # the interactive interface
+ferro desktop                 # the same in a window: installs FERRO Desktop, and opens it
 ferro formula new tool        # write a formula to fill in
 ferro completions zsh         # completion of the shell
 ferro version                 # also `ferro --version`, `ferro -V`
@@ -2701,6 +2702,49 @@ terminal. What the engine warns of is shown in the interface, never written over
 color says anything that is not written too (`NO_COLOR`, `ui.color = never`). `ferro ui`
 needs a terminal; the other commands do not.
 
+## `ferro desktop`
+
+```sh
+ferro desktop                 # installs FERRO Desktop when it is not there, and opens it
+ferro desktop --check         # is a newer one published?
+ferro desktop --no-open       # installs or updates it, without opening it
+ferro desktop --remove        # takes it away; the packages stay
+```
+
+FERRO Desktop is `ferro ui` in a window: the same four lists, the same plan shown before any
+change, the same refusals. It does not contain FERRO: it starts the `ferro` that is there and
+asks it ([how](../architecture/README.md#the-window)). It is in the language of the
+user (English, French or Spanish), in the dark or in the light as the system is, and can be used
+with the keyboard and a screen reader. `Cmd` (`Ctrl` on Linux) with `1` to `4` changes list,
+with `F` goes to the search, with `R` looks again.
+
+It is a program of its own, built and signed by the CI as FERRO is, and downloaded from the same
+places as by [`ferro self update`](#ferro-self-update---check---force---yes). Nothing is
+installed unless its SHA-256 is the one published, FERRO's CI signed that very archive, and it
+runs here and says it is the version announced. It is put where the applications of the user are,
+without the administrator:
+
+| | Where |
+|---|---|
+| macOS, Apple Silicon | `~/Applications/FERRO.app`, found by Spotlight and Launchpad |
+| Linux, x86_64 and ARM64 | `~/.ferro/desktop`, and an entry in the menu of applications (`~/.local/share/applications/ferro.desktop`) |
+| macOS, Intel | It is not published; `ferro ui` is there |
+
+- The one that goes with this FERRO is opened at once, without the network. When another version
+  is there, a newer one is looked for; without an answer, the one here is opened as it is.
+- `ferro self update` updates it too, when it is installed. If that fails, FERRO is updated all
+  the same, and says so.
+- A `FERRO.app` that is not FERRO Desktop is never replaced.
+- Opened from the Finder or a menu, it looks for `ferro` in `~/.ferro/bin`, on the `PATH`, then
+  in `/usr/local/bin` and `/opt/homebrew/bin`. For an installation elsewhere (`FERRO_HOME`),
+  `ferro desktop` says which one it is; on Linux the entry in the menu remembers it.
+- Closed while something is being installed, it finishes the package in hand, does not begin the
+  next one, then closes.
+- On Linux it needs a graphical session, OpenGL and the C library of Ubuntu 22.04 (glibc 2.35)
+  or a newer one; under X11, `libxkbcommon-x11` too. When something is missing, it is said.
+- An application that a browser downloaded would be refused by macOS: this one is not signed
+  with a paid certificate of Apple. `ferro desktop` checks it by itself, better than that.
+
 ## `ferro formula`
 
 ```sh
@@ -2911,7 +2955,8 @@ genuine, is about this very archive and was made by FERRO's CI
 offline against the roots of trust shipped in FERRO, and the binary runs here and
 says it is the version announced. The binary in use is then replaced in one step (a
 rename); the one it replaces is kept next to it as `ferro.previous`. A published
-version older than this one, or the same, is not installed unless `--force`.
+version older than this one, or the same, is not installed unless `--force`. [FERRO
+Desktop](#ferro-desktop), when it is installed, is updated with it.
 
 It works whatever the state of the installation, which it does not open: a FERRO older
 than the database, which refuses it everywhere else, can always go forward again. (0.40.1

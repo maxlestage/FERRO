@@ -98,6 +98,8 @@ pub struct Get {
     pub lead: &'static str,
     /// Three steps: run the script, the `PATH`, check.
     pub steps: [(&'static str, &'static str); 3],
+    pub window_title: &'static str,
+    pub window: &'static str,
     pub script_title: &'static str,
     pub script: [&'static str; 4],
     pub platforms_title: &'static str,
@@ -227,7 +229,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 97],
+    pub history_list: [(&'static str, &'static str); 98],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +295,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.99 · ",
+        "Version 0.101 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -512,6 +514,8 @@ pub const EN: Texts = Texts {
                 "ferro doctor checks the installation; then ferro install ripgrep, for example.",
             ),
         ],
+        window_title: "Prefer a window?",
+        window: "Once FERRO is installed, ferro desktop installs its window, FERRO Desktop, puts it among your applications and opens it. Its SHA-256 and the signature of FERRO's CI are checked first. It shows what is installed, what can be updated, a search and the services, and shows the plan before any change. For Macs with Apple silicon and for Linux; ferro desktop --remove takes it away, and the packages stay.",
         script_title: "What the script does",
         script: [
             "It finds your system (macOS or Linux) and your processor (x86_64 or ARM64).",
@@ -627,7 +631,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "In the terminal",
-                "ferro ui is an interactive interface: what can be updated, what is installed, a search and the services, with the packages of Homebrew beside those of FERRO. A few keys install, update and uninstall; what will change is shown before, with the same command to type. ferro completions writes the completion script for bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
+                "ferro ui is an interactive interface: what can be updated, what is installed, a search and the services, with the packages of Homebrew beside those of FERRO. A few keys install, update and uninstall; what will change is shown before, with the same command to type. ferro desktop does the same in a window. ferro completions writes the completion script for bash, zsh, fish, elvish or PowerShell. Every command takes --json for scripts, -q to say less and -v to say what it does.",
             ),
             (
                 "Write a formula",
@@ -802,7 +806,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.99: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.101: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1358,11 +1362,15 @@ pub const EN: Texts = Texts {
             "0.99",
             "ferro doctor looks at whether your shell finds the packages of Homebrew. It says so when their directory is not on your PATH, when the system comes before it and runs its own commands instead, with their names, or when brew leads to another program than the one you expect. This is what the doctor of Homebrew looks at, and its names for these checks are understood.",
         ),
+        (
+            "0.101",
+            "FERRO has a window. ferro desktop installs FERRO Desktop, which the CI of FERRO built and signed, puts it among your applications and opens it: what is installed, what can be updated, what can be found, the services. Nothing is changed before you have seen the plan and agreed to it. It is in English, French and Spanish, in the dark and in the light, and it talks to the ferro you already have. For Macs with Apple silicon and for Linux.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.99.",
+        lead: "Short answers, true to FERRO 0.101.",
     },
     faq_list: [
         (
@@ -1500,7 +1508,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.99 · ",
+        "Version 0.101 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2139,6 +2147,8 @@ pub const FR: Texts = Texts {
                 "ferro doctor vérifie l'installation ; ensuite ferro install ripgrep, par exemple.",
             ),
         ],
+        window_title: "Plutôt une fenêtre ?",
+        window: "Une fois FERRO installé, ferro desktop installe sa fenêtre, FERRO Desktop, la range parmi vos applications et l'ouvre. Son SHA-256 et la signature de la CI de FERRO sont vérifiés d'abord. Elle montre ce qui est installé, ce qui peut être mis à jour, une recherche et les services, et présente le plan avant tout changement. Pour les Mac Apple silicon et pour Linux ; ferro desktop --remove la retire, et les paquets restent.",
         script_title: "Ce que fait le script",
         script: [
             "Il repère votre système (macOS ou Linux) et votre processeur (x86_64 ou ARM64).",
@@ -2254,7 +2264,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Dans le terminal",
-                "ferro ui est une interface interactive : ce qui peut être mis à jour, ce qui est installé, une recherche et les services, avec les paquets de Homebrew à côté de ceux de FERRO. Quelques touches installent, mettent à jour et désinstallent ; ce qui va changer est montré avant, avec la même commande à taper. ferro completions écrit le script de complétion pour bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
+                "ferro ui est une interface interactive : ce qui peut être mis à jour, ce qui est installé, une recherche et les services, avec les paquets de Homebrew à côté de ceux de FERRO. Quelques touches installent, mettent à jour et désinstallent ; ce qui va changer est montré avant, avec la même commande à taper. ferro desktop fait de même dans une fenêtre. ferro completions écrit le script de complétion pour bash, zsh, fish, elvish ou PowerShell. Chaque commande accepte --json pour les scripts, -q pour en dire moins et -v pour dire ce qu'elle fait.",
             ),
             (
                 "Écrire une formule",
@@ -2432,7 +2442,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.99 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.101 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2997,11 +3007,15 @@ pub const FR: Texts = Texts {
             "0.99",
             "ferro doctor regarde si votre terminal trouve les paquets de Homebrew. Il le dit quand leur dossier n'est pas dans votre PATH, quand le système passe avant et lance ses propres commandes à la place, en les nommant, ou quand brew mène à un autre programme que celui attendu. C'est ce que regarde le doctor de Homebrew, et les noms qu'il donne à ces contrôles sont compris.",
         ),
+        (
+            "0.101",
+            "FERRO a une fenêtre. ferro desktop installe FERRO Desktop, que la CI de FERRO a construit et signé, le range parmi vos applications et l'ouvre : ce qui est installé, ce qui peut être mis à jour, ce que l'on peut chercher, les services. Rien ne change avant que vous ayez vu le plan et accepté. Elle est en français, en anglais et en espagnol, sombre ou claire, et parle au ferro que vous avez déjà. Pour les Mac Apple silicon et pour Linux.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.99.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.101.",
     },
     faq_list: [
         (
@@ -3147,7 +3161,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.99 · ",
+        "Versión 0.101 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3777,6 +3791,8 @@ pub const ES: Texts = Texts {
                 "ferro doctor comprueba la instalación; después ferro install ripgrep, por ejemplo.",
             ),
         ],
+        window_title: "¿Prefiere una ventana?",
+        window: "Con FERRO ya instalado, ferro desktop instala su ventana, FERRO Desktop, la pone entre sus aplicaciones y la abre. Antes se comprueban su SHA-256 y la firma de la CI de FERRO. Muestra lo que está instalado, lo que se puede actualizar, una búsqueda y los servicios, y enseña el plan antes de cualquier cambio. Para los Mac con Apple silicon y para Linux; ferro desktop --remove la quita, y los paquetes se quedan.",
         script_title: "Lo que hace el script",
         script: [
             "Detecta tu sistema (macOS o Linux) y tu procesador (x86_64 o ARM64).",
@@ -3892,7 +3908,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "En la terminal",
-                "ferro ui es una interfaz interactiva: lo que se puede actualizar, lo que está instalado, una búsqueda y los servicios, con los paquetes de Homebrew junto a los de FERRO. Unas pocas teclas instalan, actualizan y desinstalan; lo que va a cambiar se muestra antes, con la misma orden para escribir. ferro completions escribe el autocompletado de bash, zsh, fish, elvish o PowerShell. Cada comando acepta --json para los scripts, -q para decir menos y -v para decir lo que hace.",
+                "ferro ui es una interfaz interactiva: lo que se puede actualizar, lo que está instalado, una búsqueda y los servicios, con los paquetes de Homebrew junto a los de FERRO. Unas pocas teclas instalan, actualizan y desinstalan; lo que va a cambiar se muestra antes, con la misma orden para escribir. ferro desktop hace lo mismo en una ventana. ferro completions escribe el autocompletado de bash, zsh, fish, elvish o PowerShell. Cada comando acepta --json para los scripts, -q para decir menos y -v para decir lo que hace.",
             ),
             (
                 "Escribir una fórmula",
@@ -4067,7 +4083,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.99: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.101: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4629,11 +4645,15 @@ pub const ES: Texts = Texts {
             "0.99",
             "ferro doctor mira si su terminal encuentra los paquetes de Homebrew. Lo dice cuando su carpeta no está en su PATH, cuando el sistema pasa antes y ejecuta sus propias órdenes en su lugar, con sus nombres, o cuando brew lleva a otro programa que el esperado. Es lo que mira el doctor de Homebrew, y se entienden los nombres que da a estos controles.",
         ),
+        (
+            "0.101",
+            "FERRO tiene una ventana. ferro desktop instala FERRO Desktop, que la CI de FERRO construyó y firmó, la pone entre sus aplicaciones y la abre: lo que está instalado, lo que se puede actualizar, lo que se puede buscar, los servicios. Nada cambia antes de que usted haya visto el plan y lo haya aceptado. Está en español, inglés y francés, en oscuro y en claro, y habla con el ferro que usted ya tiene. Para los Mac con Apple silicon y para Linux.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.99.",
+        lead: "Respuestas breves, fieles a FERRO 0.101.",
     },
     faq_list: [
         (

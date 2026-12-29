@@ -529,6 +529,22 @@ pub enum Command {
     },
     /// The interactive interface in the terminal: packages, upgrades, services
     Ui,
+    /// The window on the packages: installs FERRO Desktop, which FERRO's CI built and signed,
+    /// then opens it
+    Desktop {
+        /// Only say whether a newer FERRO Desktop is published
+        #[arg(long, conflicts_with_all = ["remove", "no_open", "yes"])]
+        check: bool,
+        /// Take FERRO Desktop away; the packages stay
+        #[arg(long, conflicts_with = "no_open")]
+        remove: bool,
+        /// Install it, or update it, without opening it
+        #[arg(long)]
+        no_open: bool,
+        /// Do not ask before installing it
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// The packages for an interface that is another program: it asks and is told through
     /// pipes, one JSON message a line
     #[command(hide = true)]

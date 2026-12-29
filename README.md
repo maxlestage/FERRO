@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Status: 0.99.** FERRO installs, verifies, records, upgrades, removes and rolls back
+> **Status: 0.101.** FERRO installs, verifies, records, upgrades, removes and rolls back
 > packages, precompiled or built from source (Cargo, Make, CMake, Meson) in isolation,
 > from its official registry and from the registries you add, signed with Ed25519 or
 > not, verifies build attestations where projects publish them, and audits what it
@@ -80,7 +80,7 @@ Installing ripgrep...
 | **Explains** | `why` tells why a package is installed, what needs it and what its removal breaks (`--tree`, `--reverse`); `graph` draws all that is installed, exports it (Graphviz, Mermaid, JSON) and tells what an upgrade changes for the others; `--explain` describes an installation, an upgrade or a removal step by step, with the reason of each step, before anything is done |
 | **Needs no root** | Everything lives in `~/.ferro` |
 | **Speaks JSON** | `--json` on every command; `completions` for bash, zsh, fish, elvish and PowerShell |
-| **Has an interface** | `ui`: updates, installed packages, search and services, FERRO's and Homebrew's, in the terminal; the plan is shown before any change |
+| **Has an interface** | `ui`: updates, installed packages, search and services, FERRO's and Homebrew's, in the terminal; `desktop`: the same in a window, FERRO Desktop, signed by the CI, for Apple Silicon and Linux; the plan is shown before any change |
 | **Runs services** | `services start`, `stop`, `list`: packages in the background, through systemd (Linux) or launchd (macOS), for the user |
 | **Helps write formulas** | `formula new`, `formula digest`; `formula check --run` says whether a registry can be published: files, SHA-256, commands and processor checked for the four platforms, test commands run isolated; `formula bump` brings a whole directory up to date, and with `--health` asks each project for its latest release, and whether it is archived or gone; `tap withdraw` withdraws a broken or dangerous version, and tells those who have it what to run |
 

@@ -8,10 +8,13 @@
 # - catalog: the official packages of this commit as `ferro update` downloads them
 #   between two versions: packaged, signed, then taken by the binary just built, as a
 #   user's would. If it fails, the binaries are published all the same, without it;
-# - audit: the dependencies of FERRO and of the site, with cargo-deny: known
+# - desktop: FERRO Desktop, the window (desktop/, a workspace of its own): format, clippy,
+#   tests, what it understands of a real session, then the application, packaged, signed as
+#   FERRO is, and tried whole: installed by `ferro desktop`, opened, taken away;
+# - audit: the dependencies of FERRO, of its window and of the site, with cargo-deny: known
 #   vulnerabilities (RustSec), unmaintained or yanked crates, licences
 #   (permissive only, but the owner's own proprietary crates) and sources, as set
-#   in deny.toml and site/deny.toml;
+#   in deny.toml, desktop/deny.toml and site/deny.toml;
 # - site: the website (a Paquets app: pages rendered in Rust, WebAssembly islands
 #   and animations) and its interactive demo (egui): format, clippy (server and
 #   browser), tests, the browser bundles and the static export;
@@ -312,6 +315,101 @@ jobs:
           # The run started again: its number is higher than the first one.
           overwrite: true
 
+  desktop:
+    name: FERRO Desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An older Ubuntu: the window runs on every distribution that has its C library,
+          # or a newer one.
+          - { name: Linux x86_64, os: ubuntu-22.04, asset: linux-x86_64 }
+          - { name: Linux ARM64, os: ubuntu-22.04-arm, asset: linux-aarch64 }
+          - { name: macOS Apple Silicon, os: macos-latest, asset: macos-aarch64 }
+    env:
+      ARCHIVE: ferro-desktop-${{ matrix.asset }}.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            desktop
+      # A screen, and what the window asks of the system.
+      - name: Screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
+      - run: cargo fmt --check
+        working-directory: desktop
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: desktop
+      # The FERRO it talks to.
+      - run: cargo build --locked --bin ferro
+      - name: Tests
+        working-directory: desktop
+        run: |
+          FERRO="$GITHUB_WORKSPACE/target/debug/ferro" FERRO_HOME="$RUNNER_TEMP/talk" FERRO_HOMEBREW=0 \
+            cargo test --locked --no-fail-fast -- --include-ignored
+      - name: Package the application
+        run: |
+          (cd desktop && cargo build --locked --release)
+          mkdir -p dl
+          program=desktop/target/release/ferro-desktop
+          scripts/desktop-package.sh "$program" "dl/$ARCHIVE"
+          tar -tzvf "dl/$ARCHIVE"
+          (cd dl && shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256" && cat "$ARCHIVE.sha256")
+          version=$("$program" --version | cut -d ' ' -f 2)
+          # It goes with this FERRO.
+          test "$version" = "$(target/debug/ferro version --json | jq -r .version)"
+          jq -n --arg version "$version" --arg commit "$GITHUB_SHA" \
+            --arg sha256 "$(cut -d ' ' -f 1 "dl/$ARCHIVE.sha256")" \
+            '{version: $version, commit: $commit, sha256: $sha256}' > "dl/$ARCHIVE.json"
+      - name: Only the libraries of macOS
+        if: runner.os == 'macOS'
+        run: |
+          libraries=$(otool -L desktop/target/release/ferro-desktop | tail -n +2)
+          echo "$libraries"
+          test -n "$libraries"
+          ! echo "$libraries" | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'
+      - name: Sign the application
+        id: attest
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dl/${{ env.ARCHIVE }}
+          show-summary: false
+      - name: Keep the signature with the application
+        if: steps.attest.outcome == 'success'
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: tail -n 1 "$BUNDLE" > "dl/$ARCHIVE.sigstore.json"
+      # Only what this workflow signs on dev or master is taken.
+      - name: Install it, open it, take it away
+        if: >-
+          steps.attest.outcome == 'success' &&
+          (github.ref_name == 'dev' || github.ref_name == 'master')
+        run: |
+          screen=
+          if [ "$RUNNER_OS" = Linux ]; then screen="xvfb-run -a -s '-screen 0 1280x800x24'"; fi
+          eval "$screen scripts/desktop-check.sh dl '$ARCHIVE' target/debug/ferro"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ferro-desktop-${{ matrix.asset }}
+          path: dl/
+          if-no-files-found: error
+
   site:
     name: Website (fmt, clippy, tests, WebAssembly, static export)
     runs-on: ubuntu-latest
@@ -351,6 +449,8 @@ jobs:
         include:
           # FERRO: vulnerabilities, licences and sources.
           - { name: FERRO, manifest: Cargo.toml, config: deny.toml, checks: "" }
+          # Its window: the same, and the libraries that draw it.
+          - { name: FERRO Desktop, manifest: desktop/Cargo.toml, config: desktop/deny.toml, checks: "" }
           # The site: the same, its framework (from the owner's Git repositories,
           # proprietary like FERRO) stated in site/deny.toml.
           - { name: site, manifest: site/Cargo.toml, config: site/deny.toml, checks: "" }
@@ -388,10 +488,11 @@ jobs:
   merge:
     name: Merge into master
     # The catalog is waited for, to be published with the binaries, but not required.
-    needs: [ferro, site, audit, catalog, tools]
+    needs: [ferro, desktop, site, audit, catalog, tools]
     if: >-
       !cancelled() &&
       needs.ferro.result == 'success' &&
+      needs.desktop.result == 'success' &&
       needs.site.result == 'success' &&
       needs.audit.result == 'success' &&
       needs.tools.result == 'success' &&

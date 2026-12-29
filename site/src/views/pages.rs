@@ -146,6 +146,15 @@ pub fn install(ctx: &Ctx) -> Page {
             .child(reveal(
                 article()
                     .class("card doc__part")
+                    .child(h2().text(g.window_title))
+                    .child(prose(p(), g.window))
+                    .child(copy_command("ferro desktop", g.copy, g.copied)),
+                "up",
+                0,
+            ))
+            .child(reveal(
+                article()
+                    .class("card doc__part")
                     .child(h2().text(g.script_title))
                     .child(
                         ul().class("ticks").children(

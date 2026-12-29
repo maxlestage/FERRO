@@ -1,0 +1,55 @@
+# What the dependencies of FERRO Desktop may be: `cargo deny check`, run by the CI.
+# See https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+# The platforms it is built for: what only Windows would need is not looked at.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+
+[advisories]
+# Known vulnerabilities and unmaintained crates (RustSec): any is an error.
+unmaintained = "all"
+yanked = "deny"
+# Not maintained under their own names since zbus 6.0, which they became a part of; nothing is
+# wrong with them. They are how a screen reader is told of the window on Linux (accesskit), and go
+# once it takes zbus 6.
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is now in zbus 6" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names is now in zbus 6" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is now in zbus 6" },
+]
+
+[licenses]
+# Permissive licences only. FERRO's own crates are not published (publish = false):
+# they are not checked here.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "OFL-1.1",          # the fonts, with the next one
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Crates come from crates.io only: no Git dependency, no other registry.
+unknown-registry = "deny"
+unknown-git = "deny"

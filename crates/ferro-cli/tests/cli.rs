@@ -3125,6 +3125,118 @@ fn the_graph_does_not_promise_what_the_other_commands_do_not_do() {
     assert!(run(&["autoremove", "--dry-run"]).contains("library"));
 }
 
+/// The one published must be signed by the CI of FERRO, which tries it whole
+/// (`scripts/desktop-check.sh`); here, what happens without a signature, and to one that is
+/// there already.
+#[test]
+fn the_window_is_installed_only_when_it_is_signed_and_opened_without_the_network() {
+    let world = World::new();
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let user = world.dir.path().join("user");
+    let desktop = |args: &[&str]| {
+        let mut command = with_environment(&world, &["desktop"]);
+        command.env("FERRO_DOWNLOAD_URL", world.server.url("/dl"));
+        command.env("HOME", &user).env_remove("XDG_DATA_HOME");
+        command.args(args).output().unwrap()
+    };
+    let fails = |args: &[&str]| {
+        let output = desktop(args);
+        assert!(!output.status.success(), "{}", text(&output.stdout));
+        text(&output.stderr)
+    };
+    let ok = |args: &[&str]| {
+        let output = desktop(args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    if (os, arch) == ("macos", "x86_64") {
+        let error = fails(&["--check"]);
+        assert!(
+            error.contains("not published for the Macs with an Intel"),
+            "{error}"
+        );
+        return;
+    }
+    let error = fails(&["--check"]);
+    assert!(
+        error.contains("no published binary of FERRO Desktop"),
+        "{error}"
+    );
+    let archive = format!("/dl/ferro-desktop-{os}-{arch}.tar.gz");
+    let content = b"an archive".to_vec();
+    let digest = ferro_testkit::sha256(&content);
+    let json = format!(r#"{{"version":"999.0.0","sha256":"{digest}"}}"#);
+    world.server.serve(&archive, content);
+    world.server.serve(&format!("{archive}.sha256"), digest);
+    world.server.serve(&format!("{archive}.json"), json);
+    let said = ok(&["--check"]);
+    assert!(
+        said.contains("is not installed; 999.0.0 published"),
+        "{said}"
+    );
+    assert!(fails(&[]).contains("`--yes` accepts"), "nobody to ask");
+    let error = fails(&["--yes"]);
+    assert!(
+        error.contains("signature could not be downloaded"),
+        "{error}"
+    );
+    assert!(ok(&["--remove", "--yes"]).contains("is not installed"));
+
+    // The one that goes with this FERRO: it is opened, and nothing is asked of the network.
+    let (whole, program) = match os {
+        "macos" => {
+            let whole = user.join("Applications/FERRO.app");
+            (whole.clone(), whole.join("Contents/MacOS/ferro-desktop"))
+        }
+        _ => {
+            let whole = world.home().join("desktop");
+            (whole.clone(), whole.join("ferro-desktop"))
+        }
+    };
+    let opened = world.dir.path().join("opened");
+    let put = |version: &str, end: &str| {
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo ferro-desktop {version} && exit\n\
+             echo \"$@\" > '{}'\n{end}\n",
+            opened.display()
+        );
+        // Written by another process: one that is being written cannot be run.
+        let write = "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\"";
+        let mut sh = Command::new("sh");
+        sh.args(["-c", write]).arg(&program).arg(script);
+        assert!(sh.status().unwrap().success());
+    };
+    put(env!("CARGO_PKG_VERSION"), "");
+    let asked = world.server.asked().len();
+    assert!(ok(&["--no-open"]).contains(&*whole.to_string_lossy()));
+    assert!(!opened.exists());
+    if os == "linux" {
+        assert!(ok(&[]).contains("is open"));
+        let told = std::fs::read_to_string(&opened).unwrap();
+        assert!(told.starts_with("--engine /"), "{told}");
+        // What it says when it cannot be.
+        put(env!("CARGO_PKG_VERSION"), "echo no screen >&2; exit 1");
+        let error = fails(&[]);
+        assert!(error.contains("cannot be opened: no screen"), "{error}");
+    }
+    assert_eq!(world.server.asked().len(), asked);
+
+    // An older one is opened as it is when nothing answers.
+    put("0.1.0", "");
+    let refused = fails(&["--yes", "--no-open"]);
+    assert!(
+        refused.contains("signature could not be downloaded"),
+        "{refused}"
+    );
+    world.server.refuse(&format!("{archive}.json"), 404);
+    let output = desktop(&["--no-open"]);
+    assert!(output.status.success());
+    assert!(text(&output.stderr).contains("no published binary"));
+    assert!(ok(&["--remove", "--yes"]).contains("removed"));
+    assert!(!whole.exists());
+}
+
 /// A FERRO put back in the place of a newer one, whose database it refuses.
 #[test]
 fn a_ferro_older_than_the_database_can_still_be_updated() {

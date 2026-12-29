@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **État : 0.99.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
+> **État : 0.101.** FERRO installe, vérifie, enregistre, met à niveau, supprime et
 > annule des paquets, précompilés ou compilés depuis les sources (Cargo, Make,
 > CMake, Meson) de façon isolée, depuis son registre officiel et depuis les registres
 > que vous ajoutez, signés en Ed25519 ou non, vérifie les attestations de
@@ -81,7 +81,7 @@ Installing ripgrep...
 | **Explique** | `why` dit pourquoi un paquet est installé, ce qui en a besoin et ce que sa suppression casserait (`--tree`, `--reverse`) ; `graph` dessine tout ce qui est installé, l'exporte (Graphviz, Mermaid, JSON) et dit ce qu'une mise à niveau change pour les autres ; `--explain` décrit une installation, une mise à niveau ou une suppression étape par étape, avec la raison de chacune, avant que rien ne soit fait |
 | **Sans root** | Tout vit dans `~/.ferro` |
 | **Parle JSON** | `--json` sur chaque commande ; `completions` pour bash, zsh, fish, elvish et PowerShell |
-| **A une interface** | `ui` : mises à jour, paquets installés, recherche et services, ceux de FERRO et de Homebrew, dans le terminal ; ce qui va changer est montré avant |
+| **A une interface** | `ui` : mises à jour, paquets installés, recherche et services, ceux de FERRO et de Homebrew, dans le terminal ; `desktop` : la même chose dans une fenêtre, FERRO Desktop, signée par la CI, pour Apple Silicon et Linux ; ce qui va changer est montré avant |
 | **Lance des services** | `services start`, `stop`, `list` : des paquets en arrière-plan, via systemd (Linux) ou launchd (macOS), pour l'utilisateur |
 | **Aide à écrire des formules** | `formula new`, `formula digest` ; `formula check --run` dit si un registre peut être publié : fichiers, SHA-256, commandes et processeur vérifiés pour les quatre plateformes, commandes de test lancées isolées ; `formula bump` met à jour tout un dossier et, avec `--health`, demande à chaque projet sa dernière version, et s'il est archivé ou introuvable ; `tap withdraw` retire une version cassée ou dangereuse, et dit à ceux qui l'ont quelle commande lancer |
 
