@@ -156,6 +156,10 @@ impl World {
         let keg = self.prefix().join("Cellar").join(name).join(version);
         fs::create_dir_all(&keg).unwrap();
         fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+        let opt = self.prefix().join("opt");
+        fs::create_dir_all(&opt).unwrap();
+        // The first one stays the one in use.
+        let _ = std::os::unix::fs::symlink(&keg, opt.join(name));
     }
 
     /// A cask as Homebrew writes it; no receipt without `receipt`.

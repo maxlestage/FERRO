@@ -806,6 +806,61 @@ fn as_brew_what_nothing_needs_any_more_goes_too() {
     assert!(out.contains(told), "{out}");
 }
 
+/// A Homebrew that is killed leaves the files of a package and its receipt, and nothing that
+/// leads to them.
+#[test]
+fn what_a_stopped_homebrew_left_halfway_is_installed_again() {
+    let Some(world) = World::new() else { return };
+    let prefix = world.dir.path().join("prefix");
+    let stopped = |name: &str| {
+        world.ok(&format!("brew unlink {name}"));
+        std::fs::remove_file(prefix.join("opt").join(name)).unwrap();
+        std::fs::write(prefix.join(format!("Cellar/{name}/1/bin/{name}")), "half").unwrap();
+    };
+    let is_whole = |name: &str| {
+        let command = prefix.join("bin").join(name);
+        prefix.join("opt").join(name).is_dir()
+            && std::fs::read_to_string(command).is_ok_and(|read| read != "half")
+    };
+    assert!(is_whole("server") && is_whole("library"));
+    stopped("server");
+    stopped("library");
+    let doctor = world.ferro("doctor --json").1;
+    assert!(
+        doctor.contains("`ferro brew reinstall library server`"),
+        "{doctor}"
+    );
+    assert!(!doctor.contains("ferro brew link"), "{doctor}");
+    let (good, _, err) = world.ferro("brew link server");
+    assert!(!good && err.contains("server was left halfway"), "{err}");
+    let (good, out, err) = world.brew("install server");
+    let told = "library was left halfway by an installation that was stopped";
+    assert!(good && format!("{out}{err}").contains(told), "{out}{err}");
+    assert!(is_whole("server") && is_whole("library"), "{out}{err}");
+    assert_eq!(world.ok("brew leaves"), "server\n");
+
+    for words in ["brew reinstall library", "upgrade library"] {
+        stopped("library");
+        world.ok(words);
+        assert!(is_whole("library"), "{words}");
+    }
+    // Stopped while it was linking.
+    let record = prefix.join("var/homebrew/linked/library");
+    std::fs::remove_file(&record).unwrap();
+    let doctor = world.ferro("doctor --json").1;
+    assert!(
+        doctor.contains("`ferro brew reinstall library`"),
+        "{doctor}"
+    );
+    world.ok("brew install library");
+    assert!(record.is_dir() && is_whole("library"));
+    // Unlinked on purpose, it is whole.
+    world.ok("brew unlink library");
+    let (_, out, err) = world.ferro("brew install library");
+    assert!(out.contains("already installed"), "{out}{err}");
+    assert!(!prefix.join("bin/library").exists());
+}
+
 /// Homebrew puts its copy inside the one that came while it was downloading its own.
 #[test]
 fn what_homebrew_left_halfway_goes_and_what_it_remembers_too() {

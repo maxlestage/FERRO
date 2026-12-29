@@ -487,6 +487,13 @@ FERRO installs meanwhile, it does not look again, and puts its own copy *inside*
 there (`Cellar/ffmpeg/9.1/9.1`). The package works, and that copy does not: `ferro doctor` says
 it, and `ferro brew cleanup` removes it.
 
+A Homebrew that was stopped (Ctrl+C, a closed terminal, a power cut) may leave a package halfway:
+its files are there, and nothing leads to them, or only some links do, or the version before was
+unlinked and the new one is not in use. Homebrew then says that it is already installed. FERRO
+installs it again, when it is asked for, needed by another package or upgraded, and says so;
+`ferro doctor` names those there are. One that you unlinked yourself is none of these, and stays
+unlinked.
+
 Homebrew also remembers which libraries each package loads. FERRO takes out of that memory the
 packages it changes, so that `brew linkage` and `brew upgrade` look at what is there now.
 

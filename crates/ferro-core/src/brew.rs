@@ -2424,6 +2424,9 @@ impl Ferro {
         let place = self.brew_place()?;
         let _alone = self.brew_settle_for(&place, [name])?;
         let installed = self.brew_need(name)?;
+        if link && installed.halfway {
+            return Err(Error::Halfway(installed.keg.name));
+        }
         let unlink = match link {
             true => self.brew_unlinked_for(&installed.keg.name)?,
             false => Vec::new(),

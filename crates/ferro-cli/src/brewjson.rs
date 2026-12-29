@@ -388,6 +388,7 @@ mod tests {
             ..Origin::default()
         };
         let installed = Installed {
+            halfway: false,
             keg: Keg {
                 name: "tool".to_owned(),
                 version: "1.2_2".to_owned(),

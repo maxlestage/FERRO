@@ -50,7 +50,7 @@ impl Check {
 }
 
 /// What [`Ferro::doctor`] looks at. Some are only told when there is something to say.
-pub const CHECKS: [&str; 35] = [
+pub const CHECKS: [&str; 36] = [
     "system",
     "directories",
     "profile",
@@ -67,6 +67,7 @@ pub const CHECKS: [&str; 35] = [
     "leaving",
     "missing",
     "links",
+    "halfway",
     "unlinked",
     "libraries",
     "last-intel",

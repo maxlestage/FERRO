@@ -901,6 +901,7 @@ pub(crate) fn kept(prefix: &Prefix, installed: &[Installed]) -> Vec<Installed> {
         package.others.iter().map(|version| {
             let keg = prefix.keg(&package.keg.name, version);
             Installed {
+                halfway: false,
                 receipt: keg.receipt().unwrap_or_default(),
                 keg,
                 linked: false,

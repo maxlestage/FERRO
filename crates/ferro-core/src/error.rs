@@ -324,6 +324,11 @@ pub enum Error {
     },
     #[error("{name} changed since operation #{id} ({now}): undo the later operations first")]
     ChangedSince { id: i64, name: String, now: String },
+    #[error(
+        "{0} was left halfway by an installation that was stopped: \
+         `ferro brew reinstall {0}` installs it again"
+    )]
+    Halfway(String),
     #[error("another FERRO is changing this installation: try again when it is done")]
     Busy,
     #[error("cannot {action} {path}: {source}")]

@@ -198,7 +198,8 @@ impl Ferro {
                 }
                 continue;
             };
-            let installed = self.brew_installed(name)?;
+            // One left halfway is installed again, as if it was not there.
+            let installed = self.brew_installed(name)?.filter(|here| !here.halfway);
             // How it was compiled is not looked at once it is there, by Homebrew either.
             let args = entry.args.iter().map(String::as_str);
             let compiled: Vec<&str> = args.filter(|arg| !SAME.contains(arg)).collect();

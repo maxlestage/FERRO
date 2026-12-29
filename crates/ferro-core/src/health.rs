@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use ferro_brew::cask::CaskEntry;
 use ferro_brew::halfway;
-use ferro_brew::plan::is_another;
+use ferro_brew::plan::{is_another, is_halfway};
 use ferro_brew::survey::Cask;
 use ferro_brew::{
     BrewFormula, CaskLookup, Index, Installed, Lookup, Prefix, caskroom, leaving, link,
@@ -166,30 +166,54 @@ fn broken_links(prefix: &Prefix) -> Option<Check> {
     (!links.is_empty()).then_some(check)
 }
 
+/// Those that an installation that was stopped left halfway.
+fn halves(names: &[&str]) -> Option<Check> {
+    if names.is_empty() {
+        return None;
+    }
+    let detail = format!(
+        "an installation that was stopped left them halfway: {}",
+        names.join(", ")
+    );
+    let mut check = Check::new("halfway", Status::Warning, detail);
+    check.fix = Some(format!("`ferro brew reinstall {}`", names.join(" ")));
+    Some(check)
+}
+
 /// Those that are linked when they are installed, and are not; except where another one, which
 /// has the same commands, is linked.
-fn not_linked(index: Option<&Index>, packages: &[Installed]) -> Result<Option<Check>, Error> {
+fn not_linked(
+    prefix: &Prefix,
+    index: Option<&Index>,
+    packages: &[Installed],
+) -> Result<Vec<Check>, Error> {
     let Some(index) = index else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let is_linked = |name: &str| packages.iter().any(|p| p.linked && p.keg.name == name);
-    let mut names = Vec::new();
+    let (mut names, mut half) = (Vec::new(), Vec::new());
     for package in packages.iter().filter(|p| !p.linked && !is_another(p)) {
         let name = &package.keg.name;
-        let Some(formula) = index.get(name)?.filter(|f| f.keg_only.is_none()) else {
+        let Some(formula) = index.get(name)? else {
             continue;
         };
-        if !formula.conflicts.iter().any(|(other, _)| is_linked(other)) {
+        if is_halfway(prefix, package, &formula) {
+            half.push(name.as_str());
+        } else if formula.keg_only.is_none()
+            && !formula.conflicts.iter().any(|(other, _)| is_linked(other))
+        {
             names.push(name.as_str());
         }
     }
+    let mut checks: Vec<Check> = halves(&half).into_iter().collect();
     if names.is_empty() {
-        return Ok(None);
+        return Ok(checks);
     }
     let detail = format!("their commands are not in the prefix: {}", names.join(", "));
     let mut check = Check::new("unlinked", Status::Warning, detail);
     check.fix = Some(format!("`ferro brew link {}`", names.join(" ")));
-    Ok(Some(check))
+    checks.push(check);
+    Ok(checks)
 }
 
 impl Ferro {
@@ -384,7 +408,7 @@ impl Ferro {
             let mut checks = Vec::new();
             checks.extend(self.lacking_needs(index.as_ref(), &packages)?);
             checks.extend(broken_links(&prefix));
-            checks.extend(not_linked(index.as_ref(), &packages)?);
+            checks.extend(not_linked(&prefix, index.as_ref(), &packages)?);
             Ok(checks)
         };
         look().unwrap_or_else(|error| {

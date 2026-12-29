@@ -268,6 +268,9 @@ fn a_check_sees_all_that_homebrew_has() {
         &[],
         json!({ "source": { "tap": "acme/tools" } }),
     );
+    let opt = world.prefix().join("opt/wget");
+    fs::remove_file(&opt).unwrap();
+    std::os::unix::fs::symlink("../Cellar/wget/2", opt).unwrap();
     world.keg("made", "1", &[], json!({ "poured_from_bottle": false }));
     world.room(
         "font-new",
@@ -590,7 +593,7 @@ fn a_version_whose_receipt_cannot_be_read_is_not_judged() {
     }
     let rack = world.prefix().join("Cellar/wget");
     let opt = world.prefix().join("opt");
-    fs::create_dir_all(&opt).unwrap();
+    fs::remove_file(opt.join("wget")).unwrap();
     std::os::unix::fs::symlink("../Cellar/wget/3.0", opt.join("wget")).unwrap();
     fs::write(rack.join("1.0/INSTALL_RECEIPT.json"), "{bad").unwrap();
     fs::write(rack.join("2.0/INSTALL_RECEIPT.json"), "").unwrap();

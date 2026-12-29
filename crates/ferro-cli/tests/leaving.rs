@@ -158,6 +158,10 @@ impl World {
         std::fs::create_dir_all(keg.join("bin")).unwrap();
         std::fs::write(keg.join("bin").join(name), "").unwrap();
         std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt.to_string()).unwrap();
+        let opt = self.prefix().join("opt");
+        std::fs::create_dir_all(&opt).unwrap();
+        let _ = std::fs::remove_file(opt.join(name));
+        std::os::unix::fs::symlink(&keg, opt.join(name)).unwrap();
     }
 
     fn cask(&self, token: &str, version: &str) {
@@ -362,6 +366,7 @@ fn only_what_is_deprecated_is_not_an_upgrade() {
     let before = world.files();
     let fixed = world.ferro("doctor --fix --json");
     std::fs::remove_dir_all(world.prefix().join("Cellar/aging")).unwrap();
+    std::fs::remove_file(world.prefix().join("opt/aging")).unwrap();
     world.keg("healthy", "1", &[], json!({}));
     let calm = world.ferro("doctor --json");
     assert_eq!(check(&calm), None);
