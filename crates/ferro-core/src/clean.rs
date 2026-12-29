@@ -204,7 +204,9 @@ impl Ferro {
         }
         let mut left = plan.left.clone();
         if !plan.orphans.is_empty() {
-            let done = self.autoremove()?;
+            // Those that were shown, and no other.
+            let shown: Vec<&str> = plan.orphans.iter().map(|(name, _)| name.as_str()).collect();
+            let done = self.autoremove_of(Some(&shown))?;
             for (name, bytes) in &plan.orphans {
                 if done.removed.iter().any(|p| p.name == *name) {
                     freed += bytes;

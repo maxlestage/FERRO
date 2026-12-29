@@ -2309,6 +2309,65 @@ fn a_file_that_steps_change_comes_back() {
 }
 
 #[test]
+fn a_file_that_a_step_copies_over_comes_back() {
+    let world = World::new(true);
+    let (settings, folder) = (world.home.join("settings"), world.home.join("folder"));
+    fs::write(&settings, "mine").unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a"), "mine too").unwrap();
+    let before = world.state();
+    let path = |path: &Path| json!({"path": path.display().to_string()});
+    let theirs = |name: &str| json!({"base": "staged_path", "path": name});
+    let artifacts = [
+        json!({"preflight_steps": [{"steps": [
+            {"type": "copy", "source": theirs("a"), "target": path(&settings)},
+            {"type": "copy", "source": theirs("a"), "target": path(&folder)},
+            {"type": "copy", "source": theirs("b"), "target": path(&folder)},
+        ]}]}),
+        json!({"binary": ["none"]}),
+    ];
+    let archive = zip(&[Entry::file("a", "theirs"), Entry::file("b", "theirs")]);
+    world
+        .install(&order("x", "1", &artifacts), &archive)
+        .unwrap_err();
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, before);
+    world
+        .install(&order("x", "1", &artifacts[..1]), &archive)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "theirs");
+    assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "theirs");
+}
+
+/// What the older version throws away leaves before the new one writes there.
+#[test]
+fn an_upgrade_keeps_what_its_steps_write() {
+    let world = World::new(true);
+    let support = world.home.join("Library/Application Support/X");
+    let place = json!({"path": support.join("new").display().to_string()});
+    let artifacts = [
+        json!({"uninstall": [{"trash": "~/Library/Application Support/X"}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "write", "path": place, "content": "new", "overwrite": true},
+        ]}]}),
+    ];
+    let first = order("x", "1", &artifacts[..2]);
+    world
+        .install(&first, &bundle("1", "com.example.x"))
+        .unwrap();
+    fs::create_dir_all(&support).unwrap();
+    fs::write(support.join("old"), "old").unwrap();
+    let second = order("x", "2", &artifacts);
+    world
+        .upgrade(&second, &bundle("2", "com.example.x"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(support.join("new")).unwrap(), "new");
+    assert!(!support.join("old").exists());
+}
+
+#[test]
 fn names_do_not_lead_elsewhere() {
     let world = World::new(false);
     let artifacts = [json!({"generate_completions_from_executable":

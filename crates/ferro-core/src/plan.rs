@@ -72,6 +72,8 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// The packages asked for that are not at their newest version because of one, and why.
     pub(crate) left_out: BTreeMap<String, String>,
+    /// What the steps need, and that was installed when they were decided.
+    pub(crate) relies_on: Vec<String>,
 }
 
 /// How what an installation or an upgrade would do is asked.
@@ -530,9 +532,47 @@ impl Ferro {
             }
             plan.steps.push(step);
         }
+        for step in &plan.steps {
+            for needed in &step.formula.dependencies.packages {
+                let Ok(needed) = Dependency::parse(needed) else {
+                    continue;
+                };
+                let name = needed.name.as_str();
+                let known = plan.relies_on.iter().any(|n| n == name);
+                if !known && self.db.installed(name)?.is_some() {
+                    plan.relies_on.push(name.to_owned());
+                }
+            }
+        }
         if planner.asking.told {
             self.tell_dependencies(plan)?;
             self.notes(planner, resolution, plan)?;
+        }
+        Ok(())
+    }
+
+    /// Whether what is installed is still what `plan` was decided from: another command may
+    /// have ended while someone was asked.
+    pub(crate) fn still_so(&self, plan: &Plan) -> Result<(), Error> {
+        for step in &plan.steps {
+            let package = &step.formula.package;
+            let here = self.db.installed(&package.name)?.map(|here| here.version);
+            let expected = match (&here, &step.replaces) {
+                // Done by the other one: once more changes nothing.
+                (Some(here), _) if *here == package.version => true,
+                (here, Some(replaced)) => here.as_ref() == Some(replaced),
+                // The installer refuses it by itself, unless it is told to replace it.
+                (Some(_), None) => !plan.upgrade,
+                (None, None) => true,
+            };
+            if !expected {
+                return Err(Error::Outdated(package.name.clone()));
+            }
+        }
+        for name in &plan.relies_on {
+            if self.db.installed(name)?.is_none() {
+                return Err(Error::Outdated(name.clone()));
+            }
         }
         Ok(())
     }

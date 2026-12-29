@@ -477,13 +477,6 @@ impl Ferro {
             }
         }
         let manager = self.service_manager();
-        let profiles: Vec<String> = std::fs::read_dir(self.paths.envs())
-            .map(|d| {
-                d.flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
         if let Some(directory) = manager.file("x").parent()
             && let Ok(entries) = std::fs::read_dir(directory)
         {
@@ -500,14 +493,19 @@ impl Ferro {
                 // profile, never another profile's in the default one.
                 let package = match (&self.paths.profile, package) {
                     (Some(profile), Some(p)) => p.strip_prefix(&format!("{profile}-")),
-                    (None, Some(p)) if profiles.iter().any(|q| p.starts_with(&format!("{q}-"))) => {
-                        None
-                    }
                     (None, p) => p,
                     (Some(_), None) => None,
                 };
+                // Another FERRO of this user has its services there too, with the same names.
+                let is_ours = || {
+                    let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+                    let from = |directory: &Path| manager.starts_from(&text, directory);
+                    from(&self.paths.root)
+                        && (self.paths.profile.is_some() || !from(&self.paths.envs()))
+                };
                 if let Some(package) = package
                     && !names.contains(package)
+                    && is_ours()
                 {
                     leftovers.push(entry.path());
                 }

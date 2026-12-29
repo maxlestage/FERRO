@@ -568,6 +568,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_so(plan)?;
         self.still_allowed(plan)?;
         let downloader = self.downloader()?;
         let cache = self
@@ -870,6 +871,16 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        self.remove(name, force, None)
+    }
+
+    /// The same, `undoes`: the operation that this undoes.
+    fn remove(
+        &mut self,
+        name: &str,
+        force: bool,
+        undoes: Option<i64>,
+    ) -> Result<InstalledPackage, Error> {
         self.once_only(name)?;
         // The kept versions would be left without the package they belong to.
         let kept = self.db.kept_versions(name)?;
@@ -884,7 +895,7 @@ impl Ferro {
         // Removing needs no network: the downloader is only part of the installer.
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-        let package = installer.uninstall(&mut self.db, name, force, None)?;
+        let package = installer.uninstall(&mut self.db, name, force, undoes)?;
         // A pin is about an installed package: it goes with it, and so does a
         // quarantine.
         self.db.unpin(name)?;

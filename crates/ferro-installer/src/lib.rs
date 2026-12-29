@@ -556,7 +556,9 @@ impl<'a> Installer<'a> {
             source_url,
             sha256: digest.as_str().to_owned(),
             // Reinstalling a package the user asked for keeps it "asked for".
-            explicit: request.explicit || previous.is_some_and(|p| p.explicit),
+            // What undoes an operation says what it was before.
+            explicit: request.explicit
+                || request.reverts.is_none() && previous.is_some_and(|p| p.explicit),
             installed_at: now(),
             formula: Some(ferro_formula::to_toml(formula)),
             built: request.build,
@@ -652,8 +654,10 @@ impl<'a> Installer<'a> {
         progress: &mut dyn Progress,
     ) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
         let staging = self.paths.tmp().join(format!(
-            "audit-{}-{}",
-            formula.package.name, formula.package.version
+            "audit-{}-{}-{}",
+            std::process::id(),
+            formula.package.name,
+            formula.package.version
         ));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;

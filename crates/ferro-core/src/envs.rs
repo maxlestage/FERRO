@@ -148,21 +148,23 @@ impl Ferro {
         }
         // Its services do not outlive it.
         {
-            let other = Ferro::open(Paths {
+            let mut other = Ferro::open(Paths {
                 machine_policy: self.paths.machine_policy.clone(),
                 ..paths.clone()
             })?;
+            // Not under a command that is changing it.
+            other.hold()?;
             for service in other.services().unwrap_or_default() {
                 if service.state != "stopped" {
                     other.stop_service_of(&service.package)?;
                 }
             }
+            fs::remove_dir_all(&paths.root).map_err(|source| Error::Io {
+                action: "remove",
+                path: paths.root.display().to_string(),
+                source,
+            })?;
         }
-        fs::remove_dir_all(&paths.root).map_err(|source| Error::Io {
-            action: "remove",
-            path: paths.root.display().to_string(),
-            source,
-        })?;
         Ok(paths.root)
     }
 }

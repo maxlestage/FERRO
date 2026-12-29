@@ -5,6 +5,7 @@
 //! name only once complete: a file with the final name is always a whole file. Its
 //! SHA-256 digest is returned; comparing it with the expected one is the caller's job.
 
+use std::cell::Cell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use std::time::Duration;
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE,
-    ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_RANGE,
+    CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
 };
 
 mod mirror;
@@ -635,10 +636,12 @@ impl Downloader {
         }
         let size = || fs::metadata(&part).map_or(0, |part| part.len());
         let (mut attempt, mut most) = (0, size());
+        // Which form of the file is being received: it can change between two attempts.
+        let form = Cell::new(None);
         let said = loop {
             match self
                 .runtime
-                .block_on(self.attempt(client, url, ask, &part, progress))
+                .block_on(self.attempt(client, url, ask, (&part, &form), progress))
             {
                 Ok(Some(received)) => break received,
                 Ok(None) => return Ok(Answer::Unchanged),
@@ -708,7 +711,7 @@ impl Downloader {
         client: &reqwest::Client,
         url: &str,
         ask: &Ask<'_>,
-        part: &Path,
+        (part, form): (&Path, &Cell<Option<String>>),
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Option<Said>, Failure> {
         let network = |e| failure(url, &e);
@@ -718,6 +721,11 @@ impl Downloader {
         let mut request = client.get(url);
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
+            // All of it again, when it is not the same any more.
+            if let Some(known) = form.take() {
+                request = request.header(IF_RANGE, &known);
+                form.set(Some(known));
+            }
         }
         let known = |(start, _): &&(String, String)| url.starts_with(start.as_str());
         if let Some((_, says)) = self.known.iter().find(known) {
@@ -759,7 +767,21 @@ impl Downloader {
             from: response.url().to_string(),
             disposition: header(CONTENT_DISPOSITION),
         };
+        // A weak one says that two forms are alike, not that they are the same bytes.
+        form.set(said.etag.clone().filter(|etag| !etag.starts_with("W/")));
+        let starts = header(CONTENT_RANGE).and_then(|range| {
+            let range = range.strip_prefix("bytes ")?.split('-').next()?;
+            range.trim().parse::<u64>().ok()
+        });
         let (mut received, mut file) = match status {
+            // Another part than the one that is missing.
+            StatusCode::PARTIAL_CONTENT if starts.is_some_and(|start| start != have) => {
+                let _ = fs::remove_file(part);
+                return Err(Failure::Retry(DownloadError::Status {
+                    url: url.to_owned(),
+                    status: status.as_u16(),
+                }));
+            }
             StatusCode::NOT_MODIFIED if ask.etag.is_some() => return Ok(None),
             // The server continues where the file stops.
             StatusCode::PARTIAL_CONTENT if have > 0 => (
@@ -1103,6 +1125,29 @@ mod tests {
         );
         assert_eq!(server.hits("/missing"), 1);
         assert!(!destination.exists() && !part_path(&destination).exists());
+    }
+
+    #[test]
+    fn a_file_that_changes_between_two_attempts_is_downloaded_whole() {
+        let (server, dir) = (TestServer::start(), TempDir::new("changes"));
+        let url = server.serve("/app", body());
+        server.answer_with("/app", "ETag", "\"one\"");
+        server.cut_once_after("/app", 300_000);
+        let mut new = body();
+        new.reverse();
+        let mut changed = false;
+        let done = downloader(2)
+            .download(&url, &dir.path().join("app"), &mut |received, _| {
+                if received >= 200_000 && !changed {
+                    changed = true;
+                    server.serve("/app", new.clone());
+                    server.answer_with("/app", "ETag", "\"two\"");
+                }
+            })
+            .unwrap();
+        assert!(changed);
+        assert_eq!(done.sha256.as_str(), sha256(&new));
+        assert_eq!(server.asked_with("/app", "if-range"), ["\"one\""]);
     }
 
     #[test]

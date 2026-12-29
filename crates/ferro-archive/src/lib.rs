@@ -11,10 +11,12 @@
 //! - permissions are reduced to "executable or not" (no setuid, no world-writable);
 //! - the number of entries and the total size are limited (decompression bombs).
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferro_model::ArchiveFormat;
@@ -146,6 +148,7 @@ pub fn extract_beside(
         ArchiveFormat::Zip => extractor.zip(file)?,
         ArchiveFormat::Binary => return Err(ArchiveError::NotAnArchive),
     }
+    extractor.links_stay()?;
     Ok(extractor.summary)
 }
 
@@ -159,6 +162,7 @@ pub fn extract_tar(
     let mut twins = Twins::none();
     let mut extractor = Extractor::new(destination, options, &mut twins)?;
     extractor.tar(archive, "tar")?;
+    extractor.links_stay()?;
     Ok(extractor.summary)
 }
 
@@ -221,6 +225,46 @@ pub fn list_zip(archive: &Path) -> Result<Vec<Listed>, ArchiveError> {
         .collect()
 }
 
+/// The most that the names of one entry can take, with what else is said of it.
+const LONGEST: u64 = 4 * 1024 * 1024;
+
+/// What is read of a `.tar`. The names of an entry are read whole in memory before any limit of
+/// ours can be looked at, and a small archive can hold one of many gigabytes.
+struct Metered<R> {
+    inner: R,
+    left: Rc<Cell<u64>>,
+}
+
+impl<R: Read> Metered<R> {
+    fn new(inner: R) -> (Metered<R>, Rc<Cell<u64>>) {
+        let left = Rc::new(Cell::new(LONGEST));
+        let shared = Rc::clone(&left);
+        (Metered { inner, left }, shared)
+    }
+}
+
+impl<R: Read> Read for Metered<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        match self.left.get().checked_sub(read as u64) {
+            Some(left) => self.left.set(left),
+            None => return Err(io::Error::other("the name of an entry is too long")),
+        }
+        Ok(read)
+    }
+}
+
+/// The next entry, whose names are not too long. What is left of the one before was read.
+fn next_entry<'a, R: Read>(
+    entries: &mut tar::Entries<'a, Metered<R>>,
+    left: &Cell<u64>,
+) -> Option<io::Result<tar::Entry<'a, Metered<R>>>> {
+    left.set(LONGEST);
+    let entry = entries.next();
+    left.set(u64::MAX);
+    entry
+}
+
 /// The entries of a `.tar`, see [`extract_tar`].
 pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
     let corrupt = |e: io::Error| ArchiveError::Corrupt {
@@ -228,7 +272,10 @@ pub fn list_tar(archive: impl Read) -> Result<Vec<Listed>, ArchiveError> {
         message: e.to_string(),
     };
     let mut listed = Vec::new();
-    for entry in tar::Archive::new(archive).entries().map_err(corrupt)? {
+    let (archive, left) = Metered::new(archive);
+    let mut archive = tar::Archive::new(archive);
+    let mut entries = archive.entries().map_err(corrupt)?;
+    while let Some(entry) = next_entry(&mut entries, &left) {
         let entry = entry.map_err(corrupt)?;
         let kind = entry.header().entry_type();
         // The file a hard link is another name of has to be in the archive too.
@@ -255,13 +302,15 @@ pub fn read_tar_gz(archive: &[u8], limits: Limits) -> Result<Vec<(String, Vec<u8
         format: "tar.gz",
         message: e.to_string(),
     };
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let (archive, names) = Metered::new(flate2::read::GzDecoder::new(archive));
+    let mut archive = tar::Archive::new(archive);
     let mut files = Vec::new();
-    let (mut entries, mut left) = (0, limits.max_bytes);
-    for entry in archive.entries().map_err(corrupt)? {
-        let entry = entry.map_err(corrupt)?;
-        entries += 1;
-        if entries > limits.max_entries {
+    let (mut count, mut left) = (0, limits.max_bytes);
+    let mut entries = archive.entries().map_err(corrupt)?;
+    while let Some(entry) = next_entry(&mut entries, &names) {
+        let mut entry = entry.map_err(corrupt)?;
+        count += 1;
+        if count > limits.max_entries {
             return Err(ArchiveError::TooManyEntries(limits.max_entries));
         }
         let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
@@ -277,7 +326,7 @@ pub fn read_tar_gz(archive: &[u8], limits: Limits) -> Result<Vec<(String, Vec<u8
         }
         let mut content = Vec::new();
         // One byte more than what is left, to know that there was more.
-        entry
+        (&mut entry)
             .take(left + 1)
             .read_to_end(&mut content)
             .map_err(corrupt)?;
@@ -383,6 +432,8 @@ struct Extractor<'a> {
     options: Options,
     entries: u64,
     summary: Summary,
+    /// The links that were made, and what they hold.
+    links: Vec<(PathBuf, PathBuf)>,
     /// When the extraction started, in seconds since the Unix epoch.
     started: u64,
     /// Directories already checked or created, relative to the destination: real
@@ -412,6 +463,7 @@ impl<'a> Extractor<'a> {
             options: *options,
             entries: 0,
             summary: Summary::default(),
+            links: Vec::new(),
             started: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
@@ -599,6 +651,8 @@ impl<'a> Extractor<'a> {
         }
         // Followed step by step from the directory of the link, the target must
         // never leave the destination.
+        self.links
+            .push((relative.to_path_buf(), target.to_path_buf()));
         let mut depth = relative.components().count() as i64 - 1;
         let prefix = self.options.prefix.map(|p| -i64::from(p.levels));
         // How deep it is in a shared directory of the prefix, once there.
@@ -629,6 +683,53 @@ impl<'a> Extractor<'a> {
             return Err(escapes());
         }
         self.write_link(relative, target)
+    }
+
+    /// Whether each link still leads nowhere out of the destination, once followed through the
+    /// others: one can go through another, whatever came first.
+    fn links_stay(&self) -> Result<(), ArchiveError> {
+        // The packages of Homebrew lead to one another, and to the system.
+        if self.options.prefix.is_some() {
+            return Ok(());
+        }
+        for (relative, target) in &self.links {
+            let escapes = || ArchiveError::LinkEscapes {
+                entry: relative.display().to_string(),
+                target: target.display().to_string(),
+            };
+            let mut at = relative.parent().unwrap_or(Path::new("")).to_path_buf();
+            let mut left: Vec<PathBuf> = vec![target.clone()];
+            let mut followed = 0;
+            while let Some(path) = left.pop() {
+                let mut parts = path.components();
+                let Some(part) = parts.next() else {
+                    continue;
+                };
+                left.push(parts.as_path().to_path_buf());
+                match part {
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        if !at.pop() {
+                            return Err(escapes());
+                        }
+                    }
+                    Component::Normal(name) => {
+                        at.push(name);
+                        if let Ok(next) = fs::read_link(self.root.join(&at)) {
+                            followed += 1;
+                            // In a circle: it leads nowhere.
+                            if followed > 40 {
+                                break;
+                            }
+                            at.pop();
+                            left.push(next);
+                        }
+                    }
+                    _ => return Err(escapes()),
+                }
+            }
+        }
+        Ok(())
     }
 
     fn write_link(&mut self, relative: &Path, target: &Path) -> Result<(), ArchiveError> {
@@ -662,6 +763,14 @@ impl<'a> Extractor<'a> {
         let meta = file
             .metadata()
             .map_err(|e| io_error("inspect", &source, e))?;
+        // The same name to a disk that does not tell capitals apart: writing it would empty it.
+        let path = self.prepare(relative)?;
+        if fs::symlink_metadata(&path).is_ok_and(|there| {
+            use std::os::unix::fs::MetadataExt;
+            (there.dev(), there.ino()) == (meta.dev(), meta.ino())
+        }) {
+            return Ok(());
+        }
         let modified = meta
             .modified()
             .ok()
@@ -676,8 +785,10 @@ impl<'a> Extractor<'a> {
             format,
             message: e.to_string(),
         };
+        let (reader, left) = Metered::new(reader);
         let mut archive = tar::Archive::new(reader);
-        for entry in archive.entries().map_err(corrupt)? {
+        let mut entries = archive.entries().map_err(corrupt)?;
+        while let Some(entry) = next_entry(&mut entries, &left) {
             let mut entry = entry.map_err(corrupt)?;
             let raw = entry.path().map_err(corrupt)?.into_owned();
             let kind = entry.header().entry_type();
@@ -953,6 +1064,30 @@ mod tests {
         assert!(!Path::new("/tmp/ferro-evil").exists());
     }
 
+    /// Its name alone would take all the memory.
+    #[test]
+    fn a_name_without_end_is_refused() {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::GNULongName);
+        header.set_path("long").unwrap();
+        let long = 64 * 1024 * 1024;
+        header.set_size(long);
+        header.set_cksum();
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        builder
+            .append(&header, io::repeat(b'a').take(long))
+            .unwrap();
+        let bytes = builder.into_inner().unwrap().finish().unwrap();
+        assert!(bytes.len() < 1024 * 1024);
+        let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+        let refused =
+            |error: ArchiveError| assert!(error.to_string().contains("too long"), "{error}");
+        refused(result.unwrap_err());
+        refused(read_tar_gz(&bytes, Limits::default()).unwrap_err());
+        refused(list_tar(flate2::read::GzDecoder::new(&bytes[..])).unwrap_err());
+    }
+
     #[test]
     fn links_that_leave_the_destination_are_refused() {
         for target in ["/etc/passwd", "../outside", "a/../../outside", ""] {
@@ -975,6 +1110,29 @@ mod tests {
                 assert!(fs::symlink_metadata(dir.path().join("out/link")).is_err());
             }
         }
+        // One goes through another, whatever comes first.
+        for links in [
+            [("a/b/up", "../.."), ("evil", "a/b/up/../x")],
+            [("evil", "a/b/up/../x"), ("a/b/up", "../..")],
+        ] {
+            let bytes = tar_gz(&links.map(|(at, to)| Entry::symlink(at, to)));
+            let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+            assert!(
+                matches!(result, Err(ArchiveError::LinkEscapes { .. })),
+                "{result:?}"
+            );
+        }
+        // Those that stay, or go round in circles, harm nobody.
+        let bytes = tar_gz(&[
+            Entry::file("a/b/file", "x"),
+            Entry::symlink("up", "a/b"),
+            Entry::symlink("through", "up/../b/file"),
+            Entry::symlink("one", "two"),
+            Entry::symlink("two", "one"),
+        ]);
+        let (_dir, result) = unpack(&bytes, ArchiveFormat::TarGz, &Options::default());
+        result.unwrap();
+
         // Stripping a directory must not let a link climb one level higher.
         let bytes = tar_gz(&[Entry::symlink("pkg/link", "../outside")]);
         let options = Options {

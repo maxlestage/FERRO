@@ -510,6 +510,17 @@ fn found(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> Fo
     Found::Other(context.owner(target).map(|(name, _)| name))
 }
 
+/// Whether two names are those of the same thing: `Foo.app` and `foo.app`, on most Macs.
+fn same_place(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    lower(a) == lower(b)
+        && match (a.symlink_metadata(), b.symlink_metadata()) {
+            (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+            _ => false,
+        }
+}
+
 fn occupied(token: &str, target: &Path, owner: Option<String>) -> BrewError {
     BrewError::Occupied {
         name: token.to_owned(),
@@ -538,7 +549,9 @@ pub(super) fn check(
             target,
             kind,
         } => {
-            if !replaced.contains(target) && present(target) && !adopt {
+            // The same place, to a disk that does not tell capitals apart.
+            let is_here = |old: &PathBuf| old == target || same_place(old, target);
+            if !replaced.iter().any(is_here) && present(target) && !adopt {
                 let owner = match found(context, token, source, target) {
                     Found::Other(owner) => owner,
                     Found::Formula(name) => Some(name),
@@ -1224,9 +1237,10 @@ impl Work<'_> {
             return Err(self.context.denied(path, "remove", error));
         }
         let own = giving(self.context, path);
-        if !self.context.administrator {
+        // Only what was shown before is done as the administrator.
+        if !self.context.administrator || !is_closed(path) {
             return Err(BrewError::NeedsRoot {
-                reason: format!("{} belongs to the administrator", path.display()),
+                reason: format!("{} has files that are not yours", path.display()),
                 commands: vec![own.shown()],
             });
         }

@@ -605,8 +605,15 @@ impl Work<'_> {
             found.retain(|path| present(path));
             Ok(found)
         };
-        if let Some(location) = written(step).filter(|_| kind(step) != "move") {
-            self.keep(step, &runner.path(location)?)?;
+        let place = written(step).map(|location| runner.path(location));
+        let place = place.transpose()?;
+        self.make_way(step, place.as_deref())?;
+        if let Some(path) = place.filter(|_| kind(step) != "move") {
+            let source = match kind(step) {
+                "copy" => Some(one("source")?),
+                _ => None,
+            };
+            self.keep(step, &path, source.as_deref())?;
         }
         match kind(step) {
             // Through the journal: it may be what the user has made with the cask.
@@ -742,8 +749,31 @@ impl Work<'_> {
         }
     }
 
+    /// What the older version still has to remove is removed before the new one writes there:
+    /// it would go with it.
+    fn make_way(&mut self, step: &Value, place: Option<&Path>) -> Attempt {
+        let waits = self.upgrade
+            && match place {
+                Some(place) => {
+                    self.in_the_way(place) || self.trash.iter().any(|old| old.starts_with(place))
+                }
+                // Nobody knows where a program writes.
+                None => kind(step) == "run" && !self.trash.is_empty(),
+            };
+        // Without the administrator, what only it can remove is left for the user to type.
+        if !waits || (!self.context.administrator && !self.later.is_empty()) {
+            return Ok(());
+        }
+        self.settle().map_err(|error| error.to_string())
+    }
+
     /// Prepares what a step writes at `path` to be as it was if the rest fails.
-    fn keep(&mut self, step: &Value, path: &Path) -> Attempt {
+    fn keep(&mut self, step: &Value, path: &Path, source: Option<&Path>) -> Attempt {
+        // A copy goes in the directory that is there.
+        let inside = source.filter(|_| !is_whole(step) && path.is_dir());
+        if let Some(name) = inside.and_then(Path::file_name) {
+            return self.keep(step, &path.join(name), None);
+        }
         if !present(path) {
             self.journal.created(path);
             return Ok(());
@@ -758,13 +788,27 @@ impl Work<'_> {
                 self.journal.created(path);
             }
             // Added to what is there: the whole of it is changed at once.
-            "copy" if is_whole(step) && is_real_dir(path) && !self.context.protected(path) => {
+            "copy" if is_real_dir(path) && !self.context.protected(path) => {
                 let copy = self.aside.join("copy");
                 copy_all(path, &copy).map_err(because("copy", path))?;
                 self.journal.remove(path).map_err(because("move", path))?;
                 self.journal
                     .rename(&copy, path)
                     .map_err(because("move", &copy))?;
+            }
+            // It is itself replaced, when it is a link.
+            "copy"
+                if crate::fs::is_link(path)
+                    && step.get("overwrite") != Some(&Value::Bool(false)) =>
+            {
+                self.journal.remove(path).map_err(because("remove", path))?;
+                self.journal.created(path);
+            }
+            "copy" if path.is_file() && step.get("overwrite") != Some(&Value::Bool(false)) => {
+                let content = fs::read(path).map_err(because("read", path))?;
+                self.journal
+                    .write_to_change(path, &content)
+                    .map_err(because("write", path))?;
             }
             "inreplace" | "write"
                 if path.is_file() && (kind(step) == "inreplace" || flag(step, "overwrite")) =>

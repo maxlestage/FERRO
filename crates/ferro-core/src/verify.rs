@@ -84,7 +84,7 @@ impl VerifyReport {
 impl Ferro {
     /// Verifies the packages named, or all of them.
     pub fn verify(
-        &self,
+        &mut self,
         names: &[String],
         deep: bool,
         progress: &mut dyn ferro_installer::Progress,

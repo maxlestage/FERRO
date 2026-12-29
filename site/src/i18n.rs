@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 105],
+    pub history_list: [(&'static str, &'static str); 106],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.108 · ",
+        "Version 0.109 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -809,7 +809,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.108: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.109: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -982,7 +982,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "Done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.108, those whose project is archived or gone are told too, once it is sure.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.109, those whose project is archived or gone are told too, once it is sure.",
         ),
         (
             "42 · FERRO Desktop",
@@ -1407,11 +1407,15 @@ pub const EN: Texts = Texts {
             "0.108",
             "FERRO is stricter with what comes from other sources than Homebrew's own. What their recipes do once a package is installed can change only the package itself and its settings: one that would write elsewhere, in your files or in another package, is refused before anything is downloaded, even through a link hidden in its archive. The commands that such a recipe runs are shown before you say yes. A recipe written to never end, or to fill the memory, is refused too. Some recipes are read more exactly: the version of macOS that they ask for, the files that they ask to leave alone, the links that they make.",
         ),
+        (
+            "0.109",
+            "FERRO is sturdier when things go wrong. A rollback after an upgrade says how to go back when the older version is still there, and does not undo something else in its place. When another command changes your packages while FERRO asks you a question, it stops instead of doing what is no longer true. The new version of an application keeps what it writes where the older one left its files. Running the installation command again never puts an older FERRO in place of a newer one, and the version before stays at hand. A file that changes on its server while it is downloaded is downloaded again from the start, and an archive made to fill the memory, or whose links lead out of it one through another, is refused.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.108.",
+        lead: "Short answers, true to FERRO 0.109.",
     },
     faq_list: [
         (
@@ -1549,7 +1553,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.108 · ",
+        "Version 0.109 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2484,7 +2488,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.108 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.109 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2657,7 +2661,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Fait",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.108, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.109, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
         ),
         (
             "42 · FERRO Desktop",
@@ -3091,11 +3095,15 @@ pub const FR: Texts = Texts {
             "0.108",
             "FERRO est plus strict avec ce qui vient d'autres sources que celle de Homebrew. Ce que leurs recettes font une fois le paquet installé ne peut changer que le paquet lui-même et ses réglages : une recette qui écrirait ailleurs, dans vos fichiers ou dans un autre paquet, est refusée avant tout téléchargement, même en passant par un lien caché dans son archive. Les commandes qu'une telle recette lance sont montrées avant votre oui. Une recette écrite pour ne jamais finir, ou pour remplir la mémoire, est refusée aussi. Des recettes sont lues plus justement : la version de macOS qu'elles demandent, les fichiers qu'elles demandent de laisser tels quels, les liens qu'elles font.",
         ),
+        (
+            "0.109",
+            "FERRO tient mieux quand quelque chose tourne mal. Un retour en arrière après une mise à jour dit comment revenir quand l'ancienne version est encore là, et n'annule pas autre chose à la place. Quand une autre commande change vos paquets pendant que FERRO vous pose une question, il s'arrête au lieu de faire ce qui n'est plus vrai. La nouvelle version d'une application garde ce qu'elle écrit là où l'ancienne laissait ses fichiers. Relancer la commande d'installation ne met jamais un FERRO plus ancien à la place d'un plus récent, et la version d'avant reste à portée de main. Un fichier qui change sur son serveur pendant son téléchargement est repris depuis le début, et une archive faite pour remplir la mémoire, ou dont les liens mènent dehors l'un par l'autre, est refusée.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.108.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.109.",
     },
     faq_list: [
         (
@@ -3241,7 +3249,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.108 · ",
+        "Versión 0.109 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4164,7 +4172,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.108: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.109: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4337,7 +4345,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Hecho",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.108, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.109, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
         ),
         (
             "42 · FERRO Desktop",
@@ -4768,11 +4776,15 @@ pub const ES: Texts = Texts {
             "0.108",
             "FERRO es más estricto con lo que viene de otras fuentes que la de Homebrew. Lo que sus recetas hacen una vez instalado el paquete solo puede cambiar el paquete mismo y sus ajustes: una receta que escribiría en otro lugar, en sus archivos o en otro paquete, se rechaza antes de descargar nada, incluso a través de un enlace escondido en su archivo. Las órdenes que ejecuta una receta así se muestran antes de su sí. Una receta escrita para no terminar nunca, o para llenar la memoria, también se rechaza. Algunas recetas se leen con más exactitud: la versión de macOS que piden, los archivos que piden dejar tal cual, los enlaces que hacen.",
         ),
+        (
+            "0.109",
+            "FERRO resiste mejor cuando algo sale mal. Una vuelta atrás después de una actualización dice cómo volver cuando la versión anterior sigue ahí, y no deshace otra cosa en su lugar. Cuando otra orden cambia sus paquetes mientras FERRO le hace una pregunta, se detiene en vez de hacer lo que ya no es cierto. La nueva versión de una aplicación conserva lo que escribe donde la anterior dejaba sus archivos. Repetir la orden de instalación nunca pone un FERRO más antiguo en lugar de uno más reciente, y la versión de antes queda a mano. Un archivo que cambia en su servidor mientras se descarga se vuelve a descargar desde el principio, y un archivo comprimido hecho para llenar la memoria, o cuyos enlaces llevan fuera uno a través de otro, se rechaza.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.108.",
+        lead: "Respuestas breves, fieles a FERRO 0.109.",
     },
     faq_list: [
         (

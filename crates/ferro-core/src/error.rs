@@ -333,6 +333,19 @@ pub enum Error {
          `ferro brew reinstall {0}` installs it again"
     )]
     Halfway(String),
+    #[error(
+        "the last command left as it is what it replaced: {name} {version} is beside {kept}, and \
+         `ferro switch {name} {kept}` goes back to it{before}"
+    )]
+    BesideSince {
+        id: i64,
+        name: String,
+        version: String,
+        kept: String,
+        before: String,
+    },
+    #[error("{0} changed since this was decided, and nothing was done: run the command again")]
+    Outdated(String),
     #[error("another FERRO is changing this installation: try again when it is done")]
     Busy,
     #[error("cannot {action} {path}: {source}")]

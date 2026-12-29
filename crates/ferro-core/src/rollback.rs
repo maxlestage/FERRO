@@ -85,7 +85,11 @@ impl Ferro {
                 }
                 record
             }
-            None => self.last_undoable(None)?.ok_or(Error::NothingToRollBack)?,
+            None => {
+                let target = self.last_undoable(None)?;
+                self.nothing_beside_since(target.as_ref())?;
+                target.ok_or(Error::NothingToRollBack)?
+            }
         };
         let id = target.id;
         if !matches!(target.action.as_str(), "install" | "uninstall") {
@@ -132,7 +136,10 @@ impl Ferro {
                         RollbackAction::Restore {
                             formula: Box::new(formula),
                             registry: previous.registry,
-                            explicit: previous.explicit,
+                            // Asked for since, by its name.
+                            explicit: previous.explicit
+                                || installed
+                                    .is_some_and(|p| p.explicit && !snapshot.package.explicit),
                             signed_by: previous.signed_by,
                             replaces: Some(target.version.clone()),
                         }
@@ -168,6 +175,57 @@ impl Ferro {
             action,
             build,
         })
+    }
+
+    /// Versions kept side by side are undone by `ferro switch`. When that is what was done last,
+    /// it is not the operation before that is to be undone in its place.
+    fn nothing_beside_since(&self, target: Option<&TransactionRecord>) -> Result<(), Error> {
+        let Some(last) = self.db.history(u32::MAX)?.into_iter().find(|record| {
+            record.status == TransactionStatus::Committed
+                && record.reverted_by.is_none()
+                && record.action == "switch"
+        }) else {
+            return Ok(());
+        };
+        let before = target.map(|target| target.id).filter(|id| *id > last.id);
+        // It is the active one no more: that was undone since.
+        let active = self.db.installed(&last.package)?;
+        if before.is_some() || active.is_none_or(|active| active.version != last.version) {
+            return Ok(());
+        }
+        let kept = self.db.kept_versions(&last.package)?;
+        match kept.into_iter().next_back() {
+            Some(kept) => Err(Error::BesideSince {
+                id: last.id,
+                name: last.package,
+                version: last.version,
+                kept: kept.version,
+                before: target.map_or(String::new(), |target| {
+                    format!(
+                        "; `ferro rollback {}` undoes what was done before",
+                        target.id
+                    )
+                }),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// What the command of these operations did that undoing them leaves as it is: the versions
+    /// it made the active ones, beside the former ones.
+    pub fn left_beside(&self, undone: &[Rollback]) -> Result<Vec<(String, String)>, Error> {
+        let Some(batch) = undone.first().and_then(|rollback| rollback.target.batch) else {
+            return Ok(Vec::new());
+        };
+        let command = self.db.batch(batch)?.into_iter();
+        let switched = command.filter(|record| {
+            record.action == "switch"
+                && record.status == TransactionStatus::Committed
+                && record.reverted_by.is_none()
+        });
+        Ok(switched
+            .map(|record| (record.package, record.version))
+            .collect())
     }
 
     /// Refuses to install again what the policies refuse now.
@@ -273,16 +331,15 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<Option<InstalledPackage>, Error> {
         self.lock()?;
-        self.restore_allowed(&rollback.action, rollback.build)?;
-        let attestation = self.attest_again(rollback)?;
         let id = rollback.target.id;
+        // Another command may have ended since this was decided.
+        if self.plan_rollback(Some(id))?.action != rollback.action {
+            return Err(Error::Outdated(rollback.target.package.clone()));
+        }
+        let attestation = self.attest_again(rollback)?;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {
-                self.once_only(name)?;
-                let downloader = self.downloader()?;
-                let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-                installer.uninstall(&mut self.db, name, false, Some(id))?;
-                self.db.unpin(name)?;
+                self.remove(name, false, Some(id))?;
                 Ok(None)
             }
             RollbackAction::Restore {
@@ -330,6 +387,9 @@ impl Ferro {
                     attestation: attestation.as_deref(),
                 };
                 let package = installer.install(&mut self.db, request, progress)?;
+                drop(installer);
+                // It would go on with the version that has just left.
+                self.refresh_service_of(&package);
                 crate::withdrawn::note_here(&self.paths, &self.db, &self.registries);
                 Ok(Some(package))
             }

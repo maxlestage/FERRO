@@ -693,6 +693,10 @@ are still published. `snapshot create` names what it already knows could not be 
 nothing was kept of (Homebrew installed it, and its catalog or its tap has another version
 already), and the applications that update themselves or have no digest.
 
+Some applications have their own program write their completions for the shell, as in Homebrew: it
+runs at the installation, once for each shell, with your rights, as it would if you had typed its
+name.
+
 An installation script of an application is not undone, and the steps that Homebrew runs after an
 installation are not run again for a version that is still in the prefix, as `brew switch` did.
 

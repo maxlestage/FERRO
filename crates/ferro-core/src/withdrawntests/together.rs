@@ -83,7 +83,7 @@ fn what_a_version_beside_needs_is_not_what_was_withdrawn() {
     );
     drop(ferro);
     run(&mut world.ferro(), &commands(&note)[0]).unwrap();
-    let ferro = world.ferro();
+    let mut ferro = world.ferro();
     let left = ferro.verify(&["tool".into()], false, &mut Silent).unwrap();
     let left = left.packages[0].notes.join("\n");
     assert!(

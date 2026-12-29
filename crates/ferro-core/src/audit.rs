@@ -123,10 +123,12 @@ impl Ferro {
     /// disk and with those FERRO recorded. A change hidden in FERRO's database as
     /// well is found; one in the registry's signed formula is not possible.
     pub fn audit_deep(
-        &self,
+        &mut self,
         names: &[String],
         progress: &mut dyn ferro_installer::Progress,
     ) -> Result<Vec<Audit>, Error> {
+        // What it unpacks is among what a cleanup removes.
+        self.hold_to_look()?;
         let mut audits = self.audit(names)?;
         let downloader = self.downloader()?;
         let cache = self

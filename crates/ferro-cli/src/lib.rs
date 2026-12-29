@@ -811,6 +811,12 @@ fn own(
                 for (rollback, package) in plans.iter().zip(&restored) {
                     out.rolled_back(rollback, package.as_ref());
                 }
+                for (name, version) in ferro.left_beside(&plans)? {
+                    out.hint(&format!(
+                        "{name} {version} stays the active version: what it replaced is beside it \
+                         (`ferro list {name}`, `ferro switch {name} <version>`)."
+                    ));
+                }
             }
         }
         Command::Rollback {
@@ -1943,6 +1949,15 @@ fn environment(
 fn in_use() -> Result<std::path::PathBuf, ferro_core::Error> {
     std::env::current_exe()
         .and_then(|path| path.canonicalize())
+        // The one that was kept is run to put the other right, and not to be replaced.
+        .map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let own = name.trim_end_matches(".previous");
+            match own.is_empty() {
+                true => path.clone(),
+                false => path.with_file_name(own),
+            }
+        })
         .map_err(|source| ferro_core::Error::Io {
             action: "find",
             path: "the ferro binary in use".to_owned(),

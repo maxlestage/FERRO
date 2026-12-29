@@ -251,6 +251,23 @@ impl Manager {
         }
     }
 
+    /// Whether the file of a service, `text`, starts a program that is under `directory`. Two
+    /// FERRO can have a service of the same name: this says of which one it is.
+    pub fn starts_from(&self, text: &str, directory: &Path) -> bool {
+        let program = directory.join("x").display().to_string();
+        let program = &program[..program.len() - 1];
+        let quoted = match self {
+            Manager::Systemd { .. } => systemd_quote(program),
+            Manager::Launchd { .. } => format!("<string>{}\"", xml(program)),
+        };
+        // Without its last quote: the path goes on.
+        let start = &quoted[..quoted.len() - 1];
+        match self {
+            Manager::Systemd { .. } => text.contains(&format!("ExecStart={start}")),
+            Manager::Launchd { .. } => text.contains(start),
+        }
+    }
+
     /// The file a manager reads, for `spec`.
     pub fn render(&self, spec: &Spec) -> String {
         match self {
@@ -595,6 +612,10 @@ mod tests {
             PathBuf::from("/home/me/.config/systemd/user/ferro-web.service")
         );
         let unit = manager.render(&spec());
+        assert!(manager.starts_from(&unit, Path::new("/home/me/.ferro")));
+        for other in ["/home/me/.fer", "/home/me/other", "/home/me/.ferro/envs"] {
+            assert!(!manager.starts_from(&unit, Path::new(other)), "{other}");
+        }
         assert!(
             unit.contains(
                 r#"ExecStart="/home/me/.ferro/bin/web" "--port" "8080" "say \"hi\" 100%%""#
@@ -625,6 +646,8 @@ mod tests {
             PathBuf::from("/Users/me/Library/LaunchAgents/ferro.web.plist")
         );
         let plist = manager.render(&spec());
+        assert!(manager.starts_from(&plist, Path::new("/home/me/.ferro")));
+        assert!(!manager.starts_from(&plist, Path::new("/home/me/other")));
         assert!(plist.contains("<string>ferro.web</string>"));
         assert!(
             plist.contains("<string>say &quot;hi&quot; 100%</string>"),

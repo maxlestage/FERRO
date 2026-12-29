@@ -300,6 +300,11 @@ impl Ferro {
     /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds. One that cannot be
     /// removed stays, with the reason, and the others go all the same.
     pub fn autoremove(&mut self) -> Result<Autoremove, Error> {
+        self.autoremove_of(None)
+    }
+
+    /// The same, of these alone.
+    pub(crate) fn autoremove_of(&mut self, names: Option<&[&str]>) -> Result<Autoremove, Error> {
         let plan = self.plan_autoremove()?;
         if plan.removed.is_empty() {
             return Ok(plan);
@@ -307,7 +312,9 @@ impl Ferro {
         self.lock()?;
         // Again: another command may have ended just before.
         let mut plan = self.plan_autoremove()?;
-        for package in std::mem::take(&mut plan.removed) {
+        let wanted = |name: &str| names.is_none_or(|names| names.contains(&name));
+        let removed = std::mem::take(&mut plan.removed);
+        for package in removed.into_iter().filter(|p| wanted(&p.name)) {
             match self.uninstall(&package.name, false) {
                 Ok(package) => plan.removed.push(package),
                 Err(error) => plan.left.push(Left {

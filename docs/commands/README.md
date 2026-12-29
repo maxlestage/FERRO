@@ -1698,6 +1698,15 @@ first), when the package is pinned at another version, when another package need
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
+`ferro switch`, and what is installed beside another version, are not undone by a rollback. When one
+of them is what was done last, `ferro rollback` does not undo what came before in its place: it says
+how to go back from it (`ferro switch tool 2.0.0`), and the number of the operation before
+(`ferro rollback 1`).
+
+What was shown is what is done. If another command changed the packages while the question was being
+asked, a rollback, an installation and an upgrade stop before they change anything: ask again to see
+the new plan.
+
 For the packages and applications of [Homebrew](../homebrew/README.md#coming-back), the whole last
 command is undone, dependencies included, with or without `--all`: one of its packages alone would
 often not go with the others. What changes is shown and asked for (`--yes` accepts). What changed since,
@@ -2175,7 +2184,8 @@ A package that is no longer what was installed is kept from running until it is
 looked at, with what FERRO can do with the rights of the user: its commands are taken
 off the `PATH`, the execute permission is taken away from its files, its service is
 stopped. An incident report (the verification, what was changed, why) is written in
-`~/.ferro/quarantine/` and kept in the database; `ferro doctor` and `ferro verify`
+`~/.ferro/quarantine/` and kept in the database before anything is touched: one that is stopped
+in the middle can still be restored. `ferro doctor` and `ferro verify`
 show the packages in quarantine. It is a guard, not a prison: a copy of the program
 run by its full path, or given its permission back by the user, still runs.
 `restore` puts the commands and permissions back and says if the files still differ;
@@ -3011,7 +3021,8 @@ genuine, is about this very archive and was made by FERRO's CI
 (`.github/workflows/ci.yml` of its repository, on `dev` or `master`), verified
 offline against the roots of trust shipped in FERRO, and the binary runs here and
 says it is the version announced. The binary in use is then replaced in one step (a
-rename); the one it replaces is kept next to it as `ferro.previous`. A published
+rename); the one it replaces is kept next to it as `ferro.previous`, whose own
+`self update` puts `ferro` right again if the new one does not work. A published
 version older than this one, or the same, is not installed unless `--force`. [FERRO
 Desktop](#ferro-desktop), when it is installed, is updated with it.
 

@@ -3098,9 +3098,12 @@ fn versions_side_by_side_are_installed_switched_and_removed() {
         ferro.plan_rollback(Some(switch_id)),
         Err(Error::NotUndoable { .. })
     ));
-    // The last operation it can undo is the installation of 2.0.0, no longer active.
+    // Without a number, what goes back is said, and nothing before it is undone in its place.
+    let said = ferro.plan_rollback(None).unwrap_err().to_string();
+    assert!(said.contains("`ferro switch tool 2.0.0`"), "{said}");
+    assert!(said.contains("`ferro rollback 1`"), "{said}");
     assert!(matches!(
-        ferro.plan_rollback(None),
+        ferro.plan_rollback(Some(1)),
         Err(Error::ChangedSince { id: 1, .. })
     ));
 
@@ -3679,6 +3682,58 @@ fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
     assert!(!ferro.paths().packages().join("ghost").exists());
 }
 
+/// While someone is asked, another command can end.
+#[test]
+fn a_plan_that_is_not_true_any_more_is_not_done() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["library", "tool"], InstallOptions::default()).unwrap();
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let outdated = |done: Result<Vec<InstalledPackage>, Error>, of: &str| {
+        assert!(matches!(done, Err(Error::Outdated(name)) if name == of));
+    };
+
+    let app = [Target::parse("app").unwrap()];
+    let app = ferro.plan_install(&app, InstallOptions::default()).unwrap();
+    let upgrade = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    let back = ferro.plan_rollback_package("tool").unwrap();
+    ferro.uninstall("library", false).unwrap();
+    outdated(ferro.install(&app, &mut Silent), "library");
+
+    world.publish("tool", "3.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let newer = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    ferro.install(&newer, &mut Silent).unwrap();
+    outdated(ferro.install(&upgrade, &mut Silent), "tool");
+    ferro.rollback(&back, &mut Silent).unwrap_err();
+    assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "3.0.0");
+    // Done already by the other one.
+    let after = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    assert!(after.steps.is_empty());
+}
+
+#[test]
+fn a_rollback_does_not_leave_a_version_without_its_package() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    beside(&mut ferro, "tool@1.0.0");
+    let back = ferro.plan_rollback(None).unwrap();
+    assert!(matches!(
+        ferro.rollback(&back, &mut Silent),
+        Err(Error::KeptVersions { .. })
+    ));
+    assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "2.0.0");
+}
+
 // ----- Recovery: rollback by package and by command, snapshots, clean -----------------------
 
 #[test]
@@ -3919,6 +3974,15 @@ fn a_package_in_quarantine_cannot_run_until_restored_or_reinstalled() {
     assert_eq!(restored.commands, ["tool"]);
     assert!(ferro_platform::is_executable(&link));
     assert!(ferro.verify(&[], false, &mut Silent).unwrap().intact());
+
+    // What cannot be recorded changes nothing.
+    let reports = ferro.paths().root.join("quarantine");
+    std::fs::remove_dir_all(&reports).unwrap();
+    std::fs::write(&reports, "a file").unwrap();
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    ferro.quarantine("tool", "suspicious", &report).unwrap_err();
+    assert!(ferro_platform::is_executable(&link));
+    std::fs::remove_file(&reports).unwrap();
 
     // Installing it again ends a quarantine.
     let report = ferro.verify(&[], false, &mut Silent).unwrap();
