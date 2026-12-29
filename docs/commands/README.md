@@ -2568,7 +2568,7 @@ ferro config path
 | Setting | Default | Meaning |
 |---|---|---|
 | `download.timeout_secs` | `60` | Seconds without data before a download is given up. A server that accepts no connection within a quarter of it (15) is tried once more, not `download.retries` times. The catalog of Homebrew has less: 5 when there is one here already, which serves then with a warning, and is asked for again after 5 minutes, or by `ferro update`; else 20, and two more attempts, unless you set these two |
-| `download.retries` | `3` | How many times a failed download is tried again |
+| `download.retries` | `3` | How many times a failed download is tried again. An attempt that was cut but brought 64 KB more does not count: the next one goes on from there |
 | `download.parallel` | `4` | Packages prepared at the same time (downloaded into the cache, extracted) before installing several (1 to 16; `1`: one after the other) |
 | `download.mirror` | (empty) | [A mirror](#ferro-mirror): a directory, or an HTTPS address, without a password in it. Once it is changed, a FERRO that does not know it (0.56 and before) refuses `config.toml` |
 | `download.mirror_only` | `false` | Ask nothing but the mirror. The same goes for an older FERRO |
@@ -2947,7 +2947,7 @@ ferro completions fish > ~/.config/fish/completions/ferro.fish
 | `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL` | The `Brewfile` of `ferro brew bundle`, and the one of `--global`; [the others it follows](../homebrew/README.md#a-brewfile) |
 | `SOURCE_DATE_EPOCH` | The date `ferro sbom` writes instead of now (seconds since 1970) |
 | `NO_COLOR` | No colors |
-| `HTTPS_PROXY` | The proxy for downloads |
+| `HTTPS_PROXY` | The proxy for downloads (`http://name:password@host:port` for one that asks who you are). What it refuses, or a certificate this machine does not trust, is said at once and not tried again |
 
 ## Every command of the specification
 

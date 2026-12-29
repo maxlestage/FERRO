@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Subscriber};
+use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_subscriber::Layer;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{FilterExt, LevelFilter, filter_fn};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -67,6 +67,11 @@ pub fn listen(listener: impl Fn(&str, String) + Send + 'static) -> Listening {
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     listeners().push((number, Box::new(listener)));
     Listening(number)
+}
+
+/// Whether it is for people: what checks certificates says in its own words what FERRO says too.
+fn is_told(event: &Metadata<'_>) -> bool {
+    !event.target().starts_with("rustls_platform_verifier")
 }
 
 /// The layer that tells the listeners.
@@ -134,7 +139,7 @@ pub fn init<W: Write + 'static>(
         .with_writer(move || Unless(listeners().is_empty().then(terminal)))
         .with_target(false)
         .without_time()
-        .with_filter(LevelFilter::from_level(verbosity.level()));
+        .with_filter(LevelFilter::from_level(verbosity.level()).and(filter_fn(is_told)));
     let file = log_file
         .and_then(|path| OpenOptions::new().create(true).append(true).open(path).ok())
         .map(|file| {
@@ -146,7 +151,7 @@ pub fn init<W: Write + 'static>(
     let _ = tracing_subscriber::registry()
         .with(terminal)
         .with(file)
-        .with(Told.with_filter(LevelFilter::WARN))
+        .with(Told.with_filter(LevelFilter::WARN.and(filter_fn(is_told))))
         .try_init();
 }
 
