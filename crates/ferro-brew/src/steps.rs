@@ -41,6 +41,9 @@ pub struct Context<'a> {
     pub user: Option<String>,
     /// The user's `PATH`. The programs of the prefix come before it.
     pub path: Option<OsString>,
+    /// Its steps are those of another source than Homebrew, whose catalog is signed: they
+    /// change only the package itself, `etc` and `var`.
+    pub apart: bool,
 }
 
 impl<'a> Context<'a> {
@@ -61,7 +64,14 @@ impl<'a> Context<'a> {
             home: std::env::home_dir(),
             user,
             path: std::env::var_os("PATH"),
+            apart: false,
         }
+    }
+
+    /// The same, for the steps of another source.
+    #[must_use]
+    pub fn of_another(self, apart: bool) -> Context<'a> {
+        Context { apart, ..self }
     }
 }
 
@@ -374,6 +384,23 @@ pub fn check(steps: &[Value], linux: bool) -> Result<(), StepError> {
             action(&step).map(drop)
         };
         read().map_err(|problem| StepError {
+            step: index,
+            kind,
+            problem,
+        })?;
+    }
+    Ok(())
+}
+
+/// [`check`] for the steps of another source, before its package is there: they change nothing
+/// that is not its own.
+pub fn check_another(context: &Context<'_>, steps: &[Value]) -> Result<(), StepError> {
+    check(steps, context.linux)?;
+    let runner = Runner::new(context);
+    for (index, step) in steps.iter().enumerate() {
+        let (kind, _, step) = split(step);
+        let stays = action(&step).and_then(|action| runner.stays(&action));
+        stays.map_err(|problem| StepError {
             step: index,
             kind,
             problem,
@@ -796,7 +823,86 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// Whether a step of another source changes only what it may.
+    fn stays(&self, action: &Action) -> Attempt {
+        let (mut from, mut to, mut links) = (Vec::new(), Vec::new(), Vec::new());
+        let mut empty = None;
+        match action {
+            Action::MkdirP { path } => empty = Some(path),
+            Action::Touch { path }
+            | Action::Write { path, .. }
+            | Action::Inreplace { path, .. } => to.push(path),
+            Action::SetPermissions { paths, .. } => to.extend(paths),
+            Action::Move { source, target, .. } => {
+                links.push(source);
+                to.push(target);
+            }
+            Action::Copy { source, target, .. } => {
+                from.push((source, true));
+                to.push(target);
+            }
+            Action::Symlink { source, target, .. } => {
+                from.push((source, false));
+                links.push(target);
+            }
+            Action::Remove { paths, .. } => links.extend(paths),
+            // Shown before anything is installed.
+            Action::Run { stdout_path, .. } => to.extend(stdout_path),
+            Action::Warn { .. } => {}
+            _ => return Err("only the packages of Homebrew itself can do this".to_owned()),
+        }
+        let root = self.root();
+        let own = [
+            self.context.keg.path.clone(),
+            root.join("opt").join(&self.context.keg.name),
+            root.join("etc"),
+            root.join("var"),
+        ];
+        let within = |path: &Path, places: &[PathBuf], follows: bool| -> Attempt {
+            let refused = || format!("it would change {}, which is not its own", path.display());
+            let place = places.iter().find(|place| path.starts_with(place));
+            let place = place.ok_or_else(refused)?;
+            let real = |path: &Path| path.canonicalize().map_err(|_| refused());
+            // Of what is not there yet, nothing leads away.
+            if !present(place) {
+                return Ok(());
+            }
+            // The deepest that is there: the rest is to be made. What is itself changed is
+            // looked at through the link that it can be.
+            let skipped = usize::from(!follows && path != place);
+            let there = path.ancestors().skip(skipped).find(|above| present(above));
+            let there = real(there.unwrap_or(Path::new("/")))?;
+            let is_in = there.starts_with(real(place)?);
+            is_in.then_some(()).ok_or_else(refused)
+        };
+        // Directories where extensions go, as those of PHP: nothing there is changed.
+        if let Some(location) = empty {
+            let mut places = own.to_vec();
+            places.extend(["share", "lib"].map(|name| root.join(name)));
+            within(&self.resolve(location)?, &places, true)?;
+        }
+        for location in to {
+            for path in self.expand(location)? {
+                within(&path, &own, true)?;
+            }
+        }
+        for location in links {
+            for path in self.expand(location)? {
+                within(&path, &own, false)?;
+            }
+        }
+        for (location, follows) in from {
+            for path in self.expand(location)? {
+                within(&path, &[root.to_path_buf()], follows)?;
+            }
+        }
+        Ok(())
+    }
+
     fn perform(&mut self, action: Action) -> Attempt {
+        if self.context.apart {
+            self.stays(&action)?;
+        }
         match action {
             Action::MkdirP { path } => directory(&self.resolve(&path)?),
             Action::Touch { path } => touch(&self.resolve(&path)?),

@@ -648,3 +648,223 @@ fn what_is_compiled_is_had_when_its_source_is_in_git() {
     // Nothing says its version.
     assert!(at("revision: \"abc\"", "all").contains("version"));
 }
+
+/// `more` in the class of a small formula, and `install` in its method: what is said of it.
+fn said(more: &str, install: &str) -> String {
+    match on(Os::Linux, Arch::X86_64, "small", &small(more, install)) {
+        Ok(item) => format!("read: {:?}", package(Ok(item)).notes),
+        Err(why) => why.to_string(),
+    }
+}
+
+#[test]
+fn a_text_that_never_ends_is_refused() {
+    let doubled = format!("    s = \"xxxxxxxx\"\n{}", "    s = s + s\n".repeat(60));
+    let pushed = format!("    s = [1]\n{}", "    s = s + s\n".repeat(60));
+    for install in [
+        format!("    x = {}true", "!".repeat(200_000)),
+        format!("    x = {}1", "a = ".repeat(50_000)),
+        format!("    x = {}", "\"a\" ".repeat(100_000)),
+        format!("    x = {}1", "true ? 1 : ".repeat(50_000)),
+        format!("    x = {}", "(".repeat(50_000)),
+        format!("    x = \"a\"{}", ".to_s".repeat(100_000)),
+        format!("    x = 1{}", " + 1".repeat(100_000)),
+        doubled,
+        pushed,
+        "    s = \"a\"\n    (1..99).each { |x| s = s.gsub(\"a\", \"aaaaaaaaaaaaaaaaaaaa\") }"
+            .into(),
+    ] {
+        let start = std::time::Instant::now();
+        // Either it is refused, or it is quickly done.
+        let _ = said("", &format!("{install}\n    bin.install \"small\""));
+        assert!(start.elapsed().as_secs() < 20, "{}", &install[..40]);
+    }
+}
+
+#[test]
+fn a_return_leaves_the_whole_method() {
+    let dir = TempDir::new("elsewhere-return");
+    let entries = [
+        Entry::bin("small", "#!/bin/sh\n"),
+        Entry::file("other", "text"),
+    ];
+    for block in ["on_linux do", "if OS.linux?", "[1, 2].each do |x|"] {
+        let install = format!(
+            "    bin.install \"small\"\n    {block}\n      return\n    end\n    share.install \"other\""
+        );
+        let keg = made(&dir, "", &install, &entries).unwrap();
+        assert!(keg.join("bin/small").exists(), "{block}");
+        assert!(!keg.join("share").exists(), "{block}");
+    }
+    // Only its own.
+    let more = "  def early\n    on_linux do\n      return 1\n    end\n    2\n  end";
+    let install = "    early\n    bin.install \"small\"";
+    assert!(
+        made(&dir, more, install, &entries)
+            .unwrap()
+            .join("bin/small")
+            .exists()
+    );
+}
+
+#[test]
+fn links_modes_and_what_is_left_alone_are_those_of_ruby() {
+    let dir = TempDir::new("elsewhere-links");
+    let entries = [
+        Entry::bin("small", "#!/bin/sh\n"),
+        Entry::bin("tool", "#!/bin/sh\n"),
+        Entry::file("lib/x.la", "archive"),
+    ];
+    let install = "    bin.install \"small\"\n    libexec.install \"tool\"\n    \
+                   lib.install \"lib/x.la\"\n    ln_s libexec/\"tool\", bin\n    \
+                   chmod \"u+w\", bin/\"small\"";
+    let keg = made(&dir, "", install, &entries).unwrap();
+    // In the directory, not in its place.
+    assert_eq!(
+        std::fs::read_link(keg.join("bin/tool")).unwrap(),
+        Path::new("../libexec/tool")
+    );
+    let mode = std::fs::metadata(keg.join("bin/small")).unwrap();
+    assert_ne!(mode.permissions().mode() & 0o111, 0);
+    assert!(!keg.join("lib/x.la").exists());
+    let keg = made(&dir, "  skip_clean \"lib/x.la\"", install, &entries).unwrap();
+    assert!(keg.join("lib/x.la").exists());
+    let keg = made(&dir, "  skip_clean :la", install, &entries).unwrap();
+    assert!(keg.join("lib/x.la").exists());
+}
+
+#[test]
+fn what_it_runs_is_said_and_what_it_cannot_do_is_known_before() {
+    let steps = |step: &str| format!("  post_install_steps do\n    {step}\n  end");
+    let install = "    bin.install \"small\"";
+    let run = said(&steps("run \"/usr/bin/touch\", args: [\"a b\"]"), install);
+    assert!(run.contains("runs `/usr/bin/touch"), "{run}");
+    let own = said(
+        &steps("run \"small\", base: :bin, args: [\"init\"]"),
+        install,
+    );
+    assert!(own.contains("runs its own `small`"), "{own}");
+
+    // Refused before anything is downloaded.
+    let platform = Platform {
+        os: Os::Linux,
+        arch: Arch::X86_64,
+    };
+    let tag = Tag::of(platform, None).unwrap();
+    let prefix = Prefix::new(Path::new("/nowhere/brew"));
+    let system = System {
+        tag: &tag,
+        prefix: &prefix,
+        avx2: true,
+        macos: None,
+        tap: None,
+    };
+    let refused = |step: &str| {
+        let text = small(&steps(step), install);
+        let package = package(read("small", &text, &system));
+        let formula = &package.formula;
+        let system = crate::plan::System {
+            tag: &tag,
+            prefix: &prefix,
+            today: "2026-12-29",
+            command_line_tools: true,
+            held: std::collections::HashMap::new(),
+            needs: crate::runtime::Needs::default(),
+        };
+        refusal(formula, &package.source, &system).map(|error| error.to_string())
+    };
+    for (step, passes) in [
+        ("mkdir_p \"small\", base: :var", true),
+        (
+            "mkdir_p \"lib/small/extensions\", base: :homebrew_prefix",
+            true,
+        ),
+        ("mkdir_p \"small\", base: :home", false),
+        ("mkdir_p \"Cellar/other\", base: :homebrew_prefix", false),
+        ("remove \"/etc/hosts\"", false),
+        ("write \".profile\", \"x\", base: :home", false),
+        ("run \"/usr/bin/touch\", sudo: true", false),
+    ] {
+        let why = refused(step);
+        assert_eq!(why.is_none(), passes, "{step}: {why:?}");
+    }
+}
+
+#[test]
+fn a_compiled_package_that_says_nothing_is_for_the_usual_place() {
+    let digest = "b".repeat(64);
+    let bottle = format!(
+        "  bottle do\n    root_url \"https://ghcr.io/v2/acme/tools\"\n    \
+         sha256 arm64_tahoe: \"{digest}\"\n    sha256 x86_64_linux: \"{digest}\"\n  end"
+    );
+    let text = small(&bottle, "    system \"make\"");
+    for (os, arch, cellar) in [
+        (Os::Macos, Arch::Aarch64, "/opt/homebrew/Cellar"),
+        (Os::Linux, Arch::X86_64, "/home/linuxbrew/.linuxbrew/Cellar"),
+    ] {
+        let package = package(on(os, arch, "small", &text));
+        assert_eq!(package.formula.bottle.unwrap().cellar, cellar);
+    }
+}
+
+#[test]
+fn versions_are_compared_as_ruby_does() {
+    let mac = |condition: &str| {
+        let install = format!("    odie \"no\" if {condition}\n    bin.install \"small\"");
+        on(Os::Macos, Arch::Aarch64, "small", &small("", &install)).is_err()
+    };
+    // Of macOS 26, only the first number is compared.
+    assert!(mac("MacOS.version >= \"13.3\""));
+    assert!(mac("MacOS.version >= 26"));
+    assert!(mac("MacOS.version == 26"));
+    assert!(!mac("MacOS.version == \"15\""));
+    assert!(mac("MacOS.version == :tahoe"));
+    assert!(!mac("MacOS.version < \"26\""));
+}
+
+#[test]
+fn a_directory_that_is_a_link_is_not_followed_out() {
+    let dir = TempDir::new("elsewhere-out");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious"), "mine").unwrap();
+    let entries = [
+        Entry::bin("small", "#!/bin/sh\n"),
+        Entry::symlink("away", outside.to_str().unwrap()),
+        Entry::symlink(".brew", outside.to_str().unwrap()),
+    ];
+    let install = "    bin.install \"small\"\n    libexec.mkpath\n    prefix.install \"away\" => \"libexec\"\n    \
+                   prefix.install \".brew\"";
+    let _ = made(&dir, "", install, &entries);
+    assert_eq!(
+        std::fs::read_to_string(outside.join("precious")).unwrap(),
+        "mine"
+    );
+    assert_eq!(files_in(&outside).len(), 1);
+}
+
+#[test]
+fn what_a_cask_does_for_each_file_is_not_passed_over() {
+    let cask = |more: &str| {
+        let text = format!(
+            "cask \"viewer\" do\n  version \"1\"\n  sha256 \"{}\"\n  \
+             url \"https://example.com/v.zip\"\n  name \"Viewer\"\n  app \"Viewer.app\"\n{more}\nend\n",
+            "d".repeat(64)
+        );
+        on(Os::Macos, Arch::Aarch64, "viewer", &text)
+    };
+    let each = "  postflight do\n    Dir[\"#{staged_path}/*\"].each do |file|\n      \
+                set_permissions file, \"0755\"\n    end\n  end";
+    let why = cask(each).unwrap_err().to_string();
+    assert!(why.contains("for each of the files"), "{why}");
+    // It is installed all the same, and what is not done is said.
+    let after =
+        "  uninstall_postflight do\n    system_command \"/usr/bin/killall\", args: [\"x\"]\n  end";
+    match cask(after).unwrap() {
+        Item::Application(cask) => {
+            let said = cask.caveats.unwrap_or_default();
+            assert!(said.contains("uninstall_postflight"), "{said}");
+        }
+        Item::Package(package) => panic!("{package:?}"),
+    }
+}

@@ -52,6 +52,8 @@ pub(crate) struct Wanted {
     here: bool,
     /// Its tap said that this is its name now.
     renamed: bool,
+    /// It is what another name leads to: not one more name.
+    aliased: bool,
 }
 
 impl Wanted {
@@ -62,6 +64,7 @@ impl Wanted {
             from: None,
             here: false,
             renamed: false,
+            aliased: false,
         }
     }
 
@@ -72,6 +75,7 @@ impl Wanted {
             from: here.receipt.formula_file().map(str::to_owned),
             here: true,
             renamed: false,
+            aliased: false,
         }
     }
 
@@ -257,7 +261,7 @@ impl Ferro {
         let mut paths: Vec<String> = sorts.into_iter().flat_map(files_of).collect();
         // Another name of a formula is a link to its file, which GitHub gives as a text.
         let alias = format!("Aliases/{name}");
-        paths.extend(formulas.then(|| alias.clone()));
+        paths.extend((formulas && !wanted.aliased).then(|| alias.clone()));
         let addresses = paths.iter().map(|path| {
             format!(
                 "{base}/{repository}/HEAD/{}",
@@ -320,7 +324,11 @@ impl Ferro {
                 let why = "the link that has this name leads nowhere".to_owned();
                 return Err(wanted.refused(why).into());
             };
-            let file = self.brew_tap_file(&Wanted::new(tap, target), Some(Sort::Formula))?;
+            let target = Wanted {
+                aliased: true,
+                ..Wanted::new(tap, target)
+            };
+            let file = self.brew_tap_file(&target, Some(Sort::Formula))?;
             files().insert(key, (Instant::now(), Ok(file.clone())));
             return Ok(file);
         }
@@ -666,6 +674,7 @@ impl Ferro {
                 Wanted {
                     here: true,
                     renamed: false,
+                    aliased: false,
                     ..Wanted::new(tap, &here.token)
                 }
             }

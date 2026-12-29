@@ -39,6 +39,7 @@ fn formula<'a>(context: &Context<'a>, keg: &'a Keg) -> steps::Context<'a> {
         home: Some(context.home.to_path_buf()),
         user: Some(context.user.to_owned()),
         path: std::env::var_os("PATH"),
+        apart: false,
     }
 }
 

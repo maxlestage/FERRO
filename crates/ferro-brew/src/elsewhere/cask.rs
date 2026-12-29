@@ -35,12 +35,7 @@ enum Place {
 }
 
 /// What a cask has that is of no use here.
-const ASIDE: [&str; 4] = [
-    "autobump!",
-    "livecheck",
-    "no_autobump!",
-    "uninstall_postflight",
-];
+const ASIDE: [&str; 3] = ["autobump!", "livecheck", "no_autobump!"];
 
 /// Reads the cask of `code`.
 pub(super) fn read(token: &str, code: &Code<'_>, system: &System<'_>) -> Answer<CaskEntry> {
@@ -354,6 +349,12 @@ impl Reader<'_> {
                 self.steps(call.name, steps.made);
             }
             word if ASIDE.contains(&word) => {}
+            // It is for the day it is removed: said now, when one can still do without.
+            "uninstall_postflight" => self.caveats.push(
+                "What its file does once it is removed (`uninstall_postflight`) is code that \
+                 only Homebrew can run: FERRO will not do it."
+                    .to_owned(),
+            ),
             "uninstall" | "zap" if given == [Value::Symbol("not_required".to_owned())] => {}
             "odie" | "raise" => {
                 return Err(Refusal::said(
@@ -523,7 +524,12 @@ impl Words for Reader<'_> {
         match (on, call.name, call.args.as_slice()) {
             // As with Homebrew, which reads the file before anything is unpacked: there are
             // none.
-            (Value::Files { .. }, "each", []) if call.block.is_some() => Ok(Some(Value::Nil)),
+            (Value::Files { .. }, "each", []) if call.block.is_some() => match self.place {
+                Place::Flight => Err(Refusal::said(
+                    "it does something for each of the files that are there then",
+                )),
+                _ => Ok(Some(Value::Nil)),
+            },
             (Value::Constant(dir), "home", []) if dir == "Dir" => {
                 Ok(Some(Value::Path("~".to_owned())))
             }

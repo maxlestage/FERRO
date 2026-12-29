@@ -4,6 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Far more than any package needs: a pattern can be of anybody.
+const LONGEST: usize = 8 * 1024;
+const MOST: usize = 4096;
+
 const SPECIAL: [char; 6] = ['*', '?', '[', '{', '}', '\\'];
 
 /// Whether `text` is a pattern, not only a path.
@@ -27,7 +31,11 @@ pub(crate) fn escape(text: &str) -> String {
 /// alternatives. Links to directories are not followed by `**`.
 pub(crate) fn glob(pattern: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for alternative in braces(pattern) {
+    let mut alternatives = Vec::new();
+    if pattern.len() <= LONGEST {
+        braces(pattern, &mut alternatives);
+    }
+    for alternative in alternatives {
         let parts: Vec<&str> = alternative.split('/').filter(|p| !p.is_empty()).collect();
         let mut matches = Vec::new();
         walk(Path::new("/"), &parts, &mut matches);
@@ -42,7 +50,10 @@ pub(crate) fn glob(pattern: &str) -> Vec<PathBuf> {
 }
 
 /// `a{b,c}d` as `abd` and `acd`. A brace that is not closed is an ordinary character.
-fn braces(pattern: &str) -> Vec<String> {
+fn braces(pattern: &str, found: &mut Vec<String>) {
+    if found.len() == MOST {
+        return;
+    }
     let (mut depth, mut start, mut cuts) = (0_u32, 0, Vec::new());
     let mut chars = pattern.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -60,23 +71,18 @@ fn braces(pattern: &str) -> Vec<String> {
             ',' if depth == 1 => cuts.push(at),
             '}' if depth == 1 => {
                 cuts.push(at);
-                return cuts
-                    .windows(2)
-                    .flat_map(|cut| {
-                        let middle = &pattern[cut[0] + 1..cut[1]];
-                        braces(&format!(
-                            "{}{middle}{}",
-                            &pattern[..start],
-                            &pattern[at + 1..]
-                        ))
-                    })
-                    .collect();
+                for cut in cuts.windows(2) {
+                    let middle = &pattern[cut[0] + 1..cut[1]];
+                    let one = format!("{}{middle}{}", &pattern[..start], &pattern[at + 1..]);
+                    braces(&one, found);
+                }
+                return;
             }
             '}' if depth > 1 => depth -= 1,
             _ => {}
         }
     }
-    vec![pattern.to_owned()]
+    found.push(pattern.to_owned());
 }
 
 fn walk(directory: &Path, parts: &[&str], found: &mut Vec<PathBuf>) {
@@ -129,24 +135,43 @@ fn entries(directory: &Path) -> Vec<(PathBuf, String)> {
 
 /// Whether a name matches one part of a pattern.
 fn matches(pattern: &[char], name: &[char]) -> bool {
+    matched(pattern, name) == Some(true)
+}
+
+/// `None`: the name is too short for what comes after a `*`, which can take nothing more then.
+/// Without it, a pattern of many stars would never end.
+fn matched(pattern: &[char], name: &[char]) -> Option<bool> {
     let Some((first, rest)) = pattern.split_first() else {
-        return name.is_empty();
+        return Some(name.is_empty());
     };
-    match first {
-        '*' => (0..=name.len()).any(|at| matches(rest, &name[at..])),
-        '?' => !name.is_empty() && matches(rest, &name[1..]),
+    let next = match first {
+        '*' => {
+            for at in 0..=name.len() {
+                match matched(rest, &name[at..]) {
+                    Some(false) => {}
+                    done => return done,
+                }
+            }
+            return None;
+        }
+        _ if name.is_empty() => return None,
+        '?' => Some((rest, &name[1..])),
         '[' => match (name.split_first(), class(rest)) {
-            (Some((c, name)), Some((set, rest))) => set(*c) && matches(rest, name),
-            (Some((c, name)), None) => *c == '[' && matches(rest, name),
-            (None, _) => false,
+            (Some((c, name)), Some((set, rest))) => set(*c).then_some((rest, name)),
+            (Some((c, name)), None) => (*c == '[').then_some((rest, name)),
+            (None, _) => None,
         },
         first => {
             let (literal, rest) = match (first, rest.split_first()) {
                 ('\\', Some((escaped, rest))) => (escaped, rest),
                 _ => (first, rest),
             };
-            name.first() == Some(literal) && matches(rest, &name[1..])
+            (name.first() == Some(literal)).then(|| (rest, &name[1..]))
         }
+    };
+    match next {
+        Some((pattern, name)) => matched(pattern, name),
+        None => Some(false),
     }
 }
 
@@ -183,6 +208,24 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
+
+    #[test]
+    fn a_pattern_that_never_ends_is_soon_given_up() {
+        let start = std::time::Instant::now();
+        let name: Vec<char> = "a".repeat(200).chars().collect();
+        let stars: Vec<char> = format!("{}b", "*a".repeat(60)).chars().collect();
+        assert!(!matches(&stars, &name));
+        let mut found = Vec::new();
+        braces(&"{a,b}".repeat(60), &mut found);
+        assert_eq!(found.len(), MOST);
+        assert!(start.elapsed().as_secs() < 10);
+        let is = |pattern: &str, name: &str| {
+            let chars = |text: &str| text.chars().collect::<Vec<char>>();
+            matches(&chars(pattern), &chars(name))
+        };
+        assert!(is("*a*b", "xaxxb") && is("*", "") && is("a*", "a") && is("*[0-9]?", "x1y"));
+        assert!(!is("*a*b", "xaxx") && !is("?", "") && !is("[a]", "") && !is("a", "ab"));
+    }
 
     #[test]
     fn patterns_find_what_ruby_finds() {

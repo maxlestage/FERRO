@@ -126,6 +126,11 @@ pub enum Action {
         then: Vec<Action>,
         otherwise: Vec<Action>,
     },
+    /// What is not looked at in the end, or, without a path, the archives of Libtool: it stays
+    /// as its authors made it.
+    Untouched {
+        path: Option<String>,
+    },
     /// What cannot be done, when it comes to that.
     Stop {
         why: String,
@@ -157,7 +162,12 @@ pub fn make(name: &str, actions: &[Action], build: &Path, keg: &Path) -> Result<
         maker.perform(action).map_err(refused)?;
     }
     maker.texts_of_its_authors().map_err(refused)?;
-    tidy(keg, keg).map_err(refused)?;
+    let untouched = actions.iter().filter_map(|action| match action {
+        Action::Untouched { path } => Some(path.as_ref().map(|path| normalize(&keg.join(path)))),
+        _ => None,
+    });
+    let untouched: Vec<Option<PathBuf>> = untouched.collect();
+    tidy(keg, keg, &untouched).map_err(refused)?;
     Ok(())
 }
 
@@ -274,9 +284,17 @@ impl Maker {
             }
             Action::Link { from, to, name } => {
                 let to = self.directory(to)?;
-                let link = |target: &Path, own: Option<&str>| -> Attempt {
+                // In a directory that is there: `ln_s libexec/"x", bin`.
+                let at = |own: Option<&str>| -> Attempt<PathBuf> {
                     let name = name.as_deref().or(own).ok_or("a link has no name")?;
-                    let link = to.join(name);
+                    let link = normalize(&to.join(name));
+                    self.check(&link)?;
+                    match crate::fs::is_real_dir(&link) {
+                        true => Ok(link.join(own.ok_or("a link has no name")?)),
+                        false => Ok(link),
+                    }
+                };
+                let link = |target: &Path, link: PathBuf| -> Attempt {
                     self.check(&link)?;
                     if let Some(parent) = link.parent() {
                         fs::create_dir_all(parent).map_err(because("create", parent))?;
@@ -286,14 +304,14 @@ impl Maker {
                 };
                 let last = |path: &str| path.rsplit('/').next().map(str::to_owned);
                 match from {
-                    Target::Beside(path) => link(Path::new(path), last(path).as_deref())?,
-                    Target::Elsewhere(path) => link(Path::new(path), last(path).as_deref())?,
+                    Target::Beside(path) | Target::Elsewhere(path) => {
+                        link(Path::new(path), at(last(path).as_deref())?)?;
+                    }
                     Target::Own(files) => {
-                        let from = to.join(name.as_deref().unwrap_or("x"));
-                        let from = from.parent().unwrap_or(&to);
                         for file in self.find(files)? {
-                            let own = file.file_name().and_then(|n| n.to_str());
-                            link(&relative(from, &file), own)?;
+                            let place = at(file.file_name().and_then(|n| n.to_str()))?;
+                            let from = place.parent().unwrap_or(&to);
+                            link(&relative(from, &file), place)?;
                         }
                     }
                 }
@@ -408,6 +426,7 @@ impl Maker {
                     self.perform(action)?;
                 }
             }
+            Action::Untouched { .. } => {}
             Action::Stop { why } => return Err(why.clone()),
         }
         Ok(())
@@ -457,7 +476,8 @@ fn take(from: &Path, to: &Path, keep: bool) -> Attempt {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(because("create", parent))?;
     }
-    if to.is_dir() && from.is_dir() && !to.is_symlink() {
+    // Not through a link, which can lead anywhere: it is itself what is moved.
+    if crate::fs::is_real_dir(to) && crate::fs::is_real_dir(from) {
         // `prefix.install Dir["*"]` after something was put in `bin`.
         for entry in fs::read_dir(from).map_err(because("read", from))? {
             let entry = entry.map_err(because("read", from))?;
@@ -498,7 +518,7 @@ const OF_PERL: [&str; 2] = ["perllocal.pod", ".packlist"];
 /// What Homebrew does to every package it does not take ready-made: nothing can be written in
 /// `bin`, `sbin` and `lib`, where programs can be run; no directory is empty and no link leads
 /// nowhere, but in `libexec`, which is the program's own.
-fn tidy(keg: &Path, directory: &Path) -> Attempt {
+fn tidy(keg: &Path, directory: &Path, untouched: &[Option<PathBuf>]) -> Attempt {
     let within = |names: &[&str]| {
         names
             .iter()
@@ -508,6 +528,11 @@ fn tidy(keg: &Path, directory: &Path) -> Attempt {
     for entry in fs::read_dir(directory).map_err(because("read", directory))? {
         let path = entry.map_err(because("read", directory))?.path();
         let kind = fs::symlink_metadata(&path).map_err(because("read", &path))?;
+        let is_archive = path.extension().is_some_and(|e| e == "la");
+        let stays = |one: &Option<PathBuf>| one.as_ref().map_or(is_archive, |one| *one == path);
+        if untouched.iter().any(stays) {
+            continue;
+        }
         if kind.is_symlink() {
             // An absolute one leads to where the package will be, or out of it.
             let leads = fs::read_link(&path).map_err(because("read", &path))?;
@@ -521,7 +546,7 @@ fn tidy(keg: &Path, directory: &Path) -> Attempt {
             }
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
                 .map_err(because("write", &path))?;
-            tidy(keg, &path)?;
+            tidy(keg, &path, untouched)?;
             if !own && path != keg.join("libexec") {
                 // Fails, as it must, when something is in it.
                 let _ = fs::remove_dir(&path);

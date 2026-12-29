@@ -14,6 +14,8 @@ const STEPS: u32 = 20_000;
 const DEEPEST: usize = 40;
 /// The longest text that is made.
 const LONGEST: usize = 1024 * 1024;
+/// All that is made, one thing after the other.
+const HEAVIEST: usize = 128 * LONGEST;
 
 pub(super) type Answer<T> = Result<T, Refusal>;
 
@@ -89,6 +91,12 @@ pub(super) struct Run<'s> {
     methods: HashMap<String, (Vec<String>, Span)>,
     steps: u32,
     depth: usize,
+    /// How much was made until now.
+    made: usize,
+    /// The blocks of the method that is being done, one in the other, and whether one of them
+    /// ended it (`return`).
+    blocks: usize,
+    leaves: bool,
 }
 
 /// What a block comes to, and whether it said so (`return`).
@@ -146,6 +154,9 @@ impl<'s> Run<'s> {
             methods: HashMap::new(),
             steps: 0,
             depth: 0,
+            made: 0,
+            blocks: 0,
+            leaves: false,
         }
     }
 
@@ -168,7 +179,41 @@ impl<'s> Run<'s> {
 
     /// Does what a block says; what it comes to is what its last statement does.
     pub fn block(&mut self, code: &Code<'_>, words: &mut dyn Words, inside: Span) -> Answer<Value> {
-        Ok(self.run(code, words, inside)?.0)
+        self.blocks += 1;
+        let done = self.run(code, words, inside);
+        self.blocks -= 1;
+        let (value, returns) = done?;
+        // From a block, it is the whole method that is left.
+        self.leaves = returns && self.blocks > 0;
+        Ok(value)
+    }
+
+    /// As deep as anything can be in another.
+    fn deeper<T>(&mut self, does: impl FnOnce(&mut Self) -> Answer<T>) -> Answer<T> {
+        self.depth += 1;
+        if self.depth > DEEPEST * 4 {
+            return Err(Refusal::said("it never ends"));
+        }
+        let done = does(self);
+        self.depth -= 1;
+        done
+    }
+
+    /// Adds what was made to the rest.
+    fn weigh(&mut self, value: &Value) -> Answer<()> {
+        fn weight(value: &Value) -> usize {
+            match value {
+                Value::Text(text) | Value::Path(text) | Value::Version(text) => text.len() + 1,
+                Value::List(items) => items.iter().map(weight).sum::<usize>() + 1,
+                Value::Map(items) => items.iter().map(|(k, v)| weight(k) + weight(v)).sum(),
+                _ => 1,
+            }
+        }
+        self.made += weight(value);
+        match self.made > HEAVIEST {
+            true => Err(Refusal::said("it writes a text without end")),
+            false => Ok(()),
+        }
     }
 
     fn run(&mut self, code: &Code<'_>, words: &mut dyn Words, inside: Span) -> Answer<Ended> {
@@ -179,7 +224,7 @@ impl<'s> Run<'s> {
             let (value, returns) = self
                 .statement(code, words, statement)
                 .map_err(|refusal| refusal.at(line))?;
-            if returns {
+            if returns || self.leaves {
                 return Ok((value, true));
             }
             last = value;
@@ -194,6 +239,16 @@ impl<'s> Run<'s> {
 
     /// The first branch whose condition holds. `wanted`: the first one is an `if`.
     fn branches(
+        &mut self,
+        code: &Code<'_>,
+        words: &mut dyn Words,
+        branches: &[Branch],
+        wanted: bool,
+    ) -> Answer<Ended> {
+        self.deeper(|run| run.branch(code, words, branches, wanted))
+    }
+
+    fn branch(
         &mut self,
         code: &Code<'_>,
         words: &mut dyn Words,
@@ -237,6 +292,7 @@ impl<'s> Run<'s> {
                 false => Fork::Otherwise,
             })?;
             let done = way(self, words, first);
+            self.leaves = false;
             let depends = || Refusal::said("it looks at the files that are there to decide");
             let done = match done {
                 Ok((_, true)) => Err(depends()),
@@ -293,6 +349,10 @@ impl<'s> Run<'s> {
     }
 
     fn statement(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Ended> {
+        self.deeper(|run| run.stated(code, words, of))
+    }
+
+    fn stated(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Ended> {
         use crate::tapversion::tokens::What;
         let first = code.what(of.from);
         let whole = |at: usize| code.closed(at) == Some(of.to - 1);
@@ -304,6 +364,10 @@ impl<'s> Run<'s> {
             What::Word("case") if whole(of.from) => return self.case(code, words, of.from),
             What::Word("begin") if whole(of.from) => {
                 return self.run(code, words, code.begun(of.from)?);
+            }
+            // A method is kept by its place in the file.
+            What::Word("def") if !std::ptr::addr_eq(code, self.file) => {
+                return Err(Refusal::word("def"));
             }
             What::Word("def") => {
                 self.note_method(code, of);
@@ -409,13 +473,9 @@ impl<'s> Run<'s> {
 
     pub fn value(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
         self.step()?;
-        self.depth += 1;
-        if self.depth > DEEPEST * 4 {
-            return Err(Refusal::said("it never ends"));
-        }
-        let value = self.valued(code, words, of);
-        self.depth -= 1;
-        value
+        let value = self.deeper(|run| run.valued(code, words, of))?;
+        self.weigh(&value)?;
+        Ok(value)
     }
 
     fn valued(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
@@ -556,6 +616,13 @@ impl<'s> Run<'s> {
                 "`{operator}` is not between two things known here"
             ))
         };
+        // Whether they are the same is not known here.
+        if matches!((operator, &left), ("==" | "!=", Macos(_)))
+            && right != Value::Nil
+            && self.compare(&left, &right).is_none()
+        {
+            return Err(odd());
+        }
         Ok(match (operator, left, right) {
             ("==", left, right) => Value::Bool(
                 self.compare(&left, &right)
@@ -599,10 +666,13 @@ impl<'s> Run<'s> {
         use Value::{Macos, Number, Symbol, Text, Version};
         match (left, right) {
             (Macos(here), Symbol(name)) => Some(here.cmp(&tag::macos_major(name)?)),
-            (Macos(here), Text(text)) => {
-                let major = text.split('.').next()?.parse().ok()?;
-                Some(here.cmp(&major))
+            // It is without what follows, as for Homebrew: 13 comes before 13.3.
+            (Macos(here), Text(text) | Version(text)) => {
+                text.split('.').next()?.parse::<u32>().ok()?;
+                Some(version::compare(&here.to_string(), text))
             }
+            (Macos(here), Number(number)) => Some(i64::from(*here).cmp(number)),
+            (Version(left), Number(right)) => Some(version::compare(left, &right.to_string())),
             (Number(left), Number(right)) => Some(left.cmp(right)),
             (Version(left), Version(right) | Text(right)) => Some(version::compare(left, right)),
             _ => None,
@@ -681,7 +751,10 @@ impl<'s> Run<'s> {
             .collect();
         names.extend(params.into_iter().zip(args));
         self.names.push(names);
+        let blocks = std::mem::take(&mut self.blocks);
         let value = self.run(self.file, words, inside);
+        self.blocks = blocks;
+        self.leaves = false;
         self.names.pop();
         Ok(value?.0)
     }
@@ -747,6 +820,11 @@ impl<'s> Run<'s> {
             (Text(text) | Version(text), "to_sym", []) => Value::Symbol(text.clone()),
             (Text(text) | Version(text), method, [Value::Pattern(pattern), rest @ ..]) => {
                 let pattern = regex(pattern)?;
+                if let ("sub" | "gsub", [with]) = (method, rest)
+                    && (text.len() + 1).saturating_mul(words_of(with)?.len()) > LONGEST
+                {
+                    return Err(Refusal::said("it writes a text without end"));
+                }
                 match (method, rest) {
                     ("sub", [with]) => Text(
                         pattern
@@ -791,6 +869,9 @@ impl<'s> Run<'s> {
                 for item in items.clone() {
                     self.step()?;
                     self.each(code, words, block, vec![item])?;
+                    if self.leaves {
+                        break;
+                    }
                 }
                 on
             }
@@ -799,6 +880,9 @@ impl<'s> Run<'s> {
                 for (key, value) in items.clone() {
                     self.step()?;
                     self.each(code, words, block, vec![key, value])?;
+                    if self.leaves {
+                        break;
+                    }
                 }
                 on
             }
@@ -830,8 +914,17 @@ impl<'s> Run<'s> {
                             [between] => words_of(between)?,
                             _ => return Err(unknown()),
                         };
-                        let items = items.iter().map(Value::text);
-                        Text(items.collect::<Answer<Vec<_>>>()?.join(&between))
+                        let mut text = String::new();
+                        for (at, item) in items.iter().enumerate() {
+                            if at > 0 {
+                                text.push_str(&between);
+                            }
+                            text.push_str(&item.text()?);
+                            if text.len() > LONGEST {
+                                return Err(Refusal::said("it writes a text without end"));
+                            }
+                        }
+                        Text(text)
                     }
                     _ => return Err(unknown()),
                 }

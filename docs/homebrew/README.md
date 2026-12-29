@@ -787,9 +787,14 @@ that it does not follow. Nothing is guessed.
   Homebrew lists it, upgrades it and removes it like its own.
 - **Its completions for the shell** are there when its archive has them. When its formula runs the
   program to make them, FERRO does not run it, and says so.
-- **What its formula does after** (`post_install`, `postflight`) follows
-  the same rules as for Homebrew's own; the programs a
-  vendor's cask runs are shown, and wait for your yes.
+- **What its formula does after** (`post_install`, `post_install_steps`) changes only what is its
+  own: the package, `etc` and `var`. A formula that would write elsewhere is refused before anything
+  is downloaded, and a link that its archive carries leads nowhere out of there. Homebrew's own
+  formulas come from a signed catalog; these do not. The commands that it runs are shown before
+  you say yes: its own programs by name, the others with all that they are given.
+- **What a cask does after** (`postflight`) follows the same rules as for Homebrew's own; the
+  programs that it runs are shown, and wait for your yes. What it would do once it is removed, in
+  code that only Homebrew can run, is not done: FERRO says so when it installs it.
 - **When its tap renamed it**, the former name gives the new one. When the tap left it to Homebrew,
   to another tap, or has it as an application now, FERRO says which one to install; for one that is
   installed, `ferro outdated` and `ferro upgrade` say how to go on with it.

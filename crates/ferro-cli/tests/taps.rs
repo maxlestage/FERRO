@@ -957,6 +957,10 @@ fn a_package_of_another_tap_is_installed_by_its_full_name() {
     };
     let none = "github.com/acme/homebrew-tools has no public file of this name";
     fails("install acme/tools/none", none);
+    // Names that lead to one another.
+    world.in_tap("Aliases/here", "../Aliases/there.rb");
+    world.in_tap("Aliases/there", "../Aliases/here.rb");
+    assert_ne!(world.ferro("install acme/tools/here").code, Some(0));
     fails("info acme/tools/none", none);
     fails(
         "install acme/tools/computed",

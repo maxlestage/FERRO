@@ -5,7 +5,7 @@ use serde_json::{Map, Value as Json, json};
 use super::eval::{Answer, Called, Fork, Run, Value, Words, joined};
 use super::keg::{Action, Files, Only, Spot, Target, exec_script};
 use super::needs;
-use super::steps::{Bases, Steps};
+use super::steps::{Bases, Command, Steps};
 use super::syntax::{Code, Span};
 use super::{
     BUILD, Package, Refusal, Source, System, address, digest, one_text, published, retired,
@@ -60,6 +60,10 @@ struct Reader<'s> {
     within: Vec<String>,
     /// Its formula had the program write its completions, which is not done here.
     unmade: bool,
+    /// The programs of its own that its formula runs once it is installed.
+    runs: Vec<String>,
+    /// What it asks to leave as it is.
+    untouched: Vec<Action>,
     /// What is done before a condition, and when it holds.
     forks: Vec<(Vec<Action>, Vec<Action>)>,
 }
@@ -78,7 +82,7 @@ struct Bottle {
 }
 
 /// What a formula has that is of no use here.
-const ASIDE: [&str; 22] = [
+const ASIDE: [&str; 21] = [
     "autobump!",
     "compatibility_version",
     "cxxstdlib_check",
@@ -97,11 +101,41 @@ const ASIDE: [&str; 22] = [
     "plist_options",
     "pypi_packages",
     "resource",
-    "skip_clean",
     "stable!",
     "test",
     "allow_network_access!",
 ];
+
+/// Where a compiled package was made for, when it does not say: the usual place of its system.
+fn usual_cellar(tag: &str) -> String {
+    let root = match tag {
+        _ if tag.ends_with("_linux") => "/home/linuxbrew/.linuxbrew",
+        _ if tag.starts_with("arm64_") => "/opt/homebrew",
+        _ => "/usr/local",
+    };
+    format!("{root}/Cellar")
+}
+
+/// Whether `chmod` makes programs of files, or no longer (`+x`, `go-x`, `u=rw`); `None`: it
+/// changes something else.
+fn makes_programs(mode: &str) -> Answer<Option<bool>> {
+    if let Ok(mode) = i64::from_str_radix(mode, 8) {
+        return Ok(Some(mode & 0o111 != 0));
+    }
+    let mut makes = None;
+    for clause in mode.split(',') {
+        let at = clause.find(['+', '-', '=']);
+        let at = at.ok_or_else(|| Refusal::word("chmod"))?;
+        let what = &clause[at + 1..];
+        match (clause.as_bytes()[at], what.contains(['x', 'X'])) {
+            (b'-', true) => makes = Some(false),
+            (b'=', runs) => makes = Some(runs),
+            (_, true) => makes = Some(true),
+            _ => {}
+        }
+    }
+    Ok(makes)
+}
 
 /// The directories of a package, by the word for each.
 fn directory(word: &str, name: &str) -> Option<String> {
@@ -149,6 +183,8 @@ pub(super) fn read(name: &str, code: &Code<'_>, system: &System<'_>) -> Answer<P
         notes: Vec::new(),
         changes: None,
         within: Vec::new(),
+        runs: Vec::new(),
+        untouched: Vec::new(),
         unmade: false,
         forks: Vec::new(),
     };
@@ -589,6 +625,19 @@ impl Reader<'_> {
                 ([Value::Symbol(name)], Some(inside)) => run.define(name, Vec::new(), inside),
                 _ => return Err(Refusal::word("define_method")),
             },
+            "skip_clean" => {
+                for what in call.args.iter().cloned().flat_map(Value::list) {
+                    let path = match what {
+                        Value::Symbol(kind) if kind == "la" => None,
+                        Value::Text(path) => match Spot::new(&path, true) {
+                            Some(Spot::Keg(path)) => Some(path),
+                            _ => return Err(climbs()),
+                        },
+                        _ => return Err(Refusal::word("skip_clean")),
+                    };
+                    self.untouched.push(Action::Untouched { path });
+                }
+            }
             "post_install_steps" => {
                 let block = call.block.ok_or_else(|| Refusal::word(call.name))?;
                 let mut steps = Steps::new(Bases {
@@ -597,6 +646,19 @@ impl Reader<'_> {
                     target: Some("prefix"),
                 });
                 run.block(call.code, &mut steps, block.inside)?;
+                for step in &steps.made {
+                    match super::steps::command(step) {
+                        Some(Command::Own(program)) => {
+                            if !self.runs.contains(&program) {
+                                self.runs.push(program);
+                            }
+                        }
+                        Some(Command::Other(line)) => {
+                            self.note(&format!("once it is installed, its formula runs `{line}`"));
+                        }
+                        None => {}
+                    }
+                }
                 self.after.extend(steps.made);
             }
             "odie" | "onoe" | "raise" => {
@@ -707,9 +769,7 @@ impl Reader<'_> {
                         // As it was written before: `sha256 "…" => :catalina`.
                         (Value::Text(sum), Value::Symbol(tag))
                         | (Value::Symbol(tag), Value::Text(sum)) => {
-                            let cellar = cellar
-                                .clone()
-                                .unwrap_or_else(|| ":any_skip_relocation".into());
+                            let cellar = cellar.clone().unwrap_or_else(|| usual_cellar(tag));
                             self.bottle.files.push((tag.clone(), cellar, digest(sum)?));
                         }
                         _ => return Err(Refusal::word("sha256")),
@@ -870,9 +930,12 @@ impl Reader<'_> {
             }
             ("chmod" | "chmod_R", [mode, files]) => {
                 let program = match mode {
-                    Value::Number(mode) => mode & 0o111 != 0,
-                    Value::Text(mode) => mode.contains('x') && !mode.contains('-'),
+                    Value::Number(mode) => Some(mode & 0o111 != 0),
+                    Value::Text(mode) => makes_programs(mode)?,
                     _ => return Err(Refusal::word("chmod")),
+                };
+                let Some(program) = program else {
+                    return Ok(Some(Value::Nil));
                 };
                 for file in files.clone().list() {
                     let files = self.files(&file)?;
@@ -1175,6 +1238,12 @@ impl Reader<'_> {
                 Source::Bottle { url }
             }
         };
+        if !self.runs.is_empty() {
+            let own = self.runs.join("`, `");
+            self.note(&format!(
+                "once it is installed, its formula runs its own `{own}`"
+            ));
+        }
         Ok(Package {
             formula,
             source,
@@ -1211,6 +1280,7 @@ impl Reader<'_> {
         if self.actions.is_empty() {
             return Err(Refusal::said("its file installs nothing"));
         }
+        self.actions.append(&mut self.untouched);
         let path = url.split(['?', '#']).next().unwrap_or_default();
         let file = path.rsplit('/').next().unwrap_or_default().to_owned();
         Ok(Source::Archive {

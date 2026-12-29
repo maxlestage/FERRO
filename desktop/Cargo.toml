@@ -5,7 +5,7 @@
 [package]
 name = "ferro-desktop"
 description = "FERRO Desktop: a window on the packages of this machine."
-version = "0.107.0"
+version = "0.108.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Maxime Nathan Lestage"]

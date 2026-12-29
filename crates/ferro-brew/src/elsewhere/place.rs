@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Package, Source, TapFile, Theirs, keg};
 use crate::caskroom::container;
-use crate::fs::failed;
+use crate::fs::{failed, is_real_dir, remove_any};
 use crate::plan::{self, Kept, Mode, Plan, Step, System};
 use crate::pour::Linking;
 use crate::relocate::Recipe;
@@ -120,6 +120,12 @@ pub fn refusal(formula: &BrewFormula, source: &Source, system: &System<'_>) -> O
     if formula.incompatible {
         return refused("it is for another system or processor".to_owned());
     }
+    // Known before anything changes, and not once it is in place.
+    let keg = system.prefix.keg(&formula.name, &formula.version);
+    let context = crate::steps::Context::new(system.prefix, &keg, system.tag.is_linux());
+    if let Err(error) = crate::steps::check_another(&context, &formula.steps) {
+        return refused(error.to_string());
+    }
     match source {
         Source::Bottle { .. } => Recipe::new(formula, system.prefix, system.tag).err(),
         Source::Archive { .. } => None,
@@ -147,11 +153,22 @@ pub(crate) fn prepared(
         let build = directory.join("build");
         container::unpack(&formula.name, archive, (file, *whole), &build)?;
         keg::make(&formula.name, actions, &build, &path)?;
-        crate::fs::remove_any(&build).map_err(failed("remove", &build))?;
+        remove_any(&build).map_err(failed("remove", &build))?;
     }
     // As in every package Homebrew installs: what it was made by.
     let copies = path.join(".brew");
     let copy = copies.join(format!("{}.rb", formula.name));
+    // Never through a link that it came with.
+    if !is_real_dir(&path) {
+        return Err(BrewError::Bottle {
+            name: formula.name.clone(),
+            problem: "it does not have its own directory".to_owned(),
+        });
+    }
+    if !is_real_dir(&copies) {
+        remove_any(&copies).map_err(failed("replace", &copies))?;
+    }
+    remove_any(&copy).map_err(failed("replace", &copy))?;
     fs::create_dir_all(&copies).map_err(failed("create", &copies))?;
     fs::write(&copy, &theirs.file.text).map_err(failed("write", &copy))?;
     Ok(path)

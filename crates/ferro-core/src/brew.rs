@@ -1569,7 +1569,7 @@ impl Ferro {
                 tracing::warn!("the installation of {} is being finished", task.name);
             }
             let keg = prefix.keg(&task.name, &task.version);
-            let context = Context::new(prefix, &keg, linux);
+            let context = steps_of(prefix, &keg, linux);
             if let Err(error) = steps::run_sharing(&context, &task.steps, &mut caches) {
                 tracing::warn!("{}", step_note(&task.name, &error));
             }
@@ -1979,7 +1979,7 @@ impl Ferro {
         let (prefix, linux) = (&place.prefix, place.tag.is_linux());
         let home = home();
         let notes = &mut placed.package.notes;
-        let context = Context::new(prefix, &placed.keg, linux);
+        let context = steps_of(prefix, &placed.keg, linux);
         let later = after.later.contains(&formula.name);
         let last = if later { &[][..] } else { &formula.steps };
         match steps::run_sharing(&context, last, &mut after.caches) {
@@ -2062,7 +2062,7 @@ impl Ferro {
                 return Err(unfinished(plan::why_other(&installed)));
             };
             let _locks = survey::locked(&place.prefix, std::slice::from_ref(&keg.name))?;
-            let context = Context::new(&place.prefix, keg, place.tag.is_linux());
+            let context = steps_of(&place.prefix, keg, place.tag.is_linux()).of_another(true);
             return steps::run(&context, &formula.steps)
                 .map_err(|error| unfinished(error.to_string()));
         }
@@ -2678,6 +2678,12 @@ fn certificates(steps: &[plan::Step], linux: bool) -> Option<(usize, usize)> {
     let openssl =
         place(&|s| s.formula.name.starts_with("openssl@") && s.linking == pour::Linking::Full)?;
     (linux && openssl > certificates).then_some((certificates, openssl))
+}
+
+/// For the steps of `keg`, as whoever publishes it may do them.
+fn steps_of<'a>(prefix: &'a Prefix, keg: &'a Keg, linux: bool) -> Context<'a> {
+    let tap = keg.receipt().and_then(|receipt| receipt.tap());
+    Context::new(prefix, keg, linux).of_another(tap.is_some_and(|tap| tap != "homebrew/core"))
 }
 
 fn step_note(name: &str, error: &StepError) -> String {
