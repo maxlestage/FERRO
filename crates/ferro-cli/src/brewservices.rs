@@ -264,11 +264,15 @@ fn user(service: &BrewService) -> String {
 /// With the words of `brew services list --json` too.
 pub fn json_of(service: &BrewService) -> Value {
     let user = Some(user(service)).filter(|user| !user.is_empty());
+    let registered = service.registered.as_ref();
+    // Homebrew gives the file of the package too, and the name it would have.
+    let own = service.file.as_ref().filter(|_| as_brew());
+    let own_name = own.and_then(|file| file.file_stem()?.to_str());
     json!({
         "package": service.name,
         "version": service.version,
         "state": service.state.to_string(),
-        "file": service.registered.as_ref().map(|r| &r.file),
+        "file": registered.map(|r| &r.file).or(own),
         "timed": service.timed,
         "root": service.root,
         "source": "homebrew",
@@ -277,7 +281,7 @@ pub fn json_of(service: &BrewService) -> Value {
         "user": user,
         "running": matches!(service.state, State::Running { .. }),
         "schedulable": service.timed,
-        "service_name": service.registered.as_ref().map(|r| &r.label),
+        "service_name": registered.map(|r| r.label.as_str()).or(own_name),
         "loaded": !matches!(service.state, State::NotRegistered | State::Stopped),
         "registered": service.registered.is_some(),
         "pid": match service.state {

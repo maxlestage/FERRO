@@ -38,10 +38,19 @@ impl Pattern {
 
     fn is_in(&self, text: &str) -> bool {
         match self {
-            Pattern::Words(words) => text.to_lowercase().contains(words),
+            Pattern::Words(words) => match bare(words) {
+                words if !words.is_empty() => bare(text).contains(&words),
+                _ => text.to_lowercase().contains(words),
+            },
             Pattern::Expression(expression) => expression.is_match(text),
         }
     }
+}
+
+/// Its letters and digits only, as Homebrew compares them: `code-signing` is `code signing`.
+fn bare(text: &str) -> String {
+    let kept = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '@' | '+');
+    text.to_lowercase().chars().filter(kept).collect()
 }
 
 /// Where it is looked for.
@@ -159,8 +168,11 @@ mod tests {
     fn words_and_expressions_are_told_apart() {
         let words = Pattern::read(" Web Page ").unwrap();
         assert!(words.is_in("Reads a web page") && !words.is_in("Reads pages"));
-        // Dots and stars are ordinary characters of words.
-        assert!(!Pattern::read("j.").unwrap().is_in("jq"));
+        // Dots and stars say nothing in words, nor what separates these.
+        let words = Pattern::read("code-signing*").unwrap();
+        assert!(words.is_in("A tool for code signing") && !words.is_in("code to be signed"));
+        assert!(!Pattern::read("j.p").unwrap().is_in("jqp"));
+        assert!(!Pattern::read("*").unwrap().is_in("jq"));
         let expression = Pattern::read("/^j.$/").unwrap();
         assert!(expression.is_in("jq") && !expression.is_in("jql"));
         assert!(matches!(Pattern::read("/").unwrap(), Pattern::Words(_)));

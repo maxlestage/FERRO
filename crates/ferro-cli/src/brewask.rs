@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use ferro_core::homebrew::index::Hit;
@@ -14,6 +15,7 @@ use serde_json::json;
 
 use crate::args::{BrewDeps, BrewKind, BrewListed, BrewUses};
 use crate::brew::{as_brew, index_or_receipts, installed_names, names, show_tree, tree_json};
+use crate::brewsay;
 use crate::cask;
 use crate::output::{Output, size};
 
@@ -33,7 +35,16 @@ pub fn listed(ferro: &Ferro, options: &BrewListed) -> Result<Vec<Installed>, Err
     };
     all.retain(wanted);
     if options.by_time {
-        all.sort_by_key(|package| std::cmp::Reverse(package.receipt.time()));
+        // Homebrew goes by the day its directory changed: those that came together too are in
+        // the order they came.
+        let changed = |package: &Installed| {
+            let rack = package.keg.path.parent()?.metadata();
+            rack.and_then(|meta| meta.modified()).ok()
+        };
+        all.sort_by_cached_key(|package| {
+            let time = (!as_brew()).then(|| package.receipt.time());
+            std::cmp::Reverse((time, changed(package)))
+        });
     }
     if options.reversed {
         all.reverse();
@@ -317,6 +328,18 @@ impl Made {
 
 /// `info` alone: how many packages there are, and their room.
 pub fn summary(ferro: &Ferro, out: &Output) -> Result<(), Error> {
+    if as_brew() {
+        let cellar = ferro.brew_place()?.prefix.cellar().to_path_buf();
+        let kegs = ferro.brew_list()?.len();
+        let (files, bytes) = brewsay::weight(&cellar);
+        let s = if kegs == 1 { "" } else { "s" };
+        out.line(&format!(
+            "{kegs} keg{s}, {} files, {}",
+            brewsay::grouped(files),
+            brewsay::size(bytes)
+        ));
+        return Ok(());
+    }
     let (mut kegs, mut bytes) = (0, 0);
     for installed in ferro.brew_list()? {
         kegs += 1 + installed.others.len();
@@ -374,6 +397,8 @@ fn deps_of_all(ferro: &Ferro, made: Option<&Made>, out: &Output) -> Result<(), E
             };
             needs = made.add_to(all)?.all;
             needs.retain(|name| here.names.contains(name));
+        }
+        if made.is_some() || as_brew() {
             needs.sort();
         }
         out.line(&format!("{name}: {}", needs.join(" ")));
@@ -633,6 +658,20 @@ pub fn sizes(
         false => asked.to_vec(),
     };
     let (packages, casks) = cask::split_installed(ferro, &asked, kind)?;
+    if as_brew() && !out.json {
+        let prefix = ferro.brew_place()?.prefix;
+        let weigh = |directory: PathBuf, names: &[String]| {
+            let weight = |name: &String| (name.clone(), brewsay::weight(&directory.join(name)).1);
+            let mut all: Vec<_> = names.iter().map(weight).collect();
+            all.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+            all
+        };
+        let cellar = prefix.cellar().to_path_buf();
+        brewsay::sizes("Formulae sizes:", &weigh(cellar, &packages), out);
+        let caskroom = prefix.root().join("Caskroom");
+        brewsay::sizes("Casks sizes:", &weigh(caskroom, &casks), out);
+        return Ok(());
+    }
     let of = |(name, bytes): (&String, Result<u64, Error>)| Ok((name.clone(), bytes?));
     let packages = packages
         .iter()

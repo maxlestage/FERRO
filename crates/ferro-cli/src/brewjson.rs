@@ -45,6 +45,8 @@ pub fn info(
         newer.any(|one| one.kind == kind && one.name == name)
     };
     let tag = ferro.brew_catalog_tag().ok();
+    let prefix = ferro.brew_place()?.prefix;
+    let prefix = prefix.root().to_string_lossy().into_owned();
     let mut formulae = Vec::new();
     for name in &packages {
         let here = |name: &str| all.iter().find(|p| p.keg.name == name);
@@ -105,6 +107,9 @@ pub fn info(
             published
                 .unwrap_or_default()
                 .add_to(&formula, said, BOTTLES, tag);
+            if let Some(service) = said.get_mut("service") {
+                placed(service, &prefix);
+            }
         }
         formulae.push(said);
     }
@@ -205,6 +210,18 @@ fn package(formula: &BrewFormula, installed: Option<&Installed>, outdated: bool)
     );
     retired(&mut said, "disabled", "disable", formula.disabled.as_ref());
     said
+}
+
+/// The paths of this machine, in place of what the catalog has for them.
+fn placed(value: &mut Value, prefix: &str) {
+    match value {
+        Value::String(text) if text.contains("$HOMEBREW_PREFIX") => {
+            *text = text.replace("$HOMEBREW_PREFIX", prefix);
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| placed(item, prefix)),
+        Value::Object(map) => map.values_mut().for_each(|item| placed(item, prefix)),
+        _ => {}
+    }
 }
 
 /// Every version there, oldest first as Homebrew has them.

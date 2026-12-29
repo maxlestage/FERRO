@@ -810,6 +810,15 @@ impl Manager {
         all
     }
 
+    /// The file that describes the service of `formula` in its package.
+    pub fn file_in(&self, prefix: &Prefix, formula: &str) -> Option<PathBuf> {
+        let extension = if self.linux { "service" } else { "plist" };
+        let label = special(formula, self.linux)
+            .map_or_else(|| format!("sh.brew.{formula}"), str::to_owned);
+        let file = prefix.opt(formula).join(format!("{label}.{extension}"));
+        file.is_file().then_some(file)
+    }
+
     fn scan(&self, directory: &Path, root: bool) -> Vec<Registered> {
         let extension = if self.linux { "service" } else { "plist" };
         fs::read_dir(directory)
