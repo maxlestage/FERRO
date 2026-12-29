@@ -874,7 +874,7 @@ fn what_homebrew_left_halfway_goes_and_what_it_remembers_too() {
     let left = world.json("brew cleanup --dry-run --json");
     assert_eq!(left["left_halfway"], json!([path]));
     let (good, out, err) = world.brew("cleanup --dry-run");
-    let told = format!("Would remove: {path} (1 file, ");
+    let told = format!("Would remove: {path} (");
     assert!(good && out.contains(&told) && twice.is_dir(), "{out}{err}");
     let out = world.ok("brew cleanup");
     let told = format!("{path}  removed: Homebrew left it halfway");
@@ -892,6 +892,66 @@ fn what_homebrew_left_halfway_goes_and_what_it_remembers_too() {
     assert!(good, "{out}{err}");
     let read = std::fs::read_to_string(&known).unwrap();
     assert_eq!(read, json!({ library: {} }).to_string());
+}
+
+/// What Homebrew downloaded goes by its rules, and what is not there stops nothing.
+#[test]
+fn scripts_clean_and_remove_as_with_homebrew() {
+    let Some(world) = World::new() else { return };
+    let cache = world.dir.path().join("theirs");
+    std::fs::create_dir_all(cache.join("downloads")).unwrap();
+    let place = cache.display().to_string();
+    let add = |digit: &str, name: &str| {
+        let file = format!("downloads/{}--{name}.tar.gz", digit.repeat(64));
+        std::fs::write(cache.join(&file), "0123456789").unwrap();
+        std::os::unix::fs::symlink(&file, cache.join(name)).unwrap();
+    };
+    add("a", "server--0.9");
+    add("b", "server--1");
+    let run = |brew: bool, args: &str| {
+        let called = if brew { "1" } else { "" };
+        let told = [("HOMEBREW_CACHE", &*place), ("FERRO_AS_BREW", called)];
+        world.run(&format!("brew {args}"), &told[..1 + usize::from(brew)])
+    };
+    let is_there = |name: &str| cache.join(name).exists();
+
+    let old = cache.join("server--0.9").display().to_string();
+    let (good, out, err) = run(false, "cleanup -n --json");
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert!(good && said["own_cache"].is_null(), "{out}{err}");
+    assert_eq!(said["downloads"], json!([{ "path": old, "bytes": 10 }]));
+    let (good, out, _) = run(true, "cleanup library");
+    assert!(good && is_there("server--0.9"), "{out}");
+    let (good, out, err) = run(true, "cleanup");
+    assert!(
+        good && out.contains(&format!("Removing: {old}... (10B)")),
+        "{out}{err}"
+    );
+    assert!(!is_there("server--0.9") && is_there("server--1"));
+    assert_eq!(
+        std::fs::read_dir(cache.join("downloads")).unwrap().count(),
+        1
+    );
+    assert!(run(true, "cleanup -s --prune 30").0 && is_there("server--1"));
+    assert!(!run(true, "cleanup --prune=some").0);
+    let (good, out, _) = run(false, "cleanup --prune=all");
+    let told = "Homebrew's cache: 1 download removed, 10 B";
+    assert!(
+        good && out.contains(told) && !is_there("server--1"),
+        "{out}"
+    );
+    // Homebrew has nothing to say of one that is not there.
+    assert!(run(true, "cleanup nothing-of-it").0 && !run(false, "cleanup nothing-of-it").0);
+
+    let here = || world.ok("brew list").contains("server");
+    let (good, _, err) = run(false, "uninstall server nothing-of-it");
+    assert!(!good && here(), "{err}");
+    let (good, _, err) = run(true, "uninstall server nothing-of-it");
+    assert!(
+        !good && err.contains("nothing-of-it is not installed"),
+        "{err}"
+    );
+    assert!(!here());
 }
 
 /// Its files are there; whoever installs it in a script must know that it may not work.

@@ -2521,11 +2521,11 @@ ferro brew services run redis                # for now: not at the next login
 | `search` | Words, or `/a regular expression/` for the names; `--desc` |
 | `outdated`, `upgrade` | `--greedy`, `--greedy-latest`, `--greedy-auto-updates` |
 | `missing` | `--hide a,b`: as if they were not there |
-| `cleanup` | The packages to clean, or all |
+| `cleanup` | The packages to clean, or all; `-s` and `--prune` for [what Homebrew downloaded](../homebrew/README.md#if-it-is-interrupted) |
 | `bundle` | `install`, `upgrade`, `check`, `dump`, `list`, `cleanup`, `add`, `remove`, `edit`, `exec`, `sh`, `env`: see [a Brewfile](../homebrew/README.md#a-brewfile) |
 | `services` | `list`, `info`, `start`, `run` (not at the next login), `stop`, `stop --keep` and `kill` (again at the next login), `restart`, `cleanup` (those of packages that are gone); `--all`, or several names |
 
-Options that ask for what FERRO always does (`--force-bottle`, `--no-ask`, `cleanup -s`) are
+Options that ask for what FERRO always does (`--force-bottle`, `--no-ask`) are
 accepted. Those that ask for what it does not do are refused, and the reason is told:
 `--build-from-source` and `--HEAD`, for instance, as FERRO compiles no formula of Homebrew.
 

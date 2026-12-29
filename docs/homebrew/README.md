@@ -426,6 +426,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_NO_COLOR`, `HOMEBREW_COLOR` | No colors; or colors in a pipe too, for those who call `brew` |
 | `HOMEBREW_UPGRADE_GREEDY`, `HOMEBREW_UPGRADE_GREEDY_CASKS` | Also upgrades the applications that update themselves: all, or these |
 | `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_CLEANUP_MAX_AGE_DAYS` | Removes in `cleanup` the downloads of Homebrew after that many days, 120 otherwise |
 | `HOMEBREW_NO_AUTOREMOVE` | Under the name of `brew`: `uninstall` leaves what came with a package, even when nothing needs it any more |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
 
@@ -478,6 +479,14 @@ links of the prefix that lead nowhere and its empty directories, whoever made th
 does (`--prune-prefix`: only these; `-n` shows them), and what a Homebrew that was stopped left
 halfway: what it had opened, once an hour has passed and unless a Homebrew is at work, and the
 version it had put aside to install it again, when that version is there.
+
+It also looks at what Homebrew downloaded (`~/Library/Caches/Homebrew`, `~/.cache/Homebrew`, or
+`HOMEBREW_CACHE`), which nobody else removes once FERRO works in its place. The rules are its
+own: a download goes when its version is neither installed nor the latest, or after 120 days.
+`-s` removes those of what is not installed too, `--prune=30` what is older than 30 days and
+nothing else, `--prune=all` everything; the last one empties the cache of FERRO as well. What
+came within the hour and nothing names stays, as it may still be downloading, and so does what
+FERRO does not recognise as a download. With names, only theirs are looked at.
 
 ## Homebrew and FERRO at the same moment
 

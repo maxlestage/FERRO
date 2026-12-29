@@ -8,6 +8,7 @@ pub mod cask;
 pub mod caskroom;
 pub mod defaults;
 pub mod discover;
+pub mod downloads;
 pub mod fs;
 mod glob;
 pub mod halfway;
