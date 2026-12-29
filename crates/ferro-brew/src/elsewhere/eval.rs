@@ -373,11 +373,15 @@ impl<'s> Run<'s> {
         let What::Word(name) = code.what(of.from + 1) else {
             return;
         };
-        let mut from = of.from + 2;
+        let (mut name, mut from) = (name.to_owned(), of.from + 2);
         let mut params = Vec::new();
         if code.source(from) == "." {
-            // `def self.name`: nobody's here.
-            return;
+            // `def self.name`, kept with `self.`: only a condition asks its class.
+            let What::Word(own) = code.what(from + 1) else {
+                return;
+            };
+            name = format!("{name}.{own}");
+            from += 2;
         }
         if code.what(from) == What::Sign(b'(')
             && let Some(end) = code.closed(from)
@@ -390,7 +394,7 @@ impl<'s> Run<'s> {
             from = end + 1;
         }
         let to = code.closed(of.from).unwrap_or(of.to);
-        self.define(name, params, Span { from, to });
+        self.define(&name, params, Span { from, to });
     }
 
     pub fn name(&self, name: &str) -> Option<&Value> {
@@ -643,6 +647,19 @@ impl<'s> Run<'s> {
         self.method(code, words, on, &called)
     }
 
+    /// Calls the method `name` of the file, when it has it.
+    pub fn does(
+        &mut self,
+        words: &mut dyn Words,
+        name: &str,
+        args: Vec<Value>,
+    ) -> Answer<Option<Value>> {
+        match self.methods.get(name).cloned() {
+            Some((params, inside)) => self.own(words, params, inside, args).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Calls a method of the file.
     fn own(
         &mut self,
@@ -872,6 +889,10 @@ impl<'s> Run<'s> {
             )),
             ("MacOS" | "OS::Mac", "version", []) => match system.tag.macos() {
                 Some(version) => Ok(Value::Macos(version)),
+                None => Err(Refusal::said("it wants a version of macOS")),
+            },
+            ("MacOS" | "OS::Mac", "full_version", []) => match system.macos {
+                Some(version) => Ok(Value::Version(version.trim().to_owned())),
                 None => Err(Refusal::said("it wants a version of macOS")),
             },
             ("Dir", "[]" | "glob", patterns) if !patterns.is_empty() => {

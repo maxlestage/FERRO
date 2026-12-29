@@ -24,11 +24,6 @@ fn main() -> ExitCode {
         "/opt/homebrew"
     };
     let prefix = Prefix::new(Path::new(root));
-    let system = System {
-        tag: &tag,
-        prefix: &prefix,
-        avx2: true,
-    };
     let mut code = ExitCode::SUCCESS;
     for file in args {
         let text = match std::fs::read_to_string(&file) {
@@ -38,6 +33,20 @@ fn main() -> ExitCode {
                 code = ExitCode::FAILURE;
                 continue;
             }
+        };
+        // In the directory of its tap, or of what is taken of it.
+        let path = |parts: &Path| parts.to_string_lossy().into_owned();
+        let (tap, file_of) = match file.split_once("/Formula/") {
+            Some((tap, file)) => (tap.to_owned(), format!("Formula/{file}")),
+            None => (String::from("."), path(Path::new(&file))),
+        };
+        let beside = |other: &str| std::fs::read_to_string(Path::new(&tap).join(other)).ok();
+        let system = System {
+            tag: &tag,
+            prefix: &prefix,
+            avx2: true,
+            macos: (!tag.is_linux()).then_some("26.5"),
+            tap: Some((&file_of, &beside)),
         };
         let name = Path::new(&file).file_stem().and_then(|name| name.to_str());
         let mut said = match read(name.unwrap_or_default(), &text, &system) {

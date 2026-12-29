@@ -12,6 +12,7 @@ mod cask;
 mod eval;
 mod formula;
 pub mod keg;
+mod needs;
 mod place;
 mod steps;
 mod syntax;
@@ -88,13 +89,29 @@ impl From<tapversion::Unknown> for Refusal {
     }
 }
 
+/// The text of a file of the same tap, from where it is in it: `require/macfuse.rb`.
+pub type Beside<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// The system a file is read for.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct System<'a> {
     pub tag: &'a Tag,
     pub prefix: &'a Prefix,
     /// The processor has these instructions (Intel): some programs are published twice.
     pub avx2: bool,
+    /// What `sw_vers` says (`26.4.1`), on macOS.
+    pub macos: Option<&'a str>,
+    /// Where the file is in its tap, and what gives the others. `None` for a package that is
+    /// installed: what it asks of the machine was looked at then.
+    pub tap: Option<(&'a str, Beside<'a>)>,
+}
+
+impl std::fmt::Debug for System<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut told = f.debug_struct("System");
+        told.field("tag", self.tag).field("prefix", self.prefix);
+        told.field("macos", &self.macos).finish_non_exhaustive()
+    }
 }
 
 impl System<'_> {

@@ -4,6 +4,7 @@ use serde_json::{Map, Value as Json, json};
 
 use super::eval::{Answer, Called, Fork, Run, Value, Words, joined};
 use super::keg::{Action, Files, Only, Spot, Target, exec_script};
+use super::needs;
 use super::steps::{Bases, Steps};
 use super::syntax::{Code, Span};
 use super::{
@@ -39,6 +40,12 @@ struct Reader<'s> {
     url: Option<String>,
     /// Not unpacked.
     whole: bool,
+    /// Its address cannot be asked, which only counts when nothing is compiled of it.
+    away: Option<Refusal>,
+    /// Its files are those of a Git repository: only what is compiled of it can be had.
+    git: bool,
+    /// The tag of them.
+    tagged: Option<String>,
     sha256: Option<String>,
     /// The dependencies it takes unless told otherwise.
     recommended: Vec<String>,
@@ -71,10 +78,11 @@ struct Bottle {
 }
 
 /// What a formula has that is of no use here.
-const ASIDE: [&str; 21] = [
+const ASIDE: [&str; 22] = [
     "autobump!",
     "compatibility_version",
     "cxxstdlib_check",
+    "deny_network_access!",
     "deprecated_option",
     "env",
     "fails_with",
@@ -129,6 +137,9 @@ pub(super) fn read(name: &str, code: &Code<'_>, system: &System<'_>) -> Answer<P
         revision: 0,
         url: None,
         whole: false,
+        away: None,
+        git: false,
+        tagged: None,
         sha256: None,
         recommended: Vec::new(),
         patched: false,
@@ -200,8 +211,13 @@ impl Reader<'_> {
 
     /// Its version, which Homebrew finds in its address when it is not said.
     fn stable(&self) -> Answer<String> {
+        let tagged = self.tagged.as_deref();
         let version = match (&self.version, &self.url) {
             (Some(version), _) => Some(version.clone()),
+            (None, Some(_)) if self.git => {
+                let version = tagged.and_then(tapversion::version_of_tag);
+                version.map(str::to_owned)
+            }
             (None, Some(url)) => tapversion::version_of_address(url).map(str::to_owned),
             (None, None) => return Err(tapversion::Unknown::Unsaid.into()),
         };
@@ -452,13 +468,22 @@ impl Reader<'_> {
                 let [Value::Text(url)] = given else {
                     return Err(Refusal::word("url"));
                 };
-                self.url = Some(address(url)?);
+                self.away = address(url).err();
+                self.url = Some(url.clone());
                 self.whole = false;
+                self.git = url.ends_with(".git");
+                self.tagged = None;
                 for (option, value) in options {
                     match (option.text()?.as_str(), value) {
                         ("verified", _) => {}
                         ("using", Value::Symbol(how)) if how == "nounzip" => self.whole = true,
                         ("using", Value::Symbol(how)) if how == "curl" => {}
+                        ("using", Value::Symbol(how)) if how == "git" => self.git = true,
+                        ("tag", Value::Text(tag)) => {
+                            self.git = true;
+                            self.tagged = Some(tag.clone());
+                        }
+                        ("revision", Value::Text(_)) => self.git = true,
                         ("using", Value::Constant(how)) if how == "CurlDownloadStrategy" => {}
                         (other, _) => return Err(Refusal::word(&format!("url {other}:"))),
                     }
@@ -603,6 +628,11 @@ impl Reader<'_> {
                     }
                     "macos" | "linux" | "xcode" => {}
                     _ => return Err(Refusal::word(&format!("depends_on :{system}"))),
+                },
+                Value::Constant(name) => match needs::lack(name, call.code, self.system)? {
+                    Some(lack) if lack.fatal => return Err(Refusal::said(&lack.message)),
+                    Some(lack) => self.notes.push(lack.message),
+                    None => {}
                 },
                 _ => return Err(Refusal::word("depends_on")),
             }
@@ -1154,6 +1184,14 @@ impl Reader<'_> {
 
     /// What `install` does with what is downloaded.
     fn taken_apart(&mut self, code: &Code<'_>, run: &mut Run<'_>) -> Answer<Source> {
+        if let Some(why) = self.away.take() {
+            return Err(why);
+        }
+        if self.git {
+            return Err(Refusal::said(
+                "its files are taken from Git, and it is not published compiled for this system",
+            ));
+        }
         let (Some(url), Some(sha256)) = (self.url.clone(), self.sha256.clone()) else {
             return Err(match self.url {
                 Some(_) => Refusal::said("its file does not say the SHA-256 of what is downloaded"),

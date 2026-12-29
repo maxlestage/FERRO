@@ -12,10 +12,13 @@ fn on(os: Os, arch: Arch, name: &str, text: &str) -> Answer<Item> {
     let macos = (os == Os::Macos).then_some("26.0");
     let tag = Tag::of(platform, macos).unwrap();
     let prefix = Prefix::new(Path::new("/opt/homebrew"));
+    let beside = |path: &str| (path == "require/fuse.rb").then(|| FUSE.to_owned());
     let system = System {
         tag: &tag,
         prefix: &prefix,
         avx2: true,
+        macos,
+        tap: Some(("Formula/tool.rb", &beside)),
     };
     read(name, text, &system)
 }
@@ -41,6 +44,35 @@ fn everywhere(name: &str, text: &str) -> [String; 4] {
         Err(why) => why.to_string(),
     })
 }
+
+/// As in gromgit/fuse.
+const FUSE: &str = r##"
+class FuseRequirement < Requirement
+  fatal true
+
+  satisfy(build_env: false) { self.class.installed? }
+
+  def self.installed?
+    File.exist?("/nowhere/include/fuse.h") &&
+      !File.symlink?("/nowhere/include")
+  end
+
+  env do
+    ENV.append_path "PKG_CONFIG_PATH", HOMEBREW_LIBRARY/"fuse"
+  end
+
+  def message
+    "It needs FUSE."
+  end
+end
+
+class HereRequirement < Requirement
+  fatal true
+  satisfy { File.directory?("/") && !HOMEBREW_PREFIX.join("none").exist? }
+end
+
+require_relative "formula-patch"
+"##;
 
 /// Written by GoReleaser.
 const TOOL: &str = r##"
@@ -518,4 +550,101 @@ end
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
+}
+
+#[test]
+fn a_condition_of_its_own_is_followed() {
+    let with = |body: &str, asks: &str| {
+        format!(
+            "class NewRequirement < Requirement\n{body}\nend\n\nclass Tool < Formula\n  \
+             url \"https://example.com/tool-1.0.tar.gz\"\n  sha256 \"{}\"\n  \
+             depends_on {asks}\n  def install\n    bin.install \"tool\"\n  end\nend\n",
+            "a".repeat(64)
+        )
+    };
+    // This Mac has macOS 26.0.
+    let said = |body: &str| match on(
+        Os::Macos,
+        Arch::Aarch64,
+        "tool",
+        &with(body, "NewRequirement"),
+    ) {
+        Ok(Item::Package(package)) => format!("{:?}", package.notes),
+        Ok(Item::Application(cask)) => panic!("{cask:?}"),
+        Err(why) => why.to_string(),
+    };
+    let asks = |least: &str, fatal: &str| {
+        said(&format!(
+            "  fatal {fatal}\n  satisfy(build_env: false) {{ OS.mac? && MacOS.full_version >= \
+             \"{least}\" }}\n\n  def message\n    \"Tool wants macOS {least}.\"\n  end"
+        ))
+    };
+    assert_eq!(asks("26.0", "true"), "[]");
+    assert_eq!(asks("15.7", "true"), "[]");
+    assert!(asks("26.4", "true").starts_with("Tool wants macOS 26.4."));
+    assert_eq!(asks("26.4", "false"), "[\"Tool wants macOS 26.4.\"]");
+    assert!(said("  fatal true\n  satisfy false").contains("it needs NewRequirement"));
+    // What is not followed, or says nothing.
+    for body in [
+        "  fatal true",
+        "  satisfy { which \"tool\" }",
+        "  satisfy(build_env: false) { `uname` == \"\" }",
+        "  satisfy true\n  build true",
+        "  satisfy(build_env: false) { 3 }",
+    ] {
+        assert_ne!(said(body), "[]", "{body}");
+    }
+    // In another file of its tap.
+    let other = |asks: &str, file: &str| {
+        let text = format!(
+            "require_relative \"{file}\"\n{}",
+            with("  fatal true", asks)
+        );
+        match on(Os::Macos, Arch::Aarch64, "tool", &text) {
+            Ok(_) => String::new(),
+            Err(why) => why.to_string(),
+        }
+    };
+    let lacks = other("FuseRequirement", "../require/fuse");
+    assert!(lacks.contains("It needs FUSE."), "{lacks}");
+    assert_eq!(other("HereRequirement", "../require/fuse"), "");
+    let none = other("FuseRequirement", "../require/none");
+    assert!(none.contains("require/none.rb"), "{none}");
+    assert!(other("FuseRequirement", "../../fuse").contains("depends_on"));
+    let unknown = with("  satisfy true", "OtherRequirement");
+    assert!(on(Os::Macos, Arch::Aarch64, "tool", &unknown).is_err());
+}
+
+#[test]
+fn what_is_compiled_is_had_when_its_source_is_in_git() {
+    let with = |options: &str, bottle: &str| {
+        format!(
+            "class Tool < Formula\n  url \"https://github.com/acme/tool.git\", {options}\n  \
+             head \"https://github.com/acme/tool.git\", branch: \"main\"\n  bottle do\n    \
+             root_url \"https://github.com/acme/tool/releases/download/2.1.0\"\n    \
+             sha256 cellar: :any_skip_relocation, {bottle}: \"{}\"\n  end\n  \
+             resource \"more\" do\n    url \"https://github.com/acme/more.git\", revision: \
+             \"abc\"\n  end\n  def install\n    system \"make\", \"install\"\n  end\nend\n",
+            "a".repeat(64)
+        )
+    };
+    let at = |options: &str, bottle: &str| {
+        let text = with(options, bottle);
+        match on(Os::Macos, Arch::Aarch64, "tool", &text) {
+            Ok(Item::Package(package)) => package.source.url().to_owned(),
+            Ok(Item::Application(cask)) => panic!("{cask:?}"),
+            Err(why) => why.to_string(),
+        }
+    };
+    let file = "https://github.com/acme/tool/releases/download/2.1.0/tool-2.1.0";
+    let tag = "tag: \"v2.1.0\", revision: \"abc\"";
+    assert_eq!(at(tag, "all"), format!("{file}.all.bottle.tar.gz"));
+    assert_eq!(
+        at(tag, "arm64_tahoe"),
+        format!("{file}.arm64_tahoe.bottle.tar.gz")
+    );
+    // Compiled for others alone.
+    assert!(at(tag, "x86_64_linux").contains("its files are taken from Git"));
+    // Nothing says its version.
+    assert!(at("revision: \"abc\"", "all").contains("version"));
 }

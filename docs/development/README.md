@@ -48,11 +48,12 @@ That is their version. What FERRO would install of them on a system, or why it r
 cargo run -p ferro-brew --example tap-install -- arm64_tahoe FILE…
 ```
 
-On 29 December 2026, 79 of the formulas (91.2 %) and 97 of the casks (99.6 %) were followed to the end
-for a Mac with Apple Silicon, 76 (89.2 %) and 96 (99.1 %) for Linux x86_64: this reads their files, and installs nothing. The reader is
-`crates/ferro-brew/src/elsewhere`: `syntax` reads the text, `eval` follows it, and `formula` and
-`cask` hold the words of each. A word that is not there is refused; it is never passed over, but for
-those of `ASIDE`, which change nothing of what is installed.
+On 29 December 2026, 82 of the formulas (94.6 %) and 97 of the casks (99.6 %) were followed to the
+end for a Mac with Apple Silicon, 78 (90.6 %) and 96 (99.1 %) for Linux x86_64: this reads their
+files, and installs nothing. The reader is `crates/ferro-brew/src/elsewhere`: `syntax` reads the
+text, `eval` follows it, and `formula` and `cask` hold the words of each; `needs` follows the
+conditions that a tap writes itself. A word that is not there is refused; it is never passed over,
+but for those of `ASIDE`, which change nothing of what is installed.
 
 ## The packages FERRO compiles
 

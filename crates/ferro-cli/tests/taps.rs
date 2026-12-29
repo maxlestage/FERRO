@@ -1004,6 +1004,45 @@ fn a_package_of_another_tap_is_installed_by_its_full_name() {
     assert!(said.out.contains("Not to mix up"), "{said:?}");
 }
 
+/// The condition is in another file of the tap, and asks for something of the machine.
+#[test]
+fn what_a_formula_asks_of_the_machine_is_looked_at() {
+    let world = World::new();
+    world.taps_at(&world.server.url("/raw"));
+    let asked = world.home().join("fuse.h");
+    let needs = "  depends_on FuseRequirement\n  service do\n    run opt_bin/\"mount\"\n  end\n";
+    let formula = recipe(&world, "mount", "1", needs);
+    let formula = format!("require_relative \"../require/fuse\"\n\n{formula}");
+    world.in_tap("Formula/mount.rb", &formula);
+    let said = world.ferro("install acme/tools/mount --yes");
+    assert_eq!(said.code, Some(1), "{said:?}");
+    assert!(
+        said.err.contains("require/fuse.rb of its tap"),
+        "{}",
+        said.err
+    );
+
+    world.in_tap(
+        "require/fuse.rb",
+        &format!(
+            "class FuseRequirement < Requirement\n  fatal true\n  satisfy(build_env: false) {{ \
+             self.class.here? }}\n\n  def self.here?\n    File.exist?(\"{}\")\n  end\n\n  \
+             def message\n    \"Install FUSE first.\"\n  end\nend\n",
+            asked.display()
+        ),
+    );
+    let said = world.ferro("install acme/tools/mount --yes");
+    assert_eq!(said.code, Some(1), "{said:?}");
+    assert!(said.err.contains("Install FUSE first."), "{said:?}");
+    std::fs::write(&asked, "").unwrap();
+    let said = world.ferro("install acme/tools/mount --yes");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    // It was looked at then: what is installed is told all the same.
+    std::fs::remove_file(&asked).unwrap();
+    let said = world.ferro("brew services");
+    assert!(said.out.contains("mount"), "{said:?}");
+}
+
 #[test]
 fn what_a_tap_renamed_or_left_to_others_is_found() {
     let world = World::new();

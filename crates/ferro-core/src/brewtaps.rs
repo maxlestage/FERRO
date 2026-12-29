@@ -339,10 +339,13 @@ impl Ferro {
 
     fn brew_tap_read(&self, wanted: &Wanted, file: &TapFile) -> Result<Item, Error> {
         let place = self.brew_place()?;
+        let macos = self.macos_version();
         let system = elsewhere::System {
             tag: &place.tag,
             prefix: &place.prefix,
             avx2: has_avx2(),
+            macos: macos.as_deref(),
+            tap: Some((&file.path, &|path| self.brew_tap_beside(file, path))),
         };
         // It was asked for by another name, maybe.
         let name = file.path.rsplit('/').next().unwrap_or_default();
@@ -351,14 +354,52 @@ impl Ferro {
         Ok(item.map_err(|why| wanted.refused(why.to_string()))?)
     }
 
+    /// The text that the tap of `file` has at `path`.
+    fn brew_tap_beside(&self, file: &TapFile, path: &str) -> Option<String> {
+        // A path is never the name of a package.
+        let key = (file.tap.clone(), path.to_owned(), None);
+        let read = &self.tap_read.0;
+        let files = || read.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, Ok(known))) = files().get(&key)
+            && at.elapsed() < FRESH
+        {
+            return Some(known.text.clone());
+        }
+        let base = &self.config.homebrew.taps;
+        let address = format!(
+            "{base}/{}/HEAD/{}",
+            file.repository,
+            crate::brewcask::encoded(path)
+        );
+        let time = TIME.min(Duration::from_secs(self.config.download.timeout_secs));
+        let mut answers =
+            self.downloader()
+                .ok()?
+                .first_of(vec![vec![address]], PARALLEL, LARGEST, time);
+        let Some(Small::Found { content, .. }) = answers.pop() else {
+            return None;
+        };
+        let text = String::from_utf8(content).ok()?;
+        let known = TapFile {
+            path: path.to_owned(),
+            text: text.clone(),
+            ..file.clone()
+        };
+        files().insert(key, (Instant::now(), Ok(known)));
+        Some(text)
+    }
+
     /// What the formula kept beside an installed package says of it, when it is of another
     /// tap: its service, its last steps, its description.
     pub(crate) fn brew_tap_told(&self, keg: &Keg) -> Option<BrewFormula> {
         let place = self.brew_place().ok()?;
+        let macos = self.macos_version();
         let system = elsewhere::System {
             tag: &place.tag,
             prefix: &place.prefix,
             avx2: has_avx2(),
+            macos: macos.as_deref(),
+            tap: None,
         };
         let file = keg.path.join(".brew").join(format!("{}.rb", keg.name));
         let text = std::fs::read_to_string(file).ok()?;

@@ -764,7 +764,9 @@ that it does not follow. Nothing is guessed.
   give in full, unless [you added it](#add-a-source).
 - **What it can be:** a program already made, whose file gives the address and the SHA-256, or a
   package that the tap compiled (its *bottle*). One that has no SHA-256, that is compiled on
-  your machine, that takes its files from Git, or that carries other sources is refused.
+  your machine, or that carries other sources, is refused.
+- **What it asks of the machine**, a version of macOS or macFUSE for instance, is looked at first, also
+  when its tap says it with a condition of its own. FERRO then tells you what is missing.
 - **What it needs** comes from Homebrew's own catalog, or from the same tap. What comes from
   a third one is to be installed first, by its full name: you are told which.
 - **It is installed as Homebrew does it**, with the same files, links, modes and receipt:
@@ -785,7 +787,7 @@ over HTTPS, and the SHA-256 in its file. Whoever can write there chooses what yo
 with Homebrew.
 
 Of the 100 formulas and the 100 casks that people install most from other taps, FERRO follows, on a Mac
-with Apple Silicon, 79 formulas (91 % of their installs) and 97 casks (99 %), read on 29 December
+with Apple Silicon, 82 formulas (94 % of their installs) and 97 casks (99 %), read on 29 December
 2026. What remains is mostly compiled on the machine, or taken from Git.
 
 ### Add a source
