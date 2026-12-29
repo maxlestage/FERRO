@@ -116,6 +116,11 @@ impl World {
         said(&mut self.command(args))
     }
 
+    /// The same, where there is no Homebrew.
+    fn alone(&self, args: &str) -> Said {
+        said(self.command(args).env("FERRO_HOMEBREW", "0"))
+    }
+
     fn json(&self, args: &str) -> Value {
         let (code, out, err) = self.ferro(args);
         assert_eq!((code, err.as_str()), (Some(0), ""), "{args}: {out}");
@@ -315,4 +320,154 @@ fn what_was_withdrawn_is_told_here_too() {
     assert_eq!(of("old")["withdrawn"]["reason"], "it loses files", "{rows}");
     assert!(of("old")["remedy"].is_string(), "{rows}");
     assert!(of("new").get("withdrawn").is_none(), "{rows}");
+}
+
+/// `finished` is archived, `lost` is not found any more, `perhaps` was only seen archived
+/// twice; `behind` is archived too, and still has a newer version in its registry.
+fn ended() -> World {
+    let world = World::new();
+    world.publish("lost", "2.0.0", &[]);
+    world.publish("behind", "1.0.0", &[]);
+    world.publish("other", "1.0.0", &[]);
+    world.publish("perhaps", "1.0.0", &[]);
+    world.publish("finished", "1.0.0", &["lost"]);
+    let (code, out, err) = world.alone("install behind finished perhaps");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(!format!("{out}{err}").contains("archived"), "{out}{err}");
+    world.publish("behind", "1.1.0", &[]);
+    let today = ferro_core::today();
+    let archived = "archived = [\"2026-12-01\", \"2026-12-08\", \"2026-12-15\"]";
+    world.know(&[
+        ("behind", archived),
+        ("finished", &format!("{archived}, instead = \"other\"")),
+        (
+            "lost",
+            &format!(
+                "missing = [\"2026-11-01\", \"2026-11-08\", \"2026-11-15\"], checked = \"{today}\", instead = \"absent\""
+            ),
+        ),
+        ("perhaps", "archived = [\"2026-12-01\", \"2026-12-08\"]"),
+    ]);
+    world
+}
+
+fn json(world: &World, args: &str) -> Value {
+    let (code, out, err) = world.alone(args);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{args}: {out}");
+    serde_json::from_str(&out).unwrap()
+}
+
+const ARCHIVED: &str = "archived since 2026-12-01: it comes from github.com/acme/finished, which its authors closed to any change; other replaces it";
+const LOST: &str = "without its project since 2026-11-01: it comes from github.com/acme/lost, which is not found any more";
+
+/// What became of a project is said wherever its package is shown, once it is sure, and
+/// nothing is refused because of it.
+#[test]
+fn a_project_that_is_archived_or_gone_is_told() {
+    let world = ended();
+    let asked = world.server.asked().len();
+
+    let (_, out, _) = world.alone("outdated");
+    let section = format!(
+        "\nOn their way out\n  behind    archived since 2026-12-01: it comes from github.com/acme/behind, which its authors closed to any change\n  finished  {ARCHIVED}\n  lost      {LOST} (needed by finished)\n"
+    );
+    assert_eq!(out, format!("behind         1.0.0 → 1.1.0\n{section}"));
+    let rows = json(&world, "outdated --json");
+    let rows = rows.as_array().unwrap();
+    let names: Vec<_> = rows.iter().map(|row| row["name"].as_str()).collect();
+    assert_eq!(names, [Some("behind"), Some("finished"), Some("lost")]);
+    assert_eq!(rows[0]["available"], "1.1.0");
+    assert_eq!(rows[0]["retired"]["state"], "archived");
+    let expected = json!({
+        "name": "finished", "installed": "1.0.0", "available": null, "registry": "test",
+        "pinned": null, "major": false,
+        "retired": {
+            "state": "archived", "since": "2026-12-01", "replacement": "other",
+            "because": "comes from github.com/acme/finished, which its authors closed to any change",
+        },
+    });
+    assert_eq!(rows[1], expected);
+    // What the registry does not have replaces nothing.
+    assert!(rows[2]["retired"].get("replacement").is_none(), "{rows:?}");
+
+    let (_, info, _) = world.alone("info finished");
+    assert!(
+        info.contains(&format!("\nProject:       {ARCHIVED}\n")),
+        "{info}"
+    );
+    let info = json(&world, "info lost --json");
+    assert_eq!(info["retired"]["state"], "missing");
+    let (_, info, _) = world.alone("info perhaps");
+    assert!(!info.contains("Project:"), "{info}");
+
+    let (_, found, _) = world.alone("search");
+    let line = |name: &str| found.lines().find(|line| line.starts_with(name)).unwrap();
+    assert!(
+        line("finished").contains("(its project is archived)"),
+        "{found}"
+    );
+    assert!(
+        line("lost").contains("(its project is not found any more)"),
+        "{found}"
+    );
+    assert!(!line("perhaps").contains("project"), "{found}");
+    let found = json(&world, "search finished --json");
+    assert_eq!(found[0]["retired"]["state"], "archived");
+
+    let doctor: Value = serde_json::from_str(&world.alone("doctor --json").1).unwrap();
+    let mut checks = doctor.as_array().unwrap().iter();
+    let check = checks.find(|check| check["name"] == "projects").unwrap();
+    assert_eq!(check["status"], "warning");
+    assert_eq!(
+        check["detail"],
+        "nothing new comes from their projects: behind, finished (archived), lost (not found any more); `ferro outdated` says since when, and what replaces them"
+    );
+    let (_, graph, _) = world.alone("graph");
+    assert!(
+        graph.contains(&format!("finished  {ARCHIVED}\n")),
+        "{graph}"
+    );
+    let (_, updated, _) = world.alone("update");
+    let told = "3 installed package(s) come from a project that is archived or gone: `ferro outdated` says which.\n";
+    assert!(updated.contains(told), "{updated}");
+    assert_eq!(world.server.asked().len(), asked, "nobody is asked");
+}
+
+#[test]
+fn installing_from_a_project_that_is_over_says_so_and_goes_on() {
+    let world = ended();
+    assert_eq!(world.alone("uninstall finished").0, Some(0));
+    let (code, out, err) = world.alone("install finished");
+    assert_eq!(code, Some(0), "{out}{err}");
+    let told = format!("finished is {ARCHIVED}");
+    assert!(format!("{out}{err}").contains(&told), "{out}{err}");
+    // It is there: `lost`, which it needs, is not installed again.
+    assert!(
+        !format!("{out}{err}").contains("lost is without"),
+        "{out}{err}"
+    );
+    // An upgrade does not repeat it.
+    let (code, out, err) = world.alone("upgrade");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("1.0.0 → 1.1.0"), "{out}");
+    assert!(!format!("{out}{err}").contains("archived"), "{out}{err}");
+    let (code, out, err) = world.alone("upgrade");
+    assert_eq!(code, Some(0), "{out}{err}");
+}
+
+/// What was withdrawn is to be left: that is what is said of it.
+#[test]
+fn a_withdrawal_comes_before_what_became_of_the_project() {
+    let world = ended();
+    let withdrawn = world
+        .command("tap withdraw")
+        .arg(world.home().join("registries/test"))
+        .args(["finished@1.0.0", "--reason", "it loses files"])
+        .output()
+        .unwrap();
+    assert!(withdrawn.status.success(), "{withdrawn:?}");
+    let (_, out, err) = world.alone("outdated");
+    assert!(err.contains("it loses files"), "{err}");
+    assert!(!out.contains(ARCHIVED), "{out}");
+    assert!(out.contains(LOST), "{out}");
 }

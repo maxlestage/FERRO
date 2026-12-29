@@ -536,6 +536,8 @@ impl Graph {
                 RetiredState::Disabled => "disabled".to_owned(),
                 RetiredState::Gone => "no longer published".to_owned(),
                 RetiredState::Withdrawn => "withdrawn".to_owned(),
+                RetiredState::Archived => "project archived".to_owned(),
+                RetiredState::Missing => "project not found".to_owned(),
             });
         }
         lines
@@ -1058,6 +1060,12 @@ impl Ferro {
                 let because =
                     format!("has no formula FERRO can use in the registry `{registry}` any more");
                 found.retired = Some(gone(because, None));
+            }
+        }
+        for ended in self.without_project()? {
+            let mut all = graph.packages.iter_mut();
+            if let Some(found) = all.find(|p| p.id == ended.name) {
+                found.retired = Some(ended.retired);
             }
         }
         let theirs = |name: &String| graph.package(name).is_none_or(|p| !p.installed);

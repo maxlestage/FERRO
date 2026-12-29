@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ferro_core::{
-    Changes, Error, Ferro, KeyChange, Outdated, Withdrawal, WithdrawalRequest, WithdrawalSeverity,
-    WithdrawnPackage, undo_withdrawal, withdraw_version,
+    Changes, Error, Ferro, KeyChange, Leaving, Outdated, Withdrawal, WithdrawalRequest,
+    WithdrawalSeverity, WithdrawnPackage, undo_withdrawal, withdraw_version,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -136,7 +136,7 @@ fn stuck<'a>(
 }
 
 /// `ferro outdated`, for FERRO's own packages. `over`: some of Homebrew's get nothing newer
-/// any more, which is told after them.
+/// any more, which is told after them, with what comes from a project that is over.
 pub fn own_outdated(ferro: &Ferro, over: bool, out: &Output) -> Result<(), Error> {
     let outdated = ferro.outdated()?;
     let withdrawn = ferro.withdrawn()?;
@@ -144,6 +144,7 @@ pub fn own_outdated(ferro: &Ferro, over: bool, out: &Output) -> Result<(), Error
     if out.json {
         let mut rows = outdated_json(&outdated, &withdrawn);
         rows.extend(unfollowed_json(&unfollowed, &ferro.pins()?));
+        with_projects(&mut rows, &ferro.without_project()?, &ferro.pins()?, ferro)?;
         out.json(&rows);
         return Ok(());
     }
@@ -163,6 +164,37 @@ pub fn own_outdated(ferro: &Ferro, over: bool, out: &Output) -> Result<(), Error
     }
     warn(out, &withdrawn);
     out.unfollowed(&unfollowed);
+    Ok(())
+}
+
+/// Says which come from a project that is archived or gone: on their row, or on one of their
+/// own when they have no newer version.
+fn with_projects(
+    rows: &mut Vec<Value>,
+    ended: &[Leaving],
+    pins: &[(String, String, i64)],
+    ferro: &Ferro,
+) -> Result<(), Error> {
+    for package in ended {
+        // That of a version kept beside is not about this one.
+        let mut there = rows.iter_mut();
+        let there = there.find(|row| row["name"] == package.name.as_str() && row["kept"] != true);
+        if let Some(row) = there {
+            row["retired"] = json!(package.retired);
+            continue;
+        }
+        let installed = ferro.installed(&package.name)?;
+        let pinned = pins.iter().find(|(name, ..)| *name == package.name);
+        rows.push(json!({
+            "name": package.name,
+            "installed": package.version,
+            "available": null,
+            "registry": installed.map(|package| package.registry),
+            "pinned": pinned.map(|(_, version, _)| version),
+            "major": false,
+            "retired": package.retired,
+        }));
+    }
     Ok(())
 }
 

@@ -248,6 +248,10 @@ fn own(ferro: &Ferro) -> Result<Vec<Row>, Error> {
     for package in ferro.unfollowed()? {
         add(&package.name, note(What::Unfollowed, package.to_string()));
     }
+    for package in ferro.without_project()? {
+        let text = package.retired.to_string();
+        add(&package.name, note(What::Leaving, text));
+    }
     for (name, version, _) in ferro.pins()? {
         let text = format!("pinned at {version}: `ferro unpin {name}` lets it change");
         add(&name, note(What::Pinned, text));
@@ -453,6 +457,8 @@ fn search(ferro: &Ferro, text: &str, fetched: bool) -> Result<Found, Error> {
         *names.entry(name.clone()).or_default() += 1;
     }
     for result in own {
+        let retired = result.retired;
+        let retired = retired.map(|retired| note(What::Leaving, retired.to_string()));
         let formula = result.found.formula.package;
         let registry = result.found.registry;
         let mut name = formula.name;
@@ -471,7 +477,7 @@ fn search(ferro: &Ferro, text: &str, fetched: bool) -> Result<Found, Error> {
             version: formula.version,
             installed: result.installed.is_some(),
             newer: None,
-            notes: Vec::new(),
+            notes: retired.into_iter().collect(),
             about: formula.description,
             needed_by: 0,
         });

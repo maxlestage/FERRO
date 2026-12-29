@@ -59,6 +59,7 @@ ferro quarantine tool         # keep a package that changed from running
 ferro config list             # the settings
 ferro services start web      # run a package in the background
 ferro ui                      # the interactive interface
+ferro desktop                 # the same in a window: installs FERRO Desktop, and opens it
 ferro formula new tool        # write a formula to fill in
 ferro completions zsh         # completion of the shell
 ferro version                 # also `ferro --version`, `ferro -V`
@@ -2247,9 +2248,11 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | withdrawn | installed versions that their registry [withdrew](#withdrawn-versions): failure if one is dangerous | advice: FERRO takes none of them away |
 | packages | files present, every command leading to them | installed again (`install --force`), or why it cannot be |
 | followed | installed packages [whose registry](#a-package-stays-with-its-registry) gives nothing of them any more, without having withdrawn them (only when there are some) | advice |
+| projects | installed packages of the registries whose project is [archived or gone](#when-a-project-is-archived-or-gone) (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | missing | what installed packages and applications of Homebrew need, and is not here (only when there are some) | advice: `ferro brew install` |
 | links | links in the prefix of Homebrew that lead nowhere (only when there are some) | advice: `ferro brew cleanup` |
+| shell | the commands of Homebrew's packages are not on the `PATH`, or come after those of the system that have the same names, or `brew` is another one (only when it is so) | advice: `ferro brew shellenv` |
 | unlinked | packages of Homebrew whose commands are not in the prefix, though nothing keeps them out of it (only when there are some) | advice: `ferro brew link` |
 | libraries | programs of Homebrew's packages that may not start, a library they load not being here: see [`ferro brew linkage`](../homebrew/README.md#the-libraries-that-programs-load) (only when there are some) | advice: `ferro brew upgrade`, or `ferro brew reinstall` |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
@@ -2418,6 +2421,40 @@ catalog` is added when it is so. One of the other kind is named as the commands 
 | `doctor` | Their names (`leaving`), always as a warning; `--fix` has nothing to do |
 | `graph` | The same list as `outdated`, with [what comes from the registries](#ferro-graph-package---reverse---tree---format-dotmermaidjson) |
 
+### When a project is archived or gone
+
+Since 0.102, the same is said of the packages of FERRO's own registries, from what each registry
+[knows of their projects](#what-the-projects-say-of-themselves):
+
+- `archived`: those who made it closed its repository to any change. Nothing new will come from it;
+- `without its project`: its repository is not found any more.
+
+```
+$ ferro outdated
+Nothing to upgrade.
+
+On their way out
+  tool  archived since 2026-12-07: it comes from github.com/acme/tool, which its authors closed to any change; other replaces it
+```
+
+It is said once it is sure: seen on three days, the last at least 14 days after the first. What was
+not found is no longer said when the registry has not looked for 45 days. What replaces a package
+is written by hand by those who look after the registry; without any, FERRO proposes none.
+
+| Command | What it says |
+|---|---|
+| `info` | The row `Project`; with `--json`, `retired` |
+| `search` | `(its project is archived)` or `(its project is not found any more)` beside the package; with `--json`, `retired` |
+| `install`, `--dry-run`, `--explain` | A warning for each one that was not there, what the others need included; an upgrade does not repeat it |
+| `outdated`, `graph` | The same list as for Homebrew; `outdated --json` has a row for each, with `retired` |
+| `update` | How many there are |
+| `doctor` | Their names (`projects`), always as a warning; `--fix` has nothing to do |
+| `ferro ui`, `ferro desktop` | `on its way out` beside the package |
+
+A version that a registry takes back is [withdrawn](#withdrawn-versions): that is said instead.
+
+### What is done of it, and what is not said
+
 **Nothing is ever removed, replaced or pinned because of it**, and no exit code changes: what
 is installed keeps working. FERRO gives no command either: what replaces a package is
 another program, which is for you to choose.
@@ -2427,9 +2464,6 @@ What is not said, and why:
 - that a package is old, or its project abandoned: a finished tool has no reason to change, and
   only what is published counts. [`ferro list --released`](#ferro-list) gives days, without
   judging them;
-- that the project of a package of FERRO's registries is archived or gone: only those who look
-  after the registry are [told](#what-the-projects-say-of-themselves), for now. `ferro info` gives
-  its latest release. A version that a registry takes back is [withdrawn](#withdrawn-versions);
 - anything, among what is installed, of what comes from another tap or from a file, which
   this catalog does not have, nor of a Homebrew that FERRO [does not take care
   of](../homebrew/README.md). `search` and `info homebrew/<name>` describe the package of
@@ -2700,6 +2734,49 @@ terminal. What the engine warns of is shown in the interface, never written over
 color says anything that is not written too (`NO_COLOR`, `ui.color = never`). `ferro ui`
 needs a terminal; the other commands do not.
 
+## `ferro desktop`
+
+```sh
+ferro desktop                 # installs FERRO Desktop when it is not there, and opens it
+ferro desktop --check         # is a newer one published?
+ferro desktop --no-open       # installs or updates it, without opening it
+ferro desktop --remove        # takes it away; the packages stay
+```
+
+FERRO Desktop is `ferro ui` in a window: the same four lists, the same plan shown before any
+change, the same refusals. It does not contain FERRO: it starts the `ferro` that is there and
+asks it ([how](../architecture/README.md#the-window)). It is in the language of the
+user (English, French or Spanish), in the dark or in the light as the system is, and can be used
+with the keyboard and a screen reader. `Cmd` (`Ctrl` on Linux) with `1` to `4` changes list,
+with `F` goes to the search, with `R` looks again.
+
+It is a program of its own, built and signed by the CI as FERRO is, and downloaded from the same
+places as by [`ferro self update`](#ferro-self-update---check---force---yes). Nothing is
+installed unless its SHA-256 is the one published, FERRO's CI signed that very archive, and it
+runs here and says it is the version announced. It is put where the applications of the user are,
+without the administrator:
+
+| | Where |
+|---|---|
+| macOS, Apple Silicon | `~/Applications/FERRO.app`, found by Spotlight and Launchpad |
+| Linux, x86_64 and ARM64 | `~/.ferro/desktop`, and an entry in the menu of applications (`~/.local/share/applications/ferro.desktop`) |
+| macOS, Intel | It is not published; `ferro ui` is there |
+
+- The one that goes with this FERRO is opened at once, without the network. When another version
+  is there, a newer one is looked for; without an answer, the one here is opened as it is.
+- `ferro self update` updates it too, when it is installed. If that fails, FERRO is updated all
+  the same, and says so.
+- A `FERRO.app` that is not FERRO Desktop is never replaced.
+- Opened from the Finder or a menu, it looks for `ferro` in `~/.ferro/bin`, on the `PATH`, then
+  in `/usr/local/bin` and `/opt/homebrew/bin`. For an installation elsewhere (`FERRO_HOME`),
+  `ferro desktop` says which one it is; on Linux the entry in the menu remembers it.
+- Closed while something is being installed, it finishes the package in hand, does not begin the
+  next one, then closes.
+- On Linux it needs a graphical session, OpenGL and the C library of Ubuntu 22.04 (glibc 2.35)
+  or a newer one; under X11, `libxkbcommon-x11` too. When something is missing, it is said.
+- An application that a browser downloaded would be refused by macOS: this one is not signed
+  with a paid certificate of Apple. `ferro desktop` checks it by itself, better than that.
+
 ## `ferro formula`
 
 ```sh
@@ -2873,8 +2950,8 @@ still there. The answers are written in `my-registry/formulas/PROJECTS.health`
 - When a delegation covers every package (`*`), it is the one that signs the file, and the last
   line names it: `ferro tap sign --delegation <name>`.
 - Nothing is written when nothing changed, except once in three weeks, for the day.
-- What a project says goes to those who look after the registry. Users see its latest release
-  only. A private repository answers as one that is not there.
+- Users see its latest release, and, once that is sure, that it is [archived or
+  gone](#when-a-project-is-archived-or-gone), with the package written in `instead`. A private repository answers as one that is not there.
 - The exit code is `1` only when the file, or the registry, cannot be read or written.
 
 GitHub answers about 60 requests an hour to who gives no name: enough for 30 packages. With a
@@ -2910,7 +2987,8 @@ genuine, is about this very archive and was made by FERRO's CI
 offline against the roots of trust shipped in FERRO, and the binary runs here and
 says it is the version announced. The binary in use is then replaced in one step (a
 rename); the one it replaces is kept next to it as `ferro.previous`. A published
-version older than this one, or the same, is not installed unless `--force`.
+version older than this one, or the same, is not installed unless `--force`. [FERRO
+Desktop](#ferro-desktop), when it is installed, is updated with it.
 
 It works whatever the state of the installation, which it does not open: a FERRO older
 than the database, which refuses it everywhere else, can always go forward again. (0.40.1

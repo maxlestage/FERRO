@@ -20,6 +20,7 @@ mod brewsync;
 mod brewtaps;
 mod cask;
 mod complete;
+mod desktop;
 mod formula;
 mod general;
 mod graph;
@@ -293,6 +294,24 @@ fn answer(
         let ferro = Ferro::for_self_update(paths)?;
         out.configure(&ferro);
         return ferro_self(&ferro, command, out);
+    }
+    // It asks FERRO by itself, once open.
+    if let Command::Desktop {
+        check,
+        remove,
+        no_open,
+        yes,
+    } = &cli.command
+    {
+        let ferro = Ferro::for_self_update(paths)?;
+        out.configure(&ferro);
+        let asked = desktop::Asked {
+            check: *check,
+            remove: *remove,
+            open: !no_open,
+            yes: *yes,
+        };
+        return desktop::run(&ferro, asked, out);
     }
     // What cannot be opened is told in a message, by the session.
     if let Command::Session = &cli.command {
@@ -582,7 +601,13 @@ fn own(
                 out.search(&results);
             }
         }
-        Command::Outdated => withdrawn::own_outdated(ferro, false, out)?,
+        Command::Outdated => {
+            let ended = ferro.without_project()?;
+            withdrawn::own_outdated(ferro, !ended.is_empty(), out)?;
+            if !out.json && !ended.is_empty() {
+                graph::on_their_way_out(&ended, out);
+            }
+        }
         Command::Upgrade {
             packages,
             dry_run,
@@ -1348,7 +1373,7 @@ fn own(
             }
         }
         Command::Formula { command } => return formula(ferro, command, out),
-        Command::FerroSelf { .. } => unreachable!("handled above"),
+        Command::FerroSelf { .. } | Command::Desktop { .. } => unreachable!("handled above"),
         Command::Watch {
             packages,
             interval,
@@ -1910,6 +1935,17 @@ fn environment(
     Ok(ExitCode::SUCCESS)
 }
 
+/// The binary of FERRO that runs this.
+fn in_use() -> Result<std::path::PathBuf, ferro_core::Error> {
+    std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|source| ferro_core::Error::Io {
+            action: "find",
+            path: "the ferro binary in use".to_owned(),
+            source,
+        })
+}
+
 fn ferro_self(
     ferro: &Ferro,
     command: &SelfCommand,
@@ -1962,13 +1998,7 @@ fn ferro_self(
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let target = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
-        .map_err(|source| ferro_core::Error::Io {
-            action: "find",
-            path: "the ferro binary in use".to_owned(),
-            source,
-        })?;
+    let target = in_use()?;
     if !out.json {
         out.line(&format!(
             "ferro {} → {} (from {}{commit}), in place of {}",
@@ -1983,10 +2013,17 @@ fn ferro_self(
         return Ok(ExitCode::FAILURE);
     }
     let updated = ferro.self_update(published, &ferro_core::Signer::default(), &target)?;
+    // The window goes with it; without it, FERRO is updated all the same.
+    let window = desktop::follow(ferro, &target);
     if out.json {
         let mut updated = json!(updated);
         updated["refuses_database"] = found.refuses_database.into();
         updated["no_way_back"] = found.no_way_back.into();
+        match &window {
+            Some(Ok(window)) => updated["desktop"] = json!(window.desktop),
+            Some(Err(error)) => updated["desktop_error"] = error.to_string().into(),
+            None => {}
+        }
         out.json(&updated);
     } else {
         out.done(
@@ -2004,6 +2041,11 @@ fn ferro_self(
                 "    the previous one is kept as {}",
                 previous.display()
             ));
+        }
+        match &window {
+            Some(Ok(window)) => desktop::told(window, out),
+            Some(Err(error)) => out.warning(&format!("{error} (`ferro desktop` tries again)")),
+            None => {}
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -2733,6 +2775,12 @@ fn update(ferro: &mut Ferro, tap: Option<&str>, out: &mut Output) -> Result<(), 
         if withdrawn > 0 {
             out.line(&format!(
                 "{withdrawn} installed version(s) were withdrawn: `ferro outdated` says why and what to do."
+            ));
+        }
+        let ended = ferro.without_project()?.len();
+        if ended > 0 {
+            out.line(&format!(
+                "{ended} installed package(s) come from a project that is archived or gone: `ferro outdated` says which."
             ));
         }
     }

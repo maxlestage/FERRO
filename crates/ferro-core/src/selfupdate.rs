@@ -192,7 +192,30 @@ impl Ferro {
     /// The binary published for this machine, from the first source that answers,
     /// compared with this one.
     pub fn self_check(&self, sources: &[String]) -> Result<SelfCheck, Error> {
-        let archive = self.self_archive();
+        let (published, version) = self.published(self.self_archive(), "FERRO", sources)?;
+        let current = Version::parse(crate::VERSION).map_err(|_| failed("this version"))?;
+        let schema = published.schema(&version);
+        Ok(SelfCheck {
+            current: crate::VERSION.to_owned(),
+            comparison: match version.cmp(&current) {
+                std::cmp::Ordering::Greater => "newer",
+                std::cmp::Ordering::Equal => "same",
+                std::cmp::Ordering::Less => "older",
+            },
+            refuses_database: self.database_schema() > schema,
+            no_way_back: schema > ferro_db::SCHEMA,
+            published,
+        })
+    }
+
+    /// What is published under the name of this archive (of `what`, to say that there is
+    /// none), from the first source that answers, and its version.
+    pub(crate) fn published(
+        &self,
+        archive: String,
+        what: &str,
+        sources: &[String],
+    ) -> Result<(Published, Version), Error> {
         let mut problems = Vec::new();
         let askers = self.askers(self.patience(), self.mirror())?;
         // All the addresses before the mirror, which would hide those that answer.
@@ -214,30 +237,17 @@ impl Ferro {
                     let version = Version::parse(&published.version).map_err(|_| {
                         failed(format!("{url}: `{}` is not a version", published.version))
                     })?;
-                    let current =
-                        Version::parse(crate::VERSION).map_err(|_| failed("this version"))?;
-                    let schema = published.schema(&version);
                     published.source = base.clone();
                     published.archive = archive;
                     published.mirrored = asker.mirrored;
-                    return Ok(SelfCheck {
-                        current: crate::VERSION.to_owned(),
-                        comparison: match version.cmp(&current) {
-                            std::cmp::Ordering::Greater => "newer",
-                            std::cmp::Ordering::Equal => "same",
-                            std::cmp::Ordering::Less => "older",
-                        },
-                        refuses_database: self.database_schema() > schema,
-                        no_way_back: schema > ferro_db::SCHEMA,
-                        published,
-                    });
+                    return Ok((published, version));
                 }
                 Err(problem) if asker.mirrored => problems.push(problem),
                 Err(problem) => problems.push(format!("{base}: {problem}")),
             }
         }
         Err(failed(format!(
-            "no published binary of FERRO for {} could be read ({})",
+            "no published binary of {what} for {} could be read ({})",
             self.platform,
             problems.join("; ")
         )))
@@ -276,6 +286,34 @@ impl Ferro {
         trust: &TrustRoot,
         target: &Path,
     ) -> Result<SelfUpdated, Error> {
+        self.signed(published, signer, trust, |unpacked, attestation| {
+            let binary = unpacked.join("ferro");
+            if !binary.is_file() {
+                return Err(failed("the archive does not hold the ferro binary"));
+            }
+            check_runs(&binary, &published.version)?;
+            // Put in place in one step; the binary it replaces kept.
+            let previous = replace_executable(&binary, target)?;
+            Ok(SelfUpdated {
+                from: crate::VERSION.to_owned(),
+                to: published.version.clone(),
+                binary: target.to_owned(),
+                previous,
+                source: published.source.clone(),
+                attestation,
+            })
+        })
+    }
+
+    /// Downloads what is published, verifies it (SHA-256, signature of FERRO's CI for this
+    /// very archive) and gives the directory where it is unpacked, deleted afterwards.
+    pub(crate) fn signed<T>(
+        &self,
+        published: &Published,
+        signer: &Signer,
+        trust: &TrustRoot,
+        then: impl FnOnce(&Path, Attestation) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         // All from the same one: they would not go together.
         let askers = self.askers(self.patience(), self.mirror())?;
         let asker = askers
@@ -345,7 +383,6 @@ impl Ferro {
                     ))
                 })?;
 
-            // 3. It runs here, and is the version announced.
             let unpacked = work.join("unpacked");
             ferro_archive::extract(
                 &archive,
@@ -354,22 +391,8 @@ impl Ferro {
                 &ferro_archive::Options::default(),
             )
             .map_err(|e| failed(format!("the archive cannot be extracted: {e}")))?;
-            let binary = unpacked.join("ferro");
-            if !binary.is_file() {
-                return Err(failed("the archive does not hold the ferro binary"));
-            }
-            check_runs(&binary, &published.version)?;
-
-            // 4. Put in place in one step; the binary it replaces kept.
-            let previous = replace_executable(&binary, target)?;
-            Ok(SelfUpdated {
-                from: crate::VERSION.to_owned(),
-                to: published.version.clone(),
-                binary: target.to_owned(),
-                previous,
-                source: base.clone(),
-                attestation,
-            })
+            // 3. What it holds is for the caller to look at.
+            then(&unpacked, attestation)
         })();
         let _ = std::fs::remove_dir_all(&work);
         result

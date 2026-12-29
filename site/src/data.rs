@@ -542,6 +542,7 @@ pub const GUIDE: [(&str, &[&str]); 24] = [
         "terminal",
         &[
             "ferro ui",
+            "ferro desktop",
             "ferro completions zsh > ~/.zfunc/_ferro",
             "ferro list --json",
             "ferro upgrade --verbose",

@@ -40,7 +40,7 @@ Installing ripgrep...
 4 packages installed successfully.
 ```
 
-> **Estado: 0.98.** FERRO instala, verifica, registra, actualiza, elimina y deshace
+> **Estado: 0.102.** FERRO instala, verifica, registra, actualiza, elimina y deshace
 > paquetes, precompilados o compilados desde el código fuente (Cargo, Make, CMake,
 > Meson) de forma aislada, desde su registro oficial y desde los registros que
 > añadas, firmados con Ed25519 o no, verifica las atestaciones de compilación donde
@@ -80,7 +80,7 @@ Installing ripgrep...
 | **Explica** | `why` dice por qué está instalado un paquete, qué lo necesita y qué rompería quitarlo (`--tree`, `--reverse`); `graph` dibuja todo lo instalado, lo exporta (Graphviz, Mermaid, JSON) y dice qué cambia una actualización para los demás; `--explain` describe una instalación, una actualización o una eliminación paso a paso, con la razón de cada paso, antes de hacer nada |
 | **Sin root** | Todo vive en `~/.ferro` |
 | **Habla JSON** | `--json` en cada comando; `completions` para bash, zsh, fish, elvish y PowerShell |
-| **Tiene una interfaz** | `ui`: actualizaciones, paquetes instalados, búsqueda y servicios, los de FERRO y los de Homebrew, en la terminal; lo que va a cambiar se muestra antes |
+| **Tiene una interfaz** | `ui`: actualizaciones, paquetes instalados, búsqueda y servicios, los de FERRO y los de Homebrew, en la terminal; `desktop`: lo mismo en una ventana, FERRO Desktop, firmada por la CI, para Apple Silicon y Linux; lo que va a cambiar se muestra antes |
 | **Ejecuta servicios** | `services start`, `stop`, `list`: paquetes en segundo plano, mediante systemd (Linux) o launchd (macOS), para el usuario |
 | **Ayuda a escribir fórmulas** | `formula new`, `formula digest`; `formula check --run` dice si un registro se puede publicar: archivos, SHA-256, comandos y procesador comprobados para las cuatro plataformas, comandos de prueba ejecutados aislados; `formula bump` actualiza una carpeta entera y, con `--health`, pregunta a cada proyecto su última versión, y si está archivado o ya no se encuentra; `tap withdraw` retira una versión defectuosa o peligrosa, y dice a quienes la tienen qué comando ejecutar |
 

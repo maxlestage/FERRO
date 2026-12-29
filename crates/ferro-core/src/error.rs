@@ -161,6 +161,8 @@ pub enum Error {
     Catalog(String),
     #[error("ferro self update: {0}")]
     SelfUpdate(String),
+    #[error("FERRO Desktop: {0}")]
+    Desktop(String),
     #[error("nothing was installed: the build attestation of {name} is refused: {problem}")]
     Attestation { name: String, problem: String },
     #[error("{name} depends on `{dependency}`, which no registry provides")]

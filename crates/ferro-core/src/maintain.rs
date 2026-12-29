@@ -15,7 +15,8 @@ use ferro_registry::{Found, RegistryError, Withdrawal};
 use ferro_security::Sha256Hex;
 use serde::Serialize;
 
-use crate::{Error, Ferro};
+use crate::ended::Ended;
+use crate::{Error, Ferro, Retirement};
 
 /// How many of the last operations the cache keeps what a rollback needs for.
 pub(crate) const ROLLBACK_DEPTH: u32 = 20;
@@ -25,6 +26,8 @@ pub(crate) const ROLLBACK_DEPTH: u32 = 20;
 pub struct SearchResult {
     pub found: Found,
     pub installed: Option<String>,
+    /// Its project is archived, or is not found any more.
+    pub retired: Option<Retirement>,
 }
 
 /// An installed package with a newer version available.
@@ -123,6 +126,7 @@ impl Ferro {
 
     /// The packages of every registry matching `query` (and `category`).
     pub fn search(&self, query: &str, category: Option<&str>) -> Result<Vec<SearchResult>, Error> {
+        let mut ended = Ended::new(self);
         self.registries
             .search(query, category)
             .into_iter()
@@ -131,7 +135,11 @@ impl Ferro {
                     .db
                     .installed(&found.formula.package.name)?
                     .map(|package| package.version);
-                Ok(SearchResult { found, installed })
+                Ok(SearchResult {
+                    retired: ended.of(&found.registry, &found.formula),
+                    found,
+                    installed,
+                })
             })
             .collect()
     }

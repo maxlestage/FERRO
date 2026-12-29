@@ -42,7 +42,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   trust shipped in FERRO), and the new binary runs and says it is the version
   announced. The replacement is one rename; the previous binary is kept as
   `ferro.previous`. The CI tries all of it on each platform, a binary without its
-  signature included (refused).
+  signature included (refused). [FERRO Desktop](../commands/README.md#ferro-desktop) is held to the
+  same: the archive is signed under its own name, so that neither is taken for the other. It is
+  put in one step in the place of the one before, and never in that of another application.
 - **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
   (namespaces: no network, no other processes, a private `/tmp`), with `sandbox-exec`
   on macOS (a Seatbelt profile). It can write only in directories of its own, thrown
