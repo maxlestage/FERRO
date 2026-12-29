@@ -55,7 +55,17 @@ not installed.
 
 A name that the catalog does not have is answered with what you may have meant: the versions
 there are (`node@18`: `node`, `node@24`…), the package that has a command of this name
-(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`).
+(`cargo`: `rust`), or the closest spelling (`riprep`: `ripgrep`). When one of several packages
+cannot be installed, none is: FERRO names all those that cannot, with the reason of each, and
+gives the command for the rest.
+
+```console
+$ ferro brew install wget duti jq mlx-lm
+error: duti cannot be installed: it is for another system or processor
+These cannot be installed either:
+  mlx-lm cannot be installed, because of mlx, which it needs: it is for another system or processor
+The rest can be installed: `ferro brew install wget jq`
+```
 
 Several versions of one tool may be installed together (`ferro brew install llvm@21 llvm`): the
 commands are those of the one without a number, and `ferro brew link llvm@21` gives them to
@@ -250,7 +260,9 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
 - **What comes from other sources** (`someone/tools/app`) and is installed already is there for
   `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
-  so is what other programs install (`npm`, `cargo`, App Store…).
+  so is what other programs install (`npm`, `cargo`, App Store…), with the command to type. A name
+  Homebrew does not have comes with what it may stand for, as for
+  [an installation](#which-package-a-name-is).
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
   does. What other programs installed is not written; `--no-describe`, `--no-restart`,
   `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.
@@ -508,9 +520,8 @@ of 27 August 2026 had it, and FERRO can install it. Only if you ask, at each ins
 
 ```console
 $ ferro install wget
-error: wget cannot be installed, because of libunistring, which it needs: libunistring cannot be
-installed: Homebrew publishes no compiled package of it for Intel Macs, for which it no longer compiles
-new versions. The last one it compiled for Intel Macs, 1.25.0 of 2026-08-27, is still there: neither it
+error: wget cannot be installed, because of libunistring, which it needs: Homebrew publishes no
+compiled package of it for Intel Macs, for which it no longer compiles new versions. The last one it compiled for Intel Macs, 1.25.0 of 2026-08-27, is still there: neither it
 nor the 5 other packages needed get corrections any more. To have it all the same: `ferro brew install
 --last-intel wget`
 

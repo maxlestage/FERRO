@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ferro_brew::brewfile::{self, Brewfile, Dumped, FormulaEntry, Link, Restart, Trusted};
+use ferro_brew::brewfile::{
+    self, Brewfile, Dumped, FormulaEntry, Link, OtherEntry, Restart, Trusted,
+};
 use ferro_brew::index::Index;
 use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
@@ -11,6 +13,7 @@ use ferro_brew::{BrewError, CaskLookup, Installed, Lookup, caskroom, survey};
 
 use crate::brew::{home, today};
 use crate::brewaccess::NO_CATALOG;
+use crate::brewnear;
 use crate::brewneeds::Node;
 use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, ServiceAction};
 
@@ -203,7 +206,7 @@ impl Ferro {
                     // is said, and does not keep the others back.
                     let refusal = match index.resolve(name)? {
                         Lookup::Unknown if index.is_void()? => Some(NO_CATALOG.to_owned()),
-                        Lookup::Unknown => Some("no package of Homebrew has this name".to_owned()),
+                        Lookup::Unknown => Some(unknown(&index, name, "package")),
                         Lookup::Cask(_) => Some("it is an application now".to_owned()),
                         // The packages in its way are unlinked first.
                         Lookup::Formula(formula) | Lookup::Renamed { formula, .. }
@@ -220,7 +223,7 @@ impl Ferro {
                         let name = &[name.to_owned()];
                         let last = self.brew_last_instead(name, Mode::Install);
                         let last = last.map(|last| format!(". {last}")).unwrap_or_default();
-                        gap(entry.line, format!("{}: {refusal}{last}", name[0]), false);
+                        gap(entry.line, refused(&name[0], &refusal) + &last, false);
                         continue;
                     }
                     gap(entry.line, format!("{name} is not installed"), true);
@@ -281,11 +284,16 @@ impl Ferro {
             match &installed {
                 None => {
                     let refusal = match self.cask_has(token)? {
-                        false => Some("no application of Homebrew has this name".to_owned()),
+                        false => Some(match index.resolve(token)? {
+                            Lookup::Formula(_) => {
+                                format!("it is a package, not an application: `brew \"{token}\"`")
+                            }
+                            _ => unknown(&index, token, "application"),
+                        }),
                         true => self.cask_info(token)?.refusal,
                     };
                     if let Some(refusal) = refusal {
-                        gap(cask.line, format!("{token}: {refusal}"), false);
+                        gap(cask.line, refused(token, &refusal), false);
                         continue;
                     }
                     gap(cask.line, format!("{token} is not installed"), true);
@@ -315,9 +323,16 @@ impl Ferro {
             other.kind != "npm" || !node.join(&other.name).join("package.json").is_file()
         });
         for other in others {
-            let what = format!("{} {}: not a package of Homebrew", other.kind, other.name);
+            let how = theirs(other).map(|command| format!(": `{command}`"));
+            let how = how.unwrap_or_default();
+            let what = format!(
+                "{} {}: not a package of Homebrew{how}",
+                other.kind, other.name
+            );
             gap(other.line, what, false);
         }
+        // As the file is read.
+        needs.gaps.sort_by_key(|gap| gap.line);
         Ok(needs)
     }
 
@@ -658,6 +673,47 @@ impl Ferro {
         };
         Ok(brewfile::dump(&survey, &dumped))
     }
+}
+
+/// Why an entry is left out, its name being said once.
+fn refused(name: &str, refusal: &str) -> String {
+    match refusal.strip_prefix(name) {
+        Some(rest) if rest.starts_with(' ') => refusal.to_owned(),
+        _ => format!("{name}: {refusal}"),
+    }
+}
+
+/// That there is no `what` of this name, and what may have been meant.
+fn unknown(index: &Index, name: &str, what: &str) -> String {
+    let near = brewnear::near(index, name).ok();
+    let meant = near.and_then(|near| near.sentence(name));
+    let meant = meant.map(|meant| format!(". {meant}")).unwrap_or_default();
+    format!("no {what} of Homebrew has this name{meant}")
+}
+
+/// The command that installs what another program has, when the entry says no more than its
+/// name: one that a shell would read as something else is not written.
+fn theirs(other: &OtherEntry) -> Option<String> {
+    let name = &other.name;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "@/._-+".contains(c);
+    if other.kind == "mas" {
+        let id = other.options.get("id")?.as_i64()?;
+        return Some(format!("mas install {id}"));
+    }
+    if !other.options.is_empty() || name.starts_with('-') || !name.chars().all(plain) {
+        return None;
+    }
+    Some(match &*other.kind {
+        "vscode" => format!("code --install-extension {name}"),
+        "go" if name.contains('@') => format!("go install {name}"),
+        "go" => format!("go install {name}@latest"),
+        "npm" => format!("npm install -g {name}"),
+        "cargo" => format!("cargo install {name}"),
+        "uv" => format!("uv tool install {name}"),
+        "krew" => format!("kubectl krew install {name}"),
+        "flatpak" => format!("flatpak install {name}"),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

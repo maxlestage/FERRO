@@ -849,6 +849,19 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
+    /// Those of `asked` that need `name`; all of them when that cannot be known.
+    fn needing(&self, asked: &[String], name: &str) -> Vec<String> {
+        let needs = |one: &&String| {
+            let closure = self.index.closure(std::slice::from_ref(*one));
+            closure.is_ok_and(|needed| needed.iter().any(|formula| formula.name == name))
+        };
+        let needing: Vec<String> = asked.iter().filter(needs).cloned().collect();
+        match needing.is_empty() {
+            true => asked.to_vec(),
+            false => needing,
+        }
+    }
+
     fn step(
         &self,
         asked: &[String],
@@ -864,14 +877,16 @@ impl<'a> Planner<'a> {
             ..
         } = self;
         if let Some(refusal) = refusal(&formula, system) {
-            return Err(if asked.contains(&formula.name) {
-                refusal
-            } else {
-                BrewError::Dependency {
-                    name: formula.name.clone(),
-                    of: asked.join(", "),
-                    reason: refusal.to_string(),
-                }
+            if asked.contains(&formula.name) {
+                return Err(refusal);
+            }
+            return Err(BrewError::Dependency {
+                of: self.needing(asked, &formula.name).join(", "),
+                reason: match refusal {
+                    BrewError::Unavailable { reason, .. } => reason,
+                    other => other.to_string(),
+                },
+                name: formula.name,
             });
         }
         // Of one that is not of today, that Homebrew stopped with it since is said too.
@@ -1188,6 +1203,7 @@ mod tests {
         let machine = Machine::new(vec![
             ruby("data", &[]),
             formula("tool", "2", &["data"]),
+            formula("alone", "1", &[]),
             formula("library", "2", &["data"]),
         ]);
         let error = machine.plan(&["data"], Mode::Install).unwrap_err();
@@ -1196,8 +1212,14 @@ mod tests {
             error.contains("data cannot be installed") && error.contains("in Ruby"),
             "{error}"
         );
-        let error = machine.plan(&["tool"], Mode::Install).unwrap_err();
-        assert!(matches!(error, BrewError::Dependency { .. }), "{error}");
+        // Only what needs it is accused, among what is asked for.
+        let error = machine.plan(&["alone", "tool"], Mode::Install).unwrap_err();
+        let said = error.to_string();
+        let start = "tool cannot be installed, because of data, which it needs: ";
+        assert!(
+            said.starts_with(start) && said.matches("cannot be").count() == 1,
+            "{said}"
+        );
         // The one that is here stays, with what needs its new version.
         machine.has(&formula("data", "1", &[]), true);
         machine.has(&formula("library", "1", &["data"]), true);

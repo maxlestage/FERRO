@@ -25,6 +25,37 @@ pub struct Near {
     pub holding: usize,
 }
 
+impl Near {
+    /// The sentence that says it of `name`, if there is anything to say.
+    pub fn sentence(&self, name: &str) -> Option<String> {
+        if !self.versions.is_empty() {
+            Some(format!("Homebrew has {}.", listed(&self.versions, "and")))
+        } else if !self.providers.is_empty() {
+            let of = listed(&self.providers, "and");
+            Some(format!("`{name}` is a command of {of}, in Homebrew."))
+        } else if !self.close.is_empty() {
+            Some(format!("Did you mean {}?", listed(&self.close, "or")))
+        } else {
+            (self.holding > 0).then(|| {
+                format!(
+                    "`ferro brew search {name}` shows those that have it in their name: {}.",
+                    self.holding
+                )
+            })
+        }
+    }
+}
+
+/// `a, b or c`.
+fn listed(names: &[String], word: &str) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => {
+            format!("{} {word} {last}", first.join(", "))
+        }
+        _ => names.concat(),
+    }
+}
+
 impl Ferro {
     /// What someone may have meant by the name that `error` says there is not, and that name.
     pub fn brew_unknown(&self, error: &Error) -> Option<(String, Near)> {
@@ -48,7 +79,7 @@ impl Ferro {
     }
 }
 
-fn near(index: &Index, name: &str) -> Result<Near, BrewError> {
+pub(crate) fn near(index: &Index, name: &str) -> Result<Near, BrewError> {
     let name = name.to_lowercase();
     // The one of another source: its name is not looked for in this one.
     if name.is_empty() || name.contains('/') {

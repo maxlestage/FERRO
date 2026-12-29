@@ -551,6 +551,36 @@ fn a_brewfile_is_changed_where_it_has_to_be() {
     assert_eq!(text(), "");
 }
 
+/// What is left out of a Brewfile is told with what can be done about it.
+#[test]
+fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let lines = "brew \"oo\"\nbrew \"base\"\ncask \"viewr\"\n\
+                 vscode \"rust-lang.rust-analyzer\"\ngo \"example.com/tool\"\n\
+                 npm \"a;b\"\nuv \"ruff\", with: [\"x\"]\ncask \"base\"\n";
+    std::fs::write(&file, lines).unwrap();
+    let args = format!("bundle check --verbose --file={}", file.display());
+    let [out, _] = world.said(&args, 1);
+    let left = "  (left to you)";
+    let said = [
+        "line 1: oo: no package of Homebrew has this name. `oo` is a command of other, in Homebrew.",
+        "line 3: viewr: no application of Homebrew has this name. Did you mean viewer?",
+        "line 4: vscode rust-lang.rust-analyzer: not a package of Homebrew: \
+         `code --install-extension rust-lang.rust-analyzer`",
+        "line 5: go example.com/tool: not a package of Homebrew: `go install example.com/tool@latest`",
+        // What a shell would read otherwise, or that asks for more, is not written.
+        "line 6: npm a;b: not a package of Homebrew",
+        "line 7: uv ruff: not a package of Homebrew",
+        "line 8: base: it is a package, not an application: `brew \"base\"`",
+    ];
+    for line in said {
+        assert!(out.contains(&format!("{line}{left}")), "{line}\n{out}");
+    }
+    let lines = out.lines().map(|line| line.trim().get(..6));
+    assert!(lines.is_sorted(), "{out}");
+}
+
 /// What a Brewfile does not list goes, and nothing that something it lists needs.
 #[test]
 fn what_a_brewfile_does_not_list_is_removed_once_accepted() {
@@ -647,6 +677,28 @@ fn after_an_unknown_name_comes_what_was_meant() {
     let [_, said] = world.said("--json info othre", 1);
     let said: serde_json::Value = serde_json::from_str(&said).unwrap();
     assert!(said["error"].as_str().unwrap().contains("othre"));
+}
+
+#[test]
+fn all_that_keeps_an_installation_from_being_done_is_told_at_once() {
+    let world = World::new();
+    let after = |args: &str| {
+        let [_, said] = world.said(args, 1);
+        let (_, advice) = said.trim_end().split_once('\n').unwrap_or((&said, ""));
+        advice.to_owned()
+    };
+    assert_eq!(
+        after("install other nowhere-near oo base"),
+        "These cannot be installed either:\n  \
+         Homebrew's catalog does not have `oo`\n    \
+         `oo` is a command of other, in Homebrew.\n\
+         The rest can be installed: `ferro brew install other base`"
+    );
+    let rest = "The rest can be installed: `ferro brew install --formula base`";
+    assert_eq!(after("install --formula nowhere-near base"), rest);
+    // Nothing of the rest: there is no command to give.
+    assert!(!after("install nowhere-near nor-there").contains("rest"));
+    assert_eq!(after("install nowhere-near"), "");
 }
 
 #[test]
