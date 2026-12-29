@@ -227,7 +227,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 96],
+    pub history_list: [(&'static str, &'static str); 97],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -293,7 +293,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.98 · ",
+        "Version 0.99 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -802,7 +802,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.98: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.99: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1354,11 +1354,15 @@ pub const EN: Texts = Texts {
             "0.98",
             "FERRO tells when another program comes before a command you just installed. The shell runs the first one it finds: /usr/bin/git can stay ahead of the git of Homebrew, or the node of node ahead of that of node@24. The installation and ferro info say which one runs and how to have the other, as Homebrew does. HOMEBREW_NO_PATH_SHADOW_CHECK turns it off.",
         ),
+        (
+            "0.99",
+            "ferro doctor looks at whether your shell finds the packages of Homebrew. It says so when their directory is not on your PATH, when the system comes before it and runs its own commands instead, with their names, or when brew leads to another program than the one you expect. This is what the doctor of Homebrew looks at, and its names for these checks are understood.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.98.",
+        lead: "Short answers, true to FERRO 0.99.",
     },
     faq_list: [
         (
@@ -1496,7 +1500,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.98 · ",
+        "Version 0.99 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2428,7 +2432,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.98 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.99 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2989,11 +2993,15 @@ pub const FR: Texts = Texts {
             "0.98",
             "FERRO dit quand un autre programme passe avant une commande que vous venez d'installer. Le terminal lance la première qu'il trouve : /usr/bin/git peut rester devant le git de Homebrew, ou le node de node devant celui de node@24. L'installation et ferro info disent laquelle se lance et comment avoir l'autre, comme Homebrew. HOMEBREW_NO_PATH_SHADOW_CHECK désactive ce contrôle.",
         ),
+        (
+            "0.99",
+            "ferro doctor regarde si votre terminal trouve les paquets de Homebrew. Il le dit quand leur dossier n'est pas dans votre PATH, quand le système passe avant et lance ses propres commandes à la place, en les nommant, ou quand brew mène à un autre programme que celui attendu. C'est ce que regarde le doctor de Homebrew, et les noms qu'il donne à ces contrôles sont compris.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.98.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.99.",
     },
     faq_list: [
         (
@@ -3139,7 +3147,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.98 · ",
+        "Versión 0.99 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4059,7 +4067,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.98: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.99: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4617,11 +4625,15 @@ pub const ES: Texts = Texts {
             "0.98",
             "FERRO avisa cuando otro programa pasa antes que una orden que acaba de instalar. La terminal ejecuta la primera que encuentra: /usr/bin/git puede seguir delante del git de Homebrew, o el node de node delante del de node@24. La instalación y ferro info dicen cuál se ejecuta y cómo tener la otra, como Homebrew. HOMEBREW_NO_PATH_SHADOW_CHECK desactiva este control.",
         ),
+        (
+            "0.99",
+            "ferro doctor mira si su terminal encuentra los paquetes de Homebrew. Lo dice cuando su carpeta no está en su PATH, cuando el sistema pasa antes y ejecuta sus propias órdenes en su lugar, con sus nombres, o cuando brew lleva a otro programa que el esperado. Es lo que mira el doctor de Homebrew, y se entienden los nombres que da a estos controles.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.98.",
+        lead: "Respuestas breves, fieles a FERRO 0.99.",
     },
     faq_list: [
         (

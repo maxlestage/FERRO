@@ -410,6 +410,7 @@ impl Ferro {
             let mut checks = Vec::new();
             checks.extend(self.lacking_needs(index.as_ref(), &packages)?);
             checks.extend(broken_links(&prefix));
+            checks.extend(self.check_brew_path(&prefix));
             checks.extend(not_linked(
                 &prefix,
                 index.as_ref(),

@@ -50,7 +50,7 @@ impl Check {
 }
 
 /// What [`Ferro::doctor`] looks at. Some are only told when there is something to say.
-pub const CHECKS: [&str; 36] = [
+pub const CHECKS: [&str; 37] = [
     "system",
     "directories",
     "profile",
@@ -67,6 +67,7 @@ pub const CHECKS: [&str; 36] = [
     "leaving",
     "missing",
     "links",
+    "shell",
     "halfway",
     "unlinked",
     "libraries",
@@ -99,7 +100,7 @@ pub fn check_named(name: &str) -> Option<&'static str> {
         "for-broken-symlinks" => "links",
         "for-unlinked-but-not-keg-only" => "unlinked",
         "deprecated-disabled" | "cask-deprecated-disabled" | "deleted-formula" => "leaving",
-        "user-path-1" | "user-path-2" | "user-path-3" => "path",
+        "user-path-1" | "user-path-2" | "user-path-3" | "brew-path" => "shell",
         "exist-directories" | "access-directories" => "directories",
         name => name,
     };

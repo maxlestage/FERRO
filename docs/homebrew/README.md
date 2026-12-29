@@ -325,7 +325,8 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
 - `brew doctor` fails as soon as there is something to look at, `--json` has the form of Homebrew's
   (`{"tier", "findings"}`), and `--list-checks` gives the checks of FERRO, which can be named. The
   names of Homebrew are understood for those that look at the same thing (`check_missing_deps`,
-  `check_for_broken_symlinks`, `check_for_unlinked_but_not_keg_only`, `check_deprecated_disabled`);
+  `check_for_broken_symlinks`, `check_for_unlinked_but_not_keg_only`, `check_deprecated_disabled`,
+  `check_user_path_1`);
 
 - when nothing changes, `brew update` prints `Already up-to-date.`, and `brew upgrade` and
   `install` print nothing on the standard output: they say it on the standard error;

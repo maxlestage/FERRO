@@ -2250,6 +2250,7 @@ Checks FERRO and its environment, and says what to do about each problem. Exits 
 | leaving | installed packages and applications of Homebrew [on their way out](#when-a-package-is-on-its-way-out), or that this is not known, for want of its catalog (only when there are some); always a warning | advice: they work, and FERRO takes none of them away |
 | missing | what installed packages and applications of Homebrew need, and is not here (only when there are some) | advice: `ferro brew install` |
 | links | links in the prefix of Homebrew that lead nowhere (only when there are some) | advice: `ferro brew cleanup` |
+| shell | the commands of Homebrew's packages are not on the `PATH`, or come after those of the system that have the same names, or `brew` is another one (only when it is so) | advice: `ferro brew shellenv` |
 | unlinked | packages of Homebrew whose commands are not in the prefix, though nothing keeps them out of it (only when there are some) | advice: `ferro brew link` |
 | libraries | programs of Homebrew's packages that may not start, a library they load not being here: see [`ferro brew linkage`](../homebrew/README.md#the-libraries-that-programs-load) (only when there are some) | advice: `ferro brew upgrade`, or `ferro brew reinstall` |
 | conflicts | a command of FERRO hidden by an earlier directory of the `PATH`, or installed twice (by another tool) | advice |
