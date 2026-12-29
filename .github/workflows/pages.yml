@@ -82,6 +82,12 @@ jobs:
             (cd site/dl && for archive in *.tar.gz; do shasum -a 256 -c "$archive.sha256"; done)
             ls -l site/dl
           else
+            # Published without them, the site would take FERRO away from everyone.
+            code=$(curl -sSL --retry 5 -o /dev/null -w '%{http_code}' "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/dl/ferro-linux-x86_64.tar.gz.sha256") || code=none
+            if [ "$code" != 404 ]; then
+              echo "::error::The binaries of the CI run ${run:-none} could not be read: what is published stays as it is."
+              exit 1
+            fi
             echo "::warning::No binaries found (CI run ${run:-none}): the site is deployed without them, install.sh will not work until the next deployment."
           fi
       # The packages that FERRO compiles (made.yml): those the site has already, and those of

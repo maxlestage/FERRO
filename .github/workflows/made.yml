@@ -199,6 +199,7 @@ jobs:
           git config user.email "maxlestage@icloud.com"
           git commit -q -m "Catalogue : paquets compilés par FERRO" -m "$(cut -d ' ' -f 1,2 plan/list | sort -u)"
           gh auth setup-git
-          git push origin HEAD:dev
+          # Someone may have written to dev meanwhile.
+          git push origin HEAD:dev || { git pull --rebase origin dev && git push origin HEAD:dev; }
           # A push made by a workflow starts no other workflow: the CI of dev, explicitly.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev
