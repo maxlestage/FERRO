@@ -15,7 +15,7 @@ use crate::Ferro;
 use crate::brew::home;
 
 /// Those that FERRO follows: the others are about how Homebrew works itself.
-const FOLLOWED: [&str; 36] = [
+const FOLLOWED: [&str; 38] = [
     "API_DOMAIN",
     "ARTIFACT_DOMAIN",
     "ARTIFACT_DOMAIN_NO_FALLBACK",
@@ -41,6 +41,7 @@ const FOLLOWED: [&str; 36] = [
     "NO_COLOR",
     "NO_EMOJI",
     "NO_INSTALL_UPGRADE",
+    "NO_PATH_SHADOW_CHECK",
     "NO_SUDO",
     "NO_UPDATE_REPORT_NEW",
     "NO_UPGRADE_AUTO_UPDATES_CASKS",
@@ -52,6 +53,7 @@ const FOLLOWED: [&str; 36] = [
     // Always so here.
     "ALLOWED_TAPS",
     "NO_ANALYTICS",
+    "NO_ENV_HINTS",
     "NO_INSTALL_CLEANUP",
 ];
 

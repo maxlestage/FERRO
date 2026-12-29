@@ -903,7 +903,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let file = world.prefix().join("etc/homebrew/brew.env");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     world.said("install -n --yes suite", 0);
-    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_NO_ENV_HINTS=1\n\
+    let text = "# Of the school\nHOMEBREW_FORBIDDEN_CASKS=\"suite\"\nHOMEBREW_CURL_VERBOSE=1\n\
                 HOMEBREW_BOTTLE_DOMAIN=https://me:secret@example.com/b\n";
     std::fs::write(&file, text).unwrap();
     let [_, err] = world.said("install -n --yes suite", 1);
@@ -914,7 +914,7 @@ fn the_files_of_the_settings_of_homebrew_are_read() {
     let said = world.brew("status");
     assert!(said.contains("HOMEBREW_FORBIDDEN_CASKS=suite,"), "{said}");
     assert!(
-        said.contains("HOMEBREW_NO_ENV_HINTS=1  (for Homebrew only)"),
+        said.contains("HOMEBREW_CURL_VERBOSE=1  (for Homebrew only)"),
         "{said}"
     );
     assert!(!said.contains("secret"), "{said}");

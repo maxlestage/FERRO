@@ -5,7 +5,7 @@
 
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,6 +34,8 @@ fn bottle(name: &str, version: &str) -> Vec<u8> {
 /// Where the server has it.
 fn path(name: &str, version: &str) -> String {
     let digest = sha256(&bottle(name, version));
+    // As the registry of Homebrew has `node@24`.
+    let name = name.replace('@', "/");
     format!("/{name}/blobs/sha256:{digest}")
 }
 
@@ -1452,4 +1454,71 @@ fn a_server_that_says_nothing_is_not_waited_for_when_there_is_a_catalog() {
     };
     assert!(waited(30) >= Duration::from_secs(4));
     assert!(waited(4) < Duration::from_secs(4));
+}
+
+#[test]
+fn commands_that_others_come_before_are_told() {
+    let Some(world) = World::new() else { return };
+    let formula = |name: &str| world.formula(name, "1", &[]);
+    let old = BrewFormula {
+        keg_only: Some("versioned_formula".into()),
+        ..formula("tool@1")
+    };
+    world.write(2, vec![formula("tool"), formula("other"), old]);
+    let root = world.dir.path();
+    let (prefix, other) = (root.join("prefix"), root.join("other"));
+    std::fs::create_dir(&other).unwrap();
+    let program = |name: &str| {
+        std::fs::copy("/bin/sh", other.join(name)).unwrap();
+    };
+    program("tool");
+    let usual = std::env::var("PATH").unwrap();
+    let path =
+        |first: &Path, second: &Path| format!("{}:{}:{usual}", first.display(), second.display());
+    let bin = prefix.join("bin");
+    let after = path(&other, &bin);
+    let hidden = [("PATH", after.as_str())];
+    let (good, _, err) = world.run("brew install tool other", &hidden);
+    let said = format!(
+        "`tool` runs the one in {}, not of tool. For the shell to find these first, put {} \
+         ahead of {} on the PATH.",
+        other.display(),
+        bin.display(),
+        other.display()
+    );
+    assert!(good && err.contains(&said), "{err}");
+    assert!(!err.contains("not of other"), "{err}");
+    // It is still so afterwards.
+    let (_, out, _) = world.run("brew info tool", &hidden);
+    assert!(
+        out.contains("On the PATH") && out.contains("not of tool"),
+        "{out}"
+    );
+    let (_, out, _) = world.run("brew info tool --json", &hidden);
+    let out: Value = serde_json::from_str(&out).unwrap();
+    let shadowed = out
+        .pointer("/shadowed")
+        .or_else(|| out.pointer("/0/shadowed"));
+    assert_eq!(shadowed.unwrap()[0]["commands"], json!(["tool"]), "{out}");
+    // Another version of the same program has its links there.
+    world.ok("brew install tool@1");
+    let of = prefix.join("Cellar/tool@1/1/bin/tool");
+    std::fs::copy("/bin/sh", of).unwrap();
+    let first = path(&bin, &other);
+    let (_, out, _) = world.run("brew info tool@1", &[("PATH", &first)]);
+    let said = format!(
+        "`tool` runs the one of tool, in {}, not of tool@1. To switch: `ferro brew link \
+         tool@1`",
+        bin.display()
+    );
+    assert!(out.contains(&said), "{out}");
+    // Homebrew was told not to look, or there is nothing to say.
+    for quiet in [
+        &[hidden[0], ("HOMEBREW_NO_PATH_SHADOW_CHECK", "1")][..],
+        &[("PATH", first.as_str())],
+        &[("PATH", usual.as_str())],
+    ] {
+        let (good, out, _) = world.run("brew info tool", quiet);
+        assert!(good && !out.contains("On the PATH"), "{out}");
+    }
 }

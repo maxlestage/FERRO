@@ -15,7 +15,7 @@ use ferro_core::homebrew::store::Refreshed;
 use ferro_core::homebrew::version::compare;
 use ferro_core::homebrew::{BrewError, Consent, Fate, Installed};
 use ferro_core::{
-    BrewDone, BrewInfo, BrewOutdated, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
+    BrewDone, BrewInfo, BrewOutdated, BrewShadow, BrewStatus, BundleGap, BundleNeeds, CaskOptions,
     CaskOutdated, CaskPlan, Elsewhere, Error, Ferro, Kind, LastIntel, Leaving, RetiredState,
     Retirement, last_intel_told,
 };
@@ -868,7 +868,13 @@ pub fn run(
                 let (_, casks) = cask::split(ferro, std::slice::from_ref(name), kind)?;
                 let Some(cask) = casks.first() else {
                     let info = ferro.brew_info(name)?;
-                    said.push(info_json(&info));
+                    let mut known = info_json(&info);
+                    let here = info.installed.as_ref().filter(|_| !info.elsewhere);
+                    let here = here.map(|package| ferro.brew_shadows(&package.keg.name));
+                    if let Some(shadows) = here.transpose()?.filter(|all| !all.is_empty()) {
+                        known["shadowed"] = json!(shadows);
+                    }
+                    said.push(known);
                     if !out.json {
                         show_info(ferro, &info, out)?;
                     }
@@ -2148,7 +2154,27 @@ fn show_path(ferro: &Ferro, done: &[BrewDone], out: &Output) -> Result<(), Error
              your shell (fish: `ferro brew shellenv fish | source`).",
         );
     }
+    for package in done.iter().filter(|package| package.on_request) {
+        for shadow in ferro.brew_shadows(&package.name)? {
+            out.hint(&format!("{shadow}. {}.", instead(&shadow)));
+        }
+    }
     Ok(())
+}
+
+/// How to have the commands of the package run.
+fn instead(shadow: &BrewShadow) -> String {
+    match shadow.version {
+        Some(_) => {
+            let program = if as_brew() { "brew" } else { "ferro brew" };
+            format!("To switch: `{program} link {}`", shadow.package)
+        }
+        None => format!(
+            "For the shell to find these first, put {} ahead of {} on the PATH",
+            shadow.own.display(),
+            shadow.directory.display()
+        ),
+    }
 }
 
 pub fn uninstall(
@@ -2945,6 +2971,9 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
             row("In", &package.keg.path.display().to_string());
             row("Kept", &package.others.join(", "));
             row("Needed by", &ferro.brew_uses(&package.keg.name)?.join(", "));
+            for shadow in ferro.brew_shadows(&package.keg.name)? {
+                row("On the PATH", &format!("{shadow}. {}", instead(&shadow)));
+            }
         }
         None => row("Installed", "no"),
     }
