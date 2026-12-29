@@ -100,7 +100,7 @@ async fn get(
 ) -> Result<Option<Vec<u8>>, DownloadError> {
     check_url(url)?;
     let told = |failed| match failed {
-        Failure::Retry(error) | Failure::Fatal(error) => error,
+        Failure::Retry(error) | Failure::Mute(error) | Failure::Fatal(error) => error,
         Failure::Stopped => DownloadError::Stopped,
     };
     let network = |e| told(failure(url, &e));

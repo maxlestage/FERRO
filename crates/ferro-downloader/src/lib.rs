@@ -158,12 +158,22 @@ impl From<Arc<AtomicBool>> for Stop {
     }
 }
 
+/// How many times an address where nobody was reached is tried again.
+const MUTE: u32 = 1;
+
+/// How long to wait for a connection, for who waits `timeout` for more data: a server that is
+/// there accepts one within a second or two, however long what it sends then takes.
+fn connection(timeout: Duration) -> Duration {
+    timeout.min((timeout / 4).max(Duration::from_secs(5)))
+}
+
 /// How long a download may take to see that it is to stop, when nothing comes.
 const LOOK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
-    /// How long to wait for a connection, and for more data once connected.
+    /// How long to wait for more data once connected; for a connection, a quarter of it, but
+    /// not less than 5 seconds unless it is less itself.
     pub timeout: Duration,
     /// How many times a failed download is tried again.
     pub retries: u32,
@@ -273,9 +283,24 @@ fn public_token(url: &str) -> Option<&'static str> {
 /// Why an attempt failed, and whether another one may succeed.
 enum Failure {
     Retry(DownloadError),
+    /// Nobody was reached at this address in the time there was: that the server is slow, or in
+    /// trouble, would have been said sooner.
+    Mute(DownloadError),
     Fatal(DownloadError),
     /// Not a failure of the file: what was received of it stays.
     Stopped,
+}
+
+impl Failure {
+    /// What to say of it, unless there is an attempt left after so many.
+    fn again(self, attempt: u32, retries: u32) -> Result<DownloadError, DownloadError> {
+        match self {
+            Failure::Retry(error) if attempt < retries => Ok(error),
+            Failure::Mute(error) if attempt < retries.min(MUTE) => Ok(error),
+            Failure::Retry(error) | Failure::Mute(error) | Failure::Fatal(error) => Err(error),
+            Failure::Stopped => Err(DownloadError::Stopped),
+        }
+    }
 }
 
 /// Runs the requests. A name that is looked up is awaited by a thread of the system, which
@@ -373,7 +398,7 @@ fn client(
     proxies
         .on(reqwest::Client::builder())?
         .user_agent(concat!("ferro/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(timeout)
+        .connect_timeout(connection(timeout))
         .read_timeout(timeout)
         // Where a file came from is nobody's business, and a `Referer` that is
         // asked for must stay the same through the redirections.
@@ -615,15 +640,12 @@ impl Downloader {
                     let _ = fs::remove_file(&part);
                     return Err(error);
                 }
-                Err(Failure::Retry(error)) if attempt >= retries => {
+                Err(failure) => {
                     // What was received stays in the `.part` file: the next run
                     // resumes from it.
-                    return Err(error);
-                }
-                Err(Failure::Stopped) => return Err(DownloadError::Stopped),
-                Err(Failure::Retry(error)) => {
+                    let error = failure.again(attempt, retries)?;
                     attempt += 1;
-                    tracing::warn!(target: AGAIN, %url, attempt, "download failed, trying again: {error}");
+                    tracing::warn!(target: AGAIN, "download failed, trying again: {error}");
                     let pause = self.backoff * 2u32.pow(attempt - 1);
                     let waited = async { self.unless_stopped(tokio::time::sleep(pause)).await };
                     if self.runtime.block_on(waited).is_err() {
@@ -798,10 +820,22 @@ fn failure(url: &str, e: &reqwest::Error) -> Failure {
         }
         source = error.source();
     }
-    Failure::Retry(DownloadError::Network {
+    let mute = e.is_connect() && e.is_timeout();
+    let mut message = describe(e);
+    if e.is_timeout() && (mute || e.is_request()) {
+        "its server does not answer".clone_into(&mut message);
+    } else if let Some(asked) = e.url() {
+        // It is said before.
+        message = message.replace(&format!(" for url ({asked})"), "");
+    }
+    let error = DownloadError::Network {
         url: url.to_owned(),
-        message: describe(e),
-    })
+        message,
+    };
+    match mute {
+        true => Failure::Mute(error),
+        false => Failure::Retry(error),
+    }
 }
 
 /// Another try may help when the server is in trouble, not when it says no.
@@ -851,12 +885,10 @@ async fn post(
     loop {
         match once().await {
             Ok(answer) => return Ok(answer),
-            Err(Failure::Fatal(error)) => return Err(error),
-            Err(Failure::Stopped) => return Err(DownloadError::Stopped),
-            Err(Failure::Retry(error)) if attempt >= retries => return Err(error),
-            Err(Failure::Retry(error)) => {
+            Err(failure) => {
+                let error = failure.again(attempt, retries)?;
                 attempt += 1;
-                tracing::warn!(%url, attempt, "no answer, asking again: {error}");
+                tracing::warn!("no answer, asking again: {error}");
                 tokio::time::sleep(backoff * 2u32.pow(attempt - 1)).await;
             }
         }
@@ -1174,6 +1206,38 @@ mod tests {
         let start = std::time::Instant::now();
         drop(downloader);
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    /// As in a train, or behind a wall that drops what is sent.
+    #[test]
+    fn who_does_not_answer_is_not_asked_for_minutes() {
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxies = Proxies {
+            https: Some(format!("http://{}", mute.local_addr().unwrap())),
+            ..Proxies::default()
+        };
+        let options = Options {
+            timeout: Duration::from_secs(12),
+            retries: 3,
+        };
+        let downloader = Downloader::through(options, proxies).unwrap();
+        let dir = TempDir::new("mute");
+        let url = "https://nobody.invalid/tool.tar.gz";
+        let begun = std::time::Instant::now();
+        let error = downloader.download(url, &dir.path().join("tool"), &mut |_, _| {});
+        // Twice 5 seconds, not 4 times 12.
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(30), "{took:?}");
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            format!("cannot download {url}: its server does not answer")
+        );
+        mute.set_nonblocking(true).unwrap();
+        assert_eq!(std::iter::from_fn(|| mute.accept().ok()).count(), 2);
+
+        let secs = Duration::from_secs;
+        let waited = [60, 24, 12, 3].map(|time| connection(secs(time)));
+        assert_eq!(waited, [secs(15), secs(6), secs(5), secs(3)]);
     }
 
     #[test]
