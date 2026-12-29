@@ -47,7 +47,7 @@ pub fn repository(homebrews: &[PathBuf], tap: &str) -> Result<Repository, NoRepo
 }
 
 /// `https://github.com/acme/homebrew-tools.git`, and the forms of it that Git takes.
-fn on_github(address: &str) -> Option<Repository> {
+pub fn on_github(address: &str) -> Option<Repository> {
     let starts = [
         "https://github.com/",
         "http://github.com/",

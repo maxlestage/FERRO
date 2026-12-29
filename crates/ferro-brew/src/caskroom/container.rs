@@ -250,6 +250,92 @@ pub(super) fn open(
     Ok(opener.notes)
 }
 
+/// Opens `archive`, what the authors of the package `name` publish, in the new directory `to`:
+/// without any program of this machine. `whole`: as it is, whatever it is.
+pub(crate) fn unpack(
+    name: &str,
+    archive: &Path,
+    (file, whole): (&str, bool),
+    to: &Path,
+) -> Result<(), BrewError> {
+    let refused = |problem: String| BrewError::Bottle {
+        name: name.to_owned(),
+        problem,
+    };
+    let broken = |error: ferro_archive::ArchiveError| refused(error.to_string());
+    let file = safe_name(file).ok_or_else(|| refused(format!("`{file}` is not a name")))?;
+    fs::create_dir_all(to).map_err(failed("create", to))?;
+    let format = match whole {
+        true => Format::Plain,
+        false => format(archive).map_err(failed("read", archive))?,
+    };
+    let options = ferro_archive::Options {
+        strip_components: 0,
+        limits: LIMITS,
+        hard_links: true,
+        prefix: None,
+        dates: false,
+    };
+    match format {
+        Format::Plain | Format::Directory => {
+            let target = to.join(file);
+            fs::copy(archive, &target).map_err(failed("write", &target))?;
+        }
+        Format::Zip => {
+            ferro_archive::extract(archive, ferro_model::ArchiveFormat::Zip, to, &options)
+                .map_err(broken)?;
+        }
+        Format::Tar(Packing::None) => {
+            let content = fs::File::open(archive).map_err(failed("open", archive))?;
+            ferro_archive::extract_tar(content, to, &options).map_err(broken)?;
+        }
+        Format::Tar(Packing::Known(kind)) => {
+            let content = ferro_archive::decompress(archive, kind).map_err(broken)?;
+            ferro_archive::extract_tar(content, to, &options).map_err(broken)?;
+        }
+        Format::Single(Packing::Known(kind)) => single(archive, kind, file, to)?,
+        Format::Dmg => return Err(refused("it is an image of a disk".to_owned())),
+        Format::Tar(Packing::Other(tool))
+        | Format::Single(Packing::Other(tool))
+        | Format::Other(tool) => {
+            let what = tool.what;
+            let why = format!("it is {what}, which FERRO does not open for a package");
+            return Err(refused(why));
+        }
+        Format::Single(Packing::None) => {}
+    }
+    Ok(())
+}
+
+/// The name a compressed file had before.
+fn uncompressed(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, "gz" | "xz" | "bz2" | "zst" | "lz" | "lzma")) if !stem.is_empty() => {
+            stem.to_owned()
+        }
+        Some((stem, "tgz" | "txz" | "tbz" | "tbz2")) if !stem.is_empty() => {
+            format!("{stem}.tar")
+        }
+        _ => name.to_owned(),
+    }
+}
+
+/// One file, under the name it had before it was compressed.
+fn single(archive: &Path, kind: Compression, name: &str, to: &Path) -> Result<(), BrewError> {
+    let stored = match kind {
+        Compression::Gzip => stored_name(archive),
+        Compression::Xz => None,
+    };
+    let target = to.join(stored.unwrap_or_else(|| uncompressed(name)));
+    let write = || -> io::Result<u64> {
+        let content = ferro_archive::decompress(archive, kind).map_err(io::Error::other)?;
+        let mut file = fs::File::create(&target)?;
+        io::copy(&mut content.take(LIMITS.max_bytes), &mut file)
+    };
+    write().map_err(failed("write", &target))?;
+    Ok(())
+}
+
 /// The name of a file alone.
 fn safe_name(name: &str) -> Option<&str> {
     let name = name.rsplit('/').next()?;
@@ -461,30 +547,8 @@ impl Opener<'_> {
         name: &str,
         to: &Path,
     ) -> Result<(), BrewError> {
-        let short = match name.rsplit_once('.') {
-            Some((stem, "gz" | "xz" | "bz2" | "zst" | "lz" | "lzma")) if !stem.is_empty() => {
-                stem.to_owned()
-            }
-            Some((stem, "tgz" | "txz" | "tbz" | "tbz2")) if !stem.is_empty() => {
-                format!("{stem}.tar")
-            }
-            _ => name.to_owned(),
-        };
         match packing {
-            Packing::Known(kind) => {
-                let stored = match kind {
-                    Compression::Gzip => stored_name(archive),
-                    Compression::Xz => None,
-                };
-                let target = to.join(stored.unwrap_or(short));
-                let write = || -> io::Result<u64> {
-                    let content =
-                        ferro_archive::decompress(archive, kind).map_err(io::Error::other)?;
-                    let mut file = fs::File::create(&target)?;
-                    io::copy(&mut content.take(LIMITS.max_bytes), &mut file)
-                };
-                write().map_err(failed("write", &target))?;
-            }
+            Packing::Known(kind) => single(archive, kind, name, to)?,
             Packing::Other(tool) => {
                 // They want the extension they know.
                 let extension = match tool.program {
@@ -493,7 +557,7 @@ impl Opener<'_> {
                     "lzip" => "lz",
                     _ => "lzma",
                 };
-                let copy = to.join(format!("{short}.{extension}"));
+                let copy = to.join(format!("{}.{extension}", uncompressed(name)));
                 fs::copy(archive, &copy).map_err(failed("write", &copy))?;
                 let program = self.program(tool)?;
                 let call = Call::new(program).args(if tool == ZSTD {

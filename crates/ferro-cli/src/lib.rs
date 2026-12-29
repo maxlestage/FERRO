@@ -1055,8 +1055,12 @@ fn own(
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Reproduce { packages, yes } => {
-            return reproduce::run(ferro, packages, *yes, out);
+        Command::Reproduce {
+            packages,
+            yes,
+            pack,
+        } => {
+            return reproduce::run(ferro, packages, *yes, pack.as_deref(), out);
         }
         Command::Quarantine {
             command,
@@ -2128,6 +2132,16 @@ fn formula(
             } else {
                 out.line(&digest);
             }
+        }
+        FormulaCommand::Binaries { file, archives, at } => {
+            let written = ferro.formula_binaries(file, archives, at)?;
+            for archive in &written {
+                out.passed(&format!("{}: SHA-256 {}", archive.platform, archive.sha256));
+            }
+            if written.is_empty() {
+                out.passed(&format!("{}: none at {at}", file.display()));
+            }
+            out.json_only(&written);
         }
         FormulaCommand::Bump {
             files,

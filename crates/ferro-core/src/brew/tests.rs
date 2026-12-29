@@ -73,6 +73,8 @@ impl World {
         ferro.set_config("homebrew.bottles", &bottles).unwrap();
         let api = "http://127.0.0.1:9";
         ferro.set_config("homebrew.api", api).unwrap();
+        // What is not of Homebrew's own catalog is not asked for on GitHub.
+        ferro.set_config("homebrew.taps", "off").unwrap();
         ferro.set_config("download.retries", "0").unwrap();
         let prefix = self.prefix().display().to_string();
         ferro.set_config("homebrew.prefix", &prefix).unwrap();

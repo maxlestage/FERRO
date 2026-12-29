@@ -197,7 +197,16 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the tap for each, its formula or its cask, at most once a day or after `ferro update`: GitHub
   can tell that it is probably installed. Only the address recorded for the tap is asked, with no
   password, key or cookie; the file is read as text and never run. `ferro config set
-  homebrew.taps off` turns it off. See [what is
+  homebrew.taps off` turns it off.
+- **What FERRO compiles.** An official package whose project publishes no program for your machine
+  is [compiled by the CI of FERRO](../formulas/README.md#what-ferro-compiles) from its verified
+  source, isolated, twice, and signed by `.github/workflows/made.yml`: FERRO refuses one that another
+  workflow signed. `ferro info` says that it comes from there.
+- **Packages of other taps.** One is installed when it is named in full, or when its tap was
+  added. FERRO follows what its file says without running it, and refuses what it does not
+  follow; its archive must have the SHA-256 of that file, and nothing of it leaves the directory
+  of the package. No signature covers the file itself: whoever can write in the tap chooses what
+  is installed, as with Homebrew. See [what is
   read](../homebrew/README.md#newer-versions-in-another-tap).
 - **Provenance of sources.** A formula declares the repository of its sources
   (`package.repository`); FERRO tells whether each artifact comes from it, from the

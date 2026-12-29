@@ -1,11 +1,10 @@
 //! What is said of the packages and the applications that are not of Homebrew's own catalog,
-//! which FERRO cannot install: those that have a newer version in their tap, and those that
-//! nobody can compare.
+//! those that have a newer version in their tap, and those that nobody can compare.
 
 use ferro_core::homebrew::Installed;
 use ferro_core::homebrew::cask::Greedy;
 use ferro_core::homebrew::plan::other_tap;
-use ferro_core::{Elsewhere, Error, Ferro, HomebrewItself, Kind, Look, NotCompared, TapOutdated};
+use ferro_core::{Elsewhere, Error, Ferro, Kind, Look, NotCompared, TapOutdated};
 use serde_json::{Value, json};
 
 use crate::args::BrewKind;
@@ -44,8 +43,7 @@ pub fn compared(
     })
 }
 
-/// The packages and the applications that are named in an upgrade: FERRO leaves them as they
-/// are, and what their taps have is told.
+/// The packages and the applications of other taps that are named in an upgrade.
 pub fn of_named(
     ferro: &Ferro,
     packages: &[String],
@@ -79,24 +77,6 @@ pub fn of_named(
     Ok(elsewhere)
 }
 
-/// Says it, with what installs them.
-pub fn say_named(ferro: &Ferro, elsewhere: &Elsewhere, out: &Output) -> Result<(), Error> {
-    for one in &elsewhere.newer {
-        let has = format!("{} has {} {}", one.tap, one.name, one.available);
-        out.hint(&match ferro.homebrew_itself()? {
-            HomebrewItself::Here => {
-                format!("{has}: `brew upgrade {}` installs it.", one.full_name())
-            }
-            HomebrewItself::Aside => {
-                format!("{has}: `ferro brew restore` puts Homebrew back, which can install it.")
-            }
-            HomebrewItself::Nowhere => format!("{has}, which only Homebrew can install."),
-        });
-    }
-    say(elsewhere, out);
-    Ok(())
-}
-
 /// What the lists of new versions say nothing of.
 pub fn say(elsewhere: &Elsewhere, out: &Output) {
     for note in &elsewhere.notes {
@@ -105,8 +85,7 @@ pub fn say(elsewhere: &Elsewhere, out: &Output) {
     let (theirs, others) = NotCompared::told(&elsewhere.rest);
     if let Some(names) = theirs {
         out.hint(&format!(
-            "Not compared: {names}, from other sources than Homebrew's own. Only Homebrew \
-             follows them."
+            "Not compared: {names}, from other sources than Homebrew's own."
         ));
     }
     if let Some(others) = others {
@@ -114,24 +93,15 @@ pub fn say(elsewhere: &Elsewhere, out: &Output) {
     }
 }
 
-/// After an upgrade of all: what stays as it is.
+/// After an upgrade of all: what nobody could compare.
 pub fn say_all(ferro: &Ferro, kind: &BrewKind, out: &Output) -> Result<(), Error> {
     // Nobody would read it: the taps are not asked.
     if out.quiet || out.json {
         return Ok(());
     }
-    let elsewhere = compared(ferro, kind, Greedy::default(), None)?;
-    if !elsewhere.newer.is_empty() {
-        let newer = elsewhere.newer.iter();
-        let newer = newer.map(|one| format!("{} {}", one.full_name(), one.available));
-        let newer: Vec<String> = newer.collect();
-        out.hint(&format!("Newer: {}. {ONLY}", newer.join(", ")));
-    }
-    say(&elsewhere, out);
+    say(&compared(ferro, kind, Greedy::default(), None)?, out);
     Ok(())
 }
-
-const ONLY: &str = "Only Homebrew can install what comes from these taps for now.";
 
 /// The lines of those that have a newer version.
 pub fn show_newer(elsewhere: &Elsewhere, out: &Output) {
@@ -141,9 +111,6 @@ pub fn show_newer(elsewhere: &Elsewhere, out: &Output) {
             "{:<14} {} → {}  ({}){pinned}",
             one.name, one.installed, one.available, one.tap
         ));
-    }
-    if !elsewhere.newer.is_empty() {
-        out.hint(ONLY);
     }
 }
 
@@ -182,7 +149,6 @@ pub fn with_all_rows(mut rows: Vec<Value>, elsewhere: &Elsewhere) -> Vec<Value> 
             "source": "homebrew",
             "tap": one.tap,
             "compared": true,
-            "because": "only Homebrew can install it for now",
         });
         row = with_day(row, one);
         if one.kind == Kind::Cask {
@@ -266,7 +232,7 @@ pub fn source_rows(from: &str, theirs: Option<&str>, row: impl Fn(&str, &str)) {
         "Comes from",
         &match from {
             "file" => "a file: nobody tells FERRO more".to_owned(),
-            tap => format!("{tap}: only Homebrew installs it and upgrades it"),
+            tap => tap.to_owned(),
         },
     );
     if let Some(theirs) = theirs {

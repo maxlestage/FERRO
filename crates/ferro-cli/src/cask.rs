@@ -55,8 +55,12 @@ fn is_cask(ferro: &Ferro, name: &str) -> Result<bool, Error> {
             || (ferro.brew_installed(name)?.is_none() && in_catalog(ferro, short)?));
     }
     if ferro_core::full_name(name).is_some() {
-        // Only what is installed is known of another tap.
-        return installed(ferro, name);
+        let here = installed(ferro, name)? || ferro.brew_installed(name)?.is_some();
+        return match here {
+            true => installed(ferro, name),
+            // Its tap says it.
+            false => Ok(ferro.brew_tap_kind(name)? == Some(ferro_core::Kind::Cask)),
+        };
     }
     if !valid_name(name) || ferro.brew_installed(name)?.is_some() {
         return Ok(false);
@@ -541,10 +545,8 @@ fn show_plan(
         brewsay::would_for_others(&rows(true), &rows(false), out);
     }
     for step in plan.steps.iter().filter(|_| !as_brew) {
-        let mut line = format!(
-            "  {} {} (homebrew cask)",
-            step.cask.token, step.cask.version
-        );
+        let from = step.file.as_ref().map_or("homebrew", |file| &file.tap);
+        let mut line = format!("  {} {} ({from} cask)", step.cask.token, step.cask.version);
         if !step.on_request {
             line.push_str(", needed");
         }
@@ -765,7 +767,7 @@ pub fn show_info(info: &CaskInfo, out: &Output) {
         (Some(name), description) => format!("{name}: {description}"),
         (None, description) => description.to_owned(),
     };
-    if info.from.is_none() {
+    if !cask.description.is_empty() || !cask.names.is_empty() {
         out.line(&about);
     }
     let row = |name: &str, value: &str| {

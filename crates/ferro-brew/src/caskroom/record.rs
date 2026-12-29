@@ -396,7 +396,7 @@ pub(super) fn receipt(
     let (short, build) = versions.unwrap_or_default();
     let receipt = Receipt {
         homebrew_version: order.homebrew_version,
-        loaded_from_api: true,
+        loaded_from_api: order.tap_file.is_none(),
         loaded_from_internal_api: false,
         uninstall_flight_blocks: false,
         installed_on_request: order.on_request,
@@ -409,7 +409,7 @@ pub(super) fn receipt(
             tap: order.tap,
             tap_git_head: order.tap_git_head,
             version: order.version,
-            path: None,
+            path: order.tap_file,
             bundle_short_version: short,
             bundle_version: build,
         },

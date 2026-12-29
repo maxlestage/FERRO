@@ -618,3 +618,81 @@ fn the_date_of_today_is_noted_even_when_it_is_that_of_the_source() {
     let doubt = "which is also that of its source";
     assert!(report.notes.iter().any(|n| n.contains(doubt)), "{report:?}");
 }
+
+#[test]
+fn what_two_builds_agree_on_is_packed_to_be_published() {
+    let world = World::new();
+    world.publish("tool", "echo a > data; echo MIT > LICENSE");
+    world.publish("moves", "date +%N > data");
+    let mut ferro = world.ferro("off");
+    let out = world.dir.path().join("out");
+    let mut pack = |name: &str| {
+        let subject = ferro.subject(&Target::parse(name).unwrap()).unwrap();
+        let report = ferro.reproduce_packed(&subject, Some(&out), &mut Silent);
+        report.unwrap().packed
+    };
+    assert_eq!(pack("moves"), None);
+    let first = pack("tool").unwrap();
+    let bytes = std::fs::read(&first.file).unwrap();
+    // Another time, the same bytes.
+    let again = pack("tool").unwrap();
+    assert_eq!(again, first);
+    assert_eq!(std::fs::read(&again.file).unwrap(), bytes);
+
+    let platform = first.platform;
+    let name = format!("tool-1.0.0-{}-{}.tar.gz", platform.os, platform.arch);
+    assert_eq!(first.file, out.join(&name));
+    let unpacked = world.dir.path().join("unpacked");
+    ferro_archive::extract(
+        &first.file,
+        ferro_model::ArchiveFormat::TarGz,
+        &unpacked,
+        &ferro_archive::Options::default(),
+    )
+    .unwrap();
+    let read = |name: &str| std::fs::read_to_string(unpacked.join(name)).unwrap();
+    assert_eq!([read("LICENSE"), read("data")], ["MIT\n", "a\n"]);
+    let source = read("SOURCE.txt");
+    assert!(
+        source.starts_with("tool 1.0.0, compiled by FERRO from this source:\nhttp"),
+        "{source}"
+    );
+    let mode = |name: &str| {
+        let known = std::fs::metadata(unpacked.join(name)).unwrap();
+        known.permissions().mode() & 0o777
+    };
+    assert_eq!([mode("tool"), mode("data")], [0o755, 0o644]);
+
+    // Its place in the formula.
+    let formula = world
+        .paths()
+        .registries()
+        .join("test/formulas/tool/tool-1.0.0.toml");
+    let text = || std::fs::read_to_string(&formula).unwrap();
+    let before = text();
+    let at = "https://example.org/made";
+    let archives = std::slice::from_ref(&first.file);
+    let written = ferro.formula_binaries(&formula, archives, at).unwrap();
+    assert_eq!(
+        written,
+        archives.iter().map(|_| first.clone()).collect::<Vec<_>>()
+    );
+    let read = ferro_formula::parse(&text(), "tool").unwrap();
+    let binary = read.binary_for(platform).unwrap();
+    assert_eq!(binary.url, format!("{at}/{name}"));
+    assert_eq!(binary.sha256, first.sha256);
+    let subject = ferro.subject(&Target::parse("tool").unwrap()).unwrap();
+    assert!(subject.formula.source.is_some());
+
+    let other = out.join("tool-0.9.0-linux-x86_64.tar.gz");
+    std::fs::copy(&first.file, &other).unwrap();
+    for (archives, at, why) in [
+        (vec![other], at, "is not an archive of tool 1.0.0"),
+        (vec![], "http://example.org/", "is not an HTTPS address"),
+    ] {
+        let error = ferro.formula_binaries(&formula, &archives, at).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+    }
+    ferro.formula_binaries(&formula, &[], at).unwrap();
+    assert_eq!(text(), before);
+}

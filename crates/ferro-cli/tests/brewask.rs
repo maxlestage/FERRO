@@ -1173,6 +1173,11 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     let place = brew("--repository Buo/homebrew-cask-upgrade", 0)[0].clone();
     assert!(place.ends_with("/Library/Taps/buo/homebrew-cask-upgrade\n"));
     assert!(!std::path::Path::new(place.trim()).exists());
+    let taps = brew("--taps", 0)[0].clone();
+    assert_eq!(
+        taps.trim(),
+        place.trim().trim_end_matches("/buo/homebrew-cask-upgrade")
+    );
     for wrong in ["buo", "buo/", "a/b/c", "a/.."] {
         brew(&format!("--repository {wrong}"), 1);
     }
@@ -1186,12 +1191,14 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     assert_eq!(read("tap-info --json homebrew/core")[0]["official"], true);
     brew("tap homebrew/cask", 0);
     let [_, err] = brew("tap acme/tools https://example.com/tools", 1);
-    assert!(err.contains("acme/tools is not added"), "{err}");
+    assert!(err.contains("is not on GitHub"), "{err}");
 
     assert_eq!(read("trust --json=v1 --tap"), json!([]));
     assert_eq!(read("trust --json=v1")["formulae"], json!([]));
-    let [_, err] = brew("trust acme/tools", 1);
-    assert!(err.contains("acme/tools is not trusted"), "{err}");
+    let [out, _] = brew("trust acme/tools", 0);
+    assert!(out.contains("Nothing to trust in acme/tools"), "{out}");
+    let [_, err] = brew("trust --command acme/tools/x", 1);
+    assert!(err.contains("runs no command"), "{err}");
 
     // One that never runs in the background is not an error for whoever asks if it does.
     let service = &read("services info app --json")[0];

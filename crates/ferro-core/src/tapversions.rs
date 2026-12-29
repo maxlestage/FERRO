@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ferro_brew::cask::{self, CaskEntry, Greedy};
 use ferro_brew::survey::Cask;
-use ferro_brew::tapfiles::{self, NoRepository, Repository};
+use ferro_brew::tapfiles::{self, NoRepository};
 use ferro_brew::tapversion::{self, Found, LARGEST, Sort};
 use ferro_brew::{Installed, plan, retire};
 use ferro_downloader::{DownloadError, Small};
@@ -23,13 +23,14 @@ use crate::brew::FRESH;
 use crate::brewcask::encoded;
 use crate::graph::Kind;
 use crate::othertap::NotCompared;
+use crate::tapwent::{Gone, Went};
 use crate::{Error, Ferro};
 
 /// How long all the files together may take.
-const TIME: Duration = Duration::from_secs(5);
+pub(crate) const TIME: Duration = Duration::from_secs(5);
 /// How long a file that could not be had is not asked for again.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
-const PARALLEL: usize = 8;
+pub(crate) const PARALLEL: usize = 8;
 
 /// What has a newer version in the tap it comes from.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -45,12 +46,6 @@ pub struct TapOutdated {
 }
 
 impl TapOutdated {
-    /// `2.2.2 is there in hashicorp/tap: only Homebrew can install it for now`.
-    pub fn told(&self) -> String {
-        let (version, tap) = (&self.available, &self.tap);
-        format!("{version} is there in {tap}: only Homebrew can install it for now")
-    }
-
     /// Its name, with its source: `acme/tools/app`.
     pub fn full_name(&self) -> String {
         format!("{}/{}", self.tap, self.name)
@@ -117,6 +112,8 @@ enum Read {
     Found(Found),
     /// Why its version is not known.
     Unknown(String),
+    /// It is not there any more, and its tap says what became of it.
+    Went(Went),
     /// There is no such file, for who asks without saying who it is.
     Absent,
 }
@@ -139,6 +136,9 @@ type AllKnown = BTreeMap<String, Known>;
 struct Question {
     key: String,
     addresses: Vec<String>,
+    repository: String,
+    name: String,
+    sort: Sort,
 }
 
 enum One {
@@ -216,6 +216,7 @@ impl Ferro {
                 }
                 Some(Read::Found(_)) => format!("the file {tap} has for it is about another one"),
                 Some(Read::Unknown(why)) => why,
+                Some(Read::Went(went)) => went.told(&tap, &name, true),
                 Some(Read::Absent) => {
                     format!("{tap} has no public file for it: it is private, or no longer has it")
                 }
@@ -286,7 +287,7 @@ impl Ferro {
             }
             One::Cask(here) => (here.token.as_str(), Sort::Cask, None),
         };
-        let repository = tapfiles::repository(homebrews, tap).map_err(|why| match why {
+        let repository = self.brew_tap_repository(tap).map_err(|why| match why {
             NoRepository::NotOnGithub => {
                 format!("{tap} is not on GitHub, and FERRO only reads the public taps that are")
             }
@@ -297,14 +298,17 @@ impl Ferro {
         let files = tapfiles::files(homebrews, tap, name, sort, from);
         Ok(Question {
             key: key(&repository, sort, name),
+            name: name.to_owned(),
+            sort,
             addresses: files
                 .iter()
                 .map(|file| {
                     let base = &self.config.homebrew.taps;
-                    let (repository, file) = (repository.as_str(), encoded(file));
+                    let file = encoded(file);
                     format!("{base}/{repository}/HEAD/{file}")
                 })
                 .collect(),
+            repository,
         })
     }
 
@@ -319,7 +323,7 @@ impl Ferro {
 
     /// Where Homebrew's code is on this machine, with the copies of the taps: in its place,
     /// then where `ferro brew retire` put it.
-    fn homebrews(&self) -> Result<Vec<PathBuf>, Error> {
+    pub(crate) fn homebrews(&self) -> Result<Vec<PathBuf>, Error> {
         let place = self.brew_place()?;
         let aside = retire::put_aside_code(&place.prefix);
         let here = place.homebrew.and_then(|homebrew| homebrew.repository);
@@ -392,6 +396,7 @@ impl Ferro {
                 Small::NotAsked | Small::Failed(DownloadError::Network { .. })
             )
         });
+        let mut absent = Vec::new();
         for (question, answer) in asked.into_iter().zip(answers) {
             let entry = known.entry(question.key.clone()).or_default();
             let read = match answer {
@@ -405,7 +410,10 @@ impl Ferro {
                 Small::Failed(DownloadError::TooLarge { .. }) => {
                     Ok(Read::Unknown(tapversion::Unknown::Large.to_string()))
                 }
-                Small::Absent => Ok(Read::Absent),
+                Small::Absent => {
+                    absent.push(question);
+                    Ok(Read::Absent)
+                }
                 Small::Failed(DownloadError::Status { status, .. }) => {
                     Err(format!("could not be read: the server answered {status}"))
                 }
@@ -428,6 +436,12 @@ impl Ferro {
                 }
             }
         }
+        let gone: Vec<Gone<'_>> = absent.iter().map(|question| question.gone()).collect();
+        for (question, went) in absent.iter().zip(self.brew_tap_went(&gone)?) {
+            if let (Some(went), Some(entry)) = (went, known.get_mut(&question.key)) {
+                entry.read = Some(Read::Went(went));
+            }
+        }
         // Not those of what is long gone.
         let old = seconds(FRESH) * 30;
         known.retain(|_, one| now - one.at.max(one.failed_at) < old);
@@ -441,6 +455,16 @@ impl Ferro {
             tracing::debug!("{error}");
         }
         Ok(known)
+    }
+}
+
+impl Question {
+    fn gone(&self) -> Gone<'_> {
+        Gone {
+            repository: &self.repository,
+            name: &self.name,
+            sort: self.sort,
+        }
     }
 }
 
@@ -459,12 +483,12 @@ fn seconds(time: Duration) -> i64 {
     i64::try_from(time.as_secs()).unwrap_or(i64::MAX)
 }
 
-fn key(repository: &Repository, sort: Sort, name: &str) -> String {
+fn key(repository: &str, sort: Sort, name: &str) -> String {
     let sort = match sort {
         Sort::Formula => "formula",
         Sort::Cask => "cask",
     };
-    format!("{} {sort} {name}", repository.as_str())
+    format!("{repository} {sort} {name}")
 }
 
 #[cfg(test)]

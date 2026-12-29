@@ -117,6 +117,17 @@ impl GraphPackage {
         }
     }
 
+    /// The same, with the name of a source that is not one of Homebrew itself.
+    pub fn comes_from(&self) -> Option<String> {
+        let origin = self.origin()?;
+        let theirs = self.registry.as_deref();
+        let theirs = theirs.filter(|tap| tap.contains('/') && !tap.starts_with("homebrew/"));
+        Some(match theirs {
+            Some(tap) => origin.replacen("homebrew", tap, 1),
+            None => origin.to_owned(),
+        })
+    }
+
     /// Its version; `?` when what was written about it is damaged.
     fn shown(&self) -> Option<&str> {
         self.installed
@@ -529,7 +540,7 @@ impl Graph {
             Some(version) => version.to_owned(),
             None => "not installed".to_owned(),
         });
-        lines.extend(package.origin().map(str::to_owned));
+        lines.extend(package.comes_from());
         if let Some(retired) = &package.retired {
             lines.push(match retired.state {
                 RetiredState::Deprecated => "deprecated".to_owned(),

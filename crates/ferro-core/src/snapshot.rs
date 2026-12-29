@@ -184,18 +184,27 @@ impl Ferro {
             doubts.entry(why).or_default().push(state.name.clone());
         };
         const ELSEWHERE: &str = "Homebrew does not publish them as they are";
+        let gone = |state: &BrewState| match state.from.as_deref() {
+            None => false,
+            Some("file" | "HEAD") => true,
+            // Its file was kept when it was installed.
+            Some(tap) => !self.brew_tap_knows(tap, &state.name, &state.version),
+        };
         const UNKNOWN: &str = "nothing is known of these versions";
         for state in &part.packages {
-            if state.from.is_some() {
+            if gone(state) {
                 doubt(ELSEWHERE, state);
-            } else if (self.brew_kept::<BrewFormula>(&state.name, &state.version)).is_none() {
+            } else if state.from.is_none()
+                && (self.brew_kept::<BrewFormula>(&state.name, &state.version)).is_none()
+            {
                 doubt(UNKNOWN, state);
             }
         }
         for state in &part.applications {
             let kept = self.brew_kept::<CaskEntry>(&state.name, &state.version);
             match kept.map(|kept| kept.entry) {
-                _ if state.from.is_some() => doubt(ELSEWHERE, state),
+                _ if gone(state) => doubt(ELSEWHERE, state),
+                _ if state.from.is_some() => {}
                 None => doubt(UNKNOWN, state),
                 Some(cask) if cask.auto_updates => doubt("they update themselves", state),
                 Some(cask) if !has_digest(&cask) => {

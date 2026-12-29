@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::elsewhere::Theirs;
 use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
@@ -65,6 +66,8 @@ pub struct Kept {
     /// What the installed package needs, as its receipt says: the catalog there is now
     /// describes another version.
     pub needs: Vec<Need>,
+    /// It is not of Homebrew's catalog: what it is made from, in the tap that has it.
+    pub theirs: Option<Box<Theirs>>,
 }
 
 impl Kept {
@@ -88,9 +91,24 @@ pub struct Plan {
     /// and theirs in the catalog, under which they go on.
     pub renames: Vec<(String, String)>,
     pub warnings: Vec<String>,
+    /// Those whose last steps (`post_install`) are left for later, as asked.
+    pub steps_later: Vec<String>,
 }
 
 impl Step {
+    /// What a package of another tap is made from; `None` for one of Homebrew's own.
+    pub fn theirs(&self) -> Option<&Theirs> {
+        self.kept.as_ref()?.theirs.as_deref()
+    }
+
+    /// Its name, with its tap when that is another one than Homebrew's own.
+    pub fn full_name(&self) -> String {
+        match self.theirs() {
+            Some(theirs) => format!("{}/{}", theirs.file.tap, self.formula.name),
+            None => self.formula.name.clone(),
+        }
+    }
+
     /// Whether `name` is linked after this step; `None` when it changes nothing to it.
     fn links(&self, name: &str) -> Option<bool> {
         if self.formula.name == name {
@@ -199,7 +217,7 @@ pub fn other_tap(installed: &Installed) -> Option<String> {
 /// Why nothing of Homebrew's catalog takes the place of `installed`, which is not of it.
 pub fn why_other(installed: &Installed) -> String {
     match other_tap(installed) {
-        Some(tap) => format!("it comes from {tap}, which only Homebrew can install from"),
+        Some(tap) => format!("it comes from {tap}"),
         None if installed.receipt.from_file() => "it was installed from a file".to_owned(),
         None => "it was compiled from its development version".to_owned(),
     }
@@ -1469,8 +1487,7 @@ mod tests {
             formula("tool", "2", &["library"]),
         ]);
         let keg = of_tap(&machine, "library", "1");
-        let said = "library stays as it is: it comes from acme/tools, which only Homebrew \
-                    can install from. The library of Homebrew's own catalog is another package";
+        let said = "library stays as it is: it comes from acme/tools. The library of Homebrew's own catalog is another package";
         // `lib` is another name Homebrew has for its own.
         for name in [
             "library",
@@ -1539,9 +1556,7 @@ mod tests {
         );
         assert_eq!(
             plan.warnings,
-            [
-                "vault stays as it is: it comes from acme/tools, which only Homebrew can install from"
-            ]
+            ["vault stays as it is: it comes from acme/tools"]
         );
     }
 

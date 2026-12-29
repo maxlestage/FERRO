@@ -324,6 +324,9 @@ impl Ferro {
                     }
                     notes.push("compared with the archive Homebrew signed".to_owned());
                 }
+                None if plan::other_tap(package).is_some() => {
+                    notes.push("compared with what was put in place".to_owned());
+                }
                 None => notes.push(
                     "Homebrew publishes another archive now: compared with what was put in place"
                         .to_owned(),

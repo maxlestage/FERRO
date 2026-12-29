@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use ferro_brew::discover::{self, Env, Homebrew};
+use ferro_brew::elsewhere::{Source, Theirs};
 use ferro_brew::halfway;
 use ferro_brew::linkage::Linkage;
 use ferro_brew::plan::{self, Mode, Plan, Planner, System, is_outdated};
@@ -42,7 +43,7 @@ use crate::graph::{Kind, Names};
 use crate::health;
 use crate::maintain::{Left, size_of};
 use crate::othertap::{full_name, of_homebrew};
-use crate::policy::Asked;
+use crate::policy::{self, Asked};
 use crate::{Error, Ferro};
 
 /// Older than this, the catalog is looked at again before it is used.
@@ -809,7 +810,17 @@ impl Ferro {
     pub fn brew_plan(&self, names: &[String], mode: Mode) -> Result<Plan, Error> {
         self.policy_usable()?;
         if mode == Mode::Reinstall {
-            return self.brew_plan_again(self.brew_index(), names);
+            let (theirs, ours) = self.brew_tap_names(names, mode, None)?;
+            let plan = self.brew_plan_again(self.brew_index(), &ours)?;
+            if theirs.is_empty() {
+                return Ok(plan);
+            }
+            return self.brew_allowed(self.brew_tap_plan(
+                &self.brew_index()?,
+                &theirs,
+                mode,
+                plan,
+            )?);
         }
         let index = self.brew_index()?;
         let mut plan = self.brew_plan_with(&index, names, mode)?;
@@ -901,14 +912,22 @@ impl Ferro {
         mode: Mode,
         (needed, unlinked): (bool, bool),
     ) -> Result<Plan, Error> {
-        let names = names.iter().map(|name| self.brew_short(name));
-        let names = &names.collect::<Result<Vec<_>, _>>()?;
         let place = self.brew_place()?;
         let today = today();
         let system = self.brew_system(&place, Some(index), &today)?;
         if names.is_empty() && mode == Mode::Upgrade {
-            return self.brew_plan_all(index, &system);
+            let plan = self.brew_plan_all(index, &system)?;
+            // What Homebrew has does not wait for the others.
+            return self
+                .brew_tap_plan_all(index, plan.clone())
+                .or_else(|error| {
+                    tracing::warn!("what comes from other sources stays as it is: {error}");
+                    Ok(plan)
+                });
         }
+        let (theirs, names) = self.brew_tap_names(names, mode, Some(index))?;
+        let names = names.iter().map(|name| self.brew_short(name));
+        let names = &names.collect::<Result<Vec<_>, _>>()?;
         let planner = Planner::new(index, &system)?.unlinked(unlinked);
         let plan = planner.plan(names, mode);
         let mut plan = plan.map_err(|error| self.brew_or_ours(error, &planner, names, mode))?;
@@ -919,6 +938,7 @@ impl Ferro {
             let twins = twins.collect::<Result<Vec<_>, _>>()?;
             plan.warnings.extend(twins.into_iter().flatten());
         }
+        plan = self.brew_tap_plan(index, &theirs, mode, plan)?;
         if needed {
             for step in &mut plan.steps {
                 // One that its user asked for before stays so.
@@ -941,8 +961,12 @@ impl Ferro {
             let (name, version) = (&step.formula.name, &step.formula.version);
             let needed = !step.on_request;
             let license = step.formula.license.as_deref();
-            let forbidden = self.brew_settings().forbids_formula(name, license);
+            let tap = step.theirs().map(|theirs| theirs.file.tap.as_str());
+            let settings = self.brew_settings();
+            let forbidden = settings.forbids_formula_of(tap, name, license);
+            let forbidden = forbidden.or_else(|| tap.and_then(|tap| self.brew_tap_refusal(tap)));
             let asked = Asked {
+                registry: tap.unwrap_or(policy::HOMEBREW),
                 others: &self.brew_other_names(&self.policies(), name, false),
                 last_intel: step.formula.last.is_some(),
                 ..Asked::brewed(name, version, needed)
@@ -958,8 +982,8 @@ impl Ferro {
                     brings = &needing.name;
                 }
             }
-            let name = name.clone();
-            return Err(match *brings == name {
+            let name = step.full_name();
+            return Err(match *brings == step.formula.name {
                 true => BrewError::Unavailable { name, reason },
                 false => {
                     let of = brings.clone();
@@ -1146,6 +1170,11 @@ impl Ferro {
         if let Some(index) = &index {
             self.brew_keep_all(index);
         }
+        for step in plan.steps.iter().take(done.len()) {
+            if let Some(theirs) = step.theirs() {
+                self.brew_tap_remember(&theirs.file, &step.formula.name, &step.formula.version);
+            }
+        }
         if placed.is_ok() {
             self.brew_sweep(&place);
         }
@@ -1190,20 +1219,25 @@ impl Ferro {
         let task = |step: &plan::Step| Task {
             name: step.formula.name.clone(),
             version: step.formula.version.clone(),
-            steps: step.formula.steps.clone(),
-            url: (addresses.of(&step.formula, tag).into_iter())
-                .next()
-                .unwrap_or_default(),
-            sha256: step
-                .formula
-                .bottle
-                .as_ref()
-                .map_or_else(String::new, |b| b.sha256.clone()),
+            steps: match plan.steps_later.contains(&step.formula.name) {
+                true => Vec::new(),
+                false => step.formula.steps.clone(),
+            },
+            url: match step.theirs() {
+                Some(theirs) => theirs.source.url().to_owned(),
+                None => (addresses.of(&step.formula, tag).into_iter())
+                    .next()
+                    .unwrap_or_default(),
+            },
+            sha256: digest(&step.formula, step.theirs())
+                .unwrap_or_default()
+                .to_owned(),
         };
         let tasks: Vec<Task> = plan.steps.iter().map(task).collect();
         let mut after = After {
             unfinished: Unfinished::begin(&place.prefix, tasks.clone())?,
             caches: Caches::default(),
+            later: plan.steps_later.clone(),
         };
         let certificates = certificates(&plan.steps, place.tag.is_linux());
         let mut placed: Vec<Placed> = Vec::new();
@@ -1574,6 +1608,7 @@ impl Ferro {
                     time,
                     arch,
                     dependencies: kept.needs.clone(),
+                    theirs: step.theirs(),
                 };
                 jobs.push(Job { formula, origin });
                 continue;
@@ -1609,6 +1644,7 @@ impl Ferro {
                             compatibility: d.compatibility,
                         })
                         .collect(),
+                    theirs: None,
                 },
             });
         }
@@ -1642,13 +1678,13 @@ impl Ferro {
         progress: &mut dyn Progress,
     ) -> Result<(Vec<Staged>, Failed), Error> {
         let count = plan.steps.len();
-        let parallel = (self.config.download.parallel as usize).clamp(1, count.max(1));
+        let parallel = self.brew_parallel().clamp(1, count.max(1));
         let downloader = self.downloader()?;
         let cache = ArtifactCache::new(self.paths.cache());
         let cache = self.config.cache.enabled.then_some(cache);
         let absent = |step: &plan::Step| {
-            let bottle = step.formula.bottle.as_ref();
-            let digest = bottle.and_then(|bottle| Sha256Hex::parse(&bottle.sha256).ok());
+            let digest = digest(&step.formula, step.theirs());
+            let digest = digest.and_then(|digest| Sha256Hex::parse(digest).ok());
             !cache
                 .as_ref()
                 .zip(digest)
@@ -1759,7 +1795,9 @@ impl Ferro {
         if let Some(index) = index {
             self.brew_keep(index, current);
         }
-        for step in plan.steps.iter().filter(|step| step.kept.is_some()) {
+        // What another tap has is not to be mixed with what Homebrew has under the same name.
+        let kept = |step: &&plan::Step| step.kept.is_some() && step.theirs().is_none();
+        for step in plan.steps.iter().filter(kept) {
             let (name, version) = (&step.formula.name, &step.formula.version);
             // One that comes back at the version of today may not be kept yet.
             let same = |formula: &BrewFormula| formula.version == *version;
@@ -1799,6 +1837,7 @@ impl Ferro {
                 made: kept.made,
                 homebrew_version: kept.homebrew_version,
                 needs: installed.receipt.needs(),
+                theirs: None,
             };
             (kept.entry, Some(origin))
         };
@@ -1924,7 +1963,9 @@ impl Ferro {
         let home = home();
         let notes = &mut placed.package.notes;
         let context = Context::new(prefix, &placed.keg, linux);
-        match steps::run_sharing(&context, &formula.steps, &mut after.caches) {
+        let later = after.later.contains(&formula.name);
+        let last = if later { &[][..] } else { &formula.steps };
+        match steps::run_sharing(&context, last, &mut after.caches) {
             Ok(messages) => notes.extend(messages),
             Err(error) => {
                 notes.push(step_note(&formula.name, &error));
@@ -2000,7 +2041,13 @@ impl Ferro {
             })
         };
         if !plan::is_published(&installed) {
-            return Err(unfinished(plan::why_other(&installed)));
+            let Some(formula) = self.brew_tap_told(keg) else {
+                return Err(unfinished(plan::why_other(&installed)));
+            };
+            let _locks = survey::locked(&place.prefix, std::slice::from_ref(&keg.name))?;
+            let context = Context::new(&place.prefix, keg, place.tag.is_linux());
+            return steps::run(&context, &formula.steps)
+                .map_err(|error| unfinished(error.to_string()));
         }
         let index = self.brew_index();
         let _locks = survey::locked(&place.prefix, std::slice::from_ref(&keg.name))?;
@@ -2599,6 +2646,8 @@ struct Placed {
 struct After {
     unfinished: Unfinished,
     caches: Caches,
+    /// Those whose last steps are not to be run.
+    later: Vec<String>,
 }
 
 /// Where `ca-certificates` is in a plan, and the `openssl` after which its step is to
@@ -2664,6 +2713,7 @@ impl Bottles<'_> {
     pub(crate) fn get(
         &self,
         formula: &BrewFormula,
+        theirs: Option<&Theirs>,
         tell: &dyn Fn(Step),
         received: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Archive, Error> {
@@ -2671,7 +2721,10 @@ impl Bottles<'_> {
             name: formula.name.clone(),
             problem,
         };
-        let urls = self.addresses.of(formula, self.tag);
+        let urls = match theirs {
+            Some(theirs) => vec![theirs.source.url().to_owned()],
+            None => self.addresses.of(formula, self.tag),
+        };
         if urls.is_empty() {
             let why = match formula.bottle {
                 None => "there is none for this system",
@@ -2679,8 +2732,7 @@ impl Bottles<'_> {
             };
             return Err(bottle(why.to_owned()).into());
         }
-        let digest = formula.bottle.as_ref().map(|b| b.sha256.as_str());
-        let digest = Sha256Hex::parse(digest.unwrap_or_default())
+        let digest = Sha256Hex::parse(digest(formula, theirs).unwrap_or_default())
             .map_err(|_| bottle("its digest cannot be read".to_owned()))?;
         let cached = self.cache.and_then(|c| c.lookup(&digest));
         let downloaded = cached.is_none();
@@ -2706,7 +2758,8 @@ impl Bottles<'_> {
                             tracing::debug!("{url}: {error}");
                         }
                         answer => {
-                            let of = format!("homebrew/{}", formula.name);
+                            let of = theirs.map_or("homebrew", |theirs| theirs.file.tap.as_str());
+                            let of = format!("{of}/{}", formula.name);
                             break answer.map_err(|error| error.of(&of))?;
                         }
                     }
@@ -2715,9 +2768,10 @@ impl Bottles<'_> {
                 if file.sha256 != digest {
                     let _ = std::fs::remove_file(&path);
                     // Of the last catalog for Intel Macs, there is no signature of Homebrew.
-                    let said = match formula.last {
-                        Some(_) => "the formula Homebrew had of it said",
-                        None => "Homebrew signed",
+                    let said = match (theirs, &formula.last) {
+                        (Some(_), _) => "its formula says",
+                        (None, Some(_)) => "the formula Homebrew had of it said",
+                        (None, None) => "Homebrew signed",
                     };
                     return Err(bottle(format!(
                         "its SHA-256 is {}, and {said} {digest}",
@@ -2744,7 +2798,8 @@ impl Workshop<'_> {
         received: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Staged, Error> {
         let formula = job.formula;
-        let archive = self.bottles.get(formula, tell, received)?;
+        let theirs = job.origin.theirs;
+        let archive = self.bottles.get(formula, theirs, tell, received)?;
         tell(Step::Extract);
         let place = self.place;
         // In this prefix, and in those FERRO made for its other environments.
@@ -2769,6 +2824,14 @@ impl Workshop<'_> {
             let _ = std::fs::remove_file(&archive.path);
         }
         Ok(staged)
+    }
+}
+
+/// The SHA-256 of what is downloaded for a package.
+fn digest<'a>(formula: &'a BrewFormula, theirs: Option<&'a Theirs>) -> Option<&'a str> {
+    match theirs.map(|theirs| &theirs.source) {
+        Some(Source::Archive { sha256, .. }) => Some(sha256),
+        _ => formula.bottle.as_ref().map(|bottle| bottle.sha256.as_str()),
     }
 }
 

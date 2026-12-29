@@ -2679,6 +2679,31 @@ fn a_program_of_the_vendor_finishes_an_installation() {
     assert_eq!((call.env, call.root), (set.to_vec(), false));
     world.uninstall("x").unwrap();
 
+    // Where it runs, what it reads, and where what it prints goes.
+    let input = world.path("home/input");
+    let at = json!({
+        "chdir": {"base": "staged_path", "path": "."},
+        "stdin_path": {"path": input},
+        "stdout_path": {"base": "home", "path": "made/by/it.txt"},
+    });
+    put(&world, run(finish.clone(), at)).unwrap();
+    let call = world.mac.calls.borrow().last().unwrap().clone();
+    let directory = call.directory.clone().unwrap();
+    assert_eq!(
+        directory.components().collect::<PathBuf>(),
+        Path::new(&staged)
+    );
+    assert_eq!(call.reads.as_deref(), Some(&*input));
+    assert!(call.typed().contains("cd "), "{}", call.typed());
+    assert_eq!(fs::read(world.path("home/made/by/it.txt")).unwrap(), b"");
+    world.uninstall("x").unwrap();
+    let out = json!({"stdout_path": {"path": "/etc/it.txt"}});
+    let error = put(&world, run(finish.clone(), out)).unwrap_err();
+    assert!(
+        error.to_string().contains("not a place for casks"),
+        "{error}"
+    );
+
     // With `sudo`, what it is shown to be is all it is given.
     world.administrator = true;
     let step = run(finish.clone(), json!({"sudo": true, "env": {"A": "b"}}));

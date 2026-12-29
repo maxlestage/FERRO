@@ -1,0 +1,204 @@
+# Compiles what no project publishes for a machine (scripts/made.sh): each week, and by hand.
+#
+# Each formula that has a source is brought to the latest release of its project. Those that
+# lack an archive for a machine are compiled there, twice, and kept when both are the same.
+# The archives are signed, published by pages.yml, looked at where they are, and only then
+# written in the formulas: a commit to dev, whose CI installs them on each platform before the
+# catalog that names them reaches anyone.
+#
+# What compiles the sources of others has no right on anything, and does not sign.
+
+name: Compiled packages
+
+on:
+  schedule:
+    - cron: "41 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: made
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: What is to be compiled
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Isolation (bubblewrap)
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+      - run: cargo build --locked --release --bin ferro
+      - id: plan
+        run: |
+          export FERRO="$PWD/target/release/ferro" FERRO_HOME="$RUNNER_TEMP/ferro"
+          mkdir plan
+          scripts/made.sh plan registry/official plan/list
+          cp -r registry/official plan/registry
+          machines=$(cut -d ' ' -f 3,4 plan/list | sort -u | jq -R . | jq -cs '
+            {"macos aarch64": "macos-26", "linux x86_64": "ubuntu-22.04", "linux aarch64": "ubuntu-22.04-arm"} as $runners |
+            map({machine: ., runner: $runners[.]})')
+          echo "machines=$machines" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: made-plan
+          path: plan
+          retention-days: 7
+
+  make:
+    name: Compile (${{ matrix.machine }})
+    needs: plan
+    if: needs.plan.outputs.machines != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.machines) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: made-plan
+          path: plan
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Isolation (bubblewrap)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+      # Without a cache: one kept after sources of others were compiled here is not to be
+      # built from.
+      - run: cargo build --locked --release --bin ferro
+      - name: Compile twice
+        env:
+          # The oldest macOS that these programs start on.
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          export FERRO="$PWD/target/release/ferro" FERRO_HOME="$RUNNER_TEMP/ferro"
+          scripts/made.sh make plan/registry plan/list out ||
+            tail -n 40 "$FERRO_HOME"/logs/*.log || true
+      - name: Their names
+        id: names
+        run: echo "archive=$(ls out/*.tar.gz 2> /dev/null | head -n 1)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.names.outputs.archive != ''
+        with:
+          name: made-of-${{ runner.os }}-${{ runner.arch }}
+          path: out
+          retention-days: 7
+
+  sign:
+    name: Sign
+    needs: make
+    # What one machine could not compile keeps none of the others back.
+    if: ${{ !cancelled() && needs.make.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: made-of-*
+          path: made
+          merge-multiple: true
+      - id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: made/*.tar.gz
+          show-summary: false
+      # The signature names them all: each has a copy beside it.
+      - env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: for archive in made/*.tar.gz; do tail -n 1 "$BUNDLE" > "$archive.sigstore.json"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: made
+          path: made
+          retention-days: 30
+
+  publish:
+    name: Publish, then write in the formulas
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: made
+          path: made
+      - uses: actions/download-artifact@v8
+        with:
+          name: made-plan
+          path: plan
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release --bin ferro
+      - name: The site publishes them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref master -f made_id="$GITHUB_RUN_ID"
+      - name: They are there
+        run: |
+          at="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/dl/made"
+          for i in $(seq 1 80); do
+            missing=
+            for archive in made/*.tar.gz; do
+              name=$(basename "$archive")
+              curl -fsSL "$at/$name" -o there && cmp -s there "$archive" || missing=$name
+            done
+            if [ -z "$missing" ]; then exit 0; fi
+            echo "$missing is not there yet"
+            sleep 30
+          done
+          echo "::error::$missing was not published"; exit 1
+      - name: Write them in the formulas
+        id: write
+        run: |
+          export FERRO="$PWD/target/release/ferro" FERRO_HOME="$RUNNER_TEMP/ferro"
+          # The formulas that were compiled, at the version that was.
+          cut -d ' ' -f 1 plan/list | sort -u | while read -r name; do
+            cp "plan/registry/formulas/$name/$name.toml" "registry/official/formulas/$name/$name.toml"
+          done
+          scripts/made.sh write registry/official plan/list made
+          # As those who install them: downloaded, their SHA-256, their signature.
+          changed=$(git diff --name-only -- registry)
+          [ -z "$changed" ] || "$FERRO" formula check --deep $changed
+      - name: Commit to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add registry
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "Maxime Lestage"
+          git config user.email "maxlestage@icloud.com"
+          git commit -q -m "Catalogue : paquets compilés par FERRO" -m "$(cut -d ' ' -f 1,2 plan/list | sort -u)"
+          gh auth setup-git
+          git push origin HEAD:dev
+          # A push made by a workflow starts no other workflow: the CI of dev, explicitly.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref dev

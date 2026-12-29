@@ -350,6 +350,10 @@ pub enum Command {
         /// Accept the builds without asking
         #[arg(short, long)]
         yes: bool,
+        /// When both builds agree, write the package in this directory, as an archive to
+        /// publish: `ferro formula binaries` writes in the formula where it is
+        #[arg(long, value_name = "DIRECTORY")]
+        pack: Option<std::path::PathBuf>,
     },
     /// Keep a package that is no longer what was installed from running, until it
     /// is looked at: `ferro quarantine <package>`, `inspect`, `restore`, `list`
@@ -1143,6 +1147,19 @@ pub enum FormulaCommand {
     /// The SHA-256 of an artifact: a file, or an HTTPS address (downloaded)
     #[command(arg_required_else_help = true)]
     Digest { source: String },
+    /// Write in a formula where the archives of `ferro reproduce --pack` are published: they
+    /// replace all those it had at this address
+    #[command(arg_required_else_help = true)]
+    Binaries {
+        #[arg(value_name = "FORMULA")]
+        file: std::path::PathBuf,
+        /// The archives, one for each machine; none: those of this address are taken out
+        #[arg(value_name = "ARCHIVE")]
+        archives: Vec<std::path::PathBuf>,
+        /// The address of the directory they are published in
+        #[arg(long, value_name = "https://…")]
+        at: String,
+    },
     /// Bring formulas (files, or a directory) to the latest release of their project: the
     /// new version in their artifacts' addresses, each artifact downloaded and its SHA-256
     /// recomputed, the formula checked before it is written
@@ -1254,6 +1271,9 @@ pub enum BrewCommand {
         /// Leave their commands out of the prefix: `ferro brew link` puts them there later
         #[arg(long, conflicts_with = "last_intel")]
         skip_link: bool,
+        /// Leave what finishes their installation for later: `ferro brew postinstall` does it
+        #[arg(long)]
+        skip_post_install: bool,
         /// On an Intel Mac, also take what Homebrew no longer compiles for these Macs, at
         /// the last version it compiled: nothing corrects it any more
         #[arg(long)]
@@ -1607,30 +1627,38 @@ pub enum BrewCommand {
         state: Option<String>,
     },
     /// Where Homebrew's own code is, or a source added to it (also `--repository`)
-    Repository { tap: Option<String> },
+    Repository {
+        tap: Option<String>,
+        /// Where its sources are (also `ferro brew --taps`)
+        #[arg(long, conflicts_with = "tap")]
+        taps: bool,
+    },
     /// The version of the catalog of Homebrew, and of FERRO (also `--version`)
     Version,
-    /// The sources of packages a Homebrew has here. FERRO installs those of Homebrew
-    /// itself: the others are programs in Ruby, which only Homebrew runs
+    /// The sources of packages other than Homebrew's own, or add one (`acme/tools`): what it
+    /// has is then found by its name
     Tap {
         name: Option<String>,
-        /// Where it is: Homebrew takes one
+        /// Where it is on GitHub, when its name does not say it
         address: Option<String>,
     },
-    /// What is known of the sources a Homebrew has here, or of some
+    /// Take away a source that was added
+    #[command(arg_required_else_help = true)]
+    Untap { names: Vec<String> },
+    /// What is known of these sources, or of some
     TapInfo {
         names: Vec<String>,
         /// Those that are here: what it does without any name
         #[arg(long, conflicts_with = "names")]
         installed: bool,
     },
-    /// What is trusted among these sources: nothing, FERRO takes nothing from them
+    /// Accepted for the scripts that say it: FERRO runs no program of these sources
     Trust {
         names: Vec<String>,
         #[command(flatten)]
         kind: TrustKind,
     },
-    /// No longer trust one of these sources: none ever is
+    /// Accepted too: there is nothing to take back
     Untrust {
         names: Vec<String>,
         #[command(flatten)]

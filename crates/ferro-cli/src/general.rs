@@ -628,7 +628,7 @@ fn split(
 /// Whether `text` is to be looked for at Homebrew. Without its catalog (no network),
 /// only FERRO's own registries answer, unless it was named.
 fn takes(ferro: &Ferro, text: &str, out: &Output) -> Result<Option<String>, Error> {
-    if let Some(name) = ferro.brew_called(text)? {
+    if let Some(name) = ferro.brew_named(text)? {
         return Ok(Some(name));
     }
     let taken = ferro.brew_takes(text).or_else(|error| {

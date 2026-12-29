@@ -64,7 +64,7 @@ impl Ferro {
         }
         for cask in &casks {
             self.go_on(done.len(), of)?;
-            let fetched = self.cask_fetch(cask, progress);
+            let fetched = self.cask_fetch(cask, None, progress);
             fetched.map_err(|error| self.or_stopped(error, done.len(), of))?;
             let digest = cask.sha256.as_deref().unwrap_or_default();
             done.push(self.kept(&cask.token, &cask.version, true, digest)?);
@@ -177,7 +177,7 @@ impl Ferro {
                     self.platform.os == Os::Linux,
                     None,
                 ))?;
-                self.cask_allowed(&cask, cask.token != token)?;
+                self.cask_allowed(None, &cask, cask.token != token)?;
                 if cask.sha256.is_none() || cask.url_specs.branch.is_some() {
                     return Err(BrewError::Unavailable {
                         name: cask.token,
@@ -212,7 +212,7 @@ impl Ferro {
         // Both the steps and the bytes are told to the same one.
         let progress = std::cell::RefCell::new(progress);
         let tell = |step: Step| progress.borrow_mut().step(name, step);
-        let archive = bottle.get(formula, &tell, &mut |received, total| {
+        let archive = bottle.get(formula, None, &tell, &mut |received, total| {
             progress.borrow_mut().downloading(name, received, total);
         })?;
         if archive.downloaded {

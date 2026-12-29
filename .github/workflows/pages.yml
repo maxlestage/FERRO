@@ -18,6 +18,9 @@ on:
       run_id:
         description: "The CI run whose binaries are published (by default, the last successful one on dev)"
         required: false
+      made_id:
+        description: "The run of made.yml whose archives are published too"
+        required: false
 
 permissions:
   contents: read
@@ -81,6 +84,21 @@ jobs:
           else
             echo "::warning::No binaries found (CI run ${run:-none}): the site is deployed without them, install.sh will not work until the next deployment."
           fi
+      # The packages that FERRO compiles (made.yml): those the site has already, and those of
+      # the run that started this one. Nothing is published when one of them is missing.
+      - name: Packages compiled by FERRO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MADE_ID: ${{ inputs.made_id }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          new=
+          if [ -n "$MADE_ID" ]; then
+            new="$RUNNER_TEMP/made"
+            gh run download "$MADE_ID" --repo "$GITHUB_REPOSITORY" --name made --dir "$new"
+          fi
+          scripts/made.sh keep registry/official site/dl "$new"
       # pkg/ (islands and animations) and play/ (the interactive demo, egui).
       - name: Browser bundles (WebAssembly)
         run: ./bundle.sh

@@ -8,6 +8,7 @@ use ferro_brew::left::{self, Left};
 use ferro_brew::plan::{self, Mode, Planner};
 use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
+use ferro_brew::survey::{Fate, Reason};
 use ferro_brew::{
     BrewError, BrewFormula, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey,
 };
@@ -17,6 +18,7 @@ use ferro_registry::OFFICIAL_REGISTRY;
 use crate::brew::{home, is_other, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::graph::GraphPackage;
+use crate::othertap::full_name;
 use crate::{BrewDone, Error, Ferro, Place, Progress, Tree};
 
 /// The packages of FERRO's own registry that Homebrew has under another name: FERRO's,
@@ -134,7 +136,16 @@ impl Ferro {
         let place = self.brew_place()?;
         let index = self.brew_known()?;
         let homebrew = place.as_homebrew();
-        let survey = survey::survey(&homebrew, index.as_ref(), &today())?;
+        let mut survey = survey::survey(&homebrew, index.as_ref(), &today())?;
+        for formula in &mut survey.formulas {
+            if let Fate::Held {
+                reason: Reason::Tap { tap },
+            } = &formula.fate
+                && self.brew_tap_is_followed(tap)
+            {
+                formula.fate = Fate::Followed;
+            }
+        }
         Ok(BrewStatus {
             homebrew: homebrew.repository.is_some(),
             retired: shellenv::is_shim(&place.prefix.root().join("bin/brew")),
@@ -180,7 +191,7 @@ impl Ferro {
             return Ok(Some(name.to_owned()));
         }
         if self.brew_enabled()
-            && let Some(name) = self.brew_called(text)?
+            && let Some(name) = self.brew_named(text)?
         {
             return Ok(Some(name));
         }
@@ -238,7 +249,10 @@ impl Ferro {
             Lookup::Unknown if !self.cask_has(text)? => {
                 // Gone since, it may be the last one compiled for Intel Macs that is meant.
                 let last = self.brew_index()?.last_of(text, &today())?;
-                last.map(|_| text.to_owned())
+                match last {
+                    Some(_) => Some(text.to_owned()),
+                    None => self.brew_tap_has(text)?,
+                }
             }
             _ => Some(text.to_owned()),
         })
@@ -528,7 +542,9 @@ impl Ferro {
     ) -> Result<Option<(Service, Option<String>)>, Error> {
         // The catalog has the service of another package.
         if is_other(&place.prefix, &keg.name) {
-            return Ok(None);
+            let told = self.brew_tap_told(keg);
+            let of = |f| Service::read(&f, &place.prefix, &home(), place.tag.is_linux());
+            return Ok(told.and_then(of).map(|service| (service, None)));
         }
         let Some((formula, from)) = self.brew_described_or_near(index, keg)? else {
             return Ok(None);
@@ -701,6 +717,18 @@ impl Ferro {
         let index = self.brew_index()?;
         let mut wanted = Vec::new();
         for name in names {
+            if full_name(name).is_some() {
+                let theirs = self.brew_tap_package(name)?;
+                for need in theirs.into_iter().flat_map(|(_, p)| p.formula.dependencies) {
+                    // Those of its own tap work anywhere.
+                    if let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } =
+                        index.resolve(&need)?
+                    {
+                        wanted.push(formula.name);
+                    }
+                }
+                continue;
+            }
             let name = self.brew_short(name)?;
             if let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } =
                 index.resolve(&name)?
@@ -826,7 +854,8 @@ impl Ferro {
         let brew = self.brew_place()?.as_homebrew();
         // Without the catalog, what the receipts say is still told.
         let index = self.brew_known().ok().flatten();
-        Ok(left::left(&brew, index.as_ref(), &today())?)
+        let follows = |tap: &str| self.brew_tap_is_followed(tap);
+        Ok(left::left(&brew, index.as_ref(), &today(), &follows)?)
     }
 
     /// Puts Homebrew's own code aside; its command then calls FERRO. The packages stay

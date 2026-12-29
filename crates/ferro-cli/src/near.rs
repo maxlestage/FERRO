@@ -136,7 +136,7 @@ fn alone(ferro: &Ferro, kind: Option<&BrewKind>, name: &str, out: &Output) -> Re
     let theirs = match kind {
         Some(_) => Some(name.to_owned()),
         None if !ferro.brew_enabled() => None,
-        None => match ferro.brew_called(name)? {
+        None => match ferro.brew_named(name)? {
             Some(name) => Some(name),
             None => ferro.brew_takes(name)?,
         },

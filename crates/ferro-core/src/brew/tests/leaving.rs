@@ -185,8 +185,7 @@ fn a_package_of_the_same_name_from_elsewhere_is_another_one() {
     assert_eq!(
         plan.warnings,
         [
-            "over stays as it is: it comes from someone/tap, which only Homebrew can install \
-             from. The over of Homebrew's own catalog is another package"
+            "over stays as it is: it comes from someone/tap. The over of Homebrew's own catalog is another package"
         ]
     );
 }
@@ -462,8 +461,7 @@ fn a_disabled_application_that_is_named_stays_as_it_is() {
     assert_eq!(
         upgrade.warnings,
         [
-            "font-private stays as it is: it comes from someone/tap, which only Homebrew \
-             can install from. The font-private of Homebrew's own catalog is another package",
+            "font-private stays as it is: it comes from someone/tap. The font-private of Homebrew's own catalog is another package",
             "font-over stays as it is: disabled by Homebrew: is no longer maintained; replaced by \
           `font-good`"
         ]

@@ -318,9 +318,6 @@ fn nothing(app: &App) -> &'static str {
         _ if lists.installed.is_empty() => "No package is installed: see Find.",
         _ if !lists.complete => "Looking for newer versions…",
         _ if lists.unknown.is_some() => "No other update is known.",
-        _ if is_said(lists, What::InItsTap) => {
-            "Some have a newer version that only Homebrew can install: see Installed."
-        }
         _ if is_said(lists, What::Unfollowed) => {
             "Nothing to upgrade. Some are not followed: see Installed."
         }

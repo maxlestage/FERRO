@@ -573,7 +573,7 @@ Rotations are numbered from 1 without a gap and applied in order; see
 
 [`registry/official/`](../../registry/official) is embedded in the `ferro` binary:
 a fresh FERRO knows these packages without a network. Every formula there is checked
-by the tests, has a binary for the four platforms, and the CI installs and runs each
+by the tests, has a binary or a source for the four platforms, and the CI installs and runs each
 of them on each platform. The same catalog is then published on its own: `ferro update`
 takes [the newest one](../commands/README.md#the-official-catalog), without a new `ferro`.
 
@@ -581,6 +581,22 @@ A FERRO already installed reads the catalogs to come. A formula with a field or 
 it does not know is left out, that one alone, and another version of the package takes its
 place if there is one: the change must be understood by a released FERRO before the formulas
 of packages people already have use it.
+
+### What FERRO compiles
+
+Some projects publish no program for some machines, or none at all: `tree` and `tokei` anywhere,
+`eza` for macOS. For Apple Silicon and Linux, the CI of FERRO compiles them, so that nobody needs
+a compiler: [`made.yml`](../../.github/workflows/made.yml), each week.
+
+- It compiles the source that the formula names, isolated, twice, and publishes nothing when both
+  builds differ.
+- What compiles has no right on anything; another job signs.
+- Each archive is signed, as the binaries of FERRO are, and its signature is beside it
+  (`….tar.gz.sigstore.json`). FERRO refuses one signed by anything else than this workflow.
+- The `[source]` stays in the formula: `ferro install --build-from-source` compiles it on your
+  machine, and `ferro reproduce` tells whether your build is the same twice.
+- They need macOS 11, or glibc 2.35 on Linux. On an Intel Mac, these packages are compiled
+  when they are installed.
 
 ## Provenance
 
@@ -591,6 +607,7 @@ it:
 |---|---|
 | The repository itself: the same host and the same `owner/project` path (`https://github.com/BurntSushi/ripgrep/releases/download/…`) | its repository |
 | A package registry the project publishes its sources to: `static.crates.io/crates/…`, `files.pythonhosted.org`, `registry.npmjs.org` | crates.io, PyPI, npm |
+| `https://maxlestage.github.io/FERRO/dl/made/…` | the CI of FERRO, [which compiled it](#what-ferro-compiles) |
 | Anywhere else, or no repository is declared | that host, not its repository |
 
 `ferro formula check` notes the artifacts that do not come from the repository, and a
@@ -598,7 +615,7 @@ formula without one; `ferro info` and `ferro audit` show the origin of each inst
 package. A registry whose policy is `--provenance declared` refuses those packages
 (see [trust policies](../commands/README.md#trust-policies)). Every official formula
 declares its repository, and the CI checks that its artifacts come from it or from
-crates.io. The exceptions are the vendors that publish on a host of their own: Docker
+crates.io. The exceptions are what FERRO compiles itself, and the vendors that publish on a host of their own: Docker
 (`download.docker.com`), .NET (`builds.dotnet.microsoft.com`), Go (`go.dev`), Helm
 (`get.helm.sh`), kubectl (`dl.k8s.io`), Node.js (`nodejs.org`) and rustup
 (`static.rust-lang.org`); a test holds each of them to that host.
@@ -613,6 +630,7 @@ it, and verifies it (see [security](../security/README.md)):
 | A release on GitHub (`https://github.com/<owner>/<repo>/releases/download/…`) | `https://api.github.com/repos/<owner>/<repo>/attestations/sha256:<digest>` |
 | npm (`https://registry.npmjs.org/<name>/-/<name>-<version>.tgz`) | `https://registry.npmjs.org/-/npm/v1/attestations/<name>@<version>` |
 | PyPI (`https://files.pythonhosted.org/…/<file>`) | `https://pypi.org/integrity/<project>/<version>/<file>/provenance` |
+| What [FERRO compiled](#what-ferro-compiles) | The address of the archive, and `.sigstore.json` |
 
 Elsewhere, a formula says where they are, next to the artifact:
 
@@ -628,4 +646,5 @@ attestation = "https://example.org/tool-1.0.0-linux.tar.gz.sigstore.json"
 `attestation` is accepted in `[source]` too. The document is a Sigstore bundle, a
 list of them (`{"attestations": [...]}`) or the attestations of a PyPI file. The
 repository its certificate names must be `package.repository`: an attestation made
-in another repository refuses the artifact.
+in another repository refuses the artifact. For what FERRO compiled, it must be that of
+FERRO.

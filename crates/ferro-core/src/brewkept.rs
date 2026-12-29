@@ -748,6 +748,7 @@ impl Ferro {
             made: kept.made,
             homebrew_version: kept.homebrew_version.clone(),
             needs,
+            theirs: None,
         };
         let step = plan::again(here, kept.entry, Some(origin), system)?;
         Ok(Some((step, said)))

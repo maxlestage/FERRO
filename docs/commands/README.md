@@ -347,10 +347,10 @@ reason and what needs it.
 
 The packages and the applications that Homebrew installed from another tap than its own are
 listed with that tap when [it has a newer version](../homebrew/README.md#newer-versions-in-another-tap),
-which only Homebrew can install for now. Those whose version cannot be known, and what was
+which `ferro upgrade` installs. Those whose version cannot be known, and what was
 installed from a file or from a development version, are named as not compared, with the reason.
 In JSON, their rows have `compared`, `because` and, when there is one, `tap`: `compared` is
-`true` for a newer version, which `ferro upgrade` does not install; it is `false`, and
+`true` for a newer version; it is `false`, and
 `available` is `null`, for what is not compared. When a tap does not answer and what was read of
 it before is used, `read_on` is the day it was read. In `ferro brew outdated --json=v2`, a newer
 version is with the others, under the full name of the package (`acme/tools/app`), and what is
@@ -2135,6 +2135,13 @@ FERRO says what it compared, and no more.
 | not proved: and not only by that | it differs in files that the new builds do not agree on either, and elsewhere in them |
 | not what this source gives here now | what FERRO wrote down is the same, two new builds agree, and its files are others |
 
+**To publish what you compiled**, `--pack <directory>` writes the package there as an archive,
+`<name>-<version>-<os>-<arch>.tar.gz`, once both builds gave the same files; nothing is written
+when they did not. The archive holds the files of the package, the texts of its licence and
+`SOURCE.txt`, which names the source and its SHA-256. The same files give the same archive,
+to the byte. [`ferro formula binaries`](#archives-you-compiled) then writes in the formula where
+it is.
+
 The installed package is compared only with builds of the formula it came from: not when
 you give a formula file or a formula of another registry, nor when its commands, files or
 dependencies changed since. The report says why.
@@ -2623,7 +2630,7 @@ ferro config path
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
 | `homebrew.api` | Homebrew's | Where its signed catalog is downloaded from |
 | `homebrew.bottles` | Homebrew's | Where its compiled packages are downloaded from |
-| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [the version of what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
+| `homebrew.taps` | `https://raw.githubusercontent.com` | Where [what comes from other taps](../homebrew/README.md#newer-versions-in-another-tap) is read, HTTPS only; `off`: nowhere. Once it is changed, a FERRO that does not know it (0.50 and before) refuses `config.toml` |
 | `registry.official` | `auto` | The official catalog: `auto` (the newer of the one embedded and the one `ferro update` downloads), `published` or `embedded`. See [the official catalog](#the-official-catalog). Once it is changed, a FERRO that does not know it refuses `config.toml` |
 | `services.hardening` | `full` | How services are confined by their manager: `full` (all it offers) or `basic`. See [services](#ferro-services) |
 | `snapshots.keep` | `10` | How many snapshots `ferro clean` keeps, the most recent (`0`: all) |
@@ -2679,8 +2686,7 @@ from:
 
 - **Updates**: what has a newer version (`↑`), and what its registry withdrew;
 - **Installed**: everything. A word on the line says what is pinned, withdrawn, held, not
-  followed (FERRO does not know its newer versions), newer in its tap (the tap it comes from has
-  a newer version, which only Homebrew can install) or on its way out, or can only be updated in
+  followed (FERRO does not know its newer versions) or on its way out, or can only be updated in
   a terminal; the whole of it is under the list, for the line that is selected;
 - **Find**: the packages of the registries, then those of Homebrew as soon as something is
   typed; `✓` when installed. The first hundred of each kind are shown, the one of that very
@@ -2783,6 +2789,7 @@ without the administrator:
 ferro formula new <name> [--version 1.0.0] [-o file]   # <name>.toml by default
 ferro formula digest <file or https://…>               # the SHA-256 to write in it
 ferro formula check <file or directory>...             # exit code 1 if one is invalid
+ferro formula binaries <file> <archive>... --at <https://…>   # where what you compiled is
 ferro formula bump <file or directory>...              # the latest release of each
 ferro formula bump --health <registry>                 # what their projects say of themselves
 ```
@@ -2858,6 +2865,21 @@ macOS. Where FERRO cannot isolate them it runs nothing and says so; `--allow-no-
 accepts that they run with your rights, there only. The first word of a command must be a
 command of the package: `ls` in the formula of `tool` would only try the system.
 
+### Archives you compiled
+
+A formula with a `[source]` is compiled on each machine that has no `[[binary]]`. To spare it to
+those who install it, compile it once on each kind of machine, and publish the archives:
+
+```sh
+ferro reproduce my-registry/formulas/tool/tool.toml --pack out    # on each machine
+ferro formula binaries my-registry/formulas/tool/tool.toml out/*.tar.gz --at https://example.org/tools
+```
+
+`binaries` writes one `[[binary]]` for each archive, with its SHA-256, once it has looked that it
+is of this version and holds the commands for the machine its name says. They replace all those
+that the formula had at this address, and the others stay; without an archive, those of this
+address are taken out. The `[source]` stays too: anyone can compile it again, and compare.
+
 ### The latest release of each
 
 `bump` brings formulas to the latest release of their project, or to `--version` for
@@ -2904,6 +2926,8 @@ ferro formula bump tool.toml --version 1.4.0   # one formula, one version
 - With `--run` (and `--build`), the new formula is installed and tried as `formula check --run`
   does, before it is written, `--with` included. One that fails leaves its file as it was.
 - A file that cannot be read is said, and does not stop the others; the exit code is then `1`.
+- A formula with an archive that [FERRO compiled](../formulas/README.md#what-ferro-compiles) is left as
+  it is: the new version is compiled first.
 
 ### What the projects say of themselves
 

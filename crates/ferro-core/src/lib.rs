@@ -44,6 +44,7 @@ mod maintain;
 mod mirror;
 mod offline;
 mod othertap;
+mod pack;
 mod plan;
 mod policy;
 mod profiles;
@@ -60,6 +61,7 @@ mod stopping;
 mod takeover;
 mod taps;
 mod tapversions;
+mod tapwent;
 mod tested;
 mod tools;
 mod verify;
@@ -145,6 +147,7 @@ pub use mirror::{
 };
 pub use offline::{Packed, is_portable};
 pub use othertap::{NotCompared, full_name};
+pub use pack::Archived;
 pub use plan::{InstallOptions, Plan, PlanStep};
 pub use policy::{
     Followed, Following, InForce, NotJudged, Policy, PolicyCheck, PolicyUpdate, RuleChanges,
@@ -249,6 +252,8 @@ pub struct Ferro {
     policy_noticed: std::cell::Cell<bool>,
     /// The other names of the packages of Homebrew, which its rules cover too.
     renamed: policy::Renamed,
+    /// The files of other taps that were read, for all that a command asks of them.
+    tap_read: brewtaps::TapFiles,
     /// Whether Homebrew's catalog could be refreshed: it is asked for once.
     brew_access: BrewAccess,
     /// Whether it is waited for when it is to be refreshed.
@@ -416,6 +421,7 @@ impl Ferro {
             policy_moved: false,
             policy_noticed: std::cell::Cell::new(false),
             renamed: policy::Renamed::default(),
+            tap_read: brewtaps::TapFiles::default(),
             brew_access: BrewAccess::default(),
             brew_waits: true,
             brew_latest: false,
@@ -747,7 +753,7 @@ impl Ferro {
     fn patience(&self) -> DownloadOptions {
         DownloadOptions {
             timeout: std::time::Duration::from_secs(self.config.download.timeout_secs),
-            retries: self.config.download.retries,
+            retries: self.brew_retries(),
         }
     }
 
@@ -980,6 +986,7 @@ fn is_inside(path: &Path, directory: &Path) -> bool {
     path.starts_with(directory)
 }
 
+mod brewtaps;
 #[cfg(test)]
 mod brewtests;
 #[cfg(test)]

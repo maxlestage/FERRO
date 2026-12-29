@@ -540,6 +540,9 @@ pub fn published_at(url: &str, sha256_hex: &str) -> Option<String> {
     let (host, path) = rest.split_once('/')?;
     let path = path.split(['?', '#']).next()?;
     match host {
+        "maxlestage.github.io" if path.starts_with("FERRO/dl/made/") => {
+            Some(format!("https://{host}/{path}.sigstore.json"))
+        }
         "github.com" => {
             let mut parts = path.splitn(4, '/');
             let (owner, repository, releases) = (parts.next()?, parts.next()?, parts.next()?);

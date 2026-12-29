@@ -152,7 +152,18 @@ impl Settings {
 
     /// Why a package of homebrew/core must not be installed.
     pub fn forbids_formula(&self, name: &str, license: Option<&str>) -> Option<String> {
-        if let Some(why) = self.forbids(("FORBIDDEN_FORMULAE", "homebrew/core"), name) {
+        self.forbids_formula_of(None, name, license)
+    }
+
+    /// The same of one of this tap; `None`: homebrew/core.
+    pub fn forbids_formula_of(
+        &self,
+        tap: Option<&str>,
+        name: &str,
+        license: Option<&str>,
+    ) -> Option<String> {
+        let list = ("FORBIDDEN_FORMULAE", tap.unwrap_or("homebrew/core"));
+        if let Some(why) = self.forbids(list, name) {
             return Some(why);
         }
         const LICENSES: &str = "FORBIDDEN_LICENSES";
@@ -169,6 +180,11 @@ impl Settings {
 
     /// The same for an application.
     pub fn forbids_cask(&self, cask: &CaskEntry) -> Option<String> {
+        self.forbids_cask_of(None, cask)
+    }
+
+    /// The same of one of this tap; `None`: homebrew/cask.
+    pub fn forbids_cask_of(&self, tap: Option<&str>, cask: &CaskEntry) -> Option<String> {
         if self.is_set("FORBID_CASKS") {
             return Some(format!(
                 "applications are forbidden {}",
@@ -176,7 +192,7 @@ impl Settings {
             ));
         }
         let name = &cask.token;
-        if let Some(why) = self.forbids(("FORBIDDEN_CASKS", "homebrew/cask"), name) {
+        if let Some(why) = self.forbids(("FORBIDDEN_CASKS", tap.unwrap_or("homebrew/cask")), name) {
             return Some(why);
         }
         const ARTIFACTS: &str = "FORBIDDEN_CASK_ARTIFACTS";
@@ -208,8 +224,16 @@ impl Settings {
             let said = said.trim_end_matches('/').trim_end_matches(".git");
             said.eq_ignore_ascii_case(tap) || said.eq_ignore_ascii_case(&address)
         };
-        let forbidden = taps.iter().any(|said| is(said));
-        forbidden.then(|| format!("its source, {tap}, is forbidden {}", self.by(TAPS)))
+        if taps.iter().any(|said| is(said)) {
+            return Some(format!("its source, {tap}, is forbidden {}", self.by(TAPS)));
+        }
+        // Homebrew's own are always allowed.
+        const ALLOWED: &str = "ALLOWED_TAPS";
+        let allowed = self.list(ALLOWED);
+        let left_out = !tap.starts_with("homebrew/")
+            && self.is_set(ALLOWED)
+            && !allowed.iter().any(|said| is(said));
+        left_out.then(|| format!("its source, {tap}, is not allowed {}", self.by(ALLOWED)))
     }
 }
 

@@ -277,7 +277,7 @@ pub struct HomebrewSettings {
     /// Where its compiled packages are (the registry of Homebrew, or a mirror of it).
     pub bottles: String,
     /// Where the files of the other taps are read (those of GitHub, or a mirror of it), for
-    /// the version of what is installed from them alone; `off`: nowhere. Written only once
+    /// what is installed from them; `off`: nowhere. Written only once
     /// changed: the FERRO of before refuses what it does not know.
     #[serde(skip_serializing_if = "is_github")]
     pub taps: String,
@@ -439,7 +439,7 @@ impl Config {
         ),
         (
             "homebrew.taps",
-            "where the version of what comes from other taps of GitHub is read (an https address), or off",
+            "where the packages of other taps of GitHub are read (an https address), or off",
         ),
         ("ui.color", "colors in the terminal (auto, always or never)"),
     ];

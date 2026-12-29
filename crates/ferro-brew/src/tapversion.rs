@@ -4,7 +4,7 @@
 //!
 //! A version counts when it is there for every system, or when all of them have the same.
 
-mod tokens;
+pub(crate) mod tokens;
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,7 @@ pub const LARGEST: usize = 512 * 1024;
 const DEEPEST: usize = 64;
 const LONGEST_VERSION: usize = 100;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {
     Formula,
@@ -705,7 +705,7 @@ fn version_at_end(text: &str) -> Option<&str> {
 
 /// The version of a tag: `v1.2.3`, `cli-1.2.3`. Not that of `v1.2.3-beta`, where what
 /// Homebrew makes of it takes all its rules.
-fn version_of_tag(tag: &str) -> Option<&str> {
+pub(crate) fn version_of_tag(tag: &str) -> Option<&str> {
     let before = tag.rsplit('/').next()?;
     version_at_end(before).filter(|v| usable(v))
 }
@@ -755,7 +755,7 @@ fn only_version(path: &str) -> Option<&str> {
 /// The version that Homebrew finds in an address, where nothing else can be one: a release of
 /// GitHub under a tag that is a version, the sources of a tag, `name-1.2.3.tar.gz`; else the
 /// only version that is in it.
-fn version_of_address(address: &str) -> Option<&str> {
+pub(crate) fn version_of_address(address: &str) -> Option<&str> {
     let (_, path) = address.split_once("://")?;
     // `R16B`, a version of Erlang, and `2026-12-24` come before the others.
     let erlang = |w: &[u8]| {

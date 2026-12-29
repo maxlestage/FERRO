@@ -28,9 +28,10 @@ put() {
 }
 
 # The binaries first, the script that points to them last.
-for file in "$dl"/*; do
+# made/ holds the packages that FERRO compiles (scripts/made.sh).
+for file in "$dl"/* "$dl"/made/*; do
     [ -f "$file" ] || continue
-    name=$(basename "$file")
+    name=${file#"$dl"/}
     case "$name" in
         *.tar.gz) type=application/gzip ;;
         *.json) type=application/json ;;

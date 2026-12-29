@@ -904,27 +904,26 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     let remote = "[remote \"origin\"]\n\turl = https://github.com/acme/homebrew-tools\n";
     std::fs::write(git.join("config"), remote).unwrap();
     let file = "/taps/acme/homebrew-tools/HEAD/Formula/app.rb";
-    let text = "class App < Formula\n  version \"2.2.2\"\nend\n";
+    let archive = ferro_testkit::tool_archive("app", "2.2.2");
+    let digest = ferro_testkit::sha256(&archive);
+    let url = world.server.serve("/files/app-2.2.2.tar.gz", archive);
+    let text = format!(
+        "class App < Formula\n  version \"2.2.2\"\n  url \"{url}\"\n  sha256 \"{digest}\"\n  \
+         def install\n    bin.install \"bin/app\"\n  end\nend\n"
+    );
     world.server.serve(file, text);
 
     let mut talk = world.talk();
     let lists = talk.lists();
-    let newer = "2.2.2 is there in acme/tools: only Homebrew can install it for now";
     let why = "not compared with a newer version: acme/tools has no public file for it: it is \
                private, or no longer has it";
-    for (name, what, why) in [
-        ("app", What::InItsTap, newer),
-        ("viewer", What::Unfollowed, why),
-    ] {
-        let row = row(&lists.installed, name);
-        assert_eq!((row.about.as_str(), &row.newer), ("", &None));
-        let notes: Vec<_> = row
-            .notes
-            .iter()
-            .map(|n| (n.what, n.text.as_str()))
-            .collect();
-        assert_eq!(notes, [(what, why)]);
-    }
+    let app = row(&lists.installed, "app");
+    assert_eq!(app.newer.as_deref(), Some("2.2.2"));
+    assert!(app.notes.is_empty(), "{:?}", app.notes);
+    let viewer = row(&lists.installed, "viewer");
+    assert_eq!((viewer.about.as_str(), &viewer.newer), ("", &None));
+    let notes = viewer.notes.iter().map(|n| (n.what, n.text.as_str()));
+    assert_eq!(notes.collect::<Vec<_>>(), [(What::Unfollowed, why)]);
     // The same package, compiled here.
     let built = row(&lists.installed, "built");
     assert_eq!(built.about, "The built of Homebrew");
@@ -945,16 +944,16 @@ fn what_another_tap_has_is_not_taken_for_its_namesake() {
     assert!(row(&found.rows, "built").installed);
 
     let (_, card) = talk.plan(Want::UpgradeAll);
-    assert!(card.changes.is_empty(), "{card:?}");
+    let changes: Vec<_> = card.changes.iter().map(|change| &*change.id.name).collect();
+    assert_eq!(changes, ["app"], "{card:?}");
     let said = card.warnings.join("\n");
-    assert!(said.contains(&format!("app: {newer}")), "{said}");
     assert!(said.contains("not compared: built"), "{said}");
     assert!(
         said.contains("acme/tools/viewer (acme/tools has no"),
         "{said}"
     );
-    // The lists had asked for it, once.
-    assert_eq!(world.server.hits(file), 1);
+    // The lists had asked for its version, then the plan for all of it.
+    assert_eq!(world.server.hits(file), 2);
     let (_, card) = talk.plan(Want::Install(theirs("app")));
     assert!(card.changes.is_empty(), "{card:?}");
     // `homebrew/cask/viewer` would be the other one.

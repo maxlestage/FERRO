@@ -13,7 +13,7 @@ categories = ["files", "cli"]
 os = ["macos", "linux"]
 arch = ["x86_64", "aarch64"]
 
-# No precompiled binary for macos aarch64, macos x86_64: built from its crates.io package there.
+# Its project publishes no binary for macOS: compiled from its crates.io package.
 [source]
 type = "archive"
 url = "https://static.crates.io/crates/eza/eza-0.23.5.crate"

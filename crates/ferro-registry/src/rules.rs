@@ -103,6 +103,8 @@ pub fn problems(formula: &Formula, hosts: &BTreeMap<String, String>) -> Vec<Stri
         }
         match ferro_model::origin(url, package.repository.as_deref()) {
             origin if origin.is_declared() => {}
+            // Compiled from a source that anyone can compile too.
+            Origin::Made if buildable => {}
             Origin::Elsewhere(host) if hosts.get(&package.name) == Some(&host) => {}
             origin => problems.push(format!(
                 "{url} comes from {origin} (the host of a vendor is allowed in {SETTINGS}, under [hosts])"

@@ -3,7 +3,7 @@
 //! taken for one of the file. It goes forward only: its time is that of the length.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum What<'a> {
+pub(crate) enum What<'a> {
     /// A name or a keyword.
     Word(&'a str),
     /// `"text"` where nothing is computed nor escaped.
@@ -21,18 +21,22 @@ pub(super) enum What<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Token<'a> {
+pub(crate) struct Token<'a> {
     pub what: What<'a>,
     pub line: u32,
     /// There is a space before.
     pub spaced: bool,
+    /// As it is written.
+    pub source: &'a str,
+    /// The lines of the document it begins (`<<~EOS`).
+    pub document: Option<&'a str>,
 }
 
 /// More texts than that, one computed in another, are nobody's formula.
 const DEEPEST: usize = 32;
 
 /// Whether what follows this word is a value, and cannot be `if` something.
-pub(super) fn is_open_ended(word: &str) -> bool {
+pub(crate) fn is_open_ended(word: &str) -> bool {
     let words = [
         "if", "unless", "while", "until", "and", "or", "not", "when", "in", "then", "do", "else",
         "elsif", "case",
@@ -41,7 +45,7 @@ pub(super) fn is_open_ended(word: &str) -> bool {
 }
 
 /// The tokens of `text`; else the line where it is not what it seems.
-pub(super) fn tokens(text: &str) -> Result<Vec<Token<'_>>, u32> {
+pub(crate) fn tokens(text: &str) -> Result<Vec<Token<'_>>, u32> {
     let mut lexer = Lexer {
         text,
         bytes: text.as_bytes(),
@@ -60,8 +64,8 @@ struct Lexer<'a> {
     at: usize,
     line: u32,
     /// The documents (`<<~EOS`) that begin at the next line: how each ends, and whether that
-    /// can be indented.
-    documents: Vec<(&'a str, bool)>,
+    /// can be indented; then the token that begins it.
+    documents: Vec<(&'a str, bool, usize)>,
     found: Vec<Token<'a>>,
 }
 
@@ -204,7 +208,14 @@ impl<'a> Lexer<'a> {
             // One end for several empty lines.
             let last = self.found.last().map(|token| token.what);
             if what != What::Line || !matches!(last, None | Some(What::Line)) {
-                self.found.push(Token { what, line, spaced });
+                let source = self.text.get(start..self.at).unwrap_or_default();
+                self.found.push(Token {
+                    what,
+                    line,
+                    spaced,
+                    source,
+                    document: None,
+                });
             }
             spaced = false;
         }
@@ -409,22 +420,28 @@ impl<'a> Lexer<'a> {
         if !named || quote.is_some_and(|quote| byte(at) != quote) {
             return false;
         }
-        self.documents.push((&self.text[start..at], indented));
+        self.documents
+            .push((&self.text[start..at], indented, self.found.len()));
         self.at = at + usize::from(quote.is_some());
         true
     }
 
     /// Passes over the documents that begin on this line.
     fn documents(&mut self) -> Result<(), u32> {
-        for (end, indented) in std::mem::take(&mut self.documents) {
+        for (end, indented, token) in std::mem::take(&mut self.documents) {
             let begins = self.line;
+            let start = self.at;
             loop {
+                let stop = self.at;
                 if self.at == self.bytes.len() {
                     return Err(begins);
                 }
                 let line = self.rest_of_line();
                 let line = if indented { line.trim_start() } else { line };
                 if line == end {
+                    if let Some(token) = self.found.get_mut(token) {
+                        token.document = self.text.get(start..stop);
+                    }
                     break;
                 }
             }

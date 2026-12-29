@@ -14,6 +14,7 @@ use ferro_installer::{InstallError, Installer, Progress, Trial, Tried};
 use ferro_model::{Formula, InstalledPackage};
 use serde::Serialize;
 
+use crate::pack::Archived;
 use crate::{Error, Ferro, Target, plan};
 
 /// What `ferro reproduce` is about to build.
@@ -75,6 +76,9 @@ pub struct Reproduction {
     pub installed: Option<InstalledCheck>,
     /// Where the logs of the builds are.
     pub logs: Vec<PathBuf>,
+    /// The archive that was asked for: there is one when both builds gave the same files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub packed: Option<Archived>,
 }
 
 impl Reproduction {
@@ -203,6 +207,16 @@ impl Ferro {
         subject: &Subject,
         progress: &mut dyn Progress,
     ) -> Result<Reproduction, Error> {
+        self.reproduce_packed(subject, None, progress)
+    }
+
+    /// The same. When both builds agree, the package is written as an archive in `pack`.
+    pub fn reproduce_packed(
+        &mut self,
+        subject: &Subject,
+        pack: Option<&std::path::Path>,
+        progress: &mut dyn Progress,
+    ) -> Result<Reproduction, Error> {
         self.lock()?;
         let (name, registry) = (&subject.formula.package.name, &subject.registry);
         let there = self.db.installed(name)?;
@@ -215,7 +229,7 @@ impl Ferro {
             .paths
             .tmp()
             .join(format!("reproduce-{}", std::process::id()));
-        let result = self.reproduce_in(subject, &directory, progress);
+        let result = self.reproduce_in(subject, &directory, pack, progress);
         let _ = ferro_platform::remove_tree(&directory);
         result
     }
@@ -224,6 +238,7 @@ impl Ferro {
         &self,
         subject: &Subject,
         directory: &std::path::Path,
+        pack: Option<&std::path::Path>,
         progress: &mut dyn Progress,
     ) -> Result<Reproduction, Error> {
         let formula = &subject.formula;
@@ -290,6 +305,11 @@ impl Ferro {
         };
         let source = formula.source.as_ref();
         let text = |value: Option<&String>| value.cloned().unwrap_or_default();
+        let files = ferro_build::count(&first.package).map_err(io)?;
+        let packed = match pack.filter(|_| differences.is_empty()) {
+            Some(pack) => Some(self.pack(formula, &first, pack)?),
+            None => None,
+        };
         Ok(Reproduction {
             name: formula.package.name.clone(),
             version: formula.package.version.clone(),
@@ -297,7 +317,8 @@ impl Ferro {
             source_url: text(source.and_then(|s| s.url.as_ref())),
             sha256: text(source.and_then(|s| s.sha256.as_ref())),
             reproducible: differences.is_empty(),
-            files: ferro_build::count(&first.package).map_err(io)?,
+            files,
+            packed,
             conditions: conditions(&first, &second),
             differences,
             notes,
