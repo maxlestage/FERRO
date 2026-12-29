@@ -1363,6 +1363,8 @@ fn only_the_vulnerable_ones_are_upgraded() {
     let minimum = |of: &str| world.ferro(&format!("brew outdated --minimum-version {of}"));
     assert_eq!(minimum("2 deep").code, Some(1));
     assert_eq!(minimum("1 deep").code, Some(0));
+    let short = world.ferro("brew outdated --min-version 2 deep");
+    assert_eq!(short.code, Some(1), "{short:?}");
     let said = minimum("3 deep");
     let never = "the newest version of deep is 2: 3 is not published";
     assert!(said.err.contains(never), "{said:?}");

@@ -447,7 +447,7 @@ contact = "it@acme.example"      # whom to ask: said with each refusal
 
 [security]
 require_signed_registry = true   # nothing from an unsigned registry or a formula file
-require_attestation = false      # true: a verified build attestation for every artifact
+require_attestation = false      # true: a verified build attestation for every artifact, Homebrew's too
 require_checksum = true          # FERRO's own artifacts, always checked: false is refused
 require_vendor_checksum = false  # true: no application of Homebrew without a digest
 
@@ -2524,6 +2524,7 @@ ferro brew home wget               # the web page
 ferro brew source wget             # where its sources are
 ferro brew migrate <old name>      # the new name of a package that Homebrew renamed
 ferro brew fetch --deps wget       # downloaded and checked, to install it without a network
+ferro brew verify --deps wget      # who made it: the attestation of Homebrew's CI, verified before downloading (exit code 1: refused)
 ferro brew which-formula rg        # the packages that bring a command (exit code 1: none)
 ferro brew reinstall wget          # the version that is there, put back
 ferro brew install --last-intel wget   # on an Intel Mac, the last one Homebrew compiled for them
@@ -2624,7 +2625,7 @@ ferro config path
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`), and refuse what a bundle holds that [no registry here vouches for](#where-a-formula-of-a-bundle-comes-from) |
-| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
+| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula; those of the packages of Homebrew) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only. Once it is changed, a FERRO that does not know it (before 0.44) refuses `config.toml` |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |

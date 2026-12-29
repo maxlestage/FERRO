@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ferro_brew::Tag;
+use ferro_brew::{BrewFormula, Tag};
 use ferro_cache::ArtifactCache;
 use ferro_downloader::{Ask, DownloadError, Downloader, Mirror};
 use ferro_installer::Progress;
@@ -17,12 +17,14 @@ use serde::Serialize;
 
 use super::plan::{Binary, MirrorPlan, brew_catalog, is_attestation};
 use super::{
-    Attested, Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, MirrorSystem,
-    Named, PARTIAL, Piece, document_in, expired, files_in, io_error, is_ordinary, refused, whole,
+    Attested, Counted, DOCUMENT, Document, FORMAT, FileThere, LOCK, LeftOut, Made, Maker,
+    MirrorSystem, Named, PARTIAL, Piece, document_in, expired, files_in, io_error, is_ordinary,
+    refused, whole,
 };
 use ferro_registry::Catalog;
 
 use crate::attest::{Proof, project_of, proof};
+use crate::brewattest::{Bottle, Found};
 use crate::catalog::{ARCHIVE, Announced, Publisher};
 use crate::{Error, Ferro, Published};
 
@@ -609,16 +611,79 @@ impl Ferro {
         }
     }
 
-    /// The build attestations of a file of FERRO's packages, looked for, checked and put
-    /// beside it: what there is of them. The inner error: the file must not be used.
+    /// The build attestation of a package of Homebrew, put beside it as the others.
+    fn mirror_attest_brewed(
+        &self,
+        room: &Room<'_>,
+        piece: &Piece,
+        (formula, tag): (&BrewFormula, &Tag),
+        done: &mut MirrorDone,
+    ) -> Result<Result<Option<Attested>, String>, Error> {
+        let Some(bottle) = Bottle::of(formula, None, tag) else {
+            return Ok(Ok(None));
+        };
+        let name = Mirror::attestation(piece.digest.as_str());
+        let there = room.directory.join(&name);
+        let text = super::content(&there).unwrap_or_default();
+        let proofs = self.brew_proofs(tag);
+        // Where each has one, it is to be asked again.
+        if text == NONE.as_bytes() && !proofs.of_each() {
+            return Ok(Ok(Some(Attested::None)));
+        }
+        if proofs.holds(&bottle, &String::from_utf8_lossy(&text)) {
+            return Ok(Ok(Some(Attested::Good)));
+        }
+        let urls = std::slice::from_ref(&piece.url);
+        let missed = match proofs.find(&bottle, urls, room.downloader) {
+            Found::By(_) => match super::content(&self.attestation_file(bottle.sha256)) {
+                Ok(text) => {
+                    room.put(&name, &text)?;
+                    return Ok(Ok(Some(Attested::Good)));
+                }
+                Err(error) => error.to_string(),
+            },
+            Found::Nothing => {
+                room.put(&name, NONE.as_bytes())?;
+                return Ok(Ok(Some(Attested::None)));
+            }
+            Found::NotAsked => return Ok(Ok(None)),
+            Found::False(why) => {
+                let _ = fs::remove_file(&there);
+                return Ok(Err(format!("its build attestation is refused: {why}")));
+            }
+            Found::Unread(_) => {
+                let _ = fs::remove_file(&there);
+                return Ok(Ok(Some(Attested::Unread)));
+            }
+            Found::Unreached(_) if text == NONE.as_bytes() => {
+                return Ok(Ok(Some(Attested::None)));
+            }
+            Found::Unreached(why) => why,
+        };
+        // Another mirror, when it is all there is, may be of before they were kept.
+        if !room.downloader.is_mirror_only() {
+            let name = format!("the build attestation of {}", piece.of);
+            done.missed.push(LeftOut::new(name, missed));
+        }
+        // What may be there is false.
+        let _ = fs::remove_file(&there);
+        Ok(Ok(Some(Attested::Missed)))
+    }
+
+    /// The build attestations of a file, looked for, checked and put beside it: what there is
+    /// of them. The inner error: the file must not be used.
     fn mirror_attest(
         &self,
         room: &Room<'_>,
         piece: &Piece,
         done: &mut MirrorDone,
     ) -> Result<Result<Option<Attested>, String>, Error> {
-        let Some((formula, declared)) = &piece.attested else {
-            return Ok(Ok(None));
+        let (formula, declared) = match &piece.attested {
+            None => return Ok(Ok(None)),
+            Some(Maker::Project(formula, declared)) => (formula, declared),
+            Some(Maker::Homebrew(formula, tag)) => {
+                return self.mirror_attest_brewed(room, piece, (formula, tag), done);
+            }
         };
         let sha256 = piece.digest.as_str();
         let place = declared.clone();
@@ -843,7 +908,7 @@ impl Ferro {
 
 /// Written when a project said that it has no attestation of a file: that it was not asked is
 /// another thing.
-pub(super) const NONE: &str = "{\"attestations\":[]}";
+pub(crate) const NONE: &str = "{\"attestations\":[]}";
 
 fn read_in(directory: &Path, name: &str) -> Result<Vec<u8>, String> {
     super::content(&directory.join(name)).map_err(|e| format!("{name}: {e}"))

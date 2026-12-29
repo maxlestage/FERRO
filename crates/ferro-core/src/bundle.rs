@@ -649,6 +649,7 @@ impl Ferro {
                     application: false,
                     others: &[],
                     last_intel: false,
+                    attested: false,
                 })
             {
                 let name = name.clone();

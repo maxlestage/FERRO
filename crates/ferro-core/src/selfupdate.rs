@@ -494,6 +494,9 @@ mod tests {
             run: None,
             predicate: None,
             subject: None,
+            names: Vec::new(),
+            repository_id: None,
+            owner_id: None,
             logged_at: 0,
             log_index: 0,
         }

@@ -422,6 +422,7 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
 | `HOMEBREW_ALLOWED_TAPS` | Installs nothing from the other sources than these |
 | `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
+| `HOMEBREW_NO_VERIFY_ATTESTATIONS` | Does not look at [who made](#what-is-checked) the packages, unless `security.attestations` or a policy requires it |
 | `HOMEBREW_NO_UPGRADE_QUIT_CASKS` | Upgrades an application without closing it, as `--no-quit`: it is the old one until it is opened again |
 | `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
@@ -616,9 +617,9 @@ Install all the same? [y/N]
   Each file comes from Homebrew's servers and is checked by the SHA-256 written in its formula, but no
   signature of Homebrew says that this list is right. So a policy with `require_signed_registry` refuses
   them, and `allow_last_intel = false` in [`[versions]`](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
-  refuses them alone. No build attestation is looked for, as for any package of Homebrew:
-  `security.attestations` is about FERRO's own packages, and a policy with `require_attestation` refuses
-  all those of Homebrew.
+  refuses them alone. Their [build attestation](#what-is-checked) is looked for, and
+  a false one is refused; most have none, and they are installed without, unless
+  `security.attestations` is `required` or a policy requires one.
 - **How long.** As long as Homebrew's servers have the files, which nobody promises: they are not
   FERRO's. A file that was installed stays in the cache as [any other](#coming-back). It goes on
   without any catalog of Homebrew, the day it publishes none for these Macs: FERRO then says so, asks
@@ -727,6 +728,19 @@ last one that is there, says its date, and [goes on with the rest](../commands/R
 - **Every package** is checked against the SHA-256 of that signed catalog before it is
   unpacked, then unpacked like FERRO's own: nothing can be written outside of it, and its links
   may lead only inside the prefix.
+- **Who made it.** Homebrew publishes with each package it compiles an attestation signed by its CI,
+  through [Sigstore](https://www.sigstore.dev). FERRO asks for it while the package is downloaded, and
+  verifies it on this machine, with no account and no other program: it must be about this very package,
+  and be signed by one of the four workflows of `Homebrew/homebrew-core` that publish them, from its main
+  branch, or by the one that signed in one go those published before the spring of 2024. A false one stops the
+  installation before anything changes. So does a missing one on Linux and on a Mac with Apple Silicon since
+  macOS 15, when the package comes straight from Homebrew's registry; from a [mirror](#what-homebrew-was-told), on
+  another Mac, or for the package of another tap, which only has to be signed by its own repository, it is installed
+  without, and so is an older version that is brought back: before December 2026, they had none. `security.attestations` says otherwise: `required` wants one from everywhere, applications
+  aside, which have none, and `off` looks at none, as `HOMEBREW_NO_VERIFY_ATTESTATIONS` does.
+  `ferro info` and `ferro verify --json` say who made a package that is installed, and `ferro brew verify`
+  asks it of any other. The attestation stays in the cache: a
+  package that is already there is not asked about again.
 - **The formulas are never executed.** What has to be done after an installation comes
   from the signed catalog as a list of simple steps, which FERRO carries out itself. A
   step FERRO does not know is an error, never skipped in silence. A package whose

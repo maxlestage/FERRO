@@ -279,10 +279,11 @@ struct Said {
     disposition: Option<String>,
 }
 
-/// Homebrew's packages are public, but their server wants a token; this is the one it
-/// gives to everybody. Sent to that server alone: not to where it redirects.
+/// The packages of Homebrew, and those of other taps, are public, but their server wants a
+/// token; this is the one it gives to everybody. Sent to that server alone: not to where it
+/// redirects.
 fn public_token(url: &str) -> Option<&'static str> {
-    url.starts_with("https://ghcr.io/v2/homebrew/")
+    url.starts_with("https://ghcr.io/v2/")
         .then_some("Bearer QQ==")
 }
 
@@ -718,9 +719,6 @@ impl Downloader {
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }
-        if let Some(token) = public_token(url) {
-            request = request.header(AUTHORIZATION, token);
-        }
         let known = |(start, _): &&(String, String)| url.starts_with(start.as_str());
         if let Some((_, says)) = self.known.iter().find(known) {
             let says = reqwest::header::HeaderValue::from_str(says);
@@ -730,6 +728,8 @@ impl Downloader {
             })?;
             says.set_sensitive(true);
             request = request.header(AUTHORIZATION, says);
+        } else if let Some(token) = public_token(url) {
+            request = request.header(AUTHORIZATION, token);
         }
         if let Some(accept) = ask.accept {
             request = request.header(ACCEPT, accept);
@@ -917,6 +917,21 @@ mod tests {
 
     fn body() -> Vec<u8> {
         (0..200_000u32).flat_map(|n| n.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_public_token_is_for_its_server_alone() {
+        for of in ["homebrew/core/jq", "acme/tools/tool"] {
+            let url = format!("https://ghcr.io/v2/{of}/blobs/sha256:0");
+            assert!(public_token(&url).is_some(), "{url}");
+        }
+        for url in [
+            "http://ghcr.io/v2/acme/tool",
+            "https://ghcr.io.example.org/v2/acme/tool",
+            "https://example.org/https://ghcr.io/v2/acme",
+        ] {
+            assert!(public_token(url).is_none(), "{url}");
+        }
     }
 
     #[test]

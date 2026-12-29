@@ -14,8 +14,9 @@ use ferro_security::Sha256Hex;
 use serde::Serialize;
 
 use super::{
-    Asked, Counted, DOCUMENT, Document, LARGEST, LeftOut, MirrorPackage, MirrorSystem, Named,
-    OfficialThere, Piece, Work, document_in, expired, files_in, fill, io_error, refused, whole,
+    Asked, Counted, DOCUMENT, Document, LARGEST, LeftOut, Maker, MirrorPackage, MirrorSystem,
+    Named, OfficialThere, Piece, Work, document_in, expired, files_in, fill, io_error, refused,
+    whole,
 };
 use crate::brew::made_on;
 use crate::catalog::{self, ARCHIVE, Publisher};
@@ -778,7 +779,7 @@ impl Ferro {
                 url,
                 headers: Vec::new(),
                 of: format!("{} {}", package.name, package.version),
-                attested: Some((step.formula.clone(), declared)),
+                attested: Some(Maker::Project(Box::new(step.formula.clone()), declared)),
                 cask: None,
             }));
             let cargo = step.formula.build.as_ref().filter(|_| step.build);
@@ -1059,7 +1060,7 @@ impl Ferro {
                 url,
                 headers: Vec::new(),
                 of: format!("{} {}", formula.name, formula.version),
-                attested: None,
+                attested: Some(Maker::Homebrew(Box::new(formula.clone()), on.tag.clone())),
                 cask: None,
             });
         }

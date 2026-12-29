@@ -445,7 +445,7 @@ fn a_mirror_takes_over_from_servers_that_are_gone() {
     assert!(said(&ferro).contains("only the mirror"), "{}", said(&ferro));
     // Asked first: the copy may be old. The files, which cannot be, are not asked for.
     let asked = world.server.asked();
-    let bottles = asked.iter().filter(|path| path.starts_with("/bottles/"));
+    let bottles = asked.iter().filter(|path| path.contains("/blobs/"));
     // The sizes and the files, for the mirror.
     assert_eq!(bottles.count(), 4, "{asked:?}");
 
@@ -1025,6 +1025,7 @@ fn a_mirror_can_be_rid_of_a_system() {
     let mut gone: BTreeSet<String> = [&old, &new]
         .map(|digest| Mirror::file(&Sha256Hex::parse(digest).unwrap()))
         .into();
+    gone.extend([&old, &new].map(|digest| Mirror::attestation(digest)));
     gone.insert("homebrew/internal/packages.x86_64_linux.jws.json".to_owned());
     for ending in ["", ".json", ".sha256", ".sigstore.json"] {
         gone.insert(format!("ferro/ferro-linux-x86_64.tar.gz{ending}"));
@@ -1059,11 +1060,9 @@ fn a_mirror_can_be_rid_of_a_system() {
     world.fill(&keeper, &ask).unwrap();
     assert!(world.check(&keeper).good);
     let now = there(&world);
-    assert!(
-        now.is_superset(
-            &(&gone - &BTreeSet::from([Mirror::file(&Sha256Hex::parse(&old).unwrap())]))
-        )
-    );
+    let old = Sha256Hex::parse(&old).unwrap();
+    let old = [Mirror::file(&old), Mirror::attestation(old.as_str())];
+    assert!(now.is_superset(&(&gone - &BTreeSet::from(old))));
     assert!(!now.contains("ferro/ferro-macos-aarch64.tar.gz"));
 }
 

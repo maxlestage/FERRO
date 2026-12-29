@@ -586,7 +586,17 @@ pub fn uses(ferro: &Ferro, options: &BrewUses, kind: &BrewKind, out: &Output) ->
     };
     let mut found: Option<Vec<(Kind, String)>> = None;
     for one in named {
-        let mut of_it = ferro.brew_dependents(one, options.recursive, among)?;
+        let of_it = ferro.brew_dependents(one, options.recursive, among);
+        let mut of_it = match of_it {
+            // Homebrew says so, and that nothing uses it: scripts ask it of what is gone.
+            Err(Error::Homebrew(error))
+                if as_brew() && matches!(*error, BrewError::Missing { .. }) =>
+            {
+                out.warning(&error.to_string());
+                Vec::new()
+            }
+            of_it => of_it?,
+        };
         if as_brew() && among == Among::Installed && !options.recursive {
             // What Homebrew reads in its receipts has what each package needs through others
             // too: only the applications are asked for what they name themselves.

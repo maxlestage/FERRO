@@ -1470,6 +1470,7 @@ impl Ferro {
         let asked = Asked {
             others: &self.brew_other_names(&self.policies(), name, false),
             last_intel: formula.last.is_some(),
+            attested: true,
             ..Asked::brewed(name, version, !wanted.explicit)
         };
         if let Some(why) = self.brew_refusal(asked) {

@@ -19,6 +19,8 @@ const ECDSA_SHA384: &str = "1.2.840.10045.4.3.3";
 const ECDSA_SHA512: &str = "1.2.840.10045.4.3.4";
 const SUBJECT_ALT_NAME: &str = "2.5.29.17";
 const EXTENDED_KEY_USAGE: &str = "2.5.29.37";
+/// Embedded signed certificate timestamps (RFC 6962).
+const TIMESTAMPS: &str = "1.3.6.1.4.1.11129.2.4.2";
 const CODE_SIGNING: &str = "1.3.6.1.5.5.7.3.3";
 
 /// The digest a signature is computed over.
@@ -138,8 +140,18 @@ pub struct Certificate {
     pub not_before: i64,
     pub not_after: i64,
     pub key: PublicKey,
+    /// Its key as it is written (SubjectPublicKeyInfo).
+    pub spki: Vec<u8>,
     /// Extensions by object identifier: their value (inside the OCTET STRING).
     extensions: BTreeMap<String, Vec<u8>>,
+}
+
+/// What the logs a certificate is written in say.
+#[derive(Debug)]
+pub struct Timestamps<'a> {
+    pub list: &'a [u8],
+    /// What they signed of the certificate.
+    pub body: Vec<u8>,
 }
 
 impl Certificate {
@@ -226,6 +238,7 @@ impl Certificate {
             not_before,
             not_after,
             key: PublicKey::from_spki(spki.raw)?,
+            spki: spki.raw.to_vec(),
             extensions,
         })
     }
@@ -281,6 +294,43 @@ impl Certificate {
             }
         }
         Ok(false)
+    }
+
+    /// The timestamps of the logs it is written in, which signed all that the authority did but
+    /// these timestamps.
+    pub fn timestamps(&self) -> Result<Option<Timestamps<'_>>, AttestError> {
+        let Some(value) = self.extensions.get(TIMESTAMPS) else {
+            return Ok(None);
+        };
+        let list = Reader::new(value)
+            .take("timestamps")?
+            .expect(der::OCTET_STRING, "timestamps")?;
+        let body = Reader::new(&self.tbs).take("certificate")?;
+        let mut fields = body.children();
+        let mut kept = Vec::new();
+        while let Some(field) = fields.next_element()? {
+            if field.tag != 0xa3 {
+                kept.extend_from_slice(field.raw);
+                continue;
+            }
+            let mut all = field
+                .children()
+                .take("extensions")?
+                .expect(der::SEQUENCE, "extensions")?
+                .children();
+            let mut others = Vec::new();
+            while let Some(extension) = all.next_element()? {
+                let id = extension.children().take("extension")?;
+                if der::oid(id.value)? != TIMESTAMPS {
+                    others.extend_from_slice(extension.raw);
+                }
+            }
+            kept.extend(der::element(0xa3, &der::element(der::SEQUENCE, &others)));
+        }
+        Ok(Some(Timestamps {
+            list: list.value,
+            body: der::element(der::SEQUENCE, &kept),
+        }))
     }
 
     /// The URIs and e-mail addresses of its subject alternative names.

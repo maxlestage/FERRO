@@ -34,6 +34,7 @@ use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::brewaccess::{LONG, NO_CATALOG, unusable, without_catalog};
+use crate::brewattest::{Bottle, Found, Proofs, usual};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
@@ -969,6 +970,10 @@ impl Ferro {
                 registry: tap.unwrap_or(policy::HOMEBREW),
                 others: &self.brew_other_names(&self.policies(), name, false),
                 last_intel: step.formula.last.is_some(),
+                // Refused before anything changes, if it is not.
+                attested: step.theirs().is_none_or(|theirs| {
+                    matches!(theirs.source, ferro_brew::elsewhere::Source::Bottle { .. })
+                }),
                 ..Asked::brewed(name, version, needed)
             };
             let Some(reason) = forbidden.or_else(|| self.brew_refusal(asked)) else {
@@ -995,6 +1000,7 @@ impl Ferro {
         for name in &plan.to_keep {
             let asked = Asked {
                 others: &self.brew_other_names(&self.policies(), name, false),
+                attested: true,
                 ..Asked::brewed(name, "", false)
             };
             if let Some(reason) = self.policy_asking_refusal(asked) {
@@ -1610,7 +1616,16 @@ impl Ferro {
                     dependencies: kept.needs.clone(),
                     theirs: step.theirs(),
                 };
-                jobs.push(Job { formula, origin });
+                let now = index.and_then(|index| index.get(&formula.name).ok().flatten());
+                let now = now.and_then(|now| now.bottle);
+                let current = now.is_some_and(|now| {
+                    (formula.bottle.as_ref()).is_some_and(|bottle| bottle.sha256 == now.sha256)
+                });
+                jobs.push(Job {
+                    formula,
+                    origin,
+                    current,
+                });
                 continue;
             }
             let index = index.ok_or(Error::NoHomebrew)?;
@@ -1630,6 +1645,7 @@ impl Ferro {
             });
             jobs.push(Job {
                 formula,
+                current: true,
                 origin: Origin {
                     homebrew_version: index.source_of(formula).homebrew_version(),
                     on_request: step.on_request,
@@ -1706,6 +1722,7 @@ impl Ferro {
                 downloads: &downloads,
                 addresses: self.brew_addresses(),
                 tag: &place.tag,
+                proofs: self.brew_proofs(&place.tag),
             },
             environments: (self.paths.environments().into_iter())
                 .map(|environment| environment.root)
@@ -2692,6 +2709,7 @@ pub(crate) struct Bottles<'a> {
     pub addresses: Addresses,
     /// The system of the catalog.
     pub tag: &'a Tag,
+    pub proofs: Proofs,
 }
 
 /// A compiled package, checked.
@@ -2706,14 +2724,68 @@ pub(crate) struct Archive {
 struct Job<'a> {
     formula: &'a BrewFormula,
     origin: Origin<'a>,
+    /// Homebrew has nothing newer of it, for what FERRO knows.
+    current: bool,
 }
 
 impl Bottles<'_> {
-    /// The compiled package of `formula`: the one of the cache, or downloaded.
+    /// The compiled package of `formula`: the one of the cache, or downloaded; with what there
+    /// is to say of who made it. `current`: it is the one Homebrew has now.
     pub(crate) fn get(
         &self,
         formula: &BrewFormula,
         theirs: Option<&Theirs>,
+        current: bool,
+        tell: &dyn Fn(Step),
+        received: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Archive, Error> {
+        // Read, and not only seen: one that is damaged is downloaded again, as if it were new.
+        let cached = || {
+            let digest = Sha256Hex::parse(digest(formula, theirs)?).ok()?;
+            self.cache?.lookup(&digest)
+        };
+        let bottle = Bottle::of(formula, theirs, self.tag);
+        let Some(mut bottle) = bottle else {
+            return match self.proofs.asks_again() {
+                true => Err(self.proofs.none(&formula.name)),
+                false => self.archive(formula, theirs, cached(), tell, received),
+            };
+        };
+        bottle.current &= current;
+        let cached = cached();
+        if cached.is_some() && !self.proofs.asks_again() {
+            return self.archive(formula, theirs, cached, tell, received);
+        }
+        let urls = match theirs {
+            Some(theirs) => vec![theirs.source.url().to_owned()],
+            None => self.addresses.of(formula, self.tag),
+        };
+        let usual = usual(&urls, self.downloader);
+        // Both at the same time: neither needs the other.
+        std::thread::scope(|scope| {
+            let found = scope.spawn(|| self.proofs.find(&bottle, &urls, self.downloader));
+            let archive = self.archive(formula, theirs, cached, tell, received);
+            let found = found
+                .join()
+                .unwrap_or_else(|_| Found::Unreached("it stopped".to_owned()));
+            let archive = archive?;
+            match self.proofs.settle(&bottle, &found, usual) {
+                Ok(()) => Ok(archive),
+                Err(error) => {
+                    if archive.downloaded {
+                        let _ = std::fs::remove_file(&archive.path);
+                    }
+                    Err(error)
+                }
+            }
+        })
+    }
+
+    fn archive(
+        &self,
+        formula: &BrewFormula,
+        theirs: Option<&Theirs>,
+        cached: Option<PathBuf>,
         tell: &dyn Fn(Step),
         received: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Archive, Error> {
@@ -2734,7 +2806,6 @@ impl Bottles<'_> {
         }
         let digest = Sha256Hex::parse(digest(formula, theirs).unwrap_or_default())
             .map_err(|_| bottle("its digest cannot be read".to_owned()))?;
-        let cached = self.cache.and_then(|c| c.lookup(&digest));
         let downloaded = cached.is_none();
         let path = match cached {
             Some(path) => {
@@ -2799,7 +2870,7 @@ impl Workshop<'_> {
     ) -> Result<Staged, Error> {
         let formula = job.formula;
         let theirs = job.origin.theirs;
-        let archive = self.bottles.get(formula, theirs, tell, received)?;
+        let archive = (self.bottles).get(formula, theirs, job.current, tell, received)?;
         tell(Step::Extract);
         let place = self.place;
         // In this prefix, and in those FERRO made for its other environments.

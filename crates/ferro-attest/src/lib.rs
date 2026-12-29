@@ -21,6 +21,7 @@ mod bundle;
 mod cert;
 mod der;
 mod log;
+mod sct;
 
 use std::fmt;
 
@@ -102,6 +103,14 @@ pub struct Attestation {
     /// its digest, it tells which file of a project this is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    /// Every name its statement gives it.
+    #[serde(skip)]
+    pub names: Vec<String>,
+    /// The numbers of the repository and of its owner, which stay when they are renamed.
+    #[serde(skip)]
+    pub repository_id: Option<String>,
+    #[serde(skip)]
+    pub owner_id: Option<String>,
     /// When the log recorded it (seconds since 1970).
     pub logged_at: i64,
     /// Its index in the log.
@@ -148,6 +157,8 @@ pub fn same_repository(a: &str, b: &str) -> bool {
 pub struct TrustRoot {
     authorities: Vec<Authority>,
     logs: Vec<Log>,
+    /// Those where the certificates themselves are written, for all to see.
+    certificate_logs: Vec<Log>,
 }
 
 #[derive(Debug)]
@@ -216,26 +227,33 @@ impl TrustRoot {
                 until,
             });
         }
-        let mut logs = Vec::new();
-        for log in list("tlogs") {
-            let key = log.get("publicKey").cloned().unwrap_or_default();
-            let (from, until) = validity(&key)?;
-            let raw = key
-                .get("rawBytes")
-                .and_then(Value::as_str)
-                .ok_or_else(|| der::bad("a log without key".to_owned()))?;
-            let id = log
-                .pointer("/logId/keyId")
-                .and_then(Value::as_str)
-                .ok_or_else(|| der::bad("a log without identifier".to_owned()))?;
-            logs.push(Log {
-                id: bundle::b64(id)?,
-                key: PublicKey::from_spki(&bundle::b64(raw)?)?,
-                from,
-                until,
-            });
-        }
-        Ok(TrustRoot { authorities, logs })
+        let logs = |name: &str| -> Result<Vec<Log>, AttestError> {
+            let mut logs = Vec::new();
+            for log in list(name) {
+                let key = log.get("publicKey").cloned().unwrap_or_default();
+                let (from, until) = validity(&key)?;
+                let raw = key
+                    .get("rawBytes")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| der::bad("a log without key".to_owned()))?;
+                let id = log
+                    .pointer("/logId/keyId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| der::bad("a log without identifier".to_owned()))?;
+                logs.push(Log {
+                    id: bundle::b64(id)?,
+                    key: PublicKey::from_spki(&bundle::b64(raw)?)?,
+                    from,
+                    until,
+                });
+            }
+            Ok(logs)
+        };
+        Ok(TrustRoot {
+            authorities,
+            logs: logs("tlogs")?,
+            certificate_logs: logs("ctlogs")?,
+        })
     }
 }
 
@@ -261,14 +279,13 @@ pub fn verify(
     let certificate = Certificate::parse(der)?;
 
     // 1. Issued by the certificate authority, for signing code.
-    let issued = trust.authorities.iter().any(|authority| {
+    let issuer = trust.authorities.iter().find_map(|authority| {
+        let mut issuers = authority.certificates.iter();
         within(certificate.not_before, authority.from, authority.until)
-            && authority
-                .certificates
-                .iter()
-                .any(|issuer| certificate.signed_by(issuer))
+            .then(|| issuers.find(|issuer| certificate.signed_by(issuer)))
+            .flatten()
     });
-    if !issued {
+    let Some(issuer) = issuer else {
         // An authority FERRO does not know (GitHub's own instance, which signs the
         // attestations of releases, or that of a company) proves nothing either
         // way; one it knows that did not sign is a forgery.
@@ -286,10 +303,12 @@ pub fn verify(
         return Err(invalid(
             "its certificate was not issued by Sigstore's certificate authority",
         ));
-    }
+    };
     if !certificate.signs_code()? {
         return Err(invalid("its certificate is not for signing code"));
     }
+    // An authority cannot have issued it in secret: a public log signed that it has it.
+    sct::written(&certificate, issuer, &trust.certificate_logs)?;
 
     // 2. The signature is the certificate's.
     let (statement, signature) = match &bundle.content {
@@ -340,11 +359,11 @@ pub fn verify(
     // 3. Logged, while the certificate was valid, and about this signature.
     let mut logged = None;
     for entry in &bundle.entries {
-        let log = trust
-            .logs
-            .iter()
-            .find(|log| log.id == entry.log_id)
-            .ok_or_else(|| invalid("it was logged in a log FERRO does not know"))?;
+        // As for an authority: one that came after this FERRO proves nothing either way.
+        let log = trust.logs.iter().find(|log| log.id == entry.log_id);
+        let log = log.ok_or_else(|| {
+            AttestError::Unsupported("it was logged in a log FERRO does not know".to_owned())
+        })?;
         if !within(entry.integrated_time, log.from, log.until) {
             return Err(invalid("it was logged when the log's key was not valid"));
         }
@@ -377,20 +396,20 @@ pub fn verify(
     };
 
     // 4. About this artifact.
-    let (predicate, subject) = match statement {
+    let (predicate, names) = match statement {
         Some(payload) => {
-            let (predicate, subject) = subject_of(payload, artifact)?;
-            (Some(predicate), subject)
+            let (predicate, names) = subject_of(payload, artifact)?;
+            (Some(predicate), names)
         }
-        None => (None, None),
+        None => (None, Vec::new()),
     };
 
-    let names = certificate.alternative_names()?;
+    let signers = certificate.alternative_names()?;
     Ok(Attestation {
         repository: certificate.fulcio(12),
         signer: certificate
             .fulcio(9)
-            .or_else(|| names.first().cloned())
+            .or_else(|| signers.first().cloned())
             .unwrap_or_default(),
         issuer: certificate.fulcio(8).or_else(|| certificate.fulcio(1)),
         commit: certificate.fulcio(13).or_else(|| certificate.fulcio(3)),
@@ -398,7 +417,10 @@ pub fn verify(
         runner: certificate.fulcio(11),
         run: certificate.fulcio(21),
         predicate,
-        subject,
+        subject: names.first().cloned(),
+        names,
+        repository_id: certificate.fulcio(15),
+        owner_id: certificate.fulcio(17),
         logged_at,
         log_index,
     })
@@ -474,9 +496,9 @@ fn about(
     }
 }
 
-/// The predicate of an in-toto statement and the name it gives the artifact, when one of
+/// The predicate of an in-toto statement and the names it gives the artifact, when one of
 /// its subjects is the artifact.
-fn subject_of(payload: &[u8], artifact: &Digests) -> Result<(String, Option<String>), AttestError> {
+fn subject_of(payload: &[u8], artifact: &Digests) -> Result<(String, Vec<String>), AttestError> {
     let statement: Value =
         serde_json::from_slice(payload).map_err(|e| der::bad(format!("statement: {e}")))?;
     let kind = statement.get("_type").and_then(Value::as_str).unwrap_or("");
@@ -487,30 +509,27 @@ fn subject_of(payload: &[u8], artifact: &Digests) -> Result<(String, Option<Stri
     }
     let sha256 = log::hex(&artifact.sha256);
     let sha512 = artifact.sha512.as_deref().map(log::hex);
-    let found = statement
-        .get("subject")
-        .and_then(Value::as_array)
-        .and_then(|subjects| {
-            subjects.iter().find(|subject| {
-                let digest = |name: &str| {
-                    subject
-                        .pointer(&format!("/digest/{name}"))
-                        .and_then(Value::as_str)
-                        .map(str::to_ascii_lowercase)
-                };
-                digest("sha256").as_deref() == Some(sha256.as_str())
-                    || (sha512.is_some() && digest("sha512") == sha512)
-            })
-        });
-    let Some(found) = found else {
-        return Err(AttestError::OtherArtifact);
+    let is_it = |subject: &&Value| {
+        let digest = |name: &str| {
+            subject
+                .pointer(&format!("/digest/{name}"))
+                .and_then(Value::as_str)
+                .map(str::to_ascii_lowercase)
+        };
+        digest("sha256").as_deref() == Some(sha256.as_str())
+            || (sha512.is_some() && digest("sha512") == sha512)
     };
+    let subjects = statement.get("subject").and_then(Value::as_array);
+    let found: Vec<&Value> = subjects.into_iter().flatten().filter(is_it).collect();
+    if found.is_empty() {
+        return Err(AttestError::OtherArtifact);
+    }
     let predicate = statement
         .get("predicateType")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let name = found.get("name").and_then(Value::as_str);
-    Ok((predicate.to_owned(), name.map(str::to_owned)))
+    let names = found.iter().filter_map(|it| it.get("name")?.as_str());
+    Ok((predicate.to_owned(), names.map(str::to_owned).collect()))
 }
 
 /// The attestations of a document that hold for an artifact: the verified ones,

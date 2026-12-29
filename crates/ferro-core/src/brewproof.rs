@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use ferro_attest::Attestation;
 use ferro_brew::plan;
 use ferro_brew::unfinished::Task;
 use ferro_brew::written::Remote;
@@ -16,6 +17,7 @@ use ferro_platform::read_ordinary;
 use ferro_security::Sha256Hex;
 use serde::{Deserialize, Serialize};
 
+use crate::brewattest::Bottle;
 use crate::verify::{Issue, PackageCheck, VerifyReport};
 use crate::{Error, Ferro, Provenance};
 
@@ -31,6 +33,9 @@ struct Record {
     /// When it was put in place, as its receipt says.
     #[serde(default)]
     time: Option<i64>,
+    /// Who made it, when that was verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attestation: Option<Attestation>,
     files: BTreeMap<String, Mark>,
 }
 
@@ -74,7 +79,12 @@ fn records(root: &Path, name: &str) -> PathBuf {
 }
 
 impl Record {
-    fn write(root: &Path, keg: &Keg, task: &Task, since: SystemTime) -> Result<(), Error> {
+    fn write(
+        root: &Path,
+        (keg, task): &(&Keg, &Task),
+        attestation: Option<Attestation>,
+        since: SystemTime,
+    ) -> Result<(), Error> {
         let files = digests(&keg.path)?
             .into_iter()
             .map(|(path, digest)| {
@@ -88,6 +98,7 @@ impl Record {
             sha256: task.sha256.clone(),
             url: task.url.clone(),
             time: Receipt::read(&keg.path).and_then(|receipt| receipt.time()),
+            attestation,
             files,
         };
         let directory = records(root, &keg.name);
@@ -156,11 +167,19 @@ impl Ferro {
         let threads = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .min(packages.len());
+        let made: Vec<_> = packages
+            .iter()
+            .map(|(keg, task)| self.brew_made(keg, &task.sha256))
+            .collect();
         let work = || {
             let mut failed = Vec::new();
-            while let Some((keg, task)) = packages.get(next.fetch_add(1, Ordering::Relaxed)) {
-                if let Err(error) = Record::write(root, keg, task, since) {
-                    failed.push((keg.name.clone(), error));
+            loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let Some((package, made)) = packages.get(at).zip(made.get(at)) else {
+                    break;
+                };
+                if let Err(error) = Record::write(root, package, made.clone(), since) {
+                    failed.push((package.0.name.clone(), error));
                 }
             }
             failed
@@ -172,6 +191,49 @@ impl Ferro {
                 .flat_map(|worker| worker.join().unwrap_or_default())
                 .collect()
         })
+    }
+
+    /// Who made the archive `sha256` that a package came from, as it was verified when it was
+    /// downloaded.
+    fn brew_made(&self, keg: &Keg, sha256: &str) -> Option<Attestation> {
+        let tap = keg.receipt().and_then(|receipt| receipt.tap());
+        let tap = tap.filter(|tap| *tap != "homebrew/core");
+        let repository = tap.map(|tap| {
+            // Of the first package of a tap, where it is is written once it is there.
+            let written = self.brew_tap_repository(&tap).ok();
+            written.or_else(|| self.brew_tap_just_read(&tap))
+        });
+        let repository = match repository {
+            Some(None) => return None,
+            repository => repository.flatten(),
+        };
+        let proofs = self.brew_proofs(&self.brew_tag().ok()?);
+        let bottle = Bottle {
+            name: &keg.name,
+            version: &keg.version,
+            rebuild: None,
+            tag: None,
+            sha256,
+            tap: repository.as_deref(),
+            current: false,
+        };
+        // Or that Homebrew compiled, and its tap has a formula for.
+        let (theirs, own) = (
+            proofs.known(&bottle),
+            Bottle {
+                tap: None,
+                ..bottle
+            },
+        );
+        theirs.or_else(|| repository.as_ref().and_then(|_| proofs.known(&own)))
+    }
+
+    /// Who made the package that is there, as it was verified when it was installed.
+    pub fn brew_made_by(&self, keg: &Keg) -> Option<Attestation> {
+        let record = records(&self.paths.root, &keg.name).join(&keg.version);
+        let record: Record = serde_json::from_slice(&read_ordinary(&record, MOST).ok()?).ok()?;
+        let about = record.is_about(&keg.receipt()?);
+        record.attestation.filter(|_| about)
     }
 
     /// The archives the installed packages of Homebrew came from, for the cache to keep:
@@ -347,7 +409,7 @@ impl Ferro {
             name: keg.name.clone(),
             version: keg.version.clone(),
             verdict,
-            files: record.map_or(found.len(), |record| record.files.len()),
+            files: (record.as_ref()).map_or(found.len(), |record| record.files.len()),
             issues,
             notes,
             quarantined: false,
@@ -360,7 +422,7 @@ impl Ferro {
                 sha256,
                 built: false,
                 repository: None,
-                attestation: None,
+                attestation: record.and_then(|record| record.attestation),
                 added: Vec::new(),
             },
         })
@@ -411,6 +473,7 @@ mod tests {
             Receipt::poured(&ferro_brew::BrewFormula::default(), &origin)
         };
         let record = |time| Record {
+            attestation: None,
             sha256: String::new(),
             url: String::new(),
             time,

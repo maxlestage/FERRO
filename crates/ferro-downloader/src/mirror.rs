@@ -187,6 +187,11 @@ impl Downloader {
         self
     }
 
+    /// Whether a mirror is asked first.
+    pub fn has_mirror(&self) -> bool {
+        self.mirror.is_some()
+    }
+
     /// Whether nothing but the mirror may be asked.
     pub fn is_mirror_only(&self) -> bool {
         self.mirror.as_ref().is_some_and(|mirror| mirror.only)

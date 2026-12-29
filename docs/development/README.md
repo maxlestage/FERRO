@@ -128,6 +128,17 @@ image has `gh`, `node` or `git` already. The table is in the summary of the run;
 or no room for is in it too, as not tried. Left out, with the reason: what has a kernel extension, a
 driver, a VPN or a firewall, as it could cut the machine off.
 
+## Who signs the packages of Homebrew
+
+FERRO refuses a package of Homebrew that the right workflow did not sign, so it has to know which one that
+is: the list is in [`brewattest.rs`](../../crates/ferro-core/src/brewattest.rs), as Homebrew has it in its own
+`attestation/verifier.rb`. [`scripts/attested.sh`](../../scripts/attested.sh) compares the two, and the roots
+of trust of Sigstore ([`signers.ry`](../../scripts/signers.ry)), then verifies the packages people ask most;
+[`attested.yml`](../../.github/workflows/attested.yml) runs it twice a week, on Linux and on macOS 26. When it
+fails, the list or the roots are corrected, and a version of FERRO is published. Until it is there, an installation
+that is refused says how to go on without. On 29 December 2026, the 8,115 packages that can be installed on macOS 26
+with Apple Silicon all had an attestation that holds, as had 300 taken at random for macOS 15 and 400 for Linux.
+
 ## Power cuts
 
 [`scripts/power-cut.sh`](../../scripts/power-cut.sh) cuts the power under FERRO, on Linux,

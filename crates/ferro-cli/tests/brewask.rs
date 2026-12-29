@@ -1369,6 +1369,29 @@ fn brew_upgrades_all_for_an_empty_name() {
     assert!(upgrade(true) && !upgrade(false));
 }
 
+/// A script asks what uses a package that Homebrew no longer has: `brew` says so, and nothing
+/// uses it.
+#[test]
+fn as_brew_nothing_uses_what_is_not_known() {
+    let world = World::new();
+    let uses = |brew: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "uses", "gone"])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("gone"), "{said}");
+        output.status.success()
+    };
+    assert!(uses(true) && !uses(false));
+}
+
 /// `HOMEBREW_NO_COLOR` is followed by both names, `HOMEBREW_COLOR` for those who call `brew`:
 /// it colors what goes to a pipe too.
 #[test]

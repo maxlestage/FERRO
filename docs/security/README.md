@@ -221,7 +221,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   installed. Its packages must have the SHA-256 that a catalog gives, its catalogs the signature of
   Homebrew or of FERRO's CI, and `ferro self update` asks as much of the `ferro` it has. An attestation
   that it has is used, and kept, only when it proves that this file was built in the project of this
-  package; anything else is not an answer, and the project is asked. The policies, and the records of what is installed, see the
+  package, or by Homebrew; anything else is not an answer, and the project is asked. The policies, and the records of what is installed, see the
   address where a file is published. A file of the mirror that is not the right one is not used: the
   one of its address is, or, with `download.mirror_only`, the installation stops. A catalog of the
   mirror only serves when no address has the published one, is said to, with its date, and never takes the
@@ -236,7 +236,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   names them (`attestation = "…"`, such as a `.sigstore.json` file), and verifies them
   entirely offline, with Sigstore's roots of trust shipped in the binary: the
   certificate of the signer was issued by Sigstore's authority (Fulcio) for signing
-  code; the signature is that certificate's; the transparency log (Rekor) signed the
+  code, and is in the public log of certificates, whose signed timestamp it holds; the signature is that certificate's; the transparency log (Rekor) signed the
   promise of the entry, which dates it while the certificate was valid, and its proof
   of inclusion up to a checkpoint signed by the log holds; the entry is about this
   very signature; the statement names the artifact's digest. The repository the
@@ -244,7 +244,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the installation whatever the setting; `security.attestations` is `check` (where
   published, the default), `required` (no artifact without one) or `off`. What was
   verified (repository, workflow, commit, runner) is recorded with the package and
-  shown by `ferro audit`.
+  shown by `ferro audit`. The packages of Homebrew are verified in the same way, by [the rules
+  Homebrew has](../homebrew/README.md#what-is-checked): only its own workflows can sign for it.
 - **A bill of materials that claims no more than FERRO knows.** `ferro sbom` writes what
   is installed as SPDX or CycloneDX: the SHA-256 are those FERRO checked, or are said to
   be Homebrew's own word; licences are declared ones, never guessed; what is not known, or
@@ -433,8 +434,7 @@ keys it tells is not recorded in `ferro history`.
   issued by another authority (GitHub's own instance, which signs private
   repositories and the attestations GitHub makes of releases), signed with a publisher's key (npm's
   publication attestations), or dated by a timestamp authority instead of the log's
-  promise (Rekor v2) are not verified, nor are the certificate transparency
-  timestamps (SCT) of certificates; they count as no attestation, and
+  promise (Rekor v2) are not verified; they count as no attestation, and
   `security.attestations required` refuses them. The roots of trust are those shipped
   with FERRO: a new root of Sigstore needs a new FERRO. GitHub answers 60 requests an
   hour without an account: beyond that, an attestation cannot be fetched and counts

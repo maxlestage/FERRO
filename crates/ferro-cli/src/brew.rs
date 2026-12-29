@@ -345,7 +345,6 @@ pub fn is_command(word: &str) -> bool {
 /// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
-        "verify" => "`ferro verify --deep` compares what is installed with what was signed",
         "completions" => "`ferro completions` prints those of a shell",
         "cat" | "formula" | "log" => {
             "it reads the formulas of Homebrew, programs in Ruby that FERRO does not have: \
@@ -1068,6 +1067,24 @@ pub fn run(
             }
             out.json_only(&json!({ "fetched": fetched }));
             out.hint("Kept until `ferro cleanup`: installing them downloads them no more.");
+        }
+        BrewCommand::Verify { packages, deps, .. } => {
+            let made = ferro.brew_attest(packages, *deps, &mut |one| match (
+                &one.attestation,
+                &one.problem,
+            ) {
+                (Some(by), _) => out.done(&one.name, &format!("{}, made by {by}", one.version)),
+                (None, why) => out.warning(&format!(
+                    "{} {} has no attestation that holds: {}",
+                    one.name,
+                    one.version,
+                    why.as_deref().unwrap_or("nobody knows")
+                )),
+            })?;
+            out.json_only(&json!({ "verified": made }));
+            if made.iter().any(|one| one.refused) {
+                return Ok(ExitCode::FAILURE);
+            }
         }
         BrewCommand::Formulae => names(&ferro.brew_index()?.names()?, out),
         BrewCommand::Casks => names(&ferro.brew_index()?.tokens()?, out),
@@ -3007,6 +3024,8 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
             row("Installed", &package.keg.version);
             row("In", &package.keg.path.display().to_string());
             row("Kept", &package.others.join(", "));
+            let by = ferro.brew_made_by(&package.keg);
+            row("Made by", &by.map(|by| by.to_string()).unwrap_or_default());
             row("Needed by", &ferro.brew_uses(&package.keg.name)?.join(", "));
             for shadow in ferro.brew_shadows(&package.keg.name)? {
                 row("On the PATH", &format!("{shadow}. {}", instead(&shadow)));

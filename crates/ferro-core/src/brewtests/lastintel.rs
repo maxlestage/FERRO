@@ -228,19 +228,18 @@ fn a_policy_can_forbid_them() {
     ferro
         .brew_plan(&["data".to_owned()], Mode::Install)
         .unwrap();
-    // It verifies none for the packages of Homebrew: it refuses these as the others.
+    // Each may have one: it is known once they are downloaded, and before anything changes.
     ferro
         .policy_apply(&policy("[security]\nrequire_attestation = true"))
         .unwrap();
     for refused in [
-        refusal(ferro.brew_plan_last(&names, Mode::Install)),
-        refusal(ferro.brew_plan(&["data".to_owned()], Mode::Install)),
+        refusal(install_last(&mut ferro, &["app"], Mode::Install)),
+        refusal(install(&mut ferro, &["data"], Mode::Install)),
     ] {
-        assert!(
-            refused.contains("requires a build attestation"),
-            "{refused}"
-        );
+        assert!(refused.contains("no build attestation"), "{refused}");
+        assert!(refused.contains("the policy"), "{refused}");
     }
+    assert!(there(&ferro).is_empty());
 
     // What is installed breaks the first one, whoever installed it.
     ferro.policy_clear().unwrap();

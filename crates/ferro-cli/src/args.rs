@@ -1457,6 +1457,19 @@ pub enum BrewCommand {
         #[arg(short, long)]
         force: bool,
     },
+    /// Who made the compiled packages that Homebrew publishes: the attestation signed by its CI,
+    /// verified on this machine, before anything is downloaded (exit code 1 when one is refused)
+    #[command(arg_required_else_help = true)]
+    Verify {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// All they need too
+        #[arg(long)]
+        deps: bool,
+        /// Accepted for the scripts that say it: each is verified again in any case
+        #[arg(short, long)]
+        force: bool,
+    },
     /// The name of every package of the catalog
     Formulae,
     /// The name of every application and font of the catalog
@@ -1771,7 +1784,12 @@ pub struct BrewOnly {
     )]
     pub severity: Option<String>,
     /// Only if the one that is named is installed in a version below this one
-    #[arg(long, value_name = "VERSION", requires = "packages")]
+    #[arg(
+        long,
+        alias = "min-version",
+        value_name = "VERSION",
+        requires = "packages"
+    )]
     pub minimum_version: Option<String>,
 }
 
@@ -1812,7 +1830,7 @@ pub struct BrewDeps {
     #[arg(long)]
     pub missing: bool,
     /// Those it asks for itself alone
-    #[arg(short = '1', long, alias = "1")]
+    #[arg(short = '1', long, aliases = ["1", "declared"])]
     pub direct: bool,
     /// Of several packages, what any of them needs
     #[arg(long)]

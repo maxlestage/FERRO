@@ -195,6 +195,14 @@ impl Ferro {
         }
     }
 
+    /// The repository of `tap`, if one of its files was read by this command.
+    pub(crate) fn brew_tap_just_read(&self, tap: &str) -> Option<String> {
+        let files = (self.tap_read.0.lock()).unwrap_or_else(PoisonError::into_inner);
+        let mut files = files.values().filter_map(|(_, file)| file.as_ref().ok());
+        let file = files.find(|file| file.tap == tap)?;
+        Some(file.repository.clone())
+    }
+
     /// The file of `wanted`; looked for among the formulas, then the casks, when `sort` does
     /// not say.
     fn brew_tap_file(&self, wanted: &Wanted, sort: Option<Sort>) -> Result<TapFile, Error> {

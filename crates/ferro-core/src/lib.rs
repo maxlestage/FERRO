@@ -6,6 +6,7 @@ mod attest;
 mod audit;
 mod brew;
 mod brewaccess;
+mod brewattest;
 mod brewback;
 mod brewbundle;
 mod brewcache;
@@ -92,7 +93,7 @@ pub use brewbundle::{BundleDump, BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };
-pub use brewfetch::BrewFetched;
+pub use brewfetch::{BrewFetched, BrewMade};
 pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use brewnear::Near;
 pub use brewneeds::{Among, BrewNeeds};

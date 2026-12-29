@@ -870,6 +870,7 @@ const COMMANDS: &[(&str, Asks)] = &[
         "brew fetch",
         Refused(&["brew fetch brewed", "brew fetch --cask font-test"]),
     ),
+    ("brew verify", Refused(&["brew verify brewed"])),
     ("brew formulae", Nothing),
     ("brew casks", Nothing),
     ("brew which-formula", Nothing),
