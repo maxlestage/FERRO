@@ -44,8 +44,7 @@ fn here(ferro: &Ferro, command: &Command, error: &Error) -> Option<String> {
                 ..
             }
     );
-    let known = || matches!(ferro.brew_takes(&name), Ok(Some(_)));
-    if upgrades && near.versions.is_empty() && known() {
+    if upgrades && near.versions.is_empty() && ferro.brew_offers(&name) {
         return Some(format!("To install it: `{program} {name}`"));
     }
     if !near.versions.is_empty() {

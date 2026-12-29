@@ -151,6 +151,16 @@ fn the_application_that_is_named_is_the_one_that_goes() {
     // It is not there any more: the package is still not the one that was named.
     let said = world.ferro("uninstall --yes homebrew/cask/docker", 1);
     assert_eq!(said, "error: homebrew/cask/docker is not installed\n");
+    // Nor is the catalog downloaded for what is only a hint.
+    let said = world.ferro("uninstall --yes dockr", 1);
+    assert_eq!(
+        said,
+        "error: dockr is not installed\nDid you mean docker?\n"
+    );
+    let kept = std::fs::read_dir(world.home().join("homebrew"));
+    let kept = kept.into_iter().flatten().flatten().map(|e| e.file_name());
+    let mut kept = kept.filter(|name| name.to_string_lossy().contains("db"));
+    assert_eq!(kept.next(), None);
     assert_eq!(world.there(), (true, true, false, true));
 
     world.cask("docker");

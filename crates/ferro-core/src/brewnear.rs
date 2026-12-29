@@ -2,8 +2,8 @@
 
 use std::cmp::Reverse;
 
-use ferro_brew::BrewError;
 use ferro_brew::index::Index;
+use ferro_brew::{BrewError, Lookup};
 use ferro_installer::InstallError;
 use ferro_registry::{RegistryError, distance};
 use serde::Serialize;
@@ -102,7 +102,8 @@ impl Ferro {
         if self.brew_adopted().ok()? {
             all.extend(self.brew_list().ok()?.into_iter().map(|p| p.keg.name));
             all.extend(self.cask_list().ok()?.into_iter().map(|cask| cask.token));
-            index = self.brew_index().ok();
+            // The one there is: nothing is downloaded, nor warned of, for a hint.
+            index = self.brew_known().ok().flatten();
         }
         all.sort();
         all.dedup();
@@ -121,6 +122,17 @@ impl Ferro {
         Some((name.clone(), near))
     }
 
+    /// Whether the catalog there is has something of this name that can be installed.
+    pub fn brew_offers(&self, name: &str) -> bool {
+        let Ok(Some(index)) = self.brew_known() else {
+            return false;
+        };
+        let formula = index.resolve(name);
+        let there = matches!(formula, Ok(Lookup::Formula(_) | Lookup::Renamed { .. }))
+            || matches!(index.cask(name), Ok(Some(_)));
+        there && matches!(index.refused(name, (true, true), &today()), Ok(None))
+    }
+
     /// What to say after a search that found nothing: the names that are written almost so.
     pub fn brew_misspelt(&self, query: &str) -> Option<String> {
         let near = self.brew_near(query.trim()).ok()?;
@@ -133,7 +145,10 @@ impl Ferro {
 
     /// What someone may have meant by `name`, that Homebrew's catalog does not have.
     fn brew_near(&self, name: &str) -> Result<Near, Error> {
-        Ok(near(&self.brew_index()?, name)?)
+        Ok(match self.brew_known()? {
+            Some(index) => near(&index, name)?,
+            None => Near::default(),
+        })
     }
 }
 
