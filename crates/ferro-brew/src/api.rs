@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::published::{Named, Published};
+use crate::published::{self, Named, Published};
+use crate::xcode::XCODE;
 use crate::{BrewError, CaskEntry, Tag, tag, version};
 
 /// Where the catalogs are.
@@ -544,6 +545,12 @@ pub(crate) fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula,
             service.insert(field.to_owned(), value.clone());
         }
     }
+    let xcode = || {
+        let all = list(get("stable_dependencies")).into_iter();
+        let mut all = all.filter_map(published::requirement);
+        let (_, version) = all.find(|(need, _)| need.name == "xcode" && need.runs())?;
+        Some(format!("{XCODE} {}", version.unwrap_or_default()))
+    };
     let mut formula = BrewFormula {
         name: name.to_owned(),
         version: version::join(&stable, number(get("revision"))),
@@ -585,10 +592,12 @@ pub(crate) fn formula(name: &str, raw: &Value, tag: &Tag) -> Result<BrewFormula,
         deprecated: retired(get("deprecate_args")),
         disabled: retired(get("disable_args")),
         incompatible: get("incompatible") == Some(&Value::Bool(true)),
-        pour_only_if: get("pour_bottle_args").and_then(|v| match v {
-            Value::Object(map) => map.get(":only_if").and_then(text),
-            other => text(other),
-        }),
+        pour_only_if: get("pour_bottle_args")
+            .and_then(|v| match v {
+                Value::Object(map) => map.get(":only_if").and_then(text),
+                other => text(other),
+            })
+            .or_else(xcode),
         ruby_post_install: get("post_install_defined") == Some(&Value::Bool(true)),
         last: None,
     };

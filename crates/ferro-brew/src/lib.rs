@@ -41,6 +41,7 @@ pub mod tapversion;
 pub mod unfinished;
 pub mod version;
 pub mod written;
+pub mod xcode;
 
 pub use api::{Bottle, BrewFormula, Catalog, Retired};
 pub use brewfile::{Brewfile, BrewfileError};

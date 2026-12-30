@@ -384,6 +384,11 @@ impl Ferro {
             command_line_tools: linux
                 || Path::new("/Library/Developer/CommandLineTools/usr/bin").is_dir()
                 || Path::new("/Applications/Xcode.app").is_dir(),
+            xcode: match linux {
+                // What asks for it there does without.
+                true => Some(String::new()),
+                false => ferro_brew::xcode::here(),
+            },
         })
     }
 

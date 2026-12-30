@@ -8,7 +8,8 @@ use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use serde_json::{Map, Value, json};
 
-use crate::api::{BrewFormula, declared, list, text};
+use crate::api::{BrewFormula, declared, list, text, texts};
+use crate::xcode::XCODE;
 use crate::{Tag, tag};
 
 /// More than any of them takes.
@@ -77,6 +78,30 @@ fn plain(value: &Value) -> Value {
     }
 }
 
+/// A requirement, with the version it asks for, which is among its tags too. `None`: `entry` is
+/// a package.
+pub(crate) fn requirement(entry: &Value) -> Option<(Named, Option<String>)> {
+    let (name, tags) = match entry {
+        Value::String(name) => (name, Vec::new()),
+        Value::Object(map) => map
+            .iter()
+            .next()
+            .map(|(name, tags)| (name, texts(Some(tags))))?,
+        _ => return None,
+    };
+    let name = name.strip_prefix(':')?.to_owned();
+    let version = match &*name {
+        "macos" | "maximum_macos" => tags.iter().find(|tag| tag::macos_major(tag).is_some()),
+        "xcode" => tags
+            .first()
+            .filter(|tag| tag.starts_with(|c: char| c.is_ascii_digit())),
+        "arch" => tags.first(),
+        _ => None,
+    };
+    let version = version.cloned();
+    Some((Named { name, tags }, version))
+}
+
 impl Published {
     /// Of a formula as the catalog has it.
     pub fn of(raw: &Value) -> Published {
@@ -96,6 +121,41 @@ impl Published {
     pub(crate) fn unpacked(data: &[u8]) -> Option<Published> {
         let whole = DeflateDecoder::new(data).take(LARGEST);
         serde_json::from_reader(whole).ok().map(Published)
+    }
+
+    /// What it needs that is no package: a system, a processor, Xcode.
+    fn requirements(&self) -> Vec<Value> {
+        let mut all: Vec<(Named, Option<String>, Vec<&str>)> = Vec::new();
+        for spec in ["stable", "head"] {
+            if spec == "head" && self.said("head_url_args").is_none() {
+                continue;
+            }
+            for entry in list(self.said(&format!("{spec}_dependencies"))) {
+                let Some((mut need, version)) = requirement(entry) else {
+                    continue;
+                };
+                need.tags.retain(|tag| Some(tag) != version.as_ref());
+                let version = version.map(|version| match tag::macos_major(&version) {
+                    Some(major) => major.to_string(),
+                    None => version,
+                });
+                match all.iter_mut().find(|one| one.0 == need && one.1 == version) {
+                    Some((_, _, specs)) => specs.push(spec),
+                    None => all.push((need, version, vec![spec])),
+                }
+            }
+        }
+        let said = all.into_iter().map(|(need, version, specs)| {
+            json!({
+                "name": need.name,
+                "cask": null,
+                "download": null,
+                "version": version,
+                "contexts": need.tags,
+                "specs": specs,
+            })
+        });
+        said.collect()
     }
 
     fn said(&self, field: &str) -> Option<&Value> {
@@ -245,6 +305,7 @@ impl Published {
             }
         }
         add("patches", patches);
+        add("requirements", self.requirements().into());
         add(
             "local_patch_checksums",
             or("local_patch_checksums", json!({})),
@@ -258,6 +319,7 @@ impl Published {
         add("no_autobump_message", still.map_or(Value::Null, plain));
         add("skip_livecheck", false.into());
         let only_if = formula.pour_only_if.as_deref();
+        let only_if = only_if.filter(|what| !what.starts_with(XCODE));
         add("pour_bottle_only_if", json!(only_if));
         // As it is written, on Linux too, where it is linked all the same.
         let reasons = list(self.said("keg_only_args"));
@@ -355,7 +417,8 @@ mod tests {
                 { "python": [":build", ":test"] },
                 { "docs": ":optional" },
                 { "certs": ":no_linkage" },
-                ":xcode",
+                { ":xcode": ["15.3", ":build"] },
+                { ":macos": [":ventura"] },
             ],
             "stable_uses_from_macos": [
                 [{ "flex": ":build" }],
@@ -363,7 +426,7 @@ mod tests {
             ],
             "stable_patches": [{ "type": "backport", "strip": "p1" }],
             "head_url_args": ["https://example.com/a.git", { ":branch": "main" }],
-            "head_dependencies": [{ "autoconf": ":build" }],
+            "head_dependencies": [{ "autoconf": ":build" }, { ":macos": [":ventura"] }],
             "keg_only_args": [":versioned_formula"],
             "deprecate_args": { ":date": "2026-01-01", ":because": ":unmaintained" },
             "disable_args": {
@@ -433,6 +496,15 @@ mod tests {
             ("/optional_dependencies", json!(["docs"])),
             ("/no_linkage_dependencies", json!(["certs"])),
             ("/uses_from_macos", json!([{ "flex": "build" }, "expat"])),
+            (
+                "/requirements",
+                json!([
+                    { "name": "xcode", "cask": null, "download": null, "version": "15.3",
+                      "contexts": ["build"], "specs": ["stable"] },
+                    { "name": "macos", "cask": null, "download": null, "version": "13",
+                      "contexts": [], "specs": ["stable", "head"] },
+                ]),
+            ),
             (
                 "/uses_from_macos_bounds",
                 json!([{}, { "since": "sequoia" }]),

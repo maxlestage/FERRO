@@ -8,6 +8,7 @@ use crate::elsewhere::Theirs;
 use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
+use crate::xcode::XCODE;
 use crate::{
     BrewError, BrewFormula, Index, Installed, Keg, Lookup, Need, Prefix, Tag, leaving, link,
     version,
@@ -24,6 +25,8 @@ pub struct System<'a> {
     pub today: &'a str,
     /// Apple's Command Line Tools are here (macOS).
     pub command_line_tools: bool,
+    /// The version of Xcode that is here (macOS); empty when it is not known.
+    pub xcode: Option<String>,
     /// Installed packages that must stay as they are, and why: a database the new
     /// version could not read, a program compiled with options.
     pub held: HashMap<String, String>,
@@ -293,6 +296,13 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
                 "it needs Apple's Command Line Tools: run `xcode-select --install`".to_owned(),
             );
         }
+        Some(need) if need.starts_with(XCODE) => {
+            let least = need[XCODE.len()..].trim();
+            let here = system.xcode.as_deref();
+            if let Some(reason) = lacks_xcode(least, here) {
+                return refused(reason);
+            }
+        }
         _ => {}
     }
     if formula.ruby_post_install {
@@ -302,6 +312,28 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
         );
     }
     Recipe::new(formula, system.prefix, system.tag).err()
+}
+
+/// Why what needs Xcode, at least at the version `least`, cannot work with the one that is `here`.
+fn lacks_xcode(least: &str, here: Option<&str>) -> Option<String> {
+    let numbers = |text: &str| -> Vec<u32> {
+        let mut all: Vec<u32> = text.split('.').map_while(|n| n.parse().ok()).collect();
+        while all.last() == Some(&0) {
+            all.pop();
+        }
+        all
+    };
+    let space = if least.is_empty() { "" } else { " " };
+    match here {
+        None => Some(format!(
+            "it needs Xcode{space}{least}, which is in the App Store: Apple's Command Line Tools \
+             are not enough"
+        )),
+        Some(here) if !here.is_empty() && numbers(here) < numbers(least) => Some(format!(
+            "it needs Xcode {least}, and the one of this Mac is {here}"
+        )),
+        Some(_) => None,
+    }
 }
 
 /// Puts `here`, which is installed, in place again at the version it has, as it is now:
@@ -1172,11 +1204,46 @@ mod tests {
                 needs: Needs::default(),
                 today: "2026-12-23",
                 command_line_tools: true,
+                xcode: Some("16.2".to_owned()),
                 held: self.held.clone(),
             };
             let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
             plan(&self.index, &system, &names, mode)
         }
+    }
+
+    #[test]
+    fn what_needs_xcode_waits_for_one_that_is_new_enough() {
+        let of = |least: &str| BrewFormula {
+            pour_only_if: Some(format!("{XCODE} {least}")),
+            ..formula("tool", "1", &[])
+        };
+        let why = |least: &str, here: Option<&str>| {
+            let machine = Machine::new(vec![of(least)]);
+            let system = System {
+                prefix: &machine.prefix,
+                tag: &machine.tag,
+                needs: Needs::default(),
+                today: "2026-12-23",
+                command_line_tools: true,
+                xcode: here.map(str::to_owned),
+                held: HashMap::new(),
+            };
+            unfit(&of(least), &system).map(|error| error.to_string())
+        };
+        for (least, here) in [
+            ("", Some("9")),
+            ("16.0", Some("16")),
+            ("9.4", Some("16.2")),
+            ("99", Some("")),
+        ] {
+            assert_eq!(why(least, here), None, "{least} {here:?}");
+        }
+        let none = why("16.0", None).unwrap();
+        assert!(none.contains("needs Xcode 16.0, which"), "{none}");
+        assert!(why("", None).unwrap().contains("needs Xcode, which"));
+        let old = why("16.0", Some("15.4")).unwrap();
+        assert!(old.contains("the one of this Mac is 15.4"), "{old}");
     }
 
     #[test]
@@ -1198,6 +1265,7 @@ mod tests {
                 },
                 today: "2026-12-23",
                 command_line_tools: true,
+                xcode: Some("16.2".to_owned()),
                 held: HashMap::new(),
             };
             plan(&machine.index, &system, &[name.to_owned()], Mode::Install).unwrap()

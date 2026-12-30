@@ -364,6 +364,9 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
 - `brew deps --graph` writes the graph of what needs what, in the language of Graphviz, as with
   `--dot`: Homebrew sends it to a web site that draws it, and FERRO sends it nowhere;
+- the few packages that do nothing without Xcode (`swiftlint`, `sourcery`…) are refused on a Mac
+  that does not have it, or has an older one, with the version they need. `brew info --json` lists
+  what a package needs that is no package, in `requirements`;
 - `brew vulns` takes `--brewfile`, `--severity`, `--fix-available`, `--no-fix-available` and
   `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
   sources, which FERRO does not read. One that nobody rated is never left out;

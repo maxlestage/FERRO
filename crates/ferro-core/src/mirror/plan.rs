@@ -997,6 +997,7 @@ impl Ferro {
             },
             today: &today,
             command_line_tools: true,
+            xcode: Some(String::new()),
             held: std::collections::HashMap::new(),
         };
         for name in &names.formulas {

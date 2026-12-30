@@ -1063,7 +1063,7 @@ fn remove_empty(path: &Path) -> bool {
 }
 
 /// The text after `key` in a property list, as macOS writes it.
-pub(super) fn plist_string(text: &str, key: &str) -> Option<String> {
+pub(crate) fn plist_string(text: &str, key: &str) -> Option<String> {
     plist_strings(text, key).into_iter().next()
 }
 

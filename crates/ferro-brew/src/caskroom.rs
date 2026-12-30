@@ -37,6 +37,7 @@ pub use record::Places;
 pub(crate) use run::word;
 pub use run::{Answer, Call, Runner, System, plain};
 pub(crate) use uninstall::is_of_the_system;
+pub(crate) use uninstall::plist_string;
 
 /// A cask to install, as the catalog has it for this machine.
 #[derive(Clone, Copy, Debug, Default)]
