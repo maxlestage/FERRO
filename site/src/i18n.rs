@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 115],
+    pub history_list: [(&'static str, &'static str); 116],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.118 · ",
+        "Version 0.119 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.118: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.119: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1451,11 +1451,15 @@ pub const EN: Texts = Texts {
             "0.118",
             "A download that is cut while the file changes on its server is taken again from the start: two versions of a file are never joined. The installation script gives an Apple silicon Mac its own FERRO also from a terminal that Rosetta translates, works where the temporary directory runs no program, and what root installs belongs to root. ferro quarantine ends a quarantine that was stopped halfway, and ferro doctor says when a package can still be run. ferro rollback says what is missing instead of putting back a package without what it needs.",
         ),
+        (
+            "0.119",
+            "Security: on Linux, the source of a package built with Cargo could get a program of its own run while its dependencies were downloaded, with the network; nothing of it runs before that is over now. ferro exec puts the versions asked for before the commands of the system, and leaves the standard output to the command. A misspelt FERRO_PROFILE is refused, the profile in use cannot be deleted from another one, and ferro doctor --fix removes nothing while another ferro installs. ferro use respects a ferro.toml that is a link. FERRO is ready for the packages that Homebrew is about to build under a longer path.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.118.",
+        lead: "Short answers, true to FERRO 0.119.",
     },
     faq_list: [
         (
@@ -1593,7 +1597,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.118 · ",
+        "Version 0.119 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2532,7 +2536,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.118 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.119 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3179,11 +3183,15 @@ pub const FR: Texts = Texts {
             "0.118",
             "Un téléchargement coupé pendant que le fichier change sur son serveur est repris depuis le début : deux versions d'un fichier ne sont jamais recollées. Le script d'installation donne à un Mac Apple silicon son propre FERRO même depuis un terminal traduit par Rosetta, fonctionne là où le dossier temporaire n'exécute aucun programme, et ce que root installe appartient à root. ferro quarantine termine une quarantaine arrêtée à mi-chemin, et ferro doctor dit quand un paquet peut encore être lancé. ferro rollback dit ce qui manque au lieu de remettre un paquet sans ce dont il a besoin.",
         ),
+        (
+            "0.119",
+            "Sécurité : sous Linux, la source d'un paquet construit avec Cargo pouvait faire exécuter un programme à elle pendant le téléchargement de ses dépendances, avec le réseau ; plus rien d'elle ne s'exécute avant la fin de cette étape. ferro exec place les versions demandées avant les commandes du système, et laisse la sortie standard à la commande. Un FERRO_PROFILE mal écrit est refusé, le profil en usage ne se supprime plus depuis un autre, et ferro doctor --fix n'enlève rien pendant qu'un autre ferro installe. ferro use respecte un ferro.toml qui est un lien. FERRO est prêt pour les paquets que Homebrew s'apprête à compiler sous un chemin allongé.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.118.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.119.",
     },
     faq_list: [
         (
@@ -3329,7 +3337,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.118 · ",
+        "Versión 0.119 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4256,7 +4264,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.118: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.119: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4900,11 +4908,15 @@ pub const ES: Texts = Texts {
             "0.118",
             "Una descarga que se corta mientras el archivo cambia en su servidor se retoma desde el principio: dos versiones de un archivo nunca se juntan. El script de instalación da a un Mac con Apple silicon su propio FERRO también desde un terminal traducido por Rosetta, funciona donde el directorio temporal no ejecuta programas, y lo que instala root pertenece a root. ferro quarantine termina una cuarentena detenida a medias, y ferro doctor dice cuándo un paquete todavía se puede ejecutar. ferro rollback dice lo que falta en lugar de devolver un paquete sin lo que necesita.",
         ),
+        (
+            "0.119",
+            "Seguridad: en Linux, el código fuente de un paquete compilado con Cargo podía hacer que se ejecutara un programa suyo durante la descarga de sus dependencias, con la red; ahora nada suyo se ejecuta antes de que termine ese paso. ferro exec coloca las versiones pedidas antes de los comandos del sistema, y deja la salida estándar al comando. Un FERRO_PROFILE mal escrito se rechaza, el perfil en uso ya no se borra desde otro, y ferro doctor --fix no quita nada mientras otro ferro instala. ferro use respeta un ferro.toml que es un enlace. FERRO está listo para los paquetes que Homebrew se dispone a compilar bajo una ruta más larga.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.118.",
+        lead: "Respuestas breves, fieles a FERRO 0.119.",
     },
     faq_list: [
         (

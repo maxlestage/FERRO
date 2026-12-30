@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-desktop"
-version = "0.118.0"
+version = "0.119.0"
 dependencies = [
  "eframe",
  "ferro-messages",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-messages"
-version = "0.118.0"
+version = "0.119.0"
 dependencies = [
  "serde",
 ]
