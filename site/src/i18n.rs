@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 116],
+    pub history_list: [(&'static str, &'static str); 117],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.119 · ",
+        "Version 0.120 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.119: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.120: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1455,11 +1455,15 @@ pub const EN: Texts = Texts {
             "0.119",
             "Security: on Linux, the source of a package built with Cargo could get a program of its own run while its dependencies were downloaded, with the network; nothing of it runs before that is over now. ferro exec puts the versions asked for before the commands of the system, and leaves the standard output to the command. A misspelt FERRO_PROFILE is refused, the profile in use cannot be deleted from another one, and ferro doctor --fix removes nothing while another ferro installs. ferro use respects a ferro.toml that is a link. FERRO is ready for the packages that Homebrew is about to build under a longer path.",
         ),
+        (
+            "0.120",
+            "Security: a registry whose keys changed cannot be brought back to a key that was taken away by hiding its last rotation, and a formula cannot disguise the commands that are shown before a build. An address that climbs out of the declared repository is told as coming from elsewhere. ferro upgrade no longer depends on the names of the packages: a library and what needs it are upgraded together, and when nothing can work it is said at once. Archives with a large file are no longer refused by mistake, and a small one cannot fill the disk with directories. A signature that is interrupted leaves the registry as it was. ferro verify and ferro watch no longer wait forever for a pipe left in a package.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.119.",
+        lead: "Short answers, true to FERRO 0.120.",
     },
     faq_list: [
         (
@@ -1597,7 +1601,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.119 · ",
+        "Version 0.120 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2536,7 +2540,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.119 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.120 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3187,11 +3191,15 @@ pub const FR: Texts = Texts {
             "0.119",
             "Sécurité : sous Linux, la source d'un paquet construit avec Cargo pouvait faire exécuter un programme à elle pendant le téléchargement de ses dépendances, avec le réseau ; plus rien d'elle ne s'exécute avant la fin de cette étape. ferro exec place les versions demandées avant les commandes du système, et laisse la sortie standard à la commande. Un FERRO_PROFILE mal écrit est refusé, le profil en usage ne se supprime plus depuis un autre, et ferro doctor --fix n'enlève rien pendant qu'un autre ferro installe. ferro use respecte un ferro.toml qui est un lien. FERRO est prêt pour les paquets que Homebrew s'apprête à compiler sous un chemin allongé.",
         ),
+        (
+            "0.120",
+            "Sécurité : un registre qui a changé de clés ne peut plus être ramené à une clé retirée en cachant son dernier changement, et une formule ne peut plus maquiller les commandes montrées avant une compilation. Une adresse qui remonte hors du dépôt déclaré est dite venir d'ailleurs. ferro upgrade ne dépend plus du nom des paquets : une bibliothèque et ce qui en a besoin sont mis à jour ensemble, et quand rien ne peut convenir c'est dit tout de suite. Les archives qui contiennent un gros fichier ne sont plus refusées à tort, et une petite ne peut plus remplir le disque de dossiers. Une signature interrompue laisse le registre comme il était. ferro verify et ferro watch n'attendent plus sans fin un tube laissé dans un paquet.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.119.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.120.",
     },
     faq_list: [
         (
@@ -3337,7 +3345,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.119 · ",
+        "Versión 0.120 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4264,7 +4272,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.119: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.120: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4912,11 +4920,15 @@ pub const ES: Texts = Texts {
             "0.119",
             "Seguridad: en Linux, el código fuente de un paquete compilado con Cargo podía hacer que se ejecutara un programa suyo durante la descarga de sus dependencias, con la red; ahora nada suyo se ejecuta antes de que termine ese paso. ferro exec coloca las versiones pedidas antes de los comandos del sistema, y deja la salida estándar al comando. Un FERRO_PROFILE mal escrito se rechaza, el perfil en uso ya no se borra desde otro, y ferro doctor --fix no quita nada mientras otro ferro instala. ferro use respeta un ferro.toml que es un enlace. FERRO está listo para los paquetes que Homebrew se dispone a compilar bajo una ruta más larga.",
         ),
+        (
+            "0.120",
+            "Seguridad: un registro que cambió de claves ya no puede volver a una clave retirada ocultando su último cambio, y una fórmula ya no puede disfrazar los comandos que se muestran antes de una compilación. Una dirección que sale del repositorio declarado se dice que viene de otra parte. ferro upgrade ya no depende del nombre de los paquetes: una biblioteca y lo que la necesita se actualizan juntas, y cuando nada puede servir se dice enseguida. Los archivos comprimidos que contienen un fichero grande ya no se rechazan por error, y uno pequeño ya no puede llenar el disco de carpetas. Una firma interrumpida deja el registro como estaba. ferro verify y ferro watch ya no esperan sin fin una tubería dejada en un paquete.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.119.",
+        lead: "Respuestas breves, fieles a FERRO 0.120.",
     },
     faq_list: [
         (
