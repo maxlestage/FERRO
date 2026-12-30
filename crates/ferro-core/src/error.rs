@@ -29,6 +29,13 @@ pub enum Error {
         what: &'static str,
         source: Box<Error>,
     },
+    /// The same for applications, of which some failed, but not the others.
+    #[error("{}{}", failed.iter().map(|(name, why)| format!("{name} was not {what}: {why}")).collect::<Vec<_>>().join("\n"), others(done, what))]
+    CasksPartly {
+        done: Vec<crate::CaskDone>,
+        failed: Vec<(String, Error)>,
+        what: &'static str,
+    },
     /// Files that packages are to come back from: which packages, and why. `gone`: to try
     /// again would not help.
     #[error("nothing was changed: {}. {}", missing.iter().map(|(name, why)| format!("{name} cannot come back: {why}")).collect::<Vec<_>>().join("; "), without(missing))]
@@ -249,6 +256,10 @@ pub enum Error {
     KeyExists(String),
     #[error("there is already a registry named `{0}`")]
     TapExists(String),
+    #[error(
+        "there is already a registry named `{name}`, that `ferro tap add` did not record: {path}. Move it away first"
+    )]
+    TapNotAdded { name: String, path: String },
     #[error("registry `{name}` cannot be added: {reason}")]
     TapRefused { name: String, reason: String },
     #[error("`{0}` is a name FERRO keeps for itself: choose another one")]
@@ -326,6 +337,11 @@ pub enum Error {
         name: String,
         version: String,
     },
+    #[error(
+        "{name} needs {}, which is not installed any more: `ferro install {}` first",
+        .needs.join(", "), .needs.join(" ")
+    )]
+    NeedsGone { name: String, needs: Vec<String> },
     #[error("{name} changed since operation #{id} ({now}): undo the later operations first")]
     ChangedSince { id: i64, name: String, now: String },
     #[error(
@@ -333,6 +349,19 @@ pub enum Error {
          `ferro brew reinstall {0}` installs it again"
     )]
     Halfway(String),
+    #[error(
+        "the last command left as it is what it replaced: {name} {version} is beside {kept}, and \
+         `ferro switch {name} {kept}` goes back to it{before}"
+    )]
+    BesideSince {
+        id: i64,
+        name: String,
+        version: String,
+        kept: String,
+        before: String,
+    },
+    #[error("{0} changed since this was decided, and nothing was done: run the command again")]
+    Outdated(String),
     #[error("another FERRO is changing this installation: try again when it is done")]
     Busy,
     #[error("cannot {action} {path}: {source}")]
@@ -361,6 +390,15 @@ fn not_updated(failed: usize, policy: Option<&str>) -> String {
     });
     let said = registries.into_iter().chain(policy.map(str::to_owned));
     said.collect::<Vec<_>>().join("; ")
+}
+
+/// The applications that did not fail with the others.
+fn others(done: &[crate::CaskDone], what: &str) -> String {
+    let names: Vec<&str> = done.iter().map(|done| &*done.name).collect();
+    match names.is_empty() {
+        true => String::new(),
+        false => format!("\n{what} all the same: {}", names.join(", ")),
+    }
 }
 
 /// How to have the others all the same.

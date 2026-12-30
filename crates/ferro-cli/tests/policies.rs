@@ -870,6 +870,7 @@ const COMMANDS: &[(&str, Asks)] = &[
         "brew fetch",
         Refused(&["brew fetch brewed", "brew fetch --cask font-test"]),
     ),
+    ("brew verify", Refused(&["brew verify brewed"])),
     ("brew formulae", Nothing),
     ("brew casks", Nothing),
     ("brew which-formula", Nothing),
@@ -1944,7 +1945,7 @@ fn the_program_reads_the_policy_in_etc() {
     let elsewhere = elsewhere.to_str().unwrap();
     for more in [
         &[][..],
-        &[("FERRO_PROFILE", "none")],
+        &[("FERRO_PROFILE", "default")],
         &[
             ("FERRO_TEST_MACHINE", "/nowhere"),
             ("FERRO_MACHINE_POLICY", "/nowhere"),
@@ -2342,4 +2343,49 @@ fn a_registry_can_hold_nothing_but_a_policy() {
     std::fs::remove_file(company.directory.join("formulas/rules.policy")).unwrap();
     let said = text_of(&world.ferro(&["formula", "check", directory]));
     assert!(said.contains("there is no formula in it"), "{said}");
+}
+
+/// A name that is misspelt is not the default environment.
+#[test]
+fn a_profile_that_is_not_there_is_refused_however_it_is_named() {
+    let world = World::new();
+    for (args, variable) in [
+        (&["--profile", "prodution", "list"][..], None),
+        (&["list"][..], Some("prodution")),
+        (&["profile", "current"][..], Some("prodution")),
+    ] {
+        let mut command = world.command(args);
+        if let Some(name) = variable {
+            command.env("FERRO_PROFILE", name);
+        }
+        let output = ferro_testkit::output_of(&mut command);
+        let said = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {said}");
+        assert!(
+            said.contains("no isolated profile named `prodution`"),
+            "{said}"
+        );
+    }
+    // It can be created, and looked for, all the same.
+    let named = |args: &[&str]| {
+        let mut command = world.command(args);
+        let output = ferro_testkit::output_of(command.env("FERRO_PROFILE", "ci"));
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+        text(&output.stdout)
+    };
+    named(&["profile", "list"]);
+    named(&["profile", "create", "ci"]);
+    assert!(named(&["profile", "list"]).contains("ci"));
+    named(&["list"]);
+    // One that is not a text is not passed over either.
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    let output = ferro_testkit::output_of(world.command(&["list"]).env("FERRO_PROFILE", name));
+    let said = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("FERRO_PROFILE"), "{said}");
 }

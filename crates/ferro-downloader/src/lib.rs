@@ -5,6 +5,7 @@
 //! name only once complete: a file with the final name is always a whole file. Its
 //! SHA-256 digest is returned; comparing it with the expected one is the caller's job.
 
+use std::cell::Cell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,10 +16,12 @@ use std::time::Duration;
 use ferro_security::{Sha256Hex, UrlError, check_url, hash_file};
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_TYPE,
-    ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_RANGE,
+    CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
 };
 
+#[cfg(test)]
+mod forms;
 mod mirror;
 mod reason;
 mod small;
@@ -279,10 +282,11 @@ struct Said {
     disposition: Option<String>,
 }
 
-/// Homebrew's packages are public, but their server wants a token; this is the one it
-/// gives to everybody. Sent to that server alone: not to where it redirects.
+/// The packages of Homebrew, and those of other taps, are public, but their server wants a
+/// token; this is the one it gives to everybody. Sent to that server alone: not to where it
+/// redirects.
 fn public_token(url: &str) -> Option<&'static str> {
-    url.starts_with("https://ghcr.io/v2/homebrew/")
+    url.starts_with("https://ghcr.io/v2/")
         .then_some("Bearer QQ==")
 }
 
@@ -573,7 +577,8 @@ impl Downloader {
     }
 
     /// Downloads `url` to `destination`. `progress` is called with the bytes received
-    /// so far and the total size when the server tells it.
+    /// so far and the total size when the server tells it. It continues what it receives when it
+    /// is cut, and not what another run left: see [`known`](Self::known).
     pub fn download(
         &self,
         url: &str,
@@ -624,9 +629,9 @@ impl Downloader {
     ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
-        if *ask != Ask::default() && !ask.resume {
+        if !ask.resume {
             // What was received of another document, or of another form of this one,
-            // cannot be continued.
+            // cannot be continued: nothing would tell.
             let _ = fs::remove_file(&part);
         }
         if let Some(parent) = destination.parent() {
@@ -634,10 +639,12 @@ impl Downloader {
         }
         let size = || fs::metadata(&part).map_or(0, |part| part.len());
         let (mut attempt, mut most) = (0, size());
+        // Which form of the file is being received: it can change between two attempts.
+        let form = Cell::new(None);
         let said = loop {
             match self
                 .runtime
-                .block_on(self.attempt(client, url, ask, &part, progress))
+                .block_on(self.attempt(client, url, ask, (&part, &form), progress))
             {
                 Ok(Some(received)) => break received,
                 Ok(None) => return Ok(Answer::Unchanged),
@@ -707,7 +714,7 @@ impl Downloader {
         client: &reqwest::Client,
         url: &str,
         ask: &Ask<'_>,
-        part: &Path,
+        (part, form): (&Path, &Cell<Option<String>>),
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Option<Said>, Failure> {
         let network = |e| failure(url, &e);
@@ -717,9 +724,11 @@ impl Downloader {
         let mut request = client.get(url);
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
-        }
-        if let Some(token) = public_token(url) {
-            request = request.header(AUTHORIZATION, token);
+            // All of it again, when it is not the same any more.
+            if let Some(known) = form.take() {
+                request = request.header(IF_RANGE, &known);
+                form.set(Some(known));
+            }
         }
         let known = |(start, _): &&(String, String)| url.starts_with(start.as_str());
         if let Some((_, says)) = self.known.iter().find(known) {
@@ -730,6 +739,8 @@ impl Downloader {
             })?;
             says.set_sensitive(true);
             request = request.header(AUTHORIZATION, says);
+        } else if let Some(token) = public_token(url) {
+            request = request.header(AUTHORIZATION, token);
         }
         if let Some(accept) = ask.accept {
             request = request.header(ACCEPT, accept);
@@ -759,7 +770,36 @@ impl Downloader {
             from: response.url().to_string(),
             disposition: header(CONTENT_DISPOSITION),
         };
+        // A weak one says that two forms are alike, not that they are the same bytes. What a
+        // server in trouble answers is not the file.
+        let here = said.etag.clone().filter(|etag| !etag.starts_with("W/"));
+        let known = form.take();
+        let other = status == StatusCode::PARTIAL_CONTENT
+            && known.is_some()
+            && here.is_some()
+            && known != here;
+        form.set(match status {
+            _ if other => None,
+            StatusCode::OK => here,
+            StatusCode::PARTIAL_CONTENT => here.or(known),
+            _ => known,
+        });
+        // `bytes 5-9/20`.
+        let range = header(CONTENT_RANGE);
+        let range = range
+            .as_deref()
+            .and_then(|range| range.strip_prefix("bytes "));
+        let starts = range.and_then(|range| range.split('-').next()?.trim().parse::<u64>().ok());
+        let whole = range.and_then(|range| range.split('/').nth(1)?.trim().parse::<u64>().ok());
         let (mut received, mut file) = match status {
+            // Another part than the one that is missing, or that of another form of the file.
+            StatusCode::PARTIAL_CONTENT if other || starts.is_some_and(|start| start != have) => {
+                let _ = fs::remove_file(part);
+                return Err(Failure::Retry(DownloadError::Status {
+                    url: url.to_owned(),
+                    status: status.as_u16(),
+                }));
+            }
             StatusCode::NOT_MODIFIED if ask.etag.is_some() => return Ok(None),
             // The server continues where the file stops.
             StatusCode::PARTIAL_CONTENT if have > 0 => (
@@ -787,6 +827,11 @@ impl Downloader {
             _ => return Err(refused(url, status)),
         };
         let total = response.content_length().map(|length| received + length);
+        // It can be one part of what is missing.
+        let total = match status {
+            StatusCode::PARTIAL_CONTENT => whole.or(total),
+            _ => total,
+        };
         let within = |bytes: u64| match ask.limit {
             Some(limit) if bytes > limit as u64 => Err(Failure::Fatal(DownloadError::TooLarge {
                 url: url.to_owned(),
@@ -917,6 +962,21 @@ mod tests {
 
     fn body() -> Vec<u8> {
         (0..200_000u32).flat_map(|n| n.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_public_token_is_for_its_server_alone() {
+        for of in ["homebrew/core/jq", "acme/tools/tool"] {
+            let url = format!("https://ghcr.io/v2/{of}/blobs/sha256:0");
+            assert!(public_token(&url).is_some(), "{url}");
+        }
+        for url in [
+            "http://ghcr.io/v2/acme/tool",
+            "https://ghcr.io.example.org/v2/acme/tool",
+            "https://example.org/https://ghcr.io/v2/acme",
+        ] {
+            assert!(public_token(url).is_none(), "{url}");
+        }
     }
 
     #[test]
@@ -1091,6 +1151,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_changes_between_two_attempts_is_downloaded_whole() {
+        let (server, dir) = (TestServer::start(), TempDir::new("changes"));
+        let url = server.serve("/app", body());
+        server.answer_with("/app", "ETag", "\"one\"");
+        server.cut_once_after("/app", 300_000);
+        let mut new = body();
+        new.reverse();
+        let mut changed = false;
+        let done = downloader(2)
+            .download(&url, &dir.path().join("app"), &mut |received, _| {
+                if received >= 200_000 && !changed {
+                    changed = true;
+                    server.serve("/app", new.clone());
+                    server.answer_with("/app", "ETag", "\"two\"");
+                }
+            })
+            .unwrap();
+        assert!(changed);
+        assert_eq!(done.sha256.as_str(), sha256(&new));
+        assert_eq!(server.asked_with("/app", "if-range"), ["\"one\""]);
+    }
+
+    #[test]
     fn an_interrupted_download_resumes_where_it_stopped() {
         let (server, dir) = (TestServer::start(), TempDir::new("resume"));
         let url = server.serve("/big", body());
@@ -1102,11 +1185,13 @@ mod tests {
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(server.ranges("/big"), ["bytes=300000-"]);
 
-        // A later run continues a `.part` file left by an earlier one.
+        // A later run continues a `.part` file left by an earlier one, when what is to come
+        // is known.
         let later = dir.path().join("later");
         fs::write(part_path(&later), &body()[..1000]).unwrap();
+        let digest = Sha256Hex::parse(&sha256(&body())).unwrap();
         let done = downloader(0)
-            .download(&url, &later, &mut |_, _| {})
+            .known(&url, &digest, &later, &mut |_, _| {})
             .unwrap();
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(
@@ -1147,8 +1232,9 @@ mod tests {
         assert_eq!(fs::read(&part).unwrap(), body()[..300_000]);
         // The next one asks for the rest only.
         server.release("/tool.tar.gz");
+        let digest = Sha256Hex::parse(&sha256(&body())).unwrap();
         let done = downloader(0)
-            .download(&url, &destination, &mut |_, _| {})
+            .known(&url, &digest, &destination, &mut |_, _| {})
             .unwrap();
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(server.ranges("/tool.tar.gz"), ["bytes=300000-"]);

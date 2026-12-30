@@ -39,7 +39,7 @@ pub fn run(
             (which, ServiceAction::Restart, "started again")
         }
     };
-    let names = named(ferro, which, action)?;
+    let names = named(ferro, which, action, out)?;
     if names.is_empty() {
         out.hint("There is no such service.");
     }
@@ -112,6 +112,7 @@ fn named(
     ferro: &Ferro,
     which: &BrewServicesNamed,
     action: ServiceAction,
+    out: &Output,
 ) -> Result<Vec<String>, Error> {
     if !which.all {
         return Ok(which.packages.clone());
@@ -121,6 +122,19 @@ fn named(
         ServiceAction::Start | ServiceAction::Run => true,
         _ => service.registered.is_some() || service.state != State::NotRegistered,
     });
+    if action == ServiceAction::Stop {
+        // As Homebrew, which leaves them: only root stops them.
+        services.retain(|service| {
+            let of_root = service.registered.as_ref().is_some_and(|r| r.root);
+            if of_root {
+                out.hint(&format!(
+                    "{} was started by root, and goes on.",
+                    service.name
+                ));
+            }
+            !of_root
+        });
+    }
     Ok(services.into_iter().map(|service| service.name).collect())
 }
 
@@ -282,7 +296,7 @@ pub fn json_of(service: &BrewService) -> Value {
         "running": matches!(service.state, State::Running { .. }),
         "schedulable": service.timed,
         "service_name": registered.map(|r| r.label.as_str()).or(own_name),
-        "loaded": !matches!(service.state, State::NotRegistered | State::Stopped),
+        "loaded": service.loaded,
         "registered": service.registered.is_some(),
         "pid": match service.state {
             State::Running { pid } => Some(pid),

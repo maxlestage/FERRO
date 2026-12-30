@@ -197,7 +197,7 @@ fn prepare(
     let path = unpacked.join(&formula.name).join(&formula.version);
     let relocation = relocate::relocate(
         &path,
-        &Recipe::new(formula, prefix, tag)?,
+        &Recipe::new(formula, &origin.dependencies, prefix, tag)?,
         &mut twins.below(""),
     )?;
     if let Some(theirs) = origin.theirs {
@@ -358,7 +358,7 @@ pub fn switch(prefix: &Prefix, name: &str, version: &str) -> Result<Keg, BrewErr
         if !linked {
             return link::optlink(prefix, &keg, journal);
         }
-        link_or_fail(prefix, &keg, false, journal)
+        link_or_fail(prefix, &keg, false, journal).map(drop)
     })?;
     Ok(keg)
 }
@@ -389,7 +389,7 @@ pub fn remove(prefix: &Prefix, name: &str) -> Result<Vec<Keg>, BrewError> {
 }
 
 /// The links of a directory that lead to `target`.
-fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
+pub(crate) fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(directory).into_iter().flatten().flatten();
     entries
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_symlink()))
@@ -414,6 +414,15 @@ pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<Keg, BrewErro
             "{former} is now called {name}, which is installed already"
         )));
     }
+    // All the names it is found by: programs were made with the first ones too.
+    let opt = prefix.root().join("opt");
+    let entries = fs::read_dir(&opt).into_iter().flatten().flatten();
+    let known: Vec<(PathBuf, String)> = entries
+        .map(|entry| entry.path())
+        .filter_map(|link| Some((prefix.owner(&link)?, link)))
+        .filter(|(keg, _)| keg.name == former)
+        .map(|(keg, link)| (link, keg.version))
+        .collect();
     in_a_journal(prefix, name, |journal| {
         link::unlink(prefix, &active, journal)?;
         for keg in prefix.kegs(former) {
@@ -438,12 +447,12 @@ pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<Keg, BrewErro
         } else {
             link::optlink(prefix, &keg, journal)?;
         }
-        let opt = prefix.root().join("opt");
         let links = [
             Some((opt.join(former), &active.version)),
             pinned.as_ref().map(|v| (prefix.pin_record(name), v)),
         ];
-        for (link, version) in links.into_iter().flatten() {
+        let known = known.iter().map(|(link, version)| (link.clone(), version));
+        for (link, version) in known.chain(links.into_iter().flatten()) {
             if !present(&link) {
                 let directory = link.parent().unwrap_or(prefix.root());
                 let target = relative(directory, &prefix.keg(name, version).path);
@@ -508,7 +517,7 @@ pub(crate) fn finished<T>(journal: &mut Journal, value: T) -> Result<T, BrewErro
     Ok(value)
 }
 
-fn in_a_journal<T>(
+pub(crate) fn in_a_journal<T>(
     prefix: &Prefix,
     name: &str,
     work: impl FnOnce(&mut Journal) -> Result<T, BrewError>,
@@ -620,6 +629,16 @@ fn recover_one(prefix: &Prefix, directory: &Path) -> Option<Recovered> {
                 notes: Vec::new(),
             });
         })?;
+        // Done, but for what comes after it, which nothing repeats.
+        if let Some((name, None)) = &resumed {
+            let notes = crate::caskroom::left(directory);
+            found = (!notes.is_empty()).then(|| Recovered {
+                name: name.clone(),
+                version: crate::caskroom::installed(prefix, name).and_then(|cask| cask.version),
+                problems: Vec::new(),
+                notes,
+            });
+        }
         if let Some((name, Some(journal))) = resumed {
             let found = found.insert(Recovered {
                 version: None,
@@ -746,14 +765,15 @@ fn finish(
 }
 
 /// Links a package in the prefix, or leaves only `opt/<name>`.
-/// `unlink`: the other versions that give it their place.
+/// `unlink`: the other versions that give it their place. Returns the files that were in the
+/// way, and where they are kept.
 pub fn relink(
     prefix: &Prefix,
     keg: &Keg,
     linked: bool,
     unlink: &[String],
     overwrite: bool,
-) -> Result<(), BrewError> {
+) -> Result<Vec<(PathBuf, PathBuf)>, BrewError> {
     in_a_journal(prefix, &keg.name, |journal| {
         journal
             .linking(&keg.path)
@@ -763,7 +783,7 @@ pub fn relink(
         if linked {
             link_or_fail(prefix, keg, overwrite, journal)
         } else {
-            link::optlink(prefix, keg, journal)
+            link::optlink(prefix, keg, journal).map(|()| Vec::new())
         }
     })
 }
@@ -826,10 +846,10 @@ fn link_or_fail(
     keg: &Keg,
     overwrite: bool,
     journal: &mut Journal,
-) -> Result<(), BrewError> {
+) -> Result<Vec<(PathBuf, PathBuf)>, BrewError> {
     let options = link::Options { overwrite };
     match link::link(prefix, keg, None, &options, &replaced(prefix), journal)? {
-        Ok(_) => Ok(()),
+        Ok(links) => Ok(links.replaced),
         Err(conflict) => Err(BrewError::Occupied {
             name: keg.name.clone(),
             path: conflict.path.display().to_string(),
@@ -840,7 +860,7 @@ fn link_or_fail(
 
 /// Where the files that packages may replace are kept: elsewhere each time, the first
 /// ones are not lost.
-fn replaced(prefix: &Prefix) -> PathBuf {
+pub(crate) fn replaced(prefix: &Prefix) -> PathBuf {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_millis());
     let directory = prefix.root().join("var/homebrew/ferro-replaced");
@@ -1620,5 +1640,20 @@ mod tests {
         assert!(Path::new(kept).join("0/bin/tool").exists(), "{recovered:?}");
         fs::remove_dir_all(prefix.root().join("var/homebrew/ferro-replaced")).unwrap();
         assert_eq!(picture(prefix.root()), after);
+    }
+
+    /// Homebrew leaves `opt/first`, which leads there by `Cellar/tool`: programs made when
+    /// the package had its first name load its libraries from it.
+    #[test]
+    fn a_package_renamed_twice_is_found_by_its_first_name() {
+        let dir = TempDir::new("brew-pour-twice");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        rename(&prefix, "tool", "second").unwrap();
+        // Control: after one, it is.
+        assert!(prefix.opt("tool").join("bin/tool").is_file());
+        rename(&prefix, "second", "third").unwrap();
+        assert!(prefix.opt("second").join("bin/tool").is_file());
+        assert!(prefix.opt("tool").join("bin/tool").is_file());
     }
 }

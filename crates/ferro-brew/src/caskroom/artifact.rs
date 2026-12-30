@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::foresight::{Foreseen, Leaving, is_closed, with, written};
 use super::run::{Answer, Call, find, quoted, system_path};
-use super::{Context, Work, approval, container, record, steps, uninstall};
+use super::{Context, Order, Work, approval, container, record, steps, uninstall};
 use crate::fs::{
     failed, is_executable, is_link, is_real_dir, normalize, present, resolved, takes_files,
     writable,
@@ -97,7 +97,8 @@ const WRAPPER: Kind = kind("command_wrapper", "command", "bin");
 /// Whether an artifact is to be installed: the user may do without the commands.
 pub(super) fn is_wanted(context: &Context<'_>, artifact: &Artifact<'_>) -> bool {
     !(context.no_commands
-        && matches!(artifact, Artifact::Linked { kind, .. } if kind.stanza == "binary"))
+        && matches!(artifact, Artifact::Linked { kind, .. }
+            if matches!(kind.stanza, "binary" | "command_wrapper")))
 }
 
 /// When the steps of a cask are done.
@@ -206,7 +207,7 @@ fn section(name: &str) -> Option<&str> {
 }
 
 /// The name of a completion where the shell looks for it.
-fn completion(stanza: &str, name: &str) -> String {
+pub(super) fn completion(stanza: &str, name: &str) -> String {
     match stanza {
         "bash_completion" => stem(name).to_owned(),
         "zsh_completion" if !name.starts_with('_') => format!("_{}", stem(name)),
@@ -312,7 +313,8 @@ impl<'a> Artifact<'a> {
                 None => PathBuf::new(),
             };
             let target = at(&directory, &target);
-            let inside = source != staged && source.starts_with(&staged);
+            // All that it has, moved as a whole, can only be taken away: see [`check`].
+            let inside = source.starts_with(&staged);
             if !target.is_absolute() || !(inside || source.starts_with(context.appdir())) {
                 return Err(odd(artifact));
             }
@@ -504,10 +506,26 @@ fn found(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> Fo
         match owner {
             Some((name, true)) if name == token => return Found::Ours,
             Some((name, false)) if leads.exists() => return Found::Formula(name),
+            // What it led to is gone, and nobody installed here has it.
+            None | Some((_, false)) if !leads.exists() => return Found::Ours,
+            Some((name, true)) if !leads.exists() && !context.room(&name).exists() => {
+                return Found::Ours;
+            }
             _ => {}
         }
     }
     Found::Other(context.owner(target).map(|(name, _)| name))
+}
+
+/// Whether two names are those of the same thing: `Foo.app` and `foo.app`, on most Macs.
+fn same_place(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    lower(a) == lower(b)
+        && match (a.symlink_metadata(), b.symlink_metadata()) {
+            (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+            _ => false,
+        }
 }
 
 fn occupied(token: &str, target: &Path, owner: Option<String>) -> BrewError {
@@ -518,16 +536,34 @@ fn occupied(token: &str, target: &Path, owner: Option<String>) -> BrewError {
     }
 }
 
+/// Whether what is at `target`, which `token` did not put there, can be put aside for it.
+fn replaceable(context: &Context<'_>, token: &str, target: &Path) -> Result<(), BrewError> {
+    if let Some((owner, _)) = context.owner(target) {
+        return Err(occupied(token, target, Some(owner)));
+    }
+    let closed = !writable(target.parent().unwrap_or(target)) || is_held(target);
+    match closed || context.is_for_everyone(target) || context.protected(target) {
+        false => Ok(()),
+        true => Err(BrewError::Unavailable {
+            name: token.to_owned(),
+            reason: format!(
+                "{} is there already, and only an administrator can change it: remove it first",
+                target.display()
+            ),
+        }),
+    }
+}
+
 /// Whether the place of each thing is free, before anything is downloaded; the same is
 /// looked at again when it is installed. `replaced`: what an older version put there,
 /// which will leave.
 pub(super) fn check(
     context: &Context<'_>,
-    token: &str,
+    order: &Order<'_>,
     artifact: &Artifact<'_>,
-    adopt: bool,
     replaced: &[PathBuf],
 ) -> Result<(), BrewError> {
+    let token = order.token;
     let unavailable = |reason: String| BrewError::Unavailable {
         name: token.to_owned(),
         reason,
@@ -538,7 +574,16 @@ pub(super) fn check(
             target,
             kind,
         } => {
-            if !replaced.contains(target) && present(target) && !adopt {
+            if *source == context.staged(token, order.version) {
+                return Err(unavailable("it would be moved as a whole".to_owned()));
+            }
+            // The same place, to a disk that does not tell capitals apart.
+            let is_here = |old: &PathBuf| old == target || same_place(old, target);
+            if !replaced.iter().any(is_here) && present(target) && !order.adopt {
+                if order.replace {
+                    replaceable(context, token, target)?;
+                    return Ok(());
+                }
                 let owner = match found(context, token, source, target) {
                     Found::Other(owner) => owner,
                     Found::Formula(name) => Some(name),
@@ -592,9 +637,10 @@ pub(super) fn check(
 }
 
 /// Whether what is there is what the cask that has `source` moved there.
-pub(super) fn is_theirs(source: &Path, target: &Path) -> bool {
-    // Older versions of Homebrew linked an AppImage instead of moving it.
-    (is_link(target) && resolved(target) == *source)
+pub(super) fn is_theirs(context: &Context<'_>, source: &Path, target: &Path) -> bool {
+    // Older versions of Homebrew linked an AppImage instead of moving it. Its cask may have
+    // another name since.
+    (is_link(target) && context.current(&resolved(target)) == *source)
         || (is_link(source) && resolved(source) == *target)
 }
 
@@ -727,7 +773,7 @@ pub(super) fn foresee_removal(
     match artifact {
         Artifact::Moved { source, target, .. } => {
             if present(target)
-                && is_theirs(source, target)
+                && is_theirs(context, source, target)
                 && !context.protected(target)
                 && !keep.contains(target)
             {
@@ -770,19 +816,18 @@ impl Work<'_> {
     pub(super) fn install(
         &mut self,
         artifact: &Artifact<'_>,
-        adopt: bool,
-        updates_itself: bool,
+        order: &Order<'_>,
         kept: &[PathBuf],
     ) -> Result<(), BrewError> {
-        let early = match artifact {
-            Artifact::Pkg { .. } | Artifact::Installer(_) => true,
-            Artifact::Moved { target, .. } | Artifact::Linked { target, .. } => {
-                self.in_the_way(target)
+        match artifact {
+            _ if !self.upgrade => {}
+            Artifact::Pkg { .. } | Artifact::Installer(_) => self.settle()?,
+            Artifact::Moved { target, .. } | Artifact::Linked { target, .. }
+                if self.in_the_way(target) =>
+            {
+                self.make_room(target)?;
             }
-            _ => false,
-        };
-        if early && self.upgrade {
-            self.settle()?;
+            _ => {}
         }
         match artifact {
             Artifact::Moved {
@@ -807,10 +852,14 @@ impl Work<'_> {
                 if kind.stanza == "app_image" {
                     executable(source)?;
                 }
-                if kept.contains(target) && is_real_dir(target) {
+                let refilled = kept.contains(target) && is_real_dir(target);
+                if present(target) && !refilled && order.replace && !order.adopt {
+                    self.set_aside(target)?;
+                }
+                if refilled {
                     self.refill(source, target)?;
-                } else if present(target) {
-                    self.adopt(source, target, adopt, updates_itself)?;
+                } else if present(target) && (order.adopt || !order.replace) {
+                    self.adopt(source, target, order.adopt, order.auto_updates)?;
                 } else if self.context.is_for_everyone(target) {
                     self.make_parent_as_root(target)?;
                     self.move_as_root(source, target)?;
@@ -982,6 +1031,24 @@ impl Work<'_> {
             .map_err(failed("remove", source))
     }
 
+    /// Makes room for what is installed over what the user had: it is kept.
+    fn set_aside(&mut self, target: &Path) -> Result<(), BrewError> {
+        replaceable(self.context, self.token, target)?;
+        let directory = crate::pour::replaced(self.context.prefix);
+        let to = directory.join(target.file_name().unwrap_or_default());
+        self.journal
+            .create_dir_all(&directory)
+            .map_err(failed("create", &directory))?;
+        let moved = self.journal.rename(target, &to);
+        moved.map_err(|e| self.context.denied(target, "move", e))?;
+        self.notes.push(format!(
+            "{} was there already: it was moved to {}",
+            target.display(),
+            to.display()
+        ));
+        Ok(())
+    }
+
     /// Takes over what the user had installed by hand, when it is the same.
     fn adopt(
         &mut self,
@@ -1015,7 +1082,7 @@ impl Work<'_> {
         match found(self.context, self.token, source, target) {
             Found::Same if leaving => {
                 let removal = steps::unlinking(target);
-                self.later.retain(|(call, _)| *call != removal);
+                self.older.retain(|(call, _)| *call != removal);
                 self.unlinked.retain(|path| path != target);
                 return Ok(());
             }
@@ -1120,7 +1187,7 @@ impl Work<'_> {
                         .push(format!("{} was not there any more", target.display()));
                     return Ok(());
                 }
-                if !is_theirs(source, target) {
+                if !is_theirs(self.context, source, target) {
                     self.notes.push(format!(
                         "{} stays: it is not what {} put there",
                         target.display(),
@@ -1224,9 +1291,10 @@ impl Work<'_> {
             return Err(self.context.denied(path, "remove", error));
         }
         let own = giving(self.context, path);
-        if !self.context.administrator {
+        // Only what was shown before is done as the administrator.
+        if !self.context.administrator || !is_closed(path) {
             return Err(BrewError::NeedsRoot {
-                reason: format!("{} belongs to the administrator", path.display()),
+                reason: format!("{} has files that are not yours", path.display()),
                 commands: vec![own.shown()],
             });
         }
@@ -1362,7 +1430,20 @@ fn info(context: &Context<'_>, bundle: &Path, key: &str) -> Option<String> {
     } else {
         String::from_utf8(bytes).ok()?
     };
-    uninstall::plist_string(&text, key)
+    uninstall::plist_string(&text, key).or_else(|| number(&text, key))
+}
+
+/// The number an `Info.plist` has in the place of a text, as some write their version.
+fn number(text: &str, key: &str) -> Option<String> {
+    let (_, value) = text.split_once(&format!("<key>{key}</key>"))?;
+    let value = value.trim_start();
+    if let Some(whole) = value.strip_prefix("<integer>") {
+        let (whole, _) = whole.split_once("</integer>")?;
+        return whole.trim().parse::<i64>().ok().map(|n| n.to_string());
+    }
+    let (real, _) = value.strip_prefix("<real>")?.split_once("</real>")?;
+    // `2` and `2.0` are the same one.
+    real.trim().parse::<f64>().ok().map(|n| format!("{n:?}"))
 }
 
 /// Whether what is at `target` is what `source` would put there; else why not.
@@ -1384,9 +1465,17 @@ fn same(
     let ((new, new_build), (old, old_build)) =
         (versions(context, source), versions(context, target));
     if let (Some(new), Some(old)) = (&new, &old) {
-        return match new == old && new_build == old_build {
+        if new != old {
+            return Err(format!("it is version {old}, not {new}"));
+        }
+        let build = |build: Option<String>| build.unwrap_or_else(|| "none".to_owned());
+        return match new_build == old_build {
             true => Ok(()),
-            false => Err(format!("it is version {old}, not {new}")),
+            false => Err(format!(
+                "it is build {} of version {old}, not build {}",
+                build(old_build),
+                build(new_build)
+            )),
         };
     }
     match differs(source, target) {

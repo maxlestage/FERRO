@@ -735,6 +735,34 @@ fn a_brewfile_asks_all_before_it_installs() {
     }
 }
 
+/// One application that cannot be installed does not keep back what comes after it.
+#[test]
+fn a_brewfile_goes_on_without_what_cannot_be_installed() {
+    let shop = Shop::open();
+    let mine = shop.dir.path().join("vendor/suite/x");
+    std::fs::write(&mine, "mine").unwrap();
+    let file = shop.dir.path().join("Brewfile");
+    let ran = shop.dir.path().join("ran");
+    let lines = format!(
+        "cask \"link\", postinstall: \"touch {}\"\ncask \"app\"\n",
+        ran.display()
+    );
+    std::fs::write(&file, lines).unwrap();
+    let file = file.display().to_string();
+    let args = ["brew", "bundle", "--yes", "--file", &file];
+    let done = shop.ferro(&args).stdin(Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    assert!(!done.status.success(), "{done:?}");
+    assert_eq!(
+        said.matches("line 1: link is not installed: ").count(),
+        1,
+        "{said}"
+    );
+    assert!(!ran.exists() && std::fs::read(&mine).unwrap() == b"mine");
+    assert!(shop.prefix.join("Caskroom/app").exists(), "{said}");
+    assert!(!shop.prefix.join("Caskroom/link").exists(), "{said}");
+}
+
 /// The older version of an application has to delete what belongs to the administrator: with
 /// nobody to allow it, that is said before the packages are installed.
 #[test]

@@ -255,7 +255,9 @@ impl State {
 
     pub fn look_for(&mut self) {
         self.searches += 1;
-        let (number, text) = (self.searches, self.search.trim().to_owned());
+        // A text that was pasted by mistake: what is sent has a limit.
+        let text = self.search.trim().chars().take(200).collect();
+        let number = self.searches;
         self.asks.push(Ask::Search { number, text });
     }
 

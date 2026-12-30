@@ -8,6 +8,7 @@ use crate::elsewhere::Theirs;
 use crate::pour::Linking;
 use crate::relocate::Recipe;
 use crate::runtime::{self, Needs};
+use crate::xcode::XCODE;
 use crate::{
     BrewError, BrewFormula, Index, Installed, Keg, Lookup, Need, Prefix, Tag, leaving, link,
     version,
@@ -24,9 +25,14 @@ pub struct System<'a> {
     pub today: &'a str,
     /// Apple's Command Line Tools are here (macOS).
     pub command_line_tools: bool,
+    /// The version of Xcode that is here (macOS); empty when it is not known.
+    pub xcode: Option<String>,
     /// Installed packages that must stay as they are, and why: a database the new
     /// version could not read, a program compiled with options.
     pub held: HashMap<String, String>,
+    /// Packages that come from another place, and whether they are linked there: they are here
+    /// too.
+    pub moving: HashMap<String, bool>,
 }
 
 /// What is asked for.
@@ -140,8 +146,12 @@ pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
     is_published(installed) && is_behind(installed, &formula.version, formula.version_scheme)
 }
 
-/// Whether `version`, of the source it comes from, is newer than the one installed.
+/// Whether `version`, of the source it comes from, is newer than the one installed. The same
+/// one never is, whatever the way they are compared became.
 pub fn is_behind(installed: &Installed, version: &str, scheme: u32) -> bool {
+    if installed.keg.version == version {
+        return false;
+    }
     match installed.receipt.version_scheme().cmp(&scheme) {
         std::cmp::Ordering::Equal => version::compare(&installed.keg.version, version).is_lt(),
         order => order.is_lt(),
@@ -254,7 +264,7 @@ pub fn is_out_of_place(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> boo
     !prefix.is_default(tag)
         && (formula.pour_only_if.as_deref() == Some("default_prefix")
             || matches!(
-                Recipe::new(formula, prefix, tag),
+                Recipe::new(formula, &[], prefix, tag),
                 Err(BrewError::PrefixTooLong { .. })
             ))
 }
@@ -293,6 +303,13 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
                 "it needs Apple's Command Line Tools: run `xcode-select --install`".to_owned(),
             );
         }
+        Some(need) if need.starts_with(XCODE) => {
+            let least = need[XCODE.len()..].trim();
+            let here = system.xcode.as_deref();
+            if let Some(reason) = lacks_xcode(least, here) {
+                return refused(reason);
+            }
+        }
         _ => {}
     }
     if formula.ruby_post_install {
@@ -301,7 +318,29 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
             "Homebrew finishes it with instructions in Ruby, which FERRO does not run".to_owned(),
         );
     }
-    Recipe::new(formula, system.prefix, system.tag).err()
+    Recipe::new(formula, &[], system.prefix, system.tag).err()
+}
+
+/// Why what needs Xcode, at least at the version `least`, cannot work with the one that is `here`.
+fn lacks_xcode(least: &str, here: Option<&str>) -> Option<String> {
+    let numbers = |text: &str| -> Vec<u32> {
+        let mut all: Vec<u32> = text.split('.').map_while(|n| n.parse().ok()).collect();
+        while all.last() == Some(&0) {
+            all.pop();
+        }
+        all
+    };
+    let space = if least.is_empty() { "" } else { " " };
+    match here {
+        None => Some(format!(
+            "it needs Xcode{space}{least}, which is in the App Store: Apple's Command Line Tools \
+             are not enough"
+        )),
+        Some(here) if !here.is_empty() && numbers(here) < numbers(least) => Some(format!(
+            "it needs Xcode {least}, and the one of this Mac is {here}"
+        )),
+        Some(_) => None,
+    }
 }
 
 /// Puts `here`, which is installed, in place again at the version it has, as it is now:
@@ -762,14 +801,23 @@ impl<'a> Planner<'a> {
                 let implicit: Vec<&str> = implicit.filter(|name| !own.contains(*name)).collect();
                 plan.warnings
                     .extend(runtime::announcement(&system.needs, &implicit));
+                // What they need is looked for under its name of today.
+                let mut used = HashSet::new();
+                if !self.renamed.is_empty() {
+                    let names: Vec<String> = chosen.iter().map(|f| f.name.clone()).collect();
+                    let other = |formula: &BrewFormula| {
+                        let here = installed.get(&formula.name);
+                        here.is_some_and(|here| !is_published(here))
+                    };
+                    let all = self.index.closure_but(&names, other)?;
+                    used.extend(all.into_iter().map(|formula| formula.name));
+                }
                 for formula in chosen {
                     let step = self.step(&asked, mode, formula, &mut plan)?;
                     plan.steps.push(step);
                 }
                 let mut renames: Vec<_> = self.renamed.iter().collect();
-                renames.retain(|(_, now)| {
-                    asked.contains(now) || plan.steps.iter().any(|s| s.formula.name == **now)
-                });
+                renames.retain(|(_, now)| asked.contains(now) || used.contains(*now));
                 renames.sort();
                 for (former, now) in renames {
                     let warning = format!("{former} is now called {now}");
@@ -980,7 +1028,9 @@ impl<'a> Planner<'a> {
             None if formula.keg_only.is_none() => Linking::Full,
             None => Linking::OptOnly,
         };
-        if linking == Linking::Full || (here.is_none() && on_request) {
+        let moving = &self.system.moving;
+        let as_there = moving.get(&formula.name).filter(|_| here.is_none());
+        if linking == Linking::Full || as_there == Some(&true) || (here.is_none() && on_request) {
             family = family_of(index, &formula.name, names);
         }
         if here.is_none()
@@ -997,6 +1047,11 @@ impl<'a> Planner<'a> {
         if self.unlinked && asked.contains(&formula.name) {
             linking = Linking::OptOnly;
         }
+        match as_there {
+            Some(true) => linking = Linking::Full,
+            Some(false) => linking = Linking::OptOnly,
+            None => {}
+        }
         // As they are once what comes before in the plan is in place.
         let is_linked = |name: &str| match plan.steps.iter().rev().find_map(|s| s.links(name)) {
             Some(linked) => linked,
@@ -1006,7 +1061,9 @@ impl<'a> Planner<'a> {
         if linking == Linking::Full {
             unlink = giving_way(index, &formula, family, &is_linked)?;
             for (other, why) in &formula.conflicts {
-                if !is_linked(other) || unlink.contains(other) {
+                // Where both come from, they were there together.
+                let was_there = as_there.is_some() && moving.contains_key(other);
+                if !is_linked(other) || unlink.contains(other) || was_there {
                     continue;
                 }
                 let comes_too = plan.brings(other).is_some();
@@ -1172,11 +1229,48 @@ mod tests {
                 needs: Needs::default(),
                 today: "2026-12-23",
                 command_line_tools: true,
+                xcode: Some("16.2".to_owned()),
                 held: self.held.clone(),
+                moving: HashMap::new(),
             };
             let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
             plan(&self.index, &system, &names, mode)
         }
+    }
+
+    #[test]
+    fn what_needs_xcode_waits_for_one_that_is_new_enough() {
+        let of = |least: &str| BrewFormula {
+            pour_only_if: Some(format!("{XCODE} {least}")),
+            ..formula("tool", "1", &[])
+        };
+        let why = |least: &str, here: Option<&str>| {
+            let machine = Machine::new(vec![of(least)]);
+            let system = System {
+                prefix: &machine.prefix,
+                tag: &machine.tag,
+                needs: Needs::default(),
+                today: "2026-12-23",
+                command_line_tools: true,
+                xcode: here.map(str::to_owned),
+                held: HashMap::new(),
+                moving: HashMap::new(),
+            };
+            unfit(&of(least), &system).map(|error| error.to_string())
+        };
+        for (least, here) in [
+            ("", Some("9")),
+            ("16.0", Some("16")),
+            ("9.4", Some("16.2")),
+            ("99", Some("")),
+        ] {
+            assert_eq!(why(least, here), None, "{least} {here:?}");
+        }
+        let none = why("16.0", None).unwrap();
+        assert!(none.contains("needs Xcode 16.0, which"), "{none}");
+        assert!(why("", None).unwrap().contains("needs Xcode, which"));
+        let old = why("16.0", Some("15.4")).unwrap();
+        assert!(old.contains("the one of this Mac is 15.4"), "{old}");
     }
 
     #[test]
@@ -1198,7 +1292,9 @@ mod tests {
                 },
                 today: "2026-12-23",
                 command_line_tools: true,
+                xcode: Some("16.2".to_owned()),
                 held: HashMap::new(),
+                moving: HashMap::new(),
             };
             plan(&machine.index, &system, &[name.to_owned()], Mode::Install).unwrap()
         };
@@ -1950,5 +2046,25 @@ mod tests {
         assert_eq!(plan.warnings, [said]);
         let error = machine.plan(&["before"], Mode::Install).unwrap_err();
         assert!(error.to_string().contains("disabled it on 2026-08-01"));
+    }
+
+    /// Homebrew raised `version_scheme` before the next version: `outdated_kegs` of its
+    /// formula.rb wants another version too.
+    #[test]
+    fn the_same_version_with_a_higher_scheme_is_not_behind() {
+        let newer = |version: &str| BrewFormula {
+            version_scheme: 1,
+            ..formula("tool", version, &[])
+        };
+        // Control: another version, even lower, is an upgrade.
+        let machine = Machine::new(vec![newer("1.0")]);
+        machine.has(&formula("tool", "2026.01", &[]), true);
+        let plan = machine.plan(&["tool"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["tool 2026.01>1.0"]);
+
+        let machine = Machine::new(vec![newer("1.0")]);
+        machine.has(&formula("tool", "1.0", &[]), true);
+        let plan = machine.plan(&["tool"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), [""; 0]);
     }
 }

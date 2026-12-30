@@ -6,7 +6,8 @@ use ferro_core::homebrew::plan::Mode;
 use ferro_core::homebrew::survey::Cask;
 use ferro_core::homebrew::{BrewError, Consent, Lookup, valid_name};
 use ferro_core::{
-    BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, Error, Ferro, Kind,
+    BundleCask, BundleGap, BundleNeeds, CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan,
+    Error, Ferro, Kind,
 };
 use serde_json::{Value, json};
 
@@ -247,8 +248,26 @@ fn how(error: Error, consent: bool) -> Error {
             }
             other => other.into(),
         },
+        Error::CasksPartly { done, failed, what } => {
+            let failed = failed.into_iter();
+            Error::CasksPartly {
+                failed: failed
+                    .map(|(name, why)| (name, how(why, consent)))
+                    .collect(),
+                done,
+                what,
+            }
+        }
         other => other,
     }
+}
+
+/// Shows what was done all the same when only some of the applications failed.
+fn partly(error: Error, verb: &str, out: &Output) -> Error {
+    if let Error::CasksPartly { done, .. } = &error {
+        show_done(done, verb, out);
+    }
+    error
 }
 
 /// What it comes to. What it takes that nobody can allow is refused here, before anything.
@@ -270,25 +289,40 @@ fn installs(plan: &CaskPlan) -> Vec<String> {
     names
 }
 
-/// What installing these applications of a Brewfile comes to, each with its places.
-fn planned_bundle(
+/// What installing an application of a Brewfile comes to. `failed` has why it cannot be: that
+/// does not keep the others back. One that only waits for an answer nobody can give is refused.
+fn planned_of_a_bundle(
     ferro: &Ferro,
-    casks: &[Wanted],
+    cask: &BundleCask,
     yes: bool,
+    failed: &mut Vec<BundleGap>,
     out: &Output,
-) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
+) -> Result<Option<(CaskPlan, CaskOptions)>, Error> {
     let consent = yes || out.can_ask();
-    let options = CaskOptions {
+    let with = |consent| CaskOptions {
         administrator: consent,
         vendor_programs: consent,
         ..CaskOptions::default()
     };
-    let plans = ferro.brew_bundle_casks(casks, &options);
-    plans.map_err(|error| how(error, consent))
+    match ferro.brew_bundle_cask(cask, &with(consent)) {
+        Ok(planned) => Ok(Some(planned)),
+        Err(error) if !consent && ferro.brew_bundle_cask(cask, &with(true)).is_ok() => {
+            Err(how(error, consent))
+        }
+        Err(error) => {
+            failed.push(left_out(cask, &error));
+            Ok(None)
+        }
+    }
 }
 
-/// An application of a Brewfile, and the places it is to be put in.
-type Wanted = (String, Vec<(String, String)>);
+fn left_out(cask: &BundleCask, why: &Error) -> BundleGap {
+    BundleGap {
+        line: cask.line,
+        what: format!("{} is not installed: {why}", cask.name),
+        possible: false,
+    }
+}
 
 /// Has accepted, before anything of a Brewfile is installed, what each of its applications
 /// runs. One of which it is not is left out, with those that need it.
@@ -299,8 +333,12 @@ pub fn agree_bundle(
     out: &Output,
 ) -> Result<Agreed, Error> {
     let mut agreed = Agreed::default();
-    let plans = planned_bundle(ferro, &needs.casks, yes, out)?;
-    for ((name, _), (plan, _)) in needs.casks.iter().zip(&plans) {
+    for cask in &needs.casks {
+        let name = &cask.name;
+        let Some((plan, _)) = &planned_of_a_bundle(ferro, cask, yes, &mut agreed.failed, out)?
+        else {
+            continue;
+        };
         let asked = vendors(plan);
         if yes || asked.is_empty() {
             continue;
@@ -327,6 +365,11 @@ pub fn agree_bundle(
 }
 
 impl Agreed {
+    pub fn has_failed(&self, name: &str) -> bool {
+        let start = format!("{name} is not installed: ");
+        self.failed.iter().any(|gap| gap.what.starts_with(&start))
+    }
+
     /// Whether what `plan` does for the application `name` was accepted; `None`: nobody was
     /// asked about all of it.
     fn of(&self, name: &String, plan: &CaskPlan) -> Option<bool> {
@@ -349,21 +392,26 @@ pub fn bundle(
     out: &mut Output,
 ) -> Result<Vec<CaskDone>, Error> {
     let mut done = Vec::new();
-    let plans = planned_bundle(ferro, &needs.casks, yes, out)?;
-    for (at, wanted) in needs.casks.iter().enumerate() {
-        let name = &wanted.0;
+    let casks = needs.casks.iter();
+    let casks: Vec<&BundleCask> = casks
+        .filter(|cask| !agreed.has_failed(&cask.name))
+        .collect();
+    // Said again when its turn comes, if it still cannot be.
+    let mut later = Vec::new();
+    let of = |cask: &&BundleCask| planned_of_a_bundle(ferro, cask, yes, &mut later, out);
+    let plans = casks.iter().map(of).collect::<Result<Vec<_>, _>>()?;
+    for (at, wanted) in casks.into_iter().enumerate() {
+        let name = &wanted.name;
         let after = |at: usize| {
-            plans[at..]
-                .iter()
-                .flat_map(|(plan, _)| installs(plan))
-                .collect()
+            let plans = plans[at..].iter().flatten();
+            plans.flat_map(|(plan, _)| installs(plan)).collect()
         };
         out.then(after(at));
         out.go_on()?;
         out.then(after(at + 1));
         // Those before it can have brought what it needs, or itself.
-        let now = planned_bundle(ferro, std::slice::from_ref(wanted), yes, out)?;
-        let Some((plan, options)) = now.first() else {
+        let now = planned_of_a_bundle(ferro, wanted, yes, &mut agreed.failed, out)?;
+        let Some((plan, options)) = &now else {
             continue;
         };
         // Shown when it was asked about.
@@ -378,9 +426,18 @@ pub fn bundle(
         }
         let options = only(options, plan, yes, out);
         out.coming(coming(plan));
-        let installed = out.stoppable(installs(plan), |out| {
-            ferro.cask_install(plan, &options, out)
-        })?;
+        let installed = out
+            .stoppable(installs(plan), |out| {
+                ferro.cask_install(plan, &options, out)
+            })
+            .map_err(|error| partly(error, "installed", out));
+        let installed = match installed {
+            Err(error) if !matches!(error, Error::Stopped { .. }) => {
+                agreed.failed.push(left_out(wanted, &error));
+                continue;
+            }
+            installed => installed?,
+        };
         show_done(&installed, "installed", out);
         done.extend(installed);
     }
@@ -393,6 +450,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
     let consent = asked.yes || asked.dry_run || out.can_ask();
     CaskOptions {
         adopt: asked.adopt,
+        replace: asked.force,
         greedy: asked.greedy,
         needed: asked.as_dependency,
         require_digest: asked.require_sha,
@@ -404,6 +462,8 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         leave_open: asked.leave_open,
         no_commands: asked.no_binaries,
         commands: asked.binaries,
+        zap: false,
+        unpin: false,
     }
 }
 
@@ -448,7 +508,7 @@ pub fn install(
             .stoppable(installs(&plan), |out| {
                 ferro.cask_install(&plan, &options, out)
             })
-            .map_err(|error| how(error, options.administrator))?;
+            .map_err(|error| partly(how(error, options.administrator), "installed", out))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
             // What is over is told once, with the packages when they are upgraded too.
@@ -630,7 +690,7 @@ pub fn agree_removal(
         return Ok(Some(Accepted::new()));
     }
     let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
-    let runs = ferro.cask_removal_runs(&casks)?;
+    let runs = ferro.cask_removal_runs(&casks, (removal.zap, removal.force))?;
     let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
     match removal.yes {
         true => show_consents(consents, true, |line| out.note(line)),
@@ -656,12 +716,14 @@ pub fn show_removal(
     let options = CaskOptions {
         administrator: true,
         vendor_programs: true,
+        zap: removal.zap,
+        unpin: removal.force,
         ..CaskOptions::default()
     };
     for cask in &casks {
         ferro.cask_can_go(&cask.token, &options)?;
     }
-    let runs = ferro.cask_removal_runs(&casks)?;
+    let runs = ferro.cask_removal_runs(&casks, (removal.zap, removal.force))?;
     for cask in &casks {
         let version = cask.version.as_deref().unwrap_or("of an unknown version");
         let mut line = format!("  {} {version} (homebrew cask)", cask.token);
@@ -695,11 +757,12 @@ pub fn uninstall(
         administrator: consent,
         vendor_programs: consent,
         accepted: (consent && !removal.yes).then_some(accepted),
+        unpin: removal.force,
         ..CaskOptions::default()
     };
     let removed = ferro
         .cask_uninstall(names, removal.zap, removal.ignore_dependencies, &options)
-        .map_err(|error| how(error, consent))?;
+        .map_err(|error| partly(how(error, consent), "uninstalled", out))?;
     show_done(&removed, "uninstalled", out);
     Ok(removed)
 }

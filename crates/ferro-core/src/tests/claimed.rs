@@ -281,6 +281,7 @@ fn what_an_older_ferro_believed_shows_nothing_of_a_signed_registry() {
             registry: registry.to_owned(),
             explicit: true,
             signed_by: signed_by.map(str::to_owned),
+            built: false,
         };
         let snapshot = ferro_model::Snapshot {
             package,

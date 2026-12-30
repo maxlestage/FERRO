@@ -34,6 +34,7 @@ use ferro_platform::Twins;
 use ferro_security::Sha256Hex;
 
 use crate::brewaccess::{LONG, NO_CATALOG, unusable, without_catalog};
+use crate::brewattest::{Bottle, Found, Proofs, usual};
 use crate::brewback::{Before, Undoes};
 use crate::brewkept::kept_from;
 use crate::brewlast;
@@ -45,6 +46,9 @@ use crate::maintain::{Left, size_of};
 use crate::othertap::{full_name, of_homebrew};
 use crate::policy::{self, Asked};
 use crate::{Error, Ferro};
+
+/// What a Linux may be too old to give to the packages: they need it, and none says so.
+pub(crate) const RUNTIME: [&str; 2] = ["gcc", "glibc"];
 
 /// Older than this, the catalog is looked at again before it is used.
 pub(crate) const FRESH: Duration = Duration::from_secs(24 * 3600);
@@ -300,7 +304,7 @@ impl Ferro {
             return Ok(place);
         }
         // Packages are already in FERRO's directory: they stay together.
-        if !place.prefix.names().is_empty() {
+        if holds_something(&place.prefix) {
             place.passed_over = found
                 .iter()
                 .map(|h| {
@@ -373,6 +377,7 @@ impl Ferro {
         });
         Ok(System {
             held: held.collect(),
+            moving: self.brew_moving.clone(),
             prefix: &place.prefix,
             tag: &place.tag,
             needs: self.brew_lacks(),
@@ -380,6 +385,11 @@ impl Ferro {
             command_line_tools: linux
                 || Path::new("/Library/Developer/CommandLineTools/usr/bin").is_dir()
                 || Path::new("/Applications/Xcode.app").is_dir(),
+            xcode: match linux {
+                // What asks for it there does without.
+                true => Some(String::new()),
+                false => ferro_brew::xcode::here(),
+            },
         })
     }
 
@@ -969,6 +979,10 @@ impl Ferro {
                 registry: tap.unwrap_or(policy::HOMEBREW),
                 others: &self.brew_other_names(&self.policies(), name, false),
                 last_intel: step.formula.last.is_some(),
+                // Refused before anything changes, if it is not.
+                attested: step.theirs().is_none_or(|theirs| {
+                    matches!(theirs.source, ferro_brew::elsewhere::Source::Bottle { .. })
+                }),
                 ..Asked::brewed(name, version, needed)
             };
             let Some(reason) = forbidden.or_else(|| self.brew_refusal(asked)) else {
@@ -995,6 +1009,7 @@ impl Ferro {
         for name in &plan.to_keep {
             let asked = Asked {
                 others: &self.brew_other_names(&self.policies(), name, false),
+                attested: true,
                 ..Asked::brewed(name, "", false)
             };
             if let Some(reason) = self.policy_asking_refusal(asked) {
@@ -1140,7 +1155,13 @@ impl Ferro {
             names.extend([former.clone(), now.clone()]);
         }
         let locks = survey::locked(prefix, &names)?;
-        if let Some(gone) = needed.iter().find(|n| prefix.installed(n).is_none()) {
+        // Under its former name, until it is given the new one below.
+        let is_here = |name: &str| {
+            let former = plan.renames.iter().find(|(_, now)| now == name);
+            let former = former.and_then(|(former, _)| prefix.installed(former));
+            former.is_some() || prefix.installed(name).is_some()
+        };
+        if let Some(gone) = needed.iter().find(|name| !is_here(name)) {
             let what = format!("{gone}, which is needed, has just been removed: try again");
             return Err(BrewError::Refused(what).into());
         }
@@ -1563,7 +1584,7 @@ impl Ferro {
                 tracing::warn!("the installation of {} is being finished", task.name);
             }
             let keg = prefix.keg(&task.name, &task.version);
-            let context = Context::new(prefix, &keg, linux);
+            let context = steps_of(prefix, &keg, linux);
             if let Err(error) = steps::run_sharing(&context, &task.steps, &mut caches) {
                 tracing::warn!("{}", step_note(&task.name, &error));
             }
@@ -1610,7 +1631,16 @@ impl Ferro {
                     dependencies: kept.needs.clone(),
                     theirs: step.theirs(),
                 };
-                jobs.push(Job { formula, origin });
+                let now = index.and_then(|index| index.get(&formula.name).ok().flatten());
+                let now = now.and_then(|now| now.bottle);
+                let current = now.is_some_and(|now| {
+                    (formula.bottle.as_ref()).is_some_and(|bottle| bottle.sha256 == now.sha256)
+                });
+                jobs.push(Job {
+                    formula,
+                    origin,
+                    current,
+                });
                 continue;
             }
             let index = index.ok_or(Error::NoHomebrew)?;
@@ -1630,6 +1660,7 @@ impl Ferro {
             });
             jobs.push(Job {
                 formula,
+                current: true,
                 origin: Origin {
                     homebrew_version: index.source_of(formula).homebrew_version(),
                     on_request: step.on_request,
@@ -1706,6 +1737,7 @@ impl Ferro {
                 downloads: &downloads,
                 addresses: self.brew_addresses(),
                 tag: &place.tag,
+                proofs: self.brew_proofs(&place.tag),
             },
             environments: (self.paths.environments().into_iter())
                 .map(|environment| environment.root)
@@ -1962,7 +1994,7 @@ impl Ferro {
         let (prefix, linux) = (&place.prefix, place.tag.is_linux());
         let home = home();
         let notes = &mut placed.package.notes;
-        let context = Context::new(prefix, &placed.keg, linux);
+        let context = steps_of(prefix, &placed.keg, linux);
         let later = after.later.contains(&formula.name);
         let last = if later { &[][..] } else { &formula.steps };
         match steps::run_sharing(&context, last, &mut after.caches) {
@@ -1983,11 +2015,20 @@ impl Ferro {
         }
         // One version back is kept; those before it go.
         let previous = placed.previous.as_deref();
-        for keg in prefix.kegs(&formula.name) {
-            if keg.version != placed.keg.version
+        // As in Homebrew, both keep them all.
+        let settings = self.brew_settings();
+        let all = settings.is_set("NO_INSTALL_CLEANUP")
+            || (self.brew_not_cleaned()).is_ok_and(|left| left.contains(&formula.name));
+        let kegs = prefix.kegs(&formula.name);
+        let versions: Vec<&str> = kegs.iter().map(|keg| keg.version.as_str()).collect();
+        for keg in &kegs {
+            if !all
+                && keg.version != placed.keg.version
+                && !is_left(&placed.keg.version, &versions, &keg.version)
+                && needing(keg).is_empty()
                 && Some(keg.version.as_str()) != previous
                 && previous.is_some()
-                && let Err(error) = pour::remove_version(prefix, &keg)
+                && let Err(error) = pour::remove_version(prefix, keg)
             {
                 notes.push(format!("{} {} stays: {error}", keg.name, keg.version));
             }
@@ -2045,7 +2086,7 @@ impl Ferro {
                 return Err(unfinished(plan::why_other(&installed)));
             };
             let _locks = survey::locked(&place.prefix, std::slice::from_ref(&keg.name))?;
-            let context = Context::new(&place.prefix, keg, place.tag.is_linux());
+            let context = steps_of(&place.prefix, keg, place.tag.is_linux()).of_another(true);
             return steps::run(&context, &formula.steps)
                 .map_err(|error| unfinished(error.to_string()));
         }
@@ -2096,7 +2137,7 @@ impl Ferro {
         let packages = self.brew_removal(names, force)?;
         let index = self.brew_known()?;
         for (i, package) in packages.iter().enumerate() {
-            let removed = self.brew_remove(&place, package, index.as_ref(), None);
+            let removed = self.brew_remove(&place, package, index.as_ref(), &Undoes::default());
             if let Err(error) = removed {
                 let done = packages[..i].iter();
                 let done = done.map(|p| format!("{} {}", p.keg.name, p.keg.version));
@@ -2123,25 +2164,71 @@ impl Ferro {
         let going: HashSet<&str> = packages.iter().map(|p| p.keg.name.as_str()).collect();
         // What each of those that stay needs, read once for all.
         let mut needed: HashMap<String, Vec<String>> = HashMap::new();
-        for other in prefix.all() {
+        let (all, casks) = (prefix.all(), self.cask_list()?);
+        let index = self.brew_known()?;
+        // What an old receipt does not say, the catalog does.
+        let unsaid = all.iter().any(|p| p.receipt.needed().is_none())
+            || casks.iter().any(|c| c.needed.is_none());
+        let names = match unsaid {
+            true => Some(Names::new(&prefix, index.as_ref(), &all, &casks)?),
+            false => None,
+        };
+        let mut published = |needs: Vec<(String, bool)>, by: &str| {
+            for (id, _) in needs {
+                if let Some(name) = id.strip_prefix("homebrew/") {
+                    let all = needed.entry(name.to_owned()).or_default();
+                    all.push(by.to_owned());
+                }
+            }
+        };
+        if let Some(names) = &names {
+            let stay = all.iter().filter(|p| !going.contains(p.keg.name.as_str()));
+            for other in stay.filter(|p| p.receipt.needed().is_none()) {
+                published(names.published(other)?, &other.keg.name);
+            }
+            for cask in casks.iter().filter(|cask| cask.needed.is_none()) {
+                published(names.cask_published(cask)?, &cask.token);
+            }
+        }
+        for other in &all {
             if !going.contains(other.keg.name.as_str()) {
-                for name in prefix.dependencies(&other) {
+                for name in prefix.dependencies(other) {
                     let by = needed.entry(name).or_default();
                     by.push(other.keg.name.clone());
                 }
             }
         }
-        for cask in self.cask_list()? {
+        for cask in &casks {
             for name in &cask.dependencies {
                 needed
-                    .entry(name.clone())
+                    .entry(prefix.called_here(name))
                     .or_default()
                     .push(cask.token.clone());
             }
         }
+        // What this Linux is too old to give, that no receipt names.
+        if self.brew_place()?.tag.is_linux() && self.brew_lacks().any() {
+            let mut own: Vec<String> = RUNTIME.map(str::to_owned).to_vec();
+            let mut theirs = HashSet::new();
+            while let Some(name) = own.pop() {
+                let here = prefix.installed(&name).filter(|_| theirs.insert(name));
+                own.extend(here.into_iter().flat_map(|here| prefix.dependencies(&here)));
+            }
+            let mut others = prefix.names();
+            others.retain(|name| !theirs.contains(name) && !going.contains(name.as_str()));
+            if !others.is_empty() {
+                for name in RUNTIME {
+                    needed
+                        .entry(name.to_owned())
+                        .or_insert_with(|| others.clone());
+                }
+            }
+        }
         for package in &packages {
             let name = package.keg.name.as_str();
-            if let Some(needed_by) = needed.remove(name) {
+            if let Some(mut needed_by) = needed.remove(name) {
+                needed_by.sort();
+                needed_by.dedup();
                 return Err(Error::BrewNeeded {
                     name: name.to_owned(),
                     needed_by,
@@ -2157,9 +2244,10 @@ impl Ferro {
         place: &Place,
         package: &Installed,
         index: Option<&Index>,
-        undoes: Option<&Vec<i64>>,
+        undoes: &Undoes,
     ) -> Result<(), Error> {
         let keg = &package.keg;
+        let undone = undoes.packages.get(&keg.name);
         // For it to come back.
         if let Some(index) = index.filter(|_| plan::is_published(package)) {
             self.brew_keep_here(index, package);
@@ -2177,18 +2265,30 @@ impl Ferro {
                 tracing::warn!("{}: {error}", keg.name);
             }
         }
-        let before = Before::of(&place.prefix, &keg.name).undoing(undoes.is_some());
+        let before = Before::of(&place.prefix, &keg.name).undoing(undone.is_some());
+        let before = before.whole(undoes.whole);
         let id = self.brew_begin("brew-uninstall", (&keg.name, &keg.version), &before)?;
         if let Err(error) = pour::remove(&place.prefix, &keg.name) {
             let failed = TransactionStatus::Failed;
             self.db.finish(id, failed, Some(&error.to_string()))?;
             return Err(error.into());
         }
-        self.brew_done(id, None, undoes)?;
+        self.brew_done(id, None, undone)?;
         self.brew_look_again(&place.prefix, &keg.name);
         self.brew_forget(&keg.name);
         self.brew_unkeep::<BrewFormula>(&keg.name);
         Ok(())
+    }
+
+    /// The packages that `HOMEBREW_NO_CLEANUP_FORMULAE` names, whatever name it gives them.
+    fn brew_not_cleaned(&self) -> Result<HashSet<String>, Error> {
+        let mut left = HashSet::new();
+        for name in self.brew_settings().list("NO_CLEANUP_FORMULAE") {
+            let short = name.rsplit('/').next().unwrap_or(name);
+            let here = self.brew_installed(short)?;
+            left.insert(here.map_or(short.to_owned(), |here| here.keg.name));
+        }
+        Ok(left)
     }
 
     /// The packages installed only for others that are gone.
@@ -2197,19 +2297,23 @@ impl Ferro {
         let all = place.prefix.all();
         let mut needed: HashSet<String> = HashSet::new();
         let mut waiting: Vec<String> = Vec::new();
-        let left = self.brew_settings().list("NO_CLEANUP_FORMULAE");
+        let left = self.brew_not_cleaned()?;
         for package in &all {
             // What was compiled here, or comes from elsewhere, was wanted by someone.
             if package.receipt.on_request()
                 || package.pinned.is_some()
                 || !package.receipt.poured_from_bottle()
-                || left.contains(&package.keg.name.as_str())
+                || left.contains(&package.keg.name)
             {
                 waiting.push(package.keg.name.clone());
             }
+            // Its next version may have to be compiled too.
+            if !package.receipt.poured_from_bottle() {
+                waiting.extend(compiled_with(&package.keg));
+            }
         }
         if place.tag.is_linux() && self.brew_lacks().any() {
-            waiting.extend(["gcc".to_owned(), "glibc".to_owned()]);
+            waiting.extend(RUNTIME.map(str::to_owned));
         }
         let index = self.brew_known()?;
         let survey = survey::survey(&place.as_homebrew(), None, &today())?;
@@ -2293,13 +2397,15 @@ impl Ferro {
             let by = left.iter().find(|stays: &&Left| needs(&stays.name, name));
             let reason = match by {
                 Some(by) => format!("{} needs it, and stays", by.name),
-                None => match self.brew_remove(&place, &package, index.as_ref(), None) {
-                    Ok(()) => {
-                        removed.push(package);
-                        continue;
+                None => {
+                    match self.brew_remove(&place, &package, index.as_ref(), &Undoes::default()) {
+                        Ok(()) => {
+                            removed.push(package);
+                            continue;
+                        }
+                        Err(error) => error.to_string(),
                     }
-                    Err(error) => error.to_string(),
-                },
+                }
             };
             left.push(Left {
                 name: name.clone(),
@@ -2345,11 +2451,13 @@ impl Ferro {
         if !place.prefix.cellar().is_dir() {
             return Ok(Vec::new());
         }
-        let found = halfway::halfway(&place.prefix);
         if dry_run {
+            let found = halfway::halfway(&place.prefix);
             return Ok(found.into_iter().map(|one| one.path).collect());
         }
         let _alone = self.brew_settle(&place)?;
+        // What was interrupted is put right now: what is left halfway may not be the same.
+        let found = halfway::halfway(&place.prefix);
         let mut removed = Vec::new();
         for one in found {
             match halfway::remove(&place.prefix, &one) {
@@ -2388,15 +2496,21 @@ impl Ferro {
             false => Some(self.brew_settle(&place)?),
         };
         let mut removed = Vec::new();
-        let left: Vec<String> = (self.brew_settings().list("NO_CLEANUP_FORMULAE").into_iter())
-            .map(str::to_owned)
-            .collect();
+        let left = self.brew_not_cleaned()?;
+        if let Some(name) = named.iter().find(|n| left.contains(&n.keg.name)) {
+            return Err(BrewError::Refused(format!(
+                "{} is not cleaned up: HOMEBREW_NO_CLEANUP_FORMULAE names it",
+                name.keg.name
+            ))
+            .into());
+        }
         for package in place.prefix.all() {
             if left.contains(&package.keg.name)
                 || !names.is_empty() && !named.iter().any(|n| n.keg.name == package.keg.name)
             {
                 continue;
             }
+            let versions: Vec<&str> = package.others.iter().map(String::as_str).collect();
             // Not the one its user holds, nor the one other packages are led to.
             let kept = [package.pinned, place.prefix.in_opt(&package.keg.name)];
             for version in package.others.iter() {
@@ -2406,6 +2520,16 @@ impl Ferro {
                 // Not one to go back to: `brew_clear` says what it is.
                 if names.is_empty() && halfway::is_aside(&place.prefix, &package.keg.name, version)
                 {
+                    continue;
+                }
+                let (name, now) = (&package.keg.name, &package.keg.version);
+                if is_left(now, &versions, version) {
+                    continue;
+                }
+                let needing = needing(&place.prefix.keg(name, version));
+                if !needing.is_empty() {
+                    let by = needing.join(", ");
+                    tracing::warn!("{name} {version} stays: it is needed by {by}");
                     continue;
                 }
                 if !dry_run {
@@ -2488,7 +2612,12 @@ impl Ferro {
     /// Links the commands and libraries of a package in the prefix, or takes them
     /// away (`opt/<name>` stays: other packages use it). Those that [`Self::brew_unlinked_for`]
     /// names give it their place.
-    pub fn brew_link(&mut self, name: &str, link: bool, force: bool) -> Result<Installed, Error> {
+    pub fn brew_link(
+        &mut self,
+        name: &str,
+        link: bool,
+        overwrite: bool,
+    ) -> Result<Installed, Error> {
         self.lock()?;
         let place = self.brew_place()?;
         let _alone = self.brew_settle_for(&place, [name])?;
@@ -2503,8 +2632,43 @@ impl Ferro {
         let mut names = unlink.clone();
         names.push(installed.keg.name.clone());
         let _locks = survey::locked(&place.prefix, &names)?;
-        pour::relink(&place.prefix, &installed.keg, link, &unlink, force)?;
+        let kept = pour::relink(&place.prefix, &installed.keg, link, &unlink, overwrite)?;
+        for (was, now) in kept {
+            tracing::warn!("{} was moved to {}", was.display(), now.display());
+        }
         self.brew_need(&installed.keg.name)
+    }
+
+    /// Why Homebrew does not link this one, that is not linked: macOS has it already, or it is
+    /// not linked by default, unless it is with `force`.
+    pub fn brew_not_linked(&self, name: &str, force: bool) -> Result<Option<String>, Error> {
+        let installed = self.brew_need(name)?;
+        let place = self.brew_place()?;
+        // Without a catalog, what there is to know of it is not known: it links all the same.
+        let known = self.brew_known().ok().flatten();
+        let Some(index) = known.filter(|_| !installed.linked && plan::is_published(&installed))
+        else {
+            return Ok(None);
+        };
+        let name = &installed.keg.name;
+        let Some(why) = index.get(name)?.and_then(|formula| formula.keg_only) else {
+            return Ok(None);
+        };
+        Ok(match ferro_brew::api::keg_only_kind(&why) {
+            ferro_brew::api::KegOnly::Version => None,
+            ferro_brew::api::KegOnly::OfMacos if place.prefix.is_default(&place.tag) => {
+                let opt = place.prefix.opt(name);
+                Some(format!(
+                    "{name} is not linked: {why}, and it would take its place. For your shell \
+                     alone: export PATH=\"{}:$PATH\"",
+                    opt.join("bin").display()
+                ))
+            }
+            _ if force => None,
+            _ => Some(format!(
+                "{name} is not linked by default: {why}. `ferro brew link --force {name}` links it"
+            )),
+        })
     }
 
     /// The other versions of an installed package whose links go when it is linked, as
@@ -2616,6 +2780,11 @@ fn stays(prefix: &Prefix, formula: &BrewFormula) -> bool {
     here.is_some_and(|here| !plan::is_published(&here))
 }
 
+/// Whether there are packages, or applications, in `prefix`.
+pub(crate) fn holds_something(prefix: &Prefix) -> bool {
+    !prefix.names().is_empty() || ferro_brew::caskroom::any(prefix)
+}
+
 /// Whether what is installed under `name` is another package than Homebrew's own.
 pub(crate) fn is_other(prefix: &Prefix, name: &str) -> bool {
     let here = prefix.installed(name);
@@ -2632,6 +2801,41 @@ pub(crate) fn partly(done: Vec<String>, what: &'static str, error: Error) -> Err
         what,
         source: Box::new(error),
     }
+}
+
+/// Whether cleaning a package at the version `now` leaves its version `other`, as Homebrew
+/// does: one that was compiled here from the newest sources, which nothing brings back; or,
+/// beside such a one, the last of `others` that was published: they are in their order.
+pub(crate) fn is_left(now: &str, others: &[&str], other: &str) -> bool {
+    let head = |version: &str| version == "HEAD" || version.starts_with("HEAD-");
+    let last = others.iter().rfind(|version| !head(version));
+    match head(now) {
+        true => last == Some(&other),
+        false => head(other),
+    }
+}
+
+/// What a package that was compiled here was compiled with, as its definition says, which
+/// is in it: `depends_on "cmake" => [:build, :test]`.
+fn compiled_with(keg: &Keg) -> Vec<String> {
+    let definition = keg.path.join(".brew").join(format!("{}.rb", keg.name));
+    let text = std::fs::read_to_string(definition).unwrap_or_default();
+    let needs = text.lines().filter_map(|line| {
+        let need = line.trim_start().strip_prefix("depends_on")?.trim_start();
+        let quote = need.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (name, tags) = need[1..].split_once(quote)?;
+        let is_build = tags.contains(":build");
+        is_build.then(|| name.rsplit('/').next().unwrap_or(name).to_owned())
+    });
+    needs.collect()
+}
+
+/// What still needs a version, as its `.keepme` says: paths that are there.
+pub(crate) fn needing(keg: &Keg) -> Vec<String> {
+    let text = std::fs::read_to_string(keg.path.join(".keepme")).unwrap_or_default();
+    let paths = text.lines().map(str::trim).filter(|path| !path.is_empty());
+    let there = paths.filter(|path| Path::new(path).exists());
+    there.map(str::to_owned).collect()
 }
 
 /// A package put in place, and what is known of it to finish its installation.
@@ -2663,6 +2867,12 @@ fn certificates(steps: &[plan::Step], linux: bool) -> Option<(usize, usize)> {
     (linux && openssl > certificates).then_some((certificates, openssl))
 }
 
+/// For the steps of `keg`, as whoever publishes it may do them.
+fn steps_of<'a>(prefix: &'a Prefix, keg: &'a Keg, linux: bool) -> Context<'a> {
+    let tap = keg.receipt().and_then(|receipt| receipt.tap());
+    Context::new(prefix, keg, linux).of_another(tap.is_some_and(|tap| tap != "homebrew/core"))
+}
+
 fn step_note(name: &str, error: &StepError) -> String {
     format!("{error}. `ferro brew postinstall {name}` does it again")
 }
@@ -2692,6 +2902,7 @@ pub(crate) struct Bottles<'a> {
     pub addresses: Addresses,
     /// The system of the catalog.
     pub tag: &'a Tag,
+    pub proofs: Proofs,
 }
 
 /// A compiled package, checked.
@@ -2706,14 +2917,72 @@ pub(crate) struct Archive {
 struct Job<'a> {
     formula: &'a BrewFormula,
     origin: Origin<'a>,
+    /// Homebrew has nothing newer of it, for what FERRO knows.
+    current: bool,
 }
 
 impl Bottles<'_> {
-    /// The compiled package of `formula`: the one of the cache, or downloaded.
+    /// The compiled package of `formula`: the one of the cache, or downloaded; with what there
+    /// is to say of who made it. `current`: it is the one Homebrew has now.
     pub(crate) fn get(
         &self,
         formula: &BrewFormula,
         theirs: Option<&Theirs>,
+        current: bool,
+        tell: &dyn Fn(Step),
+        received: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Archive, Error> {
+        // Read, and not only seen: one that is damaged is downloaded again, as if it were new.
+        let cached = || {
+            let digest = Sha256Hex::parse(digest(formula, theirs)?).ok()?;
+            self.cache?.lookup(&digest)
+        };
+        let bottle = Bottle::of(formula, theirs, self.tag);
+        let Some(mut bottle) = bottle else {
+            return match self.proofs.asks_again() {
+                true => Err(self.proofs.none(&formula.name)),
+                false => self.archive(formula, theirs, cached(), tell, received),
+            };
+        };
+        bottle.current &= current;
+        let cached = cached();
+        if cached.is_some() && !self.proofs.asks_again() {
+            return self.archive(formula, theirs, cached, tell, received);
+        }
+        let urls = match theirs {
+            Some(theirs) => vec![theirs.source.url().to_owned()],
+            None => self.addresses.of(formula, self.tag),
+        };
+        let usual = usual(&urls, self.downloader);
+        // Both at the same time: neither needs the other.
+        std::thread::scope(|scope| {
+            let found = scope.spawn(|| self.proofs.find(&bottle, &urls, self.downloader));
+            let archive = self.archive(formula, theirs, cached, tell, received);
+            let found = found
+                .join()
+                .unwrap_or_else(|_| Found::Unreached("it stopped".to_owned()));
+            let archive = archive?;
+            let settled = self.proofs.settle(&bottle, &found, usual).and_then(|()| {
+                let proofs = &self.proofs;
+                proofs.settle_with_its_tap(&bottle, &found, self.downloader)
+            });
+            match settled {
+                Ok(()) => Ok(archive),
+                Err(error) => {
+                    if archive.downloaded {
+                        let _ = std::fs::remove_file(&archive.path);
+                    }
+                    Err(error)
+                }
+            }
+        })
+    }
+
+    fn archive(
+        &self,
+        formula: &BrewFormula,
+        theirs: Option<&Theirs>,
+        cached: Option<PathBuf>,
         tell: &dyn Fn(Step),
         received: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Archive, Error> {
@@ -2734,7 +3003,6 @@ impl Bottles<'_> {
         }
         let digest = Sha256Hex::parse(digest(formula, theirs).unwrap_or_default())
             .map_err(|_| bottle("its digest cannot be read".to_owned()))?;
-        let cached = self.cache.and_then(|c| c.lookup(&digest));
         let downloaded = cached.is_none();
         let path = match cached {
             Some(path) => {
@@ -2799,7 +3067,7 @@ impl Workshop<'_> {
     ) -> Result<Staged, Error> {
         let formula = job.formula;
         let theirs = job.origin.theirs;
-        let archive = self.bottles.get(formula, theirs, tell, received)?;
+        let archive = (self.bottles).get(formula, theirs, job.current, tell, received)?;
         tell(Step::Extract);
         let place = self.place;
         // In this prefix, and in those FERRO made for its other environments.

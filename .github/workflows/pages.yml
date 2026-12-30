@@ -63,27 +63,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: site
-      # The binaries of the four platforms, built and tested by the CI run that led
-      # here (the last successful one on dev when started by hand).
+      # The binaries of the four platforms, built, tested and signed by the CI run that led
+      # here (the last successful one on dev when started by hand). Nothing is published that
+      # it did not sign, nor anything older than what the site has.
       - name: Binaries of FERRO
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
         working-directory: .
-        run: |
-          set -euo pipefail
-          run="${RUN_ID:-}"
-          if [ -z "$run" ]; then
-            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch dev --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          fi
-          mkdir -p site/dl "$RUNNER_TEMP/binaries"
-          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'ferro-*' --dir "$RUNNER_TEMP/binaries"; then
-            find "$RUNNER_TEMP/binaries" -type f -exec cp {} site/dl/ \;
-            (cd site/dl && for archive in *.tar.gz; do shasum -a 256 -c "$archive.sha256"; done)
-            ls -l site/dl
-          else
-            echo "::warning::No binaries found (CI run ${run:-none}): the site is deployed without them, install.sh will not work until the next deployment."
-          fi
+        run: scripts/binaries.sh site/dl "$RUN_ID"
       # The packages that FERRO compiles (made.yml): those the site has already, and those of
       # the run that started this one. Nothing is published when one of them is missing.
       - name: Packages compiled by FERRO

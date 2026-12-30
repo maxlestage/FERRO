@@ -542,22 +542,22 @@ impl Brewfile {
         all.map(|(_, kind, name)| (kind.to_owned(), name)).collect()
     }
 
-    /// Without what the variables of Homebrew say to leave out: `brew`, `cask`, `tap` and
-    /// `mas`, each with its names.
+    /// Without what the variables of Homebrew say to leave out: each kind with its names.
     pub fn leave_out(&mut self, skipped: impl Fn(&str) -> Option<String>) {
         let names = |kind: &str| -> Vec<String> {
             let names = skipped(&format!("HOMEBREW_BUNDLE_{kind}_SKIP")).unwrap_or_default();
             names.split_whitespace().map(str::to_lowercase).collect()
         };
-        let [brews, casks, taps, mas] = ["BREW", "CASK", "TAP", "MAS"].map(names);
+        let [brews, casks, taps] = ["BREW", "CASK", "TAP"].map(names);
         self.formulas.retain(|e| !brews.contains(&e.name));
         self.casks
             .retain(|e| !casks.contains(&e.token) && !casks.contains(&e.full_name()));
         self.taps.retain(|e| !taps.contains(&e.name));
         let number = |e: &OtherEntry| e.options.get("id").map(Value::to_string);
         self.others.retain(|e| {
-            let named = mas.contains(&e.name.to_lowercase());
-            e.kind != "mas" || !named && !number(e).is_some_and(|id| mas.contains(&id))
+            let left = names(&e.kind.to_uppercase());
+            !left.contains(&e.name.to_lowercase())
+                && !number(e).is_some_and(|id| left.contains(&id))
         });
     }
 }
@@ -724,9 +724,14 @@ fn read(parser: &mut Parser) -> Result<Brewfile, BrewfileError> {
                     brewfile.taps.append(&mut read.taps);
                     brewfile.formulas.append(&mut read.formulas);
                     brewfile.casks.append(&mut read.casks);
-                    // The App Store is on macOS only: as Homebrew, not even said.
-                    read.others
-                        .retain(|other| !(parser.linux && other.kind == "mas"));
+                    // Those that this system never has: as Homebrew, not even said.
+                    let linux = parser.linux;
+                    read.others.retain(|other| match &*other.kind {
+                        "mas" => !linux,
+                        "flatpak" => linux,
+                        "winget" => false,
+                        _ => true,
+                    });
                     brewfile.others.append(&mut read.others);
                 }
             }
@@ -947,7 +952,7 @@ fn split(name: &str) -> Option<(Option<String>, String)> {
 }
 
 /// A text as Ruby reads it back.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -974,6 +979,8 @@ pub struct Dumped<'a> {
     /// What says, above it, what a `brew` or a `cask` is.
     pub describe: &'a dyn Fn(&str, &str) -> Option<String>,
     pub trusted: &'a Trusted,
+    /// The home directory, which has another name on another machine: written `~`.
+    pub home: &'a std::path::Path,
 }
 
 /// What the user lets run among the sources that are not Homebrew's own (`brew trust`): FERRO
@@ -1134,7 +1141,14 @@ pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
                 let key = if key == "languages" { "language" } else { key };
                 let word = key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
                 let key = if word { key.to_owned() } else { quoted(key) };
-                format!("{key}: {}", quoted(value))
+                let below = std::path::Path::new(value).strip_prefix(dumped.home).ok();
+                let below = below.and_then(|below| below.to_str());
+                let value = match below.filter(|_| key.ends_with("dir")) {
+                    Some("") => "~".to_owned(),
+                    Some(below) => format!("~/{below}"),
+                    None => value.clone(),
+                };
+                format!("{key}: {}", quoted(&value))
             })
             .collect();
         if !args.is_empty() {
@@ -1444,6 +1458,7 @@ mas "Xcode", id: 497_799_835
             services: &["zlib".to_owned()],
             describe: &|_, _| None,
             trusted: &nothing,
+            home: std::path::Path::new("/Users/me"),
         };
         let text = dump(&survey, &dumped);
         assert_eq!(

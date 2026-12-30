@@ -345,7 +345,6 @@ pub fn is_command(word: &str) -> bool {
 /// What to say of a command that Homebrew has and FERRO does not; `None` for any other word.
 fn not_here(command: &str) -> Option<&'static str> {
     Some(match command {
-        "verify" => "`ferro verify --deep` compares what is installed with what was signed",
         "completions" => "`ferro completions` prints those of a shell",
         "cat" | "formula" | "log" => {
             "it reads the formulas of Homebrew, programs in Ruby that FERRO does not have: \
@@ -438,12 +437,12 @@ fn bundle_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
         .skip(at)
         .position(|a| a == "exec" || a == "--");
     let end = end.map_or(arguments.len(), |end| at + end);
-    // It never writes down nor removes what others install, and has no file of versions.
+    // It has no file of versions, and nothing of Windows.
     let idle = |option: &str| {
         let what = option.strip_prefix("--no-").unwrap_or_default();
         let what = what.strip_prefix("dump-").unwrap_or(what);
         let what = what.strip_prefix("cleanup-").unwrap_or(what);
-        what == "lock" || ferro_core::homebrew::brewfile::OTHERS.contains(&what)
+        matches!(what, "lock" | "winget")
     };
     let mut kept: Vec<OsString> = arguments.drain(at..end).collect();
     kept.retain(|a| !a.to_str().is_some_and(idle));
@@ -608,6 +607,7 @@ pub fn run(
         BrewCommand::Install {
             packages,
             force,
+            overwrite,
             dry_run,
             last_intel,
             only_dependencies,
@@ -618,6 +618,7 @@ pub fn run(
         } => {
             let options = Asked {
                 force: *force,
+                overwrite: *overwrite,
                 dry_run: *dry_run,
                 only_dependencies: *only_dependencies,
                 as_dependency: *as_dependency,
@@ -632,11 +633,13 @@ pub fn run(
         BrewCommand::Reinstall {
             packages,
             force,
+            overwrite,
             last_intel,
             casks,
         } => {
             let options = Asked {
                 force: *force,
+                overwrite: *overwrite,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -649,6 +652,7 @@ pub fn run(
             packages,
             dry_run,
             force,
+            overwrite,
             greedy,
             only,
             no_quit,
@@ -658,6 +662,7 @@ pub fn run(
                 dry_run: *dry_run,
                 leave_open: *no_quit,
                 force: *force,
+                overwrite: *overwrite,
                 greedy: greedy.into(),
                 ..Asked::of(casks)
             };
@@ -957,6 +962,7 @@ pub fn run(
                 packages: renamed,
                 dry_run: *dry_run,
                 force: false,
+                overwrite: false,
                 greedy: BrewGreedy::default(),
                 only: BrewOnly::default(),
                 no_quit: false,
@@ -1068,6 +1074,24 @@ pub fn run(
             }
             out.json_only(&json!({ "fetched": fetched }));
             out.hint("Kept until `ferro cleanup`: installing them downloads them no more.");
+        }
+        BrewCommand::Verify { packages, deps, .. } => {
+            let made = ferro.brew_attest(packages, *deps, &mut |one| match (
+                &one.attestation,
+                &one.problem,
+            ) {
+                (Some(by), _) => out.done(&one.name, &format!("{}, made by {by}", one.version)),
+                (None, why) => out.warning(&format!(
+                    "{} {} has no attestation that holds: {}",
+                    one.name,
+                    one.version,
+                    why.as_deref().unwrap_or("nobody knows")
+                )),
+            })?;
+            out.json_only(&json!({ "verified": made }));
+            if made.iter().any(|one| one.refused) {
+                return Ok(ExitCode::FAILURE);
+            }
         }
         BrewCommand::Formulae => names(&ferro.brew_index()?.names()?, out),
         BrewCommand::Casks => names(&ferro.brew_index()?.tokens()?, out),
@@ -1326,26 +1350,37 @@ pub fn run(
         }
         BrewCommand::Link {
             packages,
-            force,
+            overwrite,
             dry_run: true,
-        } => brewask::linking(ferro, packages, Some(*force), out)?,
+            ..
+        } => brewask::linking(ferro, packages, Some(*overwrite), out)?,
         BrewCommand::Unlink {
             packages,
             dry_run: true,
         } => brewask::linking(ferro, packages, None, out)?,
         BrewCommand::Link {
-            packages, force, ..
+            packages,
+            overwrite,
+            force,
+            ..
         } => {
+            let mut linked = Vec::new();
+            for name in packages {
+                match ferro.brew_not_linked(name, *force)? {
+                    Some(why) => out.warning(&why),
+                    None => linked.push(name.clone()),
+                }
+            }
             let link = |name: &str| {
                 let others = ferro.brew_unlinked_for(name)?;
-                let linked = ferro.brew_link(name, true, *force);
+                let linked = ferro.brew_link(name, true, *overwrite);
                 if linked.is_ok() {
                     for other in &others {
                         out.done(other, "unlinked");
                     }
                 }
                 if let Err(Error::Homebrew(error)) = &linked
-                    && let (BrewError::Occupied { name, .. }, false) = (&**error, *force)
+                    && let (BrewError::Occupied { name, .. }, false) = (&**error, *overwrite)
                 {
                     out.advise(&format!(
                         "`ferro brew link --overwrite {name}` replaces what is in the way; \
@@ -1354,7 +1389,7 @@ pub fn run(
                 }
                 linked
             };
-            each(packages, link, "linked", out)?;
+            each(&linked, link, "linked", out)?;
         }
         BrewCommand::Unlink { packages, .. } => {
             let unlink = |name: &str| ferro.brew_link(name, false, false);
@@ -1459,7 +1494,7 @@ pub fn run(
             address,
         } => brewtaps::tap(ferro, name, address.as_deref(), out)?,
         BrewCommand::Tap { .. } => names(&ferro.brew_taps()?, out),
-        BrewCommand::Untap { names } => brewtaps::untap(ferro, names, out)?,
+        BrewCommand::Untap { names, force } => brewtaps::untap(ferro, names, *force, out)?,
         BrewCommand::TapInfo { names, .. } => brewtaps::info(ferro, names, out)?,
         BrewCommand::Trust { names, kind } => brewtaps::trust(*kind, names, out)?,
         BrewCommand::Untrust { names, kind } => brewtaps::untrust(ferro, *kind, names, out)?,
@@ -1712,7 +1747,10 @@ pub fn remove(
 /// What was asked with an installation.
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
+    /// An application whose place is taken comes all the same.
     pub force: bool,
+    /// The files in the way of the links of a package leave their place.
+    pub overwrite: bool,
     pub dry_run: bool,
     pub yes: bool,
     /// What Homebrew last compiled for Intel Macs too.
@@ -1766,6 +1804,8 @@ pub struct Agreed {
     pub refused: Vec<String>,
     /// Those whose commands were refused together, each time.
     pub kept_out: Vec<Vec<String>>,
+    /// Those of a Brewfile that could not be installed, and why.
+    pub failed: Vec<BundleGap>,
 }
 
 /// Has accepted, before anything is done, all that has to be: of `packages`, and of the
@@ -2061,7 +2101,7 @@ pub fn install(
             Vec::new()
         } else {
             out.stoppable(step_names(&plan), |out| {
-                ferro.brew_install(&plan, asked.force, out)
+                ferro.brew_install(&plan, asked.overwrite, out)
             })?
         };
         out.unfinished(done.iter().filter(|package| package.unfinished));
@@ -3007,6 +3047,8 @@ pub fn show_info(ferro: &Ferro, info: &BrewInfo, out: &Output) -> Result<(), Err
             row("Installed", &package.keg.version);
             row("In", &package.keg.path.display().to_string());
             row("Kept", &package.others.join(", "));
+            let by = ferro.brew_made_by(&package.keg);
+            row("Made by", &by.map(|by| by.to_string()).unwrap_or_default());
             row("Needed by", &ferro.brew_uses(&package.keg.name)?.join(", "));
             for shadow in ferro.brew_shadows(&package.keg.name)? {
                 row("On the PATH", &format!("{shadow}. {}", instead(&shadow)));
@@ -3192,6 +3234,28 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
         out.done("homebrew", &detail);
         return Ok(ExitCode::SUCCESS);
     };
+    if !setup.services.is_empty() || !setup.staying.is_empty() {
+        for name in &setup.services {
+            out.line(&format!(
+                "The service of {name} stops: once it is there, `ferro brew services start \
+                 {name}` starts it again."
+            ));
+        }
+        if !setup.staying.is_empty() {
+            out.line("What the packages keep stays where it is, for you to copy:");
+            for path in &setup.staying {
+                out.line(&format!("  {}", path.display()));
+            }
+        }
+        // The command is a question already.
+        if setup.command.is_empty() && !yes && !out.ask("Move the packages?") {
+            if out.json {
+                out.json(&json!({ "prefix": setup.prefix, "changed": false }));
+            }
+            out.line("Nothing was changed.");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     if !setup.command.is_empty() {
         let line = setup.command.join(" ");
         out.line(&format!(
@@ -3219,12 +3283,28 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
             setup.moving.join(", ")
         ));
     }
-    let done = ferro.brew_move(&setup.prefix, out)?;
+    let moved = out.stoppable(setup.moving.clone(), |out| {
+        ferro.brew_move(&setup.prefix, out)
+    })?;
     if out.json {
-        out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
+        out.json(&json!({
+            "prefix": setup.prefix,
+            "changed": true,
+            "installed": moved.packages,
+            "casks": moved.casks,
+            "services_stopped": setup.services,
+            "staying": setup.staying,
+            "left": moved.left,
+        }));
         return Ok(ExitCode::SUCCESS);
     }
-    show_done(&done, Mode::Install, NOTHING_NEWER, out);
+    show_done(&moved.packages, Mode::Install, NOTHING_NEWER, out);
+    if !moved.casks.is_empty() {
+        out.done("applications", &moved.casks.join(", "));
+    }
+    for why in &moved.left {
+        out.warning(why);
+    }
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),
@@ -3286,7 +3366,9 @@ fn after_a_bundle(file: &Brewfile, needs: &BundleNeeds) -> Vec<String> {
     let services = services.map(|entry| format!("the service of {}", entry.name));
     let commands = needs.commands.iter();
     let commands = commands.map(|(_, name, command)| format!("the command for {name}: {command}"));
-    services.chain(commands).collect()
+    let others = file.others.iter();
+    let others = others.map(|other| format!("{} {}", other.kind, other.name));
+    services.chain(commands).chain(others).collect()
 }
 
 /// Runs a command once `line`, that shows it, is written; what cannot be shown is not run.
@@ -3390,8 +3472,13 @@ pub fn bundle_check(
 ) -> Result<ExitCode, Error> {
     let needs = ferro.brew_bundle_needs(file, upgrade)?;
     if out.json && said {
-        out.json(&json!({ "satisfied": needs.gaps.is_empty(), "missing": needs.gaps }));
+        out.json(&json!({
+            "satisfied": needs.gaps.is_empty(),
+            "missing": needs.gaps,
+            "skipped": needs.skipped,
+        }));
     } else if said {
+        show_skipped(&needs.skipped, out);
         show_gaps(&needs.gaps, out);
         if needs.gaps.is_empty() {
             out.line("Everything the Brewfile lists is there.");
@@ -3404,11 +3491,12 @@ pub fn bundle_check(
     })
 }
 
-/// Installs, or brings up to date, what a Brewfile lists.
+/// Installs, or brings up to date, what a Brewfile lists. `newer`: what other programs
+/// installed is brought up to date too.
 pub fn bundle_install(
     ferro: &mut Ferro,
-    (path, file): (&std::path::Path, &Brewfile),
-    upgrade: &dyn Fn(&str) -> bool,
+    file: &Brewfile,
+    (upgrade, newer): (&dyn Fn(&str) -> bool, bool),
     yes: bool,
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
@@ -3426,17 +3514,20 @@ pub fn bundle_install(
         .commands
         .iter()
         .map(|(line, package, command)| {
-            yes || out.can_ask() && !agreed.refused.contains(package) && {
-                out.line(&format!(
-                    "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
-                ));
-                out.ask("Run it?")
-            }
+            yes || out.can_ask()
+                && !agreed.refused.contains(package)
+                && !agreed.has_failed(package)
+                && {
+                    out.line(&format!(
+                        "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
+                    ));
+                    out.ask("Run it?")
+                }
         })
         .collect();
     let plan = ferro.brew_bundle_plan(file, &needs)?;
     show_plan(ferro, &plan, None, out)?;
-    out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
+    out.then(needs.casks.iter().map(|cask| cask.name.clone()).collect());
     out.last(after_a_bundle(file, &needs));
     let done = out.stoppable(step_names(&plan), |out| {
         ferro.brew_install(&plan, false, out)
@@ -3449,11 +3540,14 @@ pub fn bundle_install(
     out.go_on()?;
     out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
-    let said = ferro.brew_bundle_settle(path, file, &changed)?;
+    let (said, unsettled) = ferro.brew_bundle_settle(file, &changed)?;
     for line in &said {
         out.note(&format!("  {line}"));
     }
+    show_skipped(&needs.skipped, out);
     let mut left = needs.gaps;
+    // Looked at again, now that what installs them may be here.
+    left.retain(|gap| !file.others.iter().any(|other| other.line == gap.line));
     left.retain(|gap| {
         !gap.possible
             || agreed
@@ -3461,9 +3555,11 @@ pub fn bundle_install(
                 .iter()
                 .any(|name| gap.what.starts_with(&format!("{name} ")))
     });
+    left.extend(unsettled);
+    left.extend(agreed.failed.iter().cloned());
     for ((line, package, command), run) in needs.commands.iter().zip(run) {
         out.line(&format!("For {package}: {command}"));
-        if !run || agreed.refused.contains(package) {
+        if !run || agreed.refused.contains(package) || agreed.has_failed(package) {
             out.line("It was not run.");
             left.push(BundleGap {
                 line: *line,
@@ -3485,9 +3581,12 @@ pub fn bundle_install(
             });
         }
     }
+    let others = others_of_a_bundle(ferro, file, newer, &mut left, out)?;
+    left.sort_by_key(|gap| gap.line);
     if out.json {
         out.json(&json!({
-            "installed": done, "casks": casks, "settled": said, "left": left,
+            "installed": done, "casks": casks, "settled": said, "others": others, "left": left,
+            "skipped": needs.skipped,
         }));
     } else {
         show_gaps(&left, out);
@@ -3500,6 +3599,43 @@ pub fn bundle_install(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Has the other programs install what `file` lists of theirs. What they could not goes to
+/// `left`.
+fn others_of_a_bundle(
+    ferro: &Ferro,
+    file: &Brewfile,
+    newer: bool,
+    left: &mut Vec<BundleGap>,
+    out: &mut Output,
+) -> Result<Vec<Value>, Error> {
+    if file.others.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (steps, gaps) = ferro.brew_bundle_others(file, newer)?;
+    left.extend(gaps);
+    let mut done = Vec::new();
+    for step in steps {
+        out.go_on()?;
+        out.line(&format!("Line {}: {}", step.line, step.typed()));
+        if step.run(out.json) {
+            done.push(json!({ "kind": step.kind, "name": step.name }));
+        } else {
+            left.push(BundleGap {
+                line: step.line,
+                what: format!(
+                    "{} {}: this command failed: {}",
+                    step.kind,
+                    step.name,
+                    step.typed()
+                ),
+                possible: false,
+            });
+        }
+    }
+    done.dedup();
+    Ok(done)
 }
 
 /// The same for a Brewfile. Refused, what works where the packages are is installed, and the
@@ -3535,6 +3671,12 @@ fn bundle_in_its_place(
         let _ = setup(ferro, false, out)?;
     }
     Ok(())
+}
+
+fn show_skipped(skipped: &[BundleGap], out: &Output) {
+    for one in skipped {
+        out.line(&format!("  line {}: {}: left out", one.line, one.what));
+    }
 }
 
 fn show_gaps(gaps: &[BundleGap], out: &Output) {
@@ -3736,5 +3878,24 @@ mod tests {
         );
         assert_eq!(read("ferro install --prefix"), "ferro install --prefix");
         assert_eq!(read("ferro brew"), "ferro brew");
+    }
+
+    #[test]
+    fn the_other_names_of_the_subcommands_of_services_are_known() {
+        use clap::Parser;
+        // The aliases of services/subcommand/*.rb.
+        let words =
+            "launch load s l relaunch reload r unload terminate term t u k i clean cl rm ls";
+        let refused: Vec<&str> = words
+            .split(' ')
+            .filter(|word| {
+                let bare = matches!(*word, "clean" | "cl" | "rm" | "ls");
+                let mut line = vec!["ferro", "brew", "services", word];
+                line.extend((!bare).then_some("jq"));
+                let words = as_ferro(line.into_iter().map(Into::into));
+                crate::args::Cli::try_parse_from(words).is_err()
+            })
+            .collect();
+        assert_eq!(refused, [""; 0]);
     }
 }

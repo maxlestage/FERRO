@@ -99,7 +99,7 @@ pub fn config(ferro: &Ferro, out: &Output) {
             "set".to_owned()
         } else if name == "HOMEBREW_CASK_OPTS" {
             // The words of it, as Ruby writes a list.
-            let words: Vec<&str> = value.split_whitespace().collect();
+            let words = ferro_core::homebrew::settings::shell_words(value);
             let words = serde_json::json!(words).to_string();
             words.replace("\",\"", "\", \"")
         } else {

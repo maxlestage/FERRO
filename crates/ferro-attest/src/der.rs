@@ -99,6 +99,22 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The encoding of an element.
+pub fn element(tag: u8, value: &[u8]) -> Vec<u8> {
+    let mut raw = vec![tag];
+    match value.len() {
+        short @ 0..0x80 => raw.push(short as u8),
+        long => {
+            let bytes = long.to_be_bytes();
+            let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+            raw.push(0x80 | (bytes.len() - zeros) as u8);
+            raw.extend_from_slice(&bytes[zeros..]);
+        }
+    }
+    raw.extend_from_slice(value);
+    raw
+}
+
 /// An object identifier, written with dots (`1.2.840.10045.4.3.2`).
 pub fn oid(value: &[u8]) -> Result<String, AttestError> {
     let Some((&first, rest)) = value.split_first() else {
@@ -130,21 +146,19 @@ pub fn time(element: Element<'_>) -> Result<i64, AttestError> {
     let text = text
         .strip_suffix('Z')
         .ok_or_else(|| bad(format!("time `{text}` is not in UTC")))?;
-    let (year, rest) = match element.tag {
-        UTC_TIME => {
-            let year: i64 = number(&text[..2.min(text.len())])?;
-            (
-                if year < 50 { 2000 + year } else { 1900 + year },
-                &text[2..],
-            )
-        }
-        GENERALIZED_TIME => (number(&text[..4.min(text.len())])?, &text[4..]),
+    let digits = match element.tag {
+        UTC_TIME => 2,
+        GENERALIZED_TIME => 4,
         _ => return Err(bad("expected a time".to_owned())),
     };
-    if rest.len() < 10 {
-        return Err(bad(format!("time `{text}` is too short")));
-    }
-    let field = |range: std::ops::Range<usize>| number(&rest[range]);
+    let short = || bad(format!("time `{text}` cannot be read"));
+    let (year, rest) = text.split_at_checked(digits).ok_or_else(short)?;
+    let year = match (digits, number(year)?) {
+        (2, year @ ..50) => 2000 + year,
+        (2, year) => 1900 + year,
+        (_, year) => year,
+    };
+    let field = |range: std::ops::Range<usize>| number(rest.get(range).ok_or_else(short)?);
     Ok(unix(
         year,
         field(0..2)?,
@@ -216,6 +230,34 @@ mod tests {
         };
         assert_eq!(time(utc).unwrap(), 1_728_923_025);
         assert!(rfc3339("2021-01-12 11:53:27").is_err());
+    }
+
+    #[test]
+    fn a_time_that_is_none_is_refused() {
+        let read = |tag: u8, value: &[u8]| {
+            time(Element {
+                tag,
+                value,
+                raw: b"",
+            })
+        };
+        for value in [
+            "Z",
+            "5Z",
+            "20Z",
+            "a\u{e9}Z",
+            "2410141623\u{e9}Z",
+            "24101416Z",
+            "",
+        ] {
+            assert!(read(UTC_TIME, value.as_bytes()).is_err(), "{value}");
+            assert!(read(GENERALIZED_TIME, value.as_bytes()).is_err(), "{value}");
+        }
+        assert_eq!(
+            read(GENERALIZED_TIME, b"20241014162345Z").unwrap(),
+            1_728_923_025
+        );
+        assert_eq!(read(UTC_TIME, b"700101000000Z").unwrap(), 0);
     }
 
     #[test]

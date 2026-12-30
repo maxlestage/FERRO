@@ -9,7 +9,8 @@ use ferro_core::homebrew::BrewError;
 use ferro_core::homebrew::survey::Tap;
 use serde_json::{Value, json};
 
-use crate::args::TrustKind;
+use crate::args::{BrewKind, TrustKind};
+use crate::brew::{Removal, agree_removal, remove};
 use crate::output::Output;
 
 type Error = ferro_core::Error;
@@ -65,8 +66,8 @@ pub fn tap(
     Ok(())
 }
 
-/// `brew untap <names>`.
-pub fn untap(ferro: &mut Ferro, names: &[String], out: &Output) -> Result<(), Error> {
+/// `brew untap <names>`. `force`: what came from them is uninstalled first.
+pub fn untap(ferro: &mut Ferro, names: &[String], force: bool, out: &Output) -> Result<(), Error> {
     for name in names {
         let (user, repo) = parts(name)?;
         let short = format!("{user}/{repo}");
@@ -75,6 +76,19 @@ pub fn untap(ferro: &mut Ferro, names: &[String], out: &Output) -> Result<(), Er
             return Err(refused(format!(
                 "{short} is one of the Homebrew that is here: FERRO does not remove its files"
             )));
+        }
+        if force && ferro.brew_tap_is_added(&short) {
+            let packages = ferro.brew_tap_installed(&short)?;
+            let kind = BrewKind::default();
+            let removal = Removal {
+                yes: true,
+                ..Removal::default()
+            };
+            if !packages.is_empty()
+                && let Some(accepted) = agree_removal(ferro, &packages, &kind, removal, out)?
+            {
+                remove(ferro, &packages, &kind, removal, accepted, out)?;
+            }
         }
         ferro.brew_tap_drop(&short)?;
         out.line(&format!("{short} is taken away"));

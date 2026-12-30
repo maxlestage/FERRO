@@ -340,7 +340,7 @@ fn an_unknown_authority_is_not_checked_rather_than_refused() {
     let sigstore = TrustRoot::sigstore();
     let trust = TrustRoot {
         authorities: Vec::new(),
-        logs: sigstore.logs,
+        ..sigstore
     };
     let bundles = parse(PYPI).unwrap();
     let error = verify(&bundles[0], &pypi(), &trust).unwrap_err();
@@ -348,4 +348,60 @@ fn an_unknown_authority_is_not_checked_rather_than_refused() {
         matches!(&error, AttestError::Unsupported(problem) if problem.contains("sigstore.dev, sigstore-intermediate")),
         "{error}"
     );
+}
+
+#[test]
+fn a_certificate_has_to_be_in_a_public_log() {
+    let bundles = parse(PYPI).unwrap();
+    let judged = |trust: TrustRoot| verify(&bundles[0], &pypi(), &trust);
+    judged(TrustRoot::sigstore()).unwrap();
+    // One that came later is not a forgery, whichever kind of log it is.
+    let mut trust = TrustRoot::sigstore();
+    trust.certificate_logs.truncate(1);
+    let error = judged(trust);
+    assert!(
+        matches!(error, Err(AttestError::Unsupported(_))),
+        "{error:?}"
+    );
+    let error = judged(TrustRoot {
+        logs: Vec::new(),
+        ..TrustRoot::sigstore()
+    });
+    assert!(
+        matches!(error, Err(AttestError::Unsupported(_))),
+        "{error:?}"
+    );
+    // Another key under the same name did not sign, nor one that was not valid then.
+    let mut trust = TrustRoot::sigstore();
+    let other = trust.certificate_logs[0].key.clone();
+    trust.certificate_logs[1].key = other;
+    let error = judged(trust);
+    assert!(matches!(error, Err(AttestError::Invalid(_))), "{error:?}");
+    let mut trust = TrustRoot::sigstore();
+    trust.certificate_logs[1].until = Some(trust.certificate_logs[1].from + 1);
+    let error = judged(trust);
+    assert!(matches!(error, Err(AttestError::Invalid(_))), "{error:?}");
+
+    // The timestamps cover all of the certificate, and are for the one who issued it.
+    let genuine = Certificate::parse(bundles[0].certificate.as_ref().unwrap()).unwrap();
+    let trust = TrustRoot::sigstore();
+    let logs = &trust.certificate_logs;
+    let issuers = trust.authorities.iter().flat_map(|a| &a.certificates);
+    let (signed, others): (Vec<_>, Vec<_>) = issuers.partition(|issuer| genuine.signed_by(issuer));
+    sct::written(&genuine, signed[0], logs).unwrap();
+    assert!(sct::written(&genuine, others[0], logs).is_err());
+    let timestamps = genuine.timestamps().unwrap().unwrap();
+    assert!(timestamps.body.len() < genuine.der.len());
+    // An authority of the root has none: it is not one that signs.
+    let error = sct::written(signed[0], signed[0], logs).unwrap_err();
+    assert!(matches!(error, AttestError::Invalid(_)), "{error}");
+}
+
+#[test]
+fn lengths_are_written_as_they_are_read() {
+    for length in [0, 1, 0x7f, 0x80, 0xff, 0x100, 0x1_0000] {
+        let raw = der::element(der::OCTET_STRING, &vec![7; length]);
+        let read = der::Reader::new(&raw).take("it").unwrap();
+        assert_eq!((read.value.len(), read.raw.len()), (length, raw.len()));
+    }
 }

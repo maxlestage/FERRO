@@ -269,7 +269,13 @@ pub(super) fn foresee(
 ) {
     // More than one reads, of a package that has thousands.
     const MANY: usize = 12;
-    let later = |seen: &mut Foreseen, call: Call| seen.later.push(call.root(true).typed());
+    let later = |seen: &mut Foreseen, call: Call| {
+        let call = call.root(true).typed();
+        // `uninstall` and `zap` can say the same.
+        if !seen.later.contains(&call) {
+            seen.later.push(call);
+        }
+    };
     let delete = |seen: &mut Foreseen, path: &Path| {
         if is_out_of_reach(path) {
             later(seen, remove(path));
@@ -354,6 +360,9 @@ pub(super) fn foresee(
                                 ),
                             ),
                         };
+                        if seen.later.contains(&shown) {
+                            continue;
+                        }
                         seen.later.push(shown.clone());
                         seen.given.push(Given {
                             shown,
@@ -447,11 +456,13 @@ fn package(context: &Context<'_>, id: &str) -> Result<Vec<(Call, bool)>, BrewErr
 }
 
 impl Work<'_> {
-    /// Does what a stanza says, up to what cannot be undone.
+    /// Does what a stanza says, up to what cannot be undone. `zap`: it is about what the
+    /// user did with the application, which goes to the trash.
     pub(super) fn directives(
         &mut self,
         value: &Value,
         artifacts: &[Artifact<'_>],
+        zap: bool,
     ) -> Result<(), BrewError> {
         // An application that is named here too is taken away with the rest, through the
         // journal, and not once the next one is in its place.
@@ -520,7 +531,10 @@ impl Work<'_> {
                     let mut paths = self.paths(&words().collect::<Vec<_>>());
                     paths.retain(|path| !own(path));
                     for path in paths {
-                        self.delete(&path)?;
+                        match zap && !is_out_of_reach(&path) {
+                            true => self.trash.push(path),
+                            false => self.delete(&path)?,
+                        }
                     }
                 }
                 _ => {}
@@ -537,6 +551,8 @@ impl Work<'_> {
                 .remove(&path)
                 .map_err(failed("remove", &path))?;
         }
+        let known = |path: &PathBuf| self.trash.contains(path);
+        trash.retain(|path| !known(path));
         self.trash.extend(trash);
         let directories = values(value, "rmdir").into_iter().flat_map(texts);
         self.empty.extend(directories.map(str::to_owned));
@@ -737,7 +753,15 @@ impl Work<'_> {
     /// Something to do as the administrator, when all the rest is done. `quiet`: that
     /// it fails says nothing.
     pub(super) fn later(&mut self, call: Call, quiet: bool) {
-        self.later.push((call.root(true), quiet));
+        let later = (call.root(true), quiet);
+        // Two packages can share a directory: it is empty once both are gone.
+        if removes_empty(&later.0) {
+            self.later.retain(|other| *other != later);
+        }
+        // `uninstall` and `zap` can say the same.
+        if !self.later.contains(&later) {
+            self.later.push(later);
+        }
     }
 
     fn delete(&mut self, path: &Path) -> Result<(), BrewError> {
@@ -779,7 +803,8 @@ impl Work<'_> {
 
     /// Has the password asked while everything can still be as it was.
     pub(super) fn authorize(&self) -> Result<(), BrewError> {
-        if !self.context.administrator || self.later.iter().all(|(_, quiet)| *quiet) {
+        let mut all = self.older.iter().chain(&self.later);
+        if !self.context.administrator || all.all(|(_, quiet)| *quiet) {
             return Ok(());
         }
         let nothing = Call::new("/usr/bin/true").root(true);
@@ -792,12 +817,23 @@ impl Work<'_> {
         places.any(|place| target.starts_with(place))
     }
 
+    /// The same, for the new version to be put at `target`. Without the administrator, what
+    /// only it can remove elsewhere is left for the user to type.
+    pub(super) fn make_room(&mut self, target: &Path) -> Result<(), BrewError> {
+        let leaving = self.leaving.iter().any(|place| target.starts_with(place));
+        if self.context.administrator || self.older.is_empty() || leaving {
+            return self.settle();
+        }
+        self.throw_away_now();
+        Ok(())
+    }
+
     /// Removes the older version up to its end, as Homebrew does, before the new one
     /// has a program put its files in the same places. There is no way back from it, but
     /// for the links.
     pub(super) fn settle(&mut self) -> Result<(), BrewError> {
-        if !self.context.administrator && !self.later.is_empty() {
-            let commands = std::mem::take(&mut self.later);
+        if !self.context.administrator && !self.older.is_empty() {
+            let commands = std::mem::take(&mut self.older);
             return Err(BrewError::NeedsRoot {
                 reason: format!(
                     "the older version of {} has files that only an administrator can remove",
@@ -807,7 +843,7 @@ impl Work<'_> {
             });
         }
         self.authorize()?;
-        for (call, quiet) in std::mem::take(&mut self.later) {
+        for (call, quiet) in std::mem::take(&mut self.older) {
             let link = call
                 .args
                 .last()
@@ -842,32 +878,70 @@ impl Work<'_> {
         }
         self.leaving.clear();
         self.unlinked.clear();
+        self.throw_away_now();
+        Ok(())
+    }
+
+    /// As at the end, while the rest can still fail.
+    fn throw_away_now(&mut self) {
         for path in self.throw_away() {
             self.stays
                 .push(format!("{} was removed already", path.display()));
         }
-        Ok(())
+    }
+
+    /// What the older version left for the end comes before what the new one does.
+    pub(super) fn older_first(&mut self) {
+        let newer = std::mem::replace(&mut self.later, std::mem::take(&mut self.older));
+        for (call, quiet) in newer {
+            self.later(call, quiet);
+        }
+    }
+
+    /// Writes what is left to do once there is no way back, for an interruption to be told
+    /// of it: nothing else would know it, for a cask that is gone. See [`left`].
+    pub(super) fn write_left(&self) -> Result<(), BrewError> {
+        let calls = self.later.iter().filter(|(_, quiet)| !quiet);
+        let calls = calls.map(|(call, _)| call.typed());
+        let left = Left {
+            commands: self.untold.iter().cloned().chain(calls).collect(),
+            trash: self.trash.clone(),
+        };
+        let path = self.aside.join(LEFT);
+        if left.commands.is_empty() && left.trash.is_empty() {
+            return remove_any(&path).map_err(failed("remove", &path));
+        }
+        let text = serde_json::to_vec(&left).unwrap_or_default();
+        crate::fs::write_atomically(&path, &text)
     }
 
     /// What is done once there is no way back: what needs the administrator, then the
     /// files of the user go to the trash and empty directories go away. Returns the
     /// commands left for the user to type.
     pub(super) fn finish(&mut self) -> Vec<String> {
-        let mut left = std::mem::take(&mut self.untold);
-        for (call, quiet) in std::mem::take(&mut self.later) {
+        loop {
+            // What is not done yet is in it, and what the user is to type: an interruption is
+            // told what is left.
+            if let Err(error) = self.write_left() {
+                tracing::warn!("{error}");
+            }
+            if self.later.is_empty() {
+                break;
+            }
+            let (call, quiet) = self.later.remove(0);
             if !self.context.administrator {
-                left.push(call.typed());
+                self.untold.push(call.typed());
                 continue;
             }
             if let Err(error) = self.context.must(&call)
                 && !quiet
             {
                 self.notes.push(error.to_string());
-                left.push(call.typed());
+                self.untold.push(call.typed());
             }
         }
         self.throw_away();
-        left
+        std::mem::take(&mut self.untold)
     }
 
     /// Returns what went away.
@@ -878,6 +952,10 @@ impl Work<'_> {
                 continue;
             }
             if trash(self.context, &path) {
+                if self.context.zap {
+                    let note = format!("{} is in the trash", path.display());
+                    self.notes.push(note);
+                }
                 gone.push(path);
             } else {
                 self.notes
@@ -895,9 +973,43 @@ impl Work<'_> {
 
 const RM: &str = "/bin/rm";
 
+/// In the directory of an operation: see [`Work::write_left`].
+const LEFT: &str = "left.json";
+
+/// What is left to do of an operation that cannot be undone any more.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Left {
+    commands: Vec<String>,
+    trash: Vec<PathBuf>,
+}
+
+/// What the operation of `directory` had left to do when it was interrupted, for the user.
+pub(crate) fn left(directory: &Path) -> Vec<String> {
+    let Ok(text) = fs::read(directory.join(LEFT)) else {
+        return Vec::new();
+    };
+    let left: Left = serde_json::from_slice(&text).unwrap_or_default();
+    let mut notes = Vec::new();
+    if !left.commands.is_empty() {
+        notes.push(format!(
+            "it was not finished. To type yourself, as the administrator, what is not done \
+             yet:\n    {}",
+            left.commands.join("\n    ")
+        ));
+    }
+    let paths = left.trash.iter().filter(|path| present(path));
+    notes.extend(paths.map(|path| format!("{} was not put in the trash", path.display())));
+    notes
+}
+
 /// Whether a command removes files, or the empty directories of a package.
 fn removes(call: &Call) -> bool {
     call.program == Path::new(RM) || call.program == Path::new("/usr/bin/xargs")
+}
+
+/// Whether a command only removes directories, and those that are empty.
+fn removes_empty(call: &Call) -> bool {
+    call.program == Path::new("/usr/bin/xargs") && call.args.iter().any(|arg| arg == "/bin/rmdir")
 }
 
 pub(super) fn remove(path: &Path) -> Call {
@@ -933,20 +1045,6 @@ pub(super) fn paths(context: &Context<'_>, pattern: &str) -> Attempt<(Vec<PathBu
     Ok(found
         .into_iter()
         .partition(|path| !context.protected(path) && !shared(path)))
-}
-
-/// What the `zap` of a cask would put in the trash: what the user did with it.
-pub(super) fn zapped(context: &Context<'_>, value: &Value) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = ["trash", "delete"]
-        .iter()
-        .flat_map(|directive| values(value, directive))
-        .flat_map(texts)
-        .filter_map(|pattern| paths(context, pattern).ok())
-        .flat_map(|(paths, _)| paths)
-        .collect();
-    found.sort();
-    found.dedup();
-    found
 }
 
 /// Whether `path` is one of the directories of the system, however it is written: a Mac
@@ -1063,7 +1161,7 @@ fn remove_empty(path: &Path) -> bool {
 }
 
 /// The text after `key` in a property list, as macOS writes it.
-pub(super) fn plist_string(text: &str, key: &str) -> Option<String> {
+pub(crate) fn plist_string(text: &str, key: &str) -> Option<String> {
     plist_strings(text, key).into_iter().next()
 }
 

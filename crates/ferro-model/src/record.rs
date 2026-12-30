@@ -117,6 +117,9 @@ pub struct PackageState {
     /// The keys that signed the formula, as they were recorded with the package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<String>,
+    /// It was built from source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built: bool,
 }
 
 /// What an operation changed, kept so that it can be undone: the package it

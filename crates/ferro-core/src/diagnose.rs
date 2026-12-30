@@ -166,19 +166,29 @@ impl Ferro {
                 let package = self.db.installed(&q.name).ok().flatten();
                 package.is_none_or(|package| self.withdrawal_of(&package).is_none())
             });
+            let (mut held, mut loose) = (Vec::new(), Vec::new());
+            for q in &quarantined {
+                let (links, files) = self.still_runs(q);
+                match links.is_empty() && files.is_empty() {
+                    true => held.push(format!("{} ({})", q.name, q.reason)),
+                    false => loose.push(format!(
+                        "{} ({}; `ferro quarantine {}` ends what was begun)",
+                        q.name, q.reason, q.name
+                    )),
+                }
+            }
+            let mut said = Vec::new();
+            if !loose.is_empty() {
+                said.push(format!(
+                    "in quarantine, and can still be run: {}",
+                    loose.join(", ")
+                ));
+            }
+            if !held.is_empty() {
+                said.push(format!("kept from running: {}", held.join(", ")));
+            }
             checks.push(
-                Check::new(
-                    "quarantine",
-                    Status::Warning,
-                    format!(
-                        "kept from running: {}",
-                        quarantined
-                            .iter()
-                            .map(|q| format!("{} ({})", q.name, q.reason))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                )
+                Check::new("quarantine", Status::Warning, said.join("; "))
                 // One that was withdrawn is not installed again.
                 .advising(match again {
                     true => "`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`",
@@ -477,13 +487,6 @@ impl Ferro {
             }
         }
         let manager = self.service_manager();
-        let profiles: Vec<String> = std::fs::read_dir(self.paths.envs())
-            .map(|d| {
-                d.flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
         if let Some(directory) = manager.file("x").parent()
             && let Ok(entries) = std::fs::read_dir(directory)
         {
@@ -500,14 +503,19 @@ impl Ferro {
                 // profile, never another profile's in the default one.
                 let package = match (&self.paths.profile, package) {
                     (Some(profile), Some(p)) => p.strip_prefix(&format!("{profile}-")),
-                    (None, Some(p)) if profiles.iter().any(|q| p.starts_with(&format!("{q}-"))) => {
-                        None
-                    }
                     (None, p) => p,
                     (Some(_), None) => None,
                 };
+                // Another FERRO of this user has its services there too, with the same names.
+                let is_ours = || {
+                    let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+                    let from = |directory: &Path| manager.starts_from(&text, directory);
+                    from(&self.paths.root)
+                        && (self.paths.profile.is_some() || !from(&self.paths.envs()))
+                };
                 if let Some(package) = package
                     && !names.contains(package)
+                    && is_ours()
                 {
                     leftovers.push(entry.path());
                 }
@@ -679,8 +687,12 @@ impl Ferro {
             }
             Fix::Permissions(paths) => {
                 use std::os::unix::fs::PermissionsExt;
+                self.lock()?;
                 for path in paths {
-                    let meta = std::fs::symlink_metadata(path).map_err(|e| io("read", path, e))?;
+                    let meta = match std::fs::symlink_metadata(path) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        meta => meta.map_err(|e| io("read", path, e))?,
+                    };
                     let mode = meta.permissions().mode() & !0o022 & !0o6000;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
                         .map_err(|e| io("change the permissions of", path, e))?;
@@ -688,6 +700,9 @@ impl Ferro {
                 Ok(format!("{} file(s) corrected", paths.len()))
             }
             Fix::Remove(paths) => {
+                // What another FERRO is installing is not in the database yet: once it is done,
+                // it is.
+                self.lock()?;
                 for path in paths {
                     // Only what FERRO owns: its packages, its service files.
                     let ours = path.starts_with(self.paths.packages())
@@ -704,7 +719,10 @@ impl Ferro {
                     } else {
                         std::fs::remove_file(path)
                     };
-                    removed.map_err(|e| io("remove", path, e))?;
+                    match removed {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        removed => removed.map_err(|e| io("remove", path, e))?,
+                    }
                     // The directory of the package, once it holds no version.
                     if let Some(parent) = path.parent()
                         && parent != self.paths.packages()

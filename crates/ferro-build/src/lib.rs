@@ -897,14 +897,7 @@ pub fn run(
         settings: &settings,
         downloads,
     };
-    runner.check_tool(system)?;
-    let mut record = runner.record(system);
-    if uses_cargo || build.command.is_some() {
-        record.settings.clone_from(&settings.names);
-    }
-    for tool in &record.tools {
-        let _ = writeln!(log, "# {}: {}", tool.name, tool.version);
-    }
+    runner.check_tool(system, steps.iter().any(|step| step.network))?;
     for (what, names) in [
         (
             "settings of Cargo given",
@@ -966,10 +959,28 @@ pub fn run(
             );
         }
     }
-    let result = runner.run(steps, &mut log);
-    let _ = remove_tree(&options.temp);
+    // What the source chooses answers for the tools (`rust-toolchain.toml`), and can leave
+    // something behind for the next one: nothing that has the network comes after it.
+    let online = steps.iter().take_while(|step| step.network).count();
+    let (online, offline) = steps.split_at(online);
+    let fetched = runner.run(online, &mut log);
+    let finished = |result: Result<(), BuildError>| {
+        let _ = remove_tree(&options.temp);
+        result
+    };
+    if fetched.is_err() {
+        finished(fetched)?;
+    }
+    let mut record = runner.record(system);
+    if uses_cargo || build.command.is_some() {
+        record.settings.clone_from(&settings.names);
+    }
+    for tool in &record.tools {
+        let _ = writeln!(log, "# {}: {}", tool.name, tool.version);
+    }
+    finished(runner.run(offline, &mut log))?;
     record.finished_at = now();
-    result.map(|()| record)
+    Ok(record)
 }
 
 /// Writes the settings of Cargo of the user in the Cargo cache of a build: the file, or
@@ -1115,7 +1126,9 @@ impl Runner<'_> {
 
     /// Whether the tool of the build system runs here, when it is in the home of the user
     /// with files the build does not see. Another one says itself what it lacks.
-    fn check_tool(&self, system: System) -> Result<(), BuildError> {
+    ///
+    /// Asked where it runs next: `online`, outside of the source, which must not choose it.
+    fn check_tool(&self, system: System, online: bool) -> Result<(), BuildError> {
         let Some((tool, flag)) = system.tool() else {
             return Ok(());
         };
@@ -1124,7 +1137,11 @@ impl Runner<'_> {
         if missing.is_empty() {
             return Ok(());
         }
-        let output = self.command(&Step::new(tool, &[flag])).output();
+        let step = Step {
+            network: online,
+            ..Step::new(tool, &[flag])
+        };
+        let output = self.command(&step).output();
         let output = output.map_err(|e| io("run", Path::new(tool), e))?;
         if output.status.success() {
             return Ok(());
@@ -1322,7 +1339,8 @@ pub fn collect(
         if !path.starts_with(&root) || !path.is_file() {
             return Err(missing());
         }
-        let name = path.file_name().ok_or_else(missing)?;
+        // The one it is asked by: a link leads to a file that may have another.
+        let name = Path::new(artifact).file_name().ok_or_else(missing)?;
         let target = destination.join(name);
         fs::copy(&path, &target).map_err(|e| io("copy", &target, e))?;
         let executable = path
@@ -1385,6 +1403,9 @@ pub fn is_inside(path: &str) -> bool {
             .components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
+
+#[cfg(test)]
+mod chosen;
 
 #[cfg(test)]
 mod tests {

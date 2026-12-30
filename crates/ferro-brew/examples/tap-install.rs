@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ferro_brew::elsewhere::{Item, System, read};
-use ferro_brew::{Prefix, Tag};
+use ferro_brew::{Prefix, Tag, steps};
 use serde_json::json;
 
 fn main() -> ExitCode {
@@ -50,11 +50,18 @@ fn main() -> ExitCode {
         };
         let name = Path::new(&file).file_stem().and_then(|name| name.to_str());
         let mut said = match read(name.unwrap_or_default(), &text, &system) {
-            Ok(Item::Package(package)) => json!({
-                "package": package.formula.version,
-                "url": package.source.url(),
-                "notes": package.notes,
-            }),
+            Ok(Item::Package(package)) => {
+                let keg = prefix.keg(&package.formula.name, &package.formula.version);
+                let context = steps::Context::new(&prefix, &keg, tag.is_linux());
+                match steps::check_another(&context, &package.formula.steps) {
+                    Ok(()) => json!({
+                        "package": package.formula.version,
+                        "url": package.source.url(),
+                        "notes": package.notes,
+                    }),
+                    Err(why) => json!({ "refused": why.to_string() }),
+                }
+            }
             Ok(Item::Application(cask)) => json!({
                 "application": cask.version,
                 "url": cask.urls,

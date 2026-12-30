@@ -6,6 +6,7 @@ mod attest;
 mod audit;
 mod brew;
 mod brewaccess;
+mod brewattest;
 mod brewback;
 mod brewbundle;
 mod brewcache;
@@ -17,6 +18,7 @@ mod brewlinkage;
 mod brewnear;
 mod brewneeds;
 mod brewnews;
+mod brewothers;
 mod brewpath;
 mod brewproof;
 mod brewsettings;
@@ -88,15 +90,16 @@ pub use brewaccess::BrewAccess;
 pub use brewback::{
     BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewState, BrewUndo, Further,
 };
-pub use brewbundle::{BundleDump, BundleGap, BundleNeeds};
+pub use brewbundle::{BundleCask, BundleDump, BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };
-pub use brewfetch::BrewFetched;
+pub use brewfetch::{BrewFetched, BrewMade};
 pub use brewlast::{LastIntel, last_intel_told, lasts};
 pub use brewnear::Near;
 pub use brewneeds::{Among, BrewNeeds};
 pub use brewnews::{Newcomer, News};
+pub use brewothers::OtherStep;
 pub use brewpath::BrewShadow;
 pub use bump::{Bump, BumpOptions, tag_version};
 pub use bumphealth::{LastRelease, ProjectLook, ProjectsLook};
@@ -278,6 +281,8 @@ pub struct Ferro {
     brew_told: std::cell::OnceCell<ferro_brew::settings::Settings>,
     /// What this system lacks to run the packages of Homebrew; `None`: it is looked at.
     brew_runtime: Option<ferro_brew::runtime::Needs>,
+    /// The packages of Homebrew that are being moved, and whether they are linked.
+    brew_moving: std::collections::HashMap<String, bool>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -308,9 +313,8 @@ fn load_registries_with(
     for tap in db.taps()? {
         if let Some(key) = &tap.key {
             let keys = taps::key_set(key)?;
-            let delegations = db.delegation_versions(&tap.name)?;
-            trust.delegations.insert(tap.name.clone(), delegations);
-            trust.keys.insert(tap.name, (keys, tap.signed_version));
+            let seen = taps::seen(db, &tap, &keys)?;
+            trust.keys.insert(tap.name, (keys, seen));
         }
     }
     let mut registries = RegistrySet::load_trusted(&paths.registries(), &trust);
@@ -325,6 +329,10 @@ fn load_registries_with(
                 db.saw_tap_version(name, verified.version)?;
             }
             // The keys announced by the registry's rotations, from now on.
+            let followed = db.tap_rotations(name, &verified.trusted)?;
+            if !verified.rotations.is_subset(&followed) {
+                db.saw_tap_rotations(name, &verified.trusted, &verified.rotations)?;
+            }
             if known.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
                 db.set_tap_key(name, Some(&verified.trusted))?;
             }
@@ -434,6 +442,7 @@ impl Ferro {
             brew_key: None,
             brew_told: std::cell::OnceCell::new(),
             brew_runtime: None,
+            brew_moving: std::collections::HashMap::new(),
         }
     }
 
@@ -567,6 +576,7 @@ impl Ferro {
         let of = plan.steps.len();
         self.go_on(0, of)?;
         self.lock()?;
+        self.still_so(plan)?;
         self.still_allowed(plan)?;
         let downloader = self.downloader()?;
         let cache = self
@@ -869,6 +879,16 @@ impl Ferro {
     /// Removes an installed package.
     pub fn uninstall(&mut self, name: &str, force: bool) -> Result<InstalledPackage, Error> {
         self.lock()?;
+        self.remove(name, force, None)
+    }
+
+    /// The same, `undoes`: the operation that this undoes.
+    fn remove(
+        &mut self,
+        name: &str,
+        force: bool,
+        undoes: Option<i64>,
+    ) -> Result<InstalledPackage, Error> {
         self.once_only(name)?;
         // The kept versions would be left without the package they belong to.
         let kept = self.db.kept_versions(name)?;
@@ -883,7 +903,7 @@ impl Ferro {
         // Removing needs no network: the downloader is only part of the installer.
         let downloader = Downloader::new(DownloadOptions::default())?;
         let installer = Installer::new(&self.paths, &downloader, None, self.platform);
-        let package = installer.uninstall(&mut self.db, name, force, None)?;
+        let package = installer.uninstall(&mut self.db, name, force, undoes)?;
         // A pin is about an installed package: it goes with it, and so does a
         // quarantine.
         self.db.unpin(name)?;
@@ -946,7 +966,7 @@ impl Ferro {
         if !withdrawn && (from.is_some() || self.unfollowed_one(&package).ok()?.is_none()) {
             return None;
         }
-        let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+        let formula = ferro_formula::parse_kept(package.formula.as_deref()?, &package.name).ok()?;
         Some((formula, package.registry))
     }
 

@@ -486,7 +486,9 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        ferro_platform::replace_flushed(path, text).map_err(write)
+        // A link stays one: what it leads to is changed.
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        ferro_platform::replace_flushed(&real, text).map_err(write)
     }
 
     /// The value of a setting, as text.
@@ -747,6 +749,15 @@ mod tests {
         assert_eq!(read, config);
         assert_eq!(read.get("download.retries").unwrap(), "5");
         assert_eq!(read.list().len(), Config::KEYS.len());
+        // One kept with other settings, and linked here.
+        let link = file("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        config.set("download.retries", "4").unwrap();
+        config.save(&link).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(Config::load(&path).unwrap(), config);
+        std::fs::remove_file(&link).unwrap();
         std::fs::remove_file(&path).unwrap();
     }
 

@@ -805,13 +805,13 @@ fn a_session_and_the_rest() {
 }
 
 /// What an engine warns of travels as a message, and so does the text of others: without what
-/// a terminal obeys.
+/// is not seen. (One that a terminal obeys makes the formula refused.)
 #[test]
 fn warnings_are_messages_and_the_text_of_others_is_only_text() {
     let world = World::new();
     let formula = world.publish("app", &[]);
     let text = std::fs::read_to_string(&formula).unwrap();
-    let text = text.replace("The app tool", "The \\u001b[31mapp\\u202e tool\\u0007");
+    let text = text.replace("The app tool", "The \\u200bapp\\u2060 tool\\u00ad");
     std::fs::write(&formula, text).unwrap();
     let broken = world.registry().join("formulas/bad");
     std::fs::create_dir_all(&broken).unwrap();
@@ -826,7 +826,7 @@ fn warnings_are_messages_and_the_text_of_others_is_only_text() {
         Tell::Found(found) => Some(found.rows[0].about.clone()),
         _ => None,
     });
-    assert_eq!(about, "The  [31mapp  tool ");
+    assert_eq!(about, "The  app  tool ");
     talk.leaves();
 }
 

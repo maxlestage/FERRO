@@ -1716,3 +1716,58 @@ fn an_authority_speaks_for_its_own_programs() {
     // GitHub writes for whoever published an advisory there: which one is to be seen.
     assert_eq!(of("https://github.com/a/tool", "GitHub_M"), UNKNOWN);
 }
+
+/// What an entry says is corrected is not where it starts.
+#[test]
+fn what_is_fixed_in_a_branch_ends_there() {
+    for text in [
+        "Fixed in 2.1.x",
+        "Fixed in 2.1 and later",
+        "Fixed since 2.1",
+    ] {
+        let range = json!([{ "introduced": text }, { "last_affected": text }]);
+        let entry = ranged(json!([{ "source": "AFFECTED_FIELD", "range": range }]));
+        for version in ["1.2.0", "2.0.0"] {
+            let said = judge(&[&entry], version);
+            assert!(
+                !matches!(
+                    said,
+                    Judgement {
+                        verdict: Verdict::Clear,
+                        ..
+                    }
+                ),
+                "{text}, {version}: {said:?}"
+            );
+        }
+        let said = judge(&[&entry], "2.1.4");
+        assert!(
+            !matches!(
+                said,
+                Judgement {
+                    verdict: Verdict::Affected,
+                    ..
+                }
+            ),
+            "{text}: {said:?}"
+        );
+    }
+}
+
+/// A build is a version however long its number is, and any text is only a text.
+#[test]
+fn the_number_of_a_build_is_not_a_commit() {
+    let names = names("a/tool");
+    let read = |text: &str| super::bounds::read(text, &names[0], &names);
+    for build in ["b8492", "b10123", "b999999"] {
+        assert!(matches!(read(build), Said::Ranges { .. }), "{build}");
+    }
+    for commit in [
+        "b10123f",
+        "b28ec5463ec5",
+        "v0.0.0-20260107132229-b28ec5463ec5",
+    ] {
+        assert!(matches!(read(commit), Said::Commit), "{commit}");
+    }
+    read("v1-\u{2014}aaaaaaaaaaaaa-b28ec5463ec5");
+}

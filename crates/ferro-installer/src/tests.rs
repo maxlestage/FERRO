@@ -1174,7 +1174,9 @@ fn what_was_prepared_for_another_version_is_not_used() {
 fn versions_are_kept_side_by_side_and_switched() {
     let mut world = World::new();
     let new = world.tool("tool", "2.0.0");
-    let old = world.tool("tool", "1.0.0");
+    let mut old = world.tool("tool", "1.0.0");
+    // As an older FERRO took it; today's refuses it from a registry.
+    old.package.description = "A tool\nfor tests\n".to_owned();
     let request = |formula| Request {
         formula,
         registry: "test",
@@ -1231,6 +1233,7 @@ fn versions_are_kept_side_by_side_and_switched() {
         (installed.version.as_str(), installed.bins.clone()),
         ("1.0.0", vec!["tool".to_owned()])
     );
+    assert_eq!(installed.description, "A tool for tests");
     assert_eq!(
         world.db.files("tool").unwrap().len(),
         2,

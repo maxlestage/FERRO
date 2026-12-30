@@ -7,6 +7,8 @@ use crate::tapversion::tokens::{self, Token, What};
 
 /// More brackets and calls than that, one in another, are nobody's formula.
 const DEEPEST: usize = 48;
+/// The most methods one after the other, or things that are added.
+const LONGEST: usize = 500;
 
 /// A stretch of tokens: a statement, or the inside of a block.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -477,8 +479,13 @@ impl Parser<'_, '_> {
         if self.depth > DEEPEST {
             return Err(self.odd());
         }
-        let first = self.level(0)?;
+        let value = self.whole();
         self.depth -= 1;
+        value
+    }
+
+    fn whole(&mut self) -> Result<Expr, Refusal> {
+        let first = self.level(0)?;
         if self.source() != "?" || self.what() != What::Sign(b'~') {
             return Ok(first);
         }
@@ -516,7 +523,7 @@ impl Parser<'_, '_> {
             return self.unary();
         };
         let mut left = self.level(level + 1)?;
-        loop {
+        for _ in 0..LONGEST {
             let source = self.source();
             let is_word = matches!(self.what(), What::Word(_));
             let Some(operator) = operators.iter().find(|o| **o == source) else {
@@ -530,9 +537,20 @@ impl Parser<'_, '_> {
             let right = self.level(level + 1)?;
             left = Expr::Binary(operator, Box::new(left), Box::new(right));
         }
+        Err(self.odd())
     }
 
     fn unary(&mut self) -> Result<Expr, Refusal> {
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err(self.odd());
+        }
+        let value = self.signed();
+        self.depth -= 1;
+        value
+    }
+
+    fn signed(&mut self) -> Result<Expr, Refusal> {
         let sign = self.what() == What::Sign(b'~');
         match self.source() {
             "!" if sign => {
@@ -561,7 +579,7 @@ impl Parser<'_, '_> {
     /// A value, and the methods called on it.
     fn postfix(&mut self) -> Result<Expr, Refusal> {
         let mut value = self.primary()?;
-        loop {
+        for _ in 0..LONGEST {
             // The next line can go on with it.
             let mut next = self.at;
             while next < self.to && self.code.what(next) == What::Line {
@@ -606,6 +624,7 @@ impl Parser<'_, '_> {
                 _ => return Ok(value),
             }
         }
+        Err(self.odd())
     }
 
     /// The arguments between brackets, from the one that opens them.
@@ -796,8 +815,25 @@ impl Parser<'_, '_> {
         })
     }
 
-    /// What a text says, without its quotes.
+    /// What a text says, and those that follow it: `"a" "b"` is one.
     fn text(&mut self, at: usize) -> Result<Expr, Refusal> {
+        let mut value = self.quoted(at)?;
+        while let Expr::Text(all) = &mut value
+            && self.at < self.to
+            && matches!(self.source().bytes().next(), Some(b'"' | b'\''))
+        {
+            let next = self.at;
+            self.at += 1;
+            match self.quoted(next)? {
+                Expr::Text(more) => all.extend(more),
+                _ => return Err(self.code.form(next)),
+            }
+        }
+        Ok(value)
+    }
+
+    /// What a text says, without its quotes.
+    fn quoted(&self, at: usize) -> Result<Expr, Refusal> {
         let token = self.code.tokens[at];
         let source = token.source;
         if let Some(document) = token.document {
@@ -817,7 +853,7 @@ impl Parser<'_, '_> {
             let quote = source.as_bytes().last().copied();
             Some(Expr::Text(parts(inside(start)?, computes, quote)?))
         };
-        let mut value = match (first, second) {
+        match (first, second) {
             (Some(b'"'), _) => quoted(1, true),
             (Some(b'\''), _) => quoted(1, false),
             (Some(b'%'), Some(b'q')) => quoted(3, false),
@@ -854,20 +890,7 @@ impl Parser<'_, '_> {
             (Some(b'$'), _) => Some(Expr::Strange("a variable of its own")),
             _ => None,
         }
-        .ok_or(self.code.form(at))?;
-        // `"a" "b"`: one text.
-        while let Expr::Text(all) = &mut value
-            && self.at < self.to
-            && matches!(self.source().bytes().next(), Some(b'"' | b'\''))
-        {
-            let next = self.at;
-            self.at += 1;
-            match self.text(next)? {
-                Expr::Text(more) => all.extend(more),
-                _ => return Err(self.code.form(next)),
-            }
-        }
-        Ok(value)
+        .ok_or(self.code.form(at))
     }
 }
 
@@ -925,7 +948,7 @@ fn parts(text: &str, computes: bool, quote: Option<u8>) -> Option<Vec<Part>> {
                 let escaped = rest.chars().next()?;
                 rest = &rest[escaped.len_utf8()..];
                 match (computes, escaped) {
-                    (false, '\\') => plain.push('\\'),
+                    (false, '\\') if quote.is_some() => plain.push('\\'),
                     (false, c) if quote.is_some_and(|q| char::from(q) == c) => plain.push(c),
                     // In a document without quotes, each is itself.
                     (false, c) => plain.extend(['\\', c]),

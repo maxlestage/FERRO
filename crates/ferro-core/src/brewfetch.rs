@@ -13,6 +13,7 @@ use ferro_installer::{Progress, Step};
 use ferro_security::Sha256Hex;
 
 use crate::brew::today;
+use crate::brewattest::{Bottle, Found, usual};
 use crate::brewcask::wanted_languages;
 use crate::{Error, Ferro};
 use ferro_model::Os;
@@ -29,7 +30,59 @@ pub struct BrewFetched {
     pub size: u64,
 }
 
+/// Who made a package that Homebrew publishes.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct BrewMade {
+    pub name: String,
+    pub version: String,
+    pub sha256: String,
+    pub attestation: Option<ferro_attest::Attestation>,
+    /// Why it is not known.
+    pub problem: Option<String>,
+    /// It would not be installed for this.
+    pub refused: bool,
+}
+
 impl Ferro {
+    /// Who made these packages, and all they need when `needs`: verified now, without
+    /// downloading them.
+    pub fn brew_attest(
+        &self,
+        packages: &[String],
+        needs: bool,
+        done: &mut dyn FnMut(&BrewMade),
+    ) -> Result<Vec<BrewMade>, Error> {
+        let index = self.brew_index()?;
+        let formulas = self.packages_to_fetch(&index, packages, needs)?;
+        let (tag, downloader) = (self.brew_tag()?, self.downloader()?);
+        let (proofs, addresses) = (self.brew_proofs(&tag).asked(), self.brew_addresses());
+        let mut all = Vec::new();
+        for formula in &formulas {
+            self.go_on(all.len(), formulas.len())?;
+            let Some(bottle) = Bottle::of(formula, None, &tag) else {
+                continue;
+            };
+            let urls = addresses.of(formula, &tag);
+            let found = proofs.find(&bottle, &urls, &downloader);
+            let refused = proofs.settle(&bottle, &found, usual(&urls, &downloader));
+            let (attestation, problem) = match found {
+                Found::By(by) => (Some(*by), None),
+                found => (None, Some(found.to_string())),
+            };
+            let made = BrewMade {
+                name: formula.name.clone(),
+                version: formula.version.clone(),
+                sha256: bottle.sha256.to_owned(),
+                attestation,
+                problem,
+                refused: refused.is_err(),
+            };
+            done(&made);
+            all.push(made);
+        }
+        Ok(all)
+    }
+
     /// Downloads these packages and these applications, and all they need when `needs`.
     /// Whether each can be had is seen before the first download.
     pub fn brew_fetch(
@@ -202,17 +255,19 @@ impl Ferro {
     ) -> Result<BrewFetched, Error> {
         let name = &formula.name;
         let cache = ArtifactCache::new(self.paths.cache());
+        let tag = self.brew_tag()?;
         let bottle = crate::brew::Bottles {
             downloader: &self.downloader()?,
             cache: Some(&cache),
             downloads: &self.paths.downloads(),
             addresses: self.brew_addresses(),
-            tag: &self.brew_tag()?,
+            tag: &tag,
+            proofs: self.brew_proofs(&tag),
         };
         // Both the steps and the bytes are told to the same one.
         let progress = std::cell::RefCell::new(progress);
         let tell = |step: Step| progress.borrow_mut().step(name, step);
-        let archive = bottle.get(formula, None, &tell, &mut |received, total| {
+        let archive = bottle.get(formula, None, true, &tell, &mut |received, total| {
             progress.borrow_mut().downloading(name, received, total);
         })?;
         if archive.downloaded {

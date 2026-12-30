@@ -49,21 +49,28 @@ impl Paths {
                 Paths::profile(&base, name)
             });
         }
-        let named = std::env::var("FERRO_PROFILE")
-            .ok()
-            .filter(|v| !v.is_empty());
-        let profile = named.or_else(|| {
-            std::fs::read_to_string(base.join("state").join("profile"))
-                .ok()
-                .map(|text| text.trim().to_owned())
-                .filter(|name| !name.is_empty())
-        });
-        Ok(match profile {
-            Some(name) if name != DEFAULT_PROFILE && base.join("envs").join(&name).is_dir() => {
+        // The same: a name that is misspelt must not be the default environment.
+        if let Some(name) = std::env::var_os("FERRO_PROFILE").filter(|name| !name.is_empty()) {
+            let name = name.into_string().map_err(|_| PlatformError::ProfileName)?;
+            return Paths::resolve_in(Some(&name));
+        }
+        Ok(match Paths::remembered(&base) {
+            Some(name)
+                if name != DEFAULT_PROFILE
+                    && !name.starts_with('.')
+                    && !name.contains('/')
+                    && base.join("envs").join(&name).is_dir() =>
+            {
                 Paths::profile(&base, &name)
             }
             _ => Paths::at(base),
         })
+    }
+
+    /// The profile that `ferro profile switch` chose, if it did.
+    pub fn remembered(base: &Path) -> Option<String> {
+        let text = std::fs::read_to_string(base.join("state").join("profile")).ok()?;
+        Some(text.trim().to_owned()).filter(|name| !name.is_empty())
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Paths {
@@ -124,18 +131,23 @@ impl Paths {
         create_private(&state)?;
         let file = state.join("profile");
         match name {
-            Some(name) => std::fs::write(&file, format!("{name}\n"))?,
-            None => {
-                let _ = std::fs::remove_file(&file);
-            }
+            // Half of it would be another name, or none: the default environment.
+            Some(name) => ferro_platform::replace_flushed(&file, format!("{name}\n"))?,
+            None => match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            },
         }
         let link = self.base.join("active");
-        let _ = std::fs::remove_file(&link);
+        // In one step: the commands on the `PATH` go through it.
+        let new = self.base.join(".active.new");
+        let _ = std::fs::remove_file(&new);
         let target = match name {
             Some(name) => PathBuf::from("envs").join(name),
             None => PathBuf::from("."),
         };
-        std::os::unix::fs::symlink(target, &link)
+        std::os::unix::fs::symlink(target, &new)?;
+        std::fs::rename(&new, &link)
     }
 
     /// `~/.ferro/active/bin`: the commands of the profile in use, whichever it is.

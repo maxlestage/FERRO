@@ -2721,9 +2721,31 @@ fn versions_follow_the_directory() {
         "tool 1.5.0\n"
     );
     assert_eq!(world.ok_in(&outside, &["x", "--", "tool"]), "tool 2.0.0\n");
-    // A version for one run, installed on the way; the directory keeps its own.
-    let once = world.ok_in(&inside, &["x", "tool@1.0.0", "--", "tool"]);
-    assert!(once.ends_with("tool 1.0.0\n"), "{once}");
+    // A version for one run, installed on the way, which is told on standard error; the
+    // directory keeps its own.
+    let once = world.ferro_in(&inside, &["x", "tool@1.0.0", "--", "tool"]);
+    let (out, err) = (text(&once.stdout), text(&once.stderr));
+    assert_eq!(out, "tool 1.0.0\n", "{err}");
+    assert!(err.contains("Installing"), "{err}");
+    // A command of the system that has the same name does not take its place.
+    let system = world.dir.path().join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    let other = system.join("tool");
+    std::fs::write(&other, "#!/bin/sh\necho other\n").unwrap();
+    std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let bin = world.home().join("bin");
+    let path = format!("{}:/usr/bin:/bin:{}", system.display(), bin.display());
+    for (asked, version) in [("tool@1.0.0", "1.0.0"), ("tool@2.0.0", "2.0.0")] {
+        let output = ferro_testkit::output_of(
+            Command::new(env!("CARGO_BIN_EXE_ferro"))
+                .args(["exec", asked, "--", "tool"])
+                .current_dir(&outside)
+                .env("FERRO_HOME", world.home())
+                .env("FERRO_HOMEBREW", "0")
+                .env("PATH", &path),
+        );
+        assert_eq!(text(&output.stdout), format!("tool {version}\n"));
+    }
     assert_eq!(
         world.ok_in(&inside, &["exec", "--", "tool"]),
         "tool 1.5.0\n"

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use super::keg::{Files, Only};
 use super::syntax::{Block, Branch, Call, Code, Expr, Part, Span};
 use super::{Refusal, System};
+use crate::glob;
 use crate::{tag, version};
 
 /// Far more than any file needs: a method that calls itself ends.
@@ -14,6 +15,8 @@ const STEPS: u32 = 20_000;
 const DEEPEST: usize = 40;
 /// The longest text that is made.
 const LONGEST: usize = 1024 * 1024;
+/// All that is made, one thing after the other.
+const HEAVIEST: usize = 128 * LONGEST;
 
 pub(super) type Answer<T> = Result<T, Refusal>;
 
@@ -70,6 +73,20 @@ pub(super) trait Words {
 
     /// What is done in this case cannot be followed.
     fn stop(&mut self, _: &Refusal) {}
+
+    /// Whether there will be such a file.
+    fn there(&self, _: &Value) -> Answer<Value> {
+        Err(depends())
+    }
+
+    /// Whether it reads an application, whose version is cut in another way.
+    fn is_cask(&self) -> bool {
+        false
+    }
+}
+
+fn depends() -> Refusal {
+    Refusal::said("it looks at the files that are there to decide")
 }
 
 /// The parts of what depends on a file that is not there yet.
@@ -89,6 +106,12 @@ pub(super) struct Run<'s> {
     methods: HashMap<String, (Vec<String>, Span)>,
     steps: u32,
     depth: usize,
+    /// How much was made until now.
+    made: usize,
+    /// The blocks of the method that is being done, one in the other, and whether one of them
+    /// ended it (`return`).
+    blocks: usize,
+    leaves: bool,
 }
 
 /// What a block comes to, and whether it said so (`return`).
@@ -130,13 +153,6 @@ impl Value {
     }
 }
 
-/// The parts of a version: `1.2.3`.
-fn numbers(version: &str, most: usize) -> String {
-    let mut parts = version.split(['.', '-', '_', '+']);
-    let parts: Vec<&str> = parts.by_ref().take(most).collect();
-    parts.join(".")
-}
-
 impl<'s> Run<'s> {
     pub fn new(file: &'s Code<'s>, system: &'s System<'s>) -> Run<'s> {
         Run {
@@ -146,6 +162,9 @@ impl<'s> Run<'s> {
             methods: HashMap::new(),
             steps: 0,
             depth: 0,
+            made: 0,
+            blocks: 0,
+            leaves: false,
         }
     }
 
@@ -168,7 +187,43 @@ impl<'s> Run<'s> {
 
     /// Does what a block says; what it comes to is what its last statement does.
     pub fn block(&mut self, code: &Code<'_>, words: &mut dyn Words, inside: Span) -> Answer<Value> {
-        Ok(self.run(code, words, inside)?.0)
+        self.blocks += 1;
+        let done = self.run(code, words, inside);
+        self.blocks -= 1;
+        let (value, returns) = done?;
+        // From a block, it is the whole method that is left.
+        self.leaves = returns && self.blocks > 0;
+        Ok(value)
+    }
+
+    /// As deep as anything can be in another.
+    fn deeper<T>(&mut self, does: impl FnOnce(&mut Self) -> Answer<T>) -> Answer<T> {
+        self.depth += 1;
+        if self.depth > DEEPEST * 4 {
+            return Err(Refusal::said("it never ends"));
+        }
+        let done = does(self);
+        self.depth -= 1;
+        done
+    }
+
+    /// Adds what was made to the rest.
+    fn weigh(&mut self, value: &Value) -> Answer<()> {
+        fn weight(value: &Value) -> usize {
+            // A small one takes room too: a list of numbers is not light.
+            size_of::<Value>()
+                + match value {
+                    Value::Text(text) | Value::Path(text) | Value::Version(text) => text.len(),
+                    Value::List(items) => items.iter().map(weight).sum(),
+                    Value::Map(items) => items.iter().map(|(k, v)| weight(k) + weight(v)).sum(),
+                    _ => 0,
+                }
+        }
+        self.made += weight(value);
+        match self.made > HEAVIEST {
+            true => Err(Refusal::said("it writes a text without end")),
+            false => Ok(()),
+        }
     }
 
     fn run(&mut self, code: &Code<'_>, words: &mut dyn Words, inside: Span) -> Answer<Ended> {
@@ -179,7 +234,7 @@ impl<'s> Run<'s> {
             let (value, returns) = self
                 .statement(code, words, statement)
                 .map_err(|refusal| refusal.at(line))?;
-            if returns {
+            if returns || self.leaves {
                 return Ok((value, true));
             }
             last = value;
@@ -189,11 +244,22 @@ impl<'s> Run<'s> {
 
     fn condition(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Value> {
         let condition = code.expression(of)?;
-        self.value(code, words, &condition)
+        let value = self.value(code, words, &condition)?;
+        decided(words, value)
     }
 
     /// The first branch whose condition holds. `wanted`: the first one is an `if`.
     fn branches(
+        &mut self,
+        code: &Code<'_>,
+        words: &mut dyn Words,
+        branches: &[Branch],
+        wanted: bool,
+    ) -> Answer<Ended> {
+        self.deeper(|run| run.branch(code, words, branches, wanted))
+    }
+
+    fn branch(
         &mut self,
         code: &Code<'_>,
         words: &mut dyn Words,
@@ -237,6 +303,7 @@ impl<'s> Run<'s> {
                 false => Fork::Otherwise,
             })?;
             let done = way(self, words, first);
+            self.leaves = false;
             let depends = || Refusal::said("it looks at the files that are there to decide");
             let done = match done {
                 Ok((_, true)) => Err(depends()),
@@ -293,6 +360,10 @@ impl<'s> Run<'s> {
     }
 
     fn statement(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Ended> {
+        self.deeper(|run| run.stated(code, words, of))
+    }
+
+    fn stated(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Ended> {
         use crate::tapversion::tokens::What;
         let first = code.what(of.from);
         let whole = |at: usize| code.closed(at) == Some(of.to - 1);
@@ -304,6 +375,10 @@ impl<'s> Run<'s> {
             What::Word("case") if whole(of.from) => return self.case(code, words, of.from),
             What::Word("begin") if whole(of.from) => {
                 return self.run(code, words, code.begun(of.from)?);
+            }
+            // A method is kept by its place in the file.
+            What::Word("def") if !std::ptr::addr_eq(code, self.file) => {
+                return Err(Refusal::word("def"));
             }
             What::Word("def") => {
                 self.note_method(code, of);
@@ -350,6 +425,7 @@ impl<'s> Run<'s> {
                     let value = match (sign, before) {
                         ("+=", Some(before)) => self.binary("+", before, value)?,
                         ("+=", None) => return Err(Refusal::word(name)),
+                        ("||=", Some(before)) if is_one_found(&before) => one_or(before, value)?,
                         ("||=", Some(before)) if before.is_true() => before,
                         _ => value,
                     };
@@ -409,13 +485,9 @@ impl<'s> Run<'s> {
 
     pub fn value(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
         self.step()?;
-        self.depth += 1;
-        if self.depth > DEEPEST * 4 {
-            return Err(Refusal::said("it never ends"));
-        }
-        let value = self.valued(code, words, of);
-        self.depth -= 1;
-        value
+        let value = self.deeper(|run| run.valued(code, words, of))?;
+        self.weigh(&value)?;
+        Ok(value)
     }
 
     fn valued(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
@@ -477,13 +549,13 @@ impl<'s> Run<'s> {
                     .collect::<Answer<_>>()?,
             ),
             Expr::All(list) => self.value(code, words, list)?,
-            Expr::Not(value) => match self.value(code, words, value)? {
+            Expr::Not(value) => match self.decision(code, words, value)? {
                 Value::There(files, there) => Value::There(files, !there),
                 value => Value::Bool(!value.is_true()),
             },
             Expr::Either(three) => {
                 let [first, second, third] = &**three;
-                let first = self.value(code, words, first)?;
+                let first = self.decision(code, words, first)?;
                 if matches!(first, Value::There(..)) {
                     return Err(Refusal::said(
                         "it looks at the files that are there to decide",
@@ -495,8 +567,16 @@ impl<'s> Run<'s> {
                 }
             }
             Expr::Binary(operator, left, right) => {
-                let left = self.value(code, words, left)?;
+                let variable = (*operator == "<<").then(|| added_to(left)).flatten();
+                let mut left = self.value(code, words, left)?;
+                if matches!(*operator, "&&" | "and") {
+                    left = decided(words, left)?;
+                }
                 match *operator {
+                    "||" | "or" if is_one_found(&left) => {
+                        let right = self.value(code, words, right)?;
+                        one_or(left, right)?
+                    }
                     // `file.exist? && …`: the file decides, if nothing else does.
                     "&&" | "and" | "||" | "or" if matches!(left, Value::There(..)) => {
                         let right = self.value(code, words, right)?;
@@ -516,12 +596,27 @@ impl<'s> Run<'s> {
                     "&&" | "and" | "||" | "or" => self.value(code, words, right)?,
                     operator => {
                         let right = self.value(code, words, right)?;
-                        self.binary(operator, left, right)?
+                        let value = self.binary(operator, left, right)?;
+                        // It is the variable itself that grows.
+                        match variable {
+                            Some(To::Name(name)) if self.name(name).is_some() => {
+                                self.set(name, value.clone());
+                            }
+                            Some(_) => return Err(Refusal::word("<<")),
+                            None => {}
+                        }
+                        value
                     }
                 }
             }
             Expr::Call(call) => self.call(code, words, call)?,
         })
+    }
+
+    /// The value of what is to be true or not.
+    fn decision(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
+        let value = self.value(code, words, of)?;
+        decided(words, value)
     }
 
     /// What is computed in a text.
@@ -556,6 +651,20 @@ impl<'s> Run<'s> {
                 "`{operator}` is not between two things known here"
             ))
         };
+        // Whether they are the same is not known here.
+        let unknown = |value: &Value| {
+            use Value::{Constant, Files, There, Thing};
+            matches!(value, Constant(_) | Files { .. } | There(..) | Thing(..))
+        };
+        if matches!(operator, "==" | "!=") && (unknown(&left) || unknown(&right)) {
+            return Err(odd());
+        }
+        if matches!((operator, &left), ("==" | "!=", Macos(_)))
+            && right != Value::Nil
+            && self.compare(&left, &right).is_none()
+        {
+            return Err(odd());
+        }
         Ok(match (operator, left, right) {
             ("==", left, right) => Value::Bool(
                 self.compare(&left, &right)
@@ -599,10 +708,13 @@ impl<'s> Run<'s> {
         use Value::{Macos, Number, Symbol, Text, Version};
         match (left, right) {
             (Macos(here), Symbol(name)) => Some(here.cmp(&tag::macos_major(name)?)),
-            (Macos(here), Text(text)) => {
-                let major = text.split('.').next()?.parse().ok()?;
-                Some(here.cmp(&major))
+            // It is without what follows, as for Homebrew: 13 comes before 13.3.
+            (Macos(here), Text(text) | Version(text)) => {
+                text.split('.').next()?.parse::<u32>().ok()?;
+                Some(version::compare(&here.to_string(), text))
             }
+            (Macos(here), Number(number)) => Some(i64::from(*here).cmp(number)),
+            (Version(left), Number(right)) => Some(version::compare(left, &right.to_string())),
             (Number(left), Number(right)) => Some(left.cmp(right)),
             (Version(left), Version(right) | Text(right)) => Some(version::compare(left, right)),
             _ => None,
@@ -681,7 +793,10 @@ impl<'s> Run<'s> {
             .collect();
         names.extend(params.into_iter().zip(args));
         self.names.push(names);
+        let blocks = std::mem::take(&mut self.blocks);
         let value = self.run(self.file, words, inside);
+        self.blocks = blocks;
+        self.leaves = false;
         self.names.pop();
         Ok(value?.0)
     }
@@ -694,10 +809,18 @@ impl<'s> Run<'s> {
         block: &Block,
         values: Vec<Value>,
     ) -> Answer<Value> {
+        // Those of the block hide those of the same name around it, and only in there.
+        let hidden = self.names.last().cloned().unwrap_or_default();
         for (name, value) in block.params.iter().zip(values) {
             self.set(name, value);
         }
-        self.block(code, words, block.inside)
+        let done = self.block(code, words, block.inside);
+        for name in &block.params {
+            if let Some(value) = hidden.get(name) {
+                self.set(name, value.clone());
+            }
+        }
+        done
     }
 
     /// The methods that texts, versions, lists and paths have.
@@ -718,6 +841,9 @@ impl<'s> Run<'s> {
             }
         };
         Ok(match (&on, call.name, given) {
+            (Value::Files { .. }, "any?" | "present?", []) => words.there(&on)?,
+            (Value::Files { .. }, "empty?" | "none?" | "blank?", []) => opposite(words.there(&on)?),
+            (on, "nil?", []) if is_one_found(on) => opposite(words.there(on)?),
             (_, "nil?", []) => Value::Bool(on == Value::Nil),
             (_, "present?", []) => Value::Bool(match &on {
                 Text(text) => !text.trim().is_empty(),
@@ -727,7 +853,9 @@ impl<'s> Run<'s> {
             (_, "freeze" | "dup", []) => on,
             (Constant(name), method, given) => self.constant(name, method, given)?,
             (Macos(_), "to_s" | "major", []) => on,
-            (Version(version), method, []) if let Some(value) = of_version(version, method) => {
+            (Version(version), method, [])
+                if let Some(value) = of_version(version, method, words.is_cask()) =>
+            {
                 value
             }
             (Text(text) | Version(text) | Value::Symbol(text), "to_s" | "to_str", []) => {
@@ -747,6 +875,11 @@ impl<'s> Run<'s> {
             (Text(text) | Version(text), "to_sym", []) => Value::Symbol(text.clone()),
             (Text(text) | Version(text), method, [Value::Pattern(pattern), rest @ ..]) => {
                 let pattern = regex(pattern)?;
+                if let ("sub" | "gsub", [with]) = (method, rest)
+                    && (text.len() + 1).saturating_mul(words_of(with)?.len()) > LONGEST
+                {
+                    return Err(Refusal::said("it writes a text without end"));
+                }
                 match (method, rest) {
                     ("sub", [with]) => Text(
                         pattern
@@ -791,6 +924,9 @@ impl<'s> Run<'s> {
                 for item in items.clone() {
                     self.step()?;
                     self.each(code, words, block, vec![item])?;
+                    if self.leaves {
+                        break;
+                    }
                 }
                 on
             }
@@ -799,6 +935,9 @@ impl<'s> Run<'s> {
                 for (key, value) in items.clone() {
                     self.step()?;
                     self.each(code, words, block, vec![key, value])?;
+                    if self.leaves {
+                        break;
+                    }
                 }
                 on
             }
@@ -830,8 +969,17 @@ impl<'s> Run<'s> {
                             [between] => words_of(between)?,
                             _ => return Err(unknown()),
                         };
-                        let items = items.iter().map(Value::text);
-                        Text(items.collect::<Answer<Vec<_>>>()?.join(&between))
+                        let mut text = String::new();
+                        for (at, item) in items.iter().enumerate() {
+                            if at > 0 {
+                                text.push_str(&between);
+                            }
+                            text.push_str(&item.text()?);
+                            if text.len() > LONGEST {
+                                return Err(Refusal::said("it writes a text without end"));
+                            }
+                        }
+                        Text(text)
                     }
                     _ => return Err(unknown()),
                 }
@@ -955,21 +1103,91 @@ pub(super) fn replacement(text: &str) -> String {
     out
 }
 
-/// What Homebrew makes of a version.
-fn of_version(version: &str, method: &str) -> Option<Value> {
-    let part = |at: usize| {
-        version
-            .split(['.', '-', '_', '+'])
-            .nth(at)
-            .unwrap_or_default()
+/// What `<<` adds to.
+enum To<'e> {
+    Name(&'e str),
+    Other,
+}
+
+/// `None` for a text that nothing else has.
+fn added_to(left: &Expr) -> Option<To<'_>> {
+    match left {
+        Expr::Text(_) | Expr::List(_) => None,
+        Expr::Binary("<<", left, _) => added_to(left),
+        Expr::Call(call) if call.on.is_none() && call.args.is_empty() && call.block.is_none() => {
+            Some(To::Name(&call.name))
+        }
+        _ => Some(To::Other),
+    }
+}
+
+/// Whether it is the first file, or the last, that a pattern finds: there may be none.
+fn is_one_found(value: &Value) -> bool {
+    let only = match value {
+        Value::Files { only, .. } => *only,
+        _ => None,
     };
+    matches!(only, Some(Only::First | Only::Last))
+}
+
+/// `value` where it is to be true or not.
+fn decided(words: &dyn Words, value: Value) -> Answer<Value> {
+    match is_one_found(&value) {
+        true => words.there(&value),
+        false => Ok(value),
+    }
+}
+
+fn opposite(value: Value) -> Value {
+    match value {
+        Value::There(files, there) => Value::There(files, !there),
+        value => Value::Bool(!value.is_true()),
+    }
+}
+
+/// `Dir["a-*"].first || "a"`: the first of `{a-*,a}`.
+fn one_or(first: Value, other: Value) -> Answer<Value> {
+    let own = |path: &str| !path.starts_with('/');
+    let other = match other {
+        Value::Text(path) if own(&path) => glob::escape(&path),
+        Value::Files {
+            pattern,
+            only: Some(Only::First),
+        } if own(&pattern) => pattern,
+        _ => return Err(depends()),
+    };
+    match first {
+        Value::Files {
+            pattern,
+            only: Some(Only::First),
+        } if own(&pattern) => Ok(Value::Files {
+            pattern: format!("{{{pattern},{other}}}"),
+            only: Some(Only::First),
+        }),
+        _ => Err(depends()),
+    }
+}
+
+/// What Homebrew makes of a version.
+fn of_version(version: &str, method: &str, is_cask: bool) -> Option<Value> {
+    let parts: Vec<String> = match is_cask {
+        true => version
+            .split(['.', ',', ':'])
+            .take_while(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        false => version::parts(version),
+    };
+    let part = |at: usize| parts.get(at).map_or("", String::as_str);
+    let numbers = |most: usize| parts[..most.min(parts.len())].join(".");
     let (before, after) = version.split_once(',').unwrap_or((version, ""));
     let made = match method {
         "major" => part(0).to_owned(),
         "minor" => part(1).to_owned(),
         "patch" => part(2).to_owned(),
-        "major_minor" => numbers(version, 2),
-        "major_minor_patch" => numbers(version, 3),
+        "major_minor" => numbers(2),
+        "major_minor_patch" => numbers(3),
+        "minor_patch" if is_cask => [part(1), part(2)].join(".").trim_matches('.').to_owned(),
         "before_comma" => before.to_owned(),
         "after_comma" => after.to_owned(),
         "no_dots" => version.replace('.', ""),

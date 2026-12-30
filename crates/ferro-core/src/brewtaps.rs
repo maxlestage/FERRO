@@ -52,6 +52,8 @@ pub(crate) struct Wanted {
     here: bool,
     /// Its tap said that this is its name now.
     renamed: bool,
+    /// It is what another name leads to: not one more name.
+    aliased: bool,
 }
 
 impl Wanted {
@@ -62,6 +64,7 @@ impl Wanted {
             from: None,
             here: false,
             renamed: false,
+            aliased: false,
         }
     }
 
@@ -72,6 +75,7 @@ impl Wanted {
             from: here.receipt.formula_file().map(str::to_owned),
             here: true,
             renamed: false,
+            aliased: false,
         }
     }
 
@@ -195,6 +199,14 @@ impl Ferro {
         }
     }
 
+    /// The repository of `tap`, if one of its files was read by this command.
+    pub(crate) fn brew_tap_just_read(&self, tap: &str) -> Option<String> {
+        let files = (self.tap_read.0.lock()).unwrap_or_else(PoisonError::into_inner);
+        let mut files = files.values().filter_map(|(_, file)| file.as_ref().ok());
+        let file = files.find(|file| file.tap == tap)?;
+        Some(file.repository.clone())
+    }
+
     /// The file of `wanted`; looked for among the formulas, then the casks, when `sort` does
     /// not say.
     fn brew_tap_file(&self, wanted: &Wanted, sort: Option<Sort>) -> Result<TapFile, Error> {
@@ -249,7 +261,7 @@ impl Ferro {
         let mut paths: Vec<String> = sorts.into_iter().flat_map(files_of).collect();
         // Another name of a formula is a link to its file, which GitHub gives as a text.
         let alias = format!("Aliases/{name}");
-        paths.extend(formulas.then(|| alias.clone()));
+        paths.extend((formulas && !wanted.aliased).then(|| alias.clone()));
         let addresses = paths.iter().map(|path| {
             format!(
                 "{base}/{repository}/HEAD/{}",
@@ -312,7 +324,11 @@ impl Ferro {
                 let why = "the link that has this name leads nowhere".to_owned();
                 return Err(wanted.refused(why).into());
             };
-            let file = self.brew_tap_file(&Wanted::new(tap, target), Some(Sort::Formula))?;
+            let target = Wanted {
+                aliased: true,
+                ..Wanted::new(tap, target)
+            };
+            let file = self.brew_tap_file(&target, Some(Sort::Formula))?;
             files().insert(key, (Instant::now(), Ok(file.clone())));
             return Ok(file);
         }
@@ -464,6 +480,16 @@ impl Ferro {
         Ok(repository)
     }
 
+    /// The packages and the applications that came from `tap`.
+    pub fn brew_tap_installed(&self, tap: &str) -> Result<Vec<String>, Error> {
+        let packages = self.brew_list()?.into_iter();
+        let packages = packages.filter(|p| plan::other_tap(p).as_deref() == Some(tap));
+        let casks = self.cask_list()?.into_iter();
+        let casks = casks.filter(|cask| cask.other_tap() == Some(tap));
+        let names = packages.map(|package| package.keg.name);
+        Ok(names.chain(casks.map(|cask| cask.token)).collect())
+    }
+
     /// Takes `tap` away from those FERRO knows, unless something of it is installed.
     pub fn brew_tap_drop(&mut self, tap: &str) -> Result<(), Error> {
         self.lock()?;
@@ -472,15 +498,7 @@ impl Ferro {
         if sources.remove(tap).is_none() {
             return Err(refused("FERRO has no source of this name".to_owned()));
         }
-        let packages = self.brew_list()?.into_iter();
-        let packages = packages.filter(|p| plan::other_tap(p).as_deref() == Some(tap));
-        let mut names: Vec<String> = packages.map(|p| p.keg.name).collect();
-        let casks = self.cask_list()?.into_iter();
-        names.extend(
-            casks
-                .filter(|c| c.other_tap() == Some(tap))
-                .map(|c| c.token),
-        );
+        let names = self.brew_tap_installed(tap)?;
         if !names.is_empty() {
             return Err(refused(format!(
                 "{} came from it: `ferro uninstall {}` first",
@@ -658,6 +676,7 @@ impl Ferro {
                 Wanted {
                     here: true,
                     renamed: false,
+                    aliased: false,
                     ..Wanted::new(tap, &here.token)
                 }
             }

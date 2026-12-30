@@ -126,7 +126,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 24],
+    pub sections: [(&'static str, &'static str); 25],
     pub more: &'static str,
 }
 
@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 103],
+    pub history_list: [(&'static str, &'static str); 118],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.106 · ",
+        "Version 0.121 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -562,7 +562,11 @@ pub const EN: Texts = Texts {
             ),
             (
                 "The packages of Homebrew",
-                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. On a machine that has Homebrew, ferro brew status shows its packages and nothing has to be installed again: ferro upgrade upgrades them with the others. ferro brew retire then puts Homebrew aside, and the brew command calls FERRO; ferro brew restore puts it back. ferro brew bundle reads a Brewfile. ferro brew install --cask installs applications and fonts, where Homebrew puts them; a vendor's own installer runs only if you accept it.",
+                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. ferro brew install --cask installs applications and fonts, where Homebrew puts them; a vendor's own installer runs only if you accept it.",
+            ),
+            (
+                "Take over from Homebrew",
+                "On a machine that has Homebrew, nothing has to be installed again. ferro brew status shows its packages and what FERRO does with each one; ferro upgrade upgrades them with the others, and ferro brew services lists those that run in the background. ferro brew bundle dump writes all you have in a Brewfile, with the extensions of VS Code and the tools of npm, Cargo, Go or uv; ferro brew bundle installs what such a file lists, on another machine for instance. ferro brew tap adds a source other than Homebrew's own. When you are ready, ferro brew retire puts Homebrew aside, without deleting anything, and the brew command calls FERRO: your scripts go on working. ferro brew restore puts it back.",
             ),
             (
                 "Remove",
@@ -642,7 +646,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Clean up",
-                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs anymore (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. To update FERRO itself, run its installation script again.",
+                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs anymore (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. ferro self update updates FERRO itself, once its signature is checked.",
             ),
         ],
         more: "Every command, every option and every format, in detail: ferro help, and ferro help <command>.",
@@ -809,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.106: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.121: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -982,7 +986,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "Done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.106, those whose project is archived or gone are told too, once it is sure.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.102, those whose project is archived or gone are told too, once it is sure.",
         ),
         (
             "42 · FERRO Desktop",
@@ -1399,11 +1403,71 @@ pub const EN: Texts = Texts {
             "0.106",
             "More packages of other sources are followed to the end. What a source asks of the machine with a condition of its own, a version of macOS or macFUSE for instance, is looked at before anything is downloaded, and FERRO tells what is missing in the words of its authors: sshfs, ntfs-3g and thirty others of gromgit/fuse can now be installed. A package whose sources are in Git is installed when its authors publish it compiled. Of what people install most from other sources, FERRO follows 94 % of the formulas and 99 % of the applications on a Mac with Apple Silicon.",
         ),
+        (
+            "0.107",
+            "FERRO proves who made each package of Homebrew. While a package is downloaded, FERRO asks for the attestation signed by the CI that compiled it, and verifies it on your machine, with no account and no other program. A false one stops everything before anything changes, and so does a missing one where Homebrew publishes one for each package. ferro info says who made a package, ferro brew verify asks it before you install it, and a mirror carries these proofs to machines without a network. A policy that requires attestations now lets the packages of Homebrew in, when they have one.",
+        ),
+        (
+            "0.108",
+            "FERRO is stricter with what comes from other sources than Homebrew's own. What their recipes do once a package is installed can change only the package itself and its settings: one that would write elsewhere, in your files or in another package, is refused before anything is downloaded, even through a link hidden in its archive. The commands that such a recipe runs are shown before you say yes. A recipe written to never end, or to fill the memory, is refused too. Some recipes are read more exactly: the version of macOS that they ask for, the files that they ask to leave alone, the links that they make.",
+        ),
+        (
+            "0.109",
+            "FERRO is sturdier when things go wrong. A rollback after an upgrade says how to go back when the older version is still there, and does not undo something else in its place. When another command changes your packages while FERRO asks you a question, it stops instead of doing what is no longer true. The new version of an application keeps what it writes where the older one left its files. Running the installation command again never puts an older FERRO in place of a newer one, and the version before stays at hand. A file that changes on its server while it is downloaded is downloaded again from the start, and an archive made to fill the memory, or whose links lead out of it one through another, is refused.",
+        ),
+        (
+            "0.110",
+            "FERRO takes over from Homebrew without losing anything. When it moves your packages to the usual place, the applications follow, a move that was interrupted is finished by running the same command again, and FERRO names what stays behind before it starts: services that stop, databases, settings that you changed. It also cleans up with more care: on an old Linux it no longer removes the libraries that your other packages need. A package built on your machine comes back built the same way after a rollback or from a snapshot. And the files of a project you just downloaded can no longer write what they like in your terminal.",
+        ),
+        (
+            "0.111",
+            "FERRO now installs everything a Brewfile lists, as Homebrew does. Extensions of VS Code, tools of npm, Cargo, Go and uv, plugins of kubectl, applications of the App Store and of Flatpak: each is installed by its own program, whose command is shown, and that program comes with the rest when it is missing. The same command writes down what you have, ready for another machine. When FERRO moves your packages to the usual place, it goes on after an interruption without changing what you had asked for or held at a version, and it refuses to leave behind a place that you chose yourself. The check for known vulnerabilities reads some corrections better.",
+        ),
+        (
+            "0.112",
+            "Applications of Homebrew are followed more closely. One that fails no longer keeps the others from being upgraded or removed: FERRO goes on, then says which one failed and why. An application that Homebrew renamed takes its new name at its next upgrade, and the former name still leads to it. Removing one with everything it left behind now does all that its vendor says, services and files of the system included, and shows it first. An upgrade no longer removes at its end what the installer of the new version has just put in place. If a removal is interrupted, the next command says what is left to do.",
+        ),
+        (
+            "0.113",
+            "Going back, and upgrades of applications, are more careful. When FERRO undoes a command, a package never comes back without what it needs, and if something fails on the way, it says all that had already come back. An upgrade that also gave an application its new name can be undone like any other. An upgrade never puts in the trash, nor asks you to delete, a file that the new version has just written. An application that another one needs is no longer removed without a word, wherever that other one is from. After an interruption, or a disk that was full, FERRO knows all that is left to do.",
+        ),
+        (
+            "0.114",
+            "What you have is safer. Cleaning no longer removes a version compiled here from the newest sources, nor one that something else still needs. Restoring a snapshot no longer removes an application that has another name since. ferro brew link --force and --overwrite are two options, as in Homebrew: the first links what is not linked by default, the second replaces what is in the way. A file or an application that gives its place is never lost: it is moved aside, and FERRO says where. An application held at its version can be removed with --force.",
+        ),
+        (
+            "0.115",
+            "ferro brew bundle does all that a Brewfile says. A package that is not linked is linked, and ferro brew bundle check says when one is not. pin: true holds the version that is there instead of upgrading it first. link: false installs a package beside those it conflicts with. What cannot be done no longer stops the rest of the file. The cleanup keeps what something else says it still needs. Applications follow their line too: pin, require_sha, no_binaries; one that is there already is taken over, and one that fails does not stop the others. A link you made into an application is never replaced without being asked, and the service of a package that is gone can be stopped.",
+        ),
+        (
+            "0.116",
+            "FERRO follows the recipe of every application of Homebrew that macOS 26 can have on Apple silicon, but for three that their authors keep behind a form, and knows how to remove them all. A service whose package chooses its own name can be stopped, and goes on under its new name after an upgrade. What comes from other sources is read as Homebrew reads it in more cases: the parts of a version, lists that grow, hidden files, patterns that find nothing. ferro brew services knows the other names of its commands, as unload or reload, and stop --all leaves the services started by root.",
+        ),
+        (
+            "0.117",
+            "A package that Homebrew renamed without a new version no longer holds the other upgrades back, and it is still found by all the names it had. Before it uninstalls a package, FERRO asks the catalog what the others need when their receipt is too old to say it. autoremove keeps what a package compiled here was compiled with. ferro brew services info says that a service at rest is loaded when it is.",
+        ),
+        (
+            "0.118",
+            "A download that is cut while the file changes on its server is taken again from the start: two versions of a file are never joined. The installation script gives an Apple silicon Mac its own FERRO also from a terminal that Rosetta translates, works where the temporary directory runs no program, and what root installs belongs to root. ferro quarantine ends a quarantine that was stopped halfway, and ferro doctor says when a package can still be run. ferro rollback says what is missing instead of putting back a package without what it needs.",
+        ),
+        (
+            "0.119",
+            "Security: on Linux, the source of a package built with Cargo could get a program of its own run while its dependencies were downloaded, with the network; nothing of it runs before that is over now. ferro exec puts the versions asked for before the commands of the system, and leaves the standard output to the command. A misspelt FERRO_PROFILE is refused, the profile in use cannot be deleted from another one, and ferro doctor --fix removes nothing while another ferro installs. ferro use respects a ferro.toml that is a link. FERRO is ready for the packages that Homebrew is about to build under a longer path.",
+        ),
+        (
+            "0.120",
+            "Security: a registry whose keys changed cannot be brought back to a key that was taken away by hiding its last rotation, and a formula cannot disguise the commands that are shown before a build. An address that climbs out of the declared repository is told as coming from elsewhere. ferro upgrade no longer depends on the names of the packages: a library and what needs it are upgraded together, and when nothing can work it is said at once. Archives with a large file are no longer refused by mistake, and a small one cannot fill the disk with directories. A signature that is interrupted leaves the registry as it was. ferro verify and ferro watch no longer wait forever for a pipe left in a package.",
+        ),
+        (
+            "0.121",
+            "What is published is checked once more on its way: nothing that the CI of FERRO did not sign, nor anything older than what is online, reaches the site. ferro install and ferro upgrade find versions that work in cases where they said there were none: when a package that is installed holds another one, and is itself to be replaced. A registry may start the numbers of its key rotations again. A package installed long ago can still be switched and rolled back when its formula would be refused today. In ferro ui, the end of a word being typed no longer agrees to a question that came meanwhile. A package of Homebrew built in a longer path never keeps it without a word. FERRO_PROFILE can name the profile that ferro profile create is about to make. A profile that is chosen is written at once, and an offline bundle of more than 4 GB can be opened.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.106.",
+        lead: "Short answers, true to FERRO 0.121.",
     },
     faq_list: [
         (
@@ -1541,7 +1605,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.106 · ",
+        "Version 0.121 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2226,7 +2290,11 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Les paquets de Homebrew",
-                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. Sur une machine qui a Homebrew, ferro brew status montre ses paquets et rien n'est à réinstaller : ferro upgrade les met à niveau avec les autres. ferro brew retire met ensuite Homebrew de côté, et la commande brew appelle FERRO ; ferro brew restore le remet. ferro brew bundle lit un Brewfile. ferro brew install --cask installe les applications et les polices, là où Homebrew les met ; l'installateur d'un éditeur ne se lance que si vous l'acceptez.",
+                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. ferro brew install --cask installe les applications et les polices, là où Homebrew les met ; l'installateur d'un éditeur ne se lance que si vous l'acceptez.",
+            ),
+            (
+                "Prendre la suite de Homebrew",
+                "Sur une machine qui a Homebrew, rien n'est à réinstaller. ferro brew status montre ses paquets et ce que FERRO fait de chacun ; ferro upgrade les met à niveau avec les autres, et ferro brew services liste ceux qui tournent en arrière-plan. ferro brew bundle dump écrit tout ce que vous avez dans un Brewfile, avec les extensions de VS Code et les outils de npm, Cargo, Go ou uv ; ferro brew bundle installe ce que liste un tel fichier, sur une autre machine par exemple. ferro brew tap ajoute une autre source que celles de Homebrew. Quand vous êtes prêt, ferro brew retire met Homebrew de côté, sans rien supprimer, et la commande brew appelle FERRO : vos scripts continuent de marcher. ferro brew restore le remet.",
             ),
             (
                 "Supprimer",
@@ -2306,7 +2374,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Faire le ménage",
-                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour en arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. Pour mettre FERRO lui-même à jour, relancez son script d'installation.",
+                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour en arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. ferro self update met FERRO lui-même à jour, une fois sa signature vérifiée.",
             ),
         ],
         more: "Chaque commande, chaque option et chaque format, en détail : ferro help, et ferro help <commande>.",
@@ -2476,7 +2544,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.106 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.121 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -2649,7 +2717,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Fait",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.106, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.102, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
         ),
         (
             "42 · FERRO Desktop",
@@ -3075,11 +3143,71 @@ pub const FR: Texts = Texts {
             "0.106",
             "Davantage de paquets des autres sources sont suivis jusqu'au bout. Ce qu'une source demande à la machine avec une condition à elle, une version de macOS ou macFUSE par exemple, est regardé avant tout téléchargement, et FERRO dit ce qui manque avec les mots de ses auteurs : sshfs, ntfs-3g et trente autres de gromgit/fuse peuvent maintenant être installés. Un paquet dont les sources sont dans Git est installé quand ses auteurs le publient compilé. De ce que l'on installe le plus depuis les autres sources, FERRO suit 94 % des formules et 99 % des applications sur un Mac Apple Silicon.",
         ),
+        (
+            "0.107",
+            "FERRO prouve qui a fait chaque paquet de Homebrew. Pendant qu'un paquet se télécharge, FERRO demande l'attestation signée par la CI qui l'a compilé, et la vérifie sur votre machine, sans compte ni autre programme. Une fausse arrête tout avant le moindre changement, et une absente aussi, là où Homebrew en publie une pour chaque paquet. ferro info dit qui a fait un paquet, ferro brew verify le demande avant de l'installer, et un miroir apporte ces preuves aux machines sans réseau. Une règle qui exige des attestations laisse maintenant entrer les paquets de Homebrew qui en ont une.",
+        ),
+        (
+            "0.108",
+            "FERRO est plus strict avec ce qui vient d'autres sources que celle de Homebrew. Ce que leurs recettes font une fois le paquet installé ne peut changer que le paquet lui-même et ses réglages : une recette qui écrirait ailleurs, dans vos fichiers ou dans un autre paquet, est refusée avant tout téléchargement, même en passant par un lien caché dans son archive. Les commandes qu'une telle recette lance sont montrées avant votre oui. Une recette écrite pour ne jamais finir, ou pour remplir la mémoire, est refusée aussi. Des recettes sont lues plus justement : la version de macOS qu'elles demandent, les fichiers qu'elles demandent de laisser tels quels, les liens qu'elles font.",
+        ),
+        (
+            "0.109",
+            "FERRO tient mieux quand quelque chose tourne mal. Un retour en arrière après une mise à jour dit comment revenir quand l'ancienne version est encore là, et n'annule pas autre chose à la place. Quand une autre commande change vos paquets pendant que FERRO vous pose une question, il s'arrête au lieu de faire ce qui n'est plus vrai. La nouvelle version d'une application garde ce qu'elle écrit là où l'ancienne laissait ses fichiers. Relancer la commande d'installation ne met jamais un FERRO plus ancien à la place d'un plus récent, et la version d'avant reste à portée de main. Un fichier qui change sur son serveur pendant son téléchargement est repris depuis le début, et une archive faite pour remplir la mémoire, ou dont les liens mènent dehors l'un par l'autre, est refusée.",
+        ),
+        (
+            "0.110",
+            "FERRO prend la suite de Homebrew sans rien perdre. Quand il déménage vos paquets à l'emplacement habituel, les applications suivent, un déménagement interrompu se finit en relançant la même commande, et FERRO nomme ce qui reste derrière avant de commencer : les services qui s'arrêtent, les bases de données, les réglages que vous avez changés. Il nettoie aussi avec plus de soin : sur un vieux Linux, il ne retire plus les bibliothèques dont vos autres paquets ont besoin. Un paquet compilé sur votre machine revient compilé de la même façon après un retour en arrière ou depuis un instantané. Et les fichiers d'un projet que vous venez de télécharger ne peuvent plus écrire ce qu'ils veulent dans votre terminal.",
+        ),
+        (
+            "0.111",
+            "FERRO installe maintenant tout ce que liste un Brewfile, comme Homebrew. Extensions de VS Code, outils de npm, Cargo, Go et uv, greffons de kubectl, applications de l'App Store et de Flatpak : chacun est installé par son propre programme, dont la commande est montrée, et ce programme vient avec le reste quand il manque. La même commande écrit ce que vous avez, prêt pour une autre machine. Quand FERRO déménage vos paquets à l'emplacement habituel, il reprend après une interruption sans changer ce que vous aviez demandé ou épinglé, et il refuse d'abandonner un emplacement que vous avez choisi. La recherche de vulnérabilités connues lit mieux certaines corrections.",
+        ),
+        (
+            "0.112",
+            "Les applications de Homebrew sont suivies de plus près. Celle qui échoue n'empêche plus les autres d'être mises à jour ou retirées : FERRO continue, puis dit laquelle a échoué et pourquoi. Une application que Homebrew a renommée prend son nouveau nom à sa prochaine mise à jour, et l'ancien nom y mène toujours. En retirer une avec tout ce qu'elle a laissé fait maintenant tout ce que dit son éditeur, services et fichiers du système compris, et le montre d'abord. Une mise à jour ne retire plus à la fin ce que l'installateur de la nouvelle version vient de poser. Si un retrait est interrompu, la commande suivante dit ce qu'il reste à faire.",
+        ),
+        (
+            "0.113",
+            "Les retours en arrière et les mises à jour d'applications sont plus prudents. Quand FERRO annule une commande, un paquet ne revient jamais sans ce dont il a besoin, et si quelque chose échoue en route, il dit tout ce qui était déjà revenu. Une mise à jour qui a aussi donné son nouveau nom à une application s'annule comme les autres. Une mise à jour ne met jamais à la corbeille, et ne vous demande jamais de supprimer, un fichier que la nouvelle version vient d'écrire. Une application dont une autre a besoin n'est plus retirée sans un mot, d'où que vienne cette autre. Après une interruption, ou un disque plein, FERRO sait tout ce qu'il reste à faire.",
+        ),
+        (
+            "0.114",
+            "Ce que vous avez est mieux protégé. Le nettoyage ne supprime plus une version compilée ici depuis les dernières sources, ni une version dont autre chose a encore besoin. Restaurer un instantané ne retire plus une application qui a changé de nom depuis. ferro brew link --force et --overwrite sont deux options, comme dans Homebrew : la première lie ce qui ne l'est pas d'office, la seconde remplace ce qui gêne. Un fichier ou une application qui cède sa place n'est jamais perdu : il est mis de côté, et FERRO dit où. Une application épinglée à sa version peut être retirée avec --force.",
+        ),
+        (
+            "0.115",
+            "ferro brew bundle fait tout ce que dit un Brewfile. Un paquet qui n'est pas lié le devient, et ferro brew bundle check dit quand il ne l'est pas. pin: true garde la version présente au lieu de la mettre d'abord à jour. link: false installe un paquet à côté de ceux avec lesquels il est en conflit. Ce qui ne peut pas être fait n'arrête plus le reste du fichier. Le nettoyage garde ce dont autre chose dit avoir encore besoin. Les applications suivent aussi leur ligne : pin, require_sha, no_binaries ; celle qui est déjà là est reprise, et celle qui échoue n'arrête pas les autres. Un lien que vous avez fait vers une application n'est jamais remplacé sans que vous le demandiez, et le service d'un paquet disparu peut être arrêté.",
+        ),
+        (
+            "0.116",
+            "FERRO suit la recette de toutes les applications de Homebrew que macOS 26 peut avoir sur Apple silicon, sauf trois que leurs auteurs gardent derrière un formulaire, et sait toutes les retirer. Un service dont le paquet choisit lui-même le nom peut être arrêté, et continue sous son nouveau nom après une mise à jour. Ce qui vient d'autres sources est lu comme le lit Homebrew dans davantage de cas : les parties d'une version, les listes qui s'allongent, les fichiers cachés, les motifs qui ne trouvent rien. ferro brew services connaît les autres noms de ses commandes, comme unload ou reload, et stop --all laisse les services lancés par root.",
+        ),
+        (
+            "0.117",
+            "Un paquet que Homebrew a renommé sans nouvelle version ne retient plus les autres mises à jour, et on le trouve encore par tous les noms qu'il a eus. Avant de désinstaller un paquet, FERRO demande au catalogue ce dont les autres ont besoin quand leur reçu est trop ancien pour le dire. autoremove garde ce qui a servi à compiler un paquet sur la machine. ferro brew services info dit qu'un service au repos est chargé quand il l'est.",
+        ),
+        (
+            "0.118",
+            "Un téléchargement coupé pendant que le fichier change sur son serveur est repris depuis le début : deux versions d'un fichier ne sont jamais recollées. Le script d'installation donne à un Mac Apple silicon son propre FERRO même depuis un terminal traduit par Rosetta, fonctionne là où le dossier temporaire n'exécute aucun programme, et ce que root installe appartient à root. ferro quarantine termine une quarantaine arrêtée à mi-chemin, et ferro doctor dit quand un paquet peut encore être lancé. ferro rollback dit ce qui manque au lieu de remettre un paquet sans ce dont il a besoin.",
+        ),
+        (
+            "0.119",
+            "Sécurité : sous Linux, la source d'un paquet construit avec Cargo pouvait faire exécuter un programme à elle pendant le téléchargement de ses dépendances, avec le réseau ; plus rien d'elle ne s'exécute avant la fin de cette étape. ferro exec place les versions demandées avant les commandes du système, et laisse la sortie standard à la commande. Un FERRO_PROFILE mal écrit est refusé, le profil en usage ne se supprime plus depuis un autre, et ferro doctor --fix n'enlève rien pendant qu'un autre ferro installe. ferro use respecte un ferro.toml qui est un lien. FERRO est prêt pour les paquets que Homebrew s'apprête à compiler sous un chemin allongé.",
+        ),
+        (
+            "0.120",
+            "Sécurité : un registre qui a changé de clés ne peut plus être ramené à une clé retirée en cachant son dernier changement, et une formule ne peut plus maquiller les commandes montrées avant une compilation. Une adresse qui remonte hors du dépôt déclaré est dite venir d'ailleurs. ferro upgrade ne dépend plus du nom des paquets : une bibliothèque et ce qui en a besoin sont mis à jour ensemble, et quand rien ne peut convenir c'est dit tout de suite. Les archives qui contiennent un gros fichier ne sont plus refusées à tort, et une petite ne peut plus remplir le disque de dossiers. Une signature interrompue laisse le registre comme il était. ferro verify et ferro watch n'attendent plus sans fin un tube laissé dans un paquet.",
+        ),
+        (
+            "0.121",
+            "Ce qui est publié est vérifié une fois de plus en chemin : rien que la CI de FERRO n'ait signé, ni rien de plus ancien que ce qui est en ligne, n'arrive sur le site. ferro install et ferro upgrade trouvent des versions qui conviennent là où ils disaient qu'il n'y en avait pas : quand un paquet installé en retient un autre et doit lui-même être remplacé. Un registre peut recommencer la numérotation de ses changements de clés. Un paquet installé depuis longtemps peut toujours changer de version ou revenir en arrière, même si sa formule serait refusée aujourd'hui. Dans ferro ui, la fin d'un mot en cours de frappe n'accepte plus une question arrivée entre-temps. Un paquet de Homebrew compilé dans un chemin plus long ne le garde jamais sans le dire. FERRO_PROFILE peut nommer le profil que ferro profile create va créer. Un profil choisi est écrit d'un coup, et un lot hors ligne de plus de 4 Go peut être ouvert.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.106.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.121.",
     },
     faq_list: [
         (
@@ -3225,7 +3353,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.106 · ",
+        "Versión 0.121 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -3901,7 +4029,11 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Los paquetes de Homebrew",
-                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. En una máquina que tiene Homebrew, ferro brew status muestra sus paquetes y no hay que reinstalar nada: ferro upgrade los actualiza con los demás. ferro brew retire aparta después Homebrew, y el comando brew llama a FERRO; ferro brew restore lo devuelve. ferro brew bundle lee un Brewfile. ferro brew install --cask instala aplicaciones y fuentes, donde Homebrew las pone; el instalador de un fabricante solo se ejecuta si lo aceptas.",
+                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. ferro brew install --cask instala aplicaciones y fuentes, donde Homebrew las pone; el instalador de un fabricante solo se ejecuta si lo aceptas.",
+            ),
+            (
+                "Tomar el relevo de Homebrew",
+                "En una máquina que tiene Homebrew, no hay que reinstalar nada. ferro brew status muestra sus paquetes y lo que FERRO hace con cada uno; ferro upgrade los actualiza con los demás, y ferro brew services lista los que funcionan en segundo plano. ferro brew bundle dump escribe todo lo que tienes en un Brewfile, con las extensiones de VS Code y las herramientas de npm, Cargo, Go o uv; ferro brew bundle instala lo que lista un archivo así, por ejemplo en otra máquina. ferro brew tap añade una fuente distinta de las de Homebrew. Cuando quieras, ferro brew retire aparta Homebrew, sin borrar nada, y el comando brew llama a FERRO: tus scripts siguen funcionando. ferro brew restore lo devuelve.",
             ),
             (
                 "Eliminar",
@@ -3981,7 +4113,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Limpiar",
-                "ferro cleanup quita lo que dejaron operaciones interrumpidas y los artefactos en caché que ya nada necesita (ni un paquete instalado ni un deshacer reciente); --dry-run muestra lo que se iría y el espacio liberado. ferro cache info da el tamaño de la caché. Para actualizar FERRO mismo, vuelve a ejecutar su script de instalación.",
+                "ferro cleanup quita lo que dejaron operaciones interrumpidas y los artefactos en caché que ya nada necesita (ni un paquete instalado ni un deshacer reciente); --dry-run muestra lo que se iría y el espacio liberado. ferro cache info da el tamaño de la caché. ferro self update actualiza el propio FERRO, una vez comprobada su firma.",
             ),
         ],
         more: "Cada comando, cada opción y cada formato, en detalle: ferro help, y ferro help <comando>.",
@@ -4148,7 +4280,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.106: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.121: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4321,7 +4453,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Hecho",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.106, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.102, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
         ),
         (
             "42 · FERRO Desktop",
@@ -4744,11 +4876,71 @@ pub const ES: Texts = Texts {
             "0.106",
             "Más paquetes de otras fuentes se siguen hasta el final. Lo que una fuente pide a la máquina con una condición propia, una versión de macOS o macFUSE por ejemplo, se mira antes de cualquier descarga, y FERRO dice lo que falta con las palabras de sus autores: sshfs, ntfs-3g y otros treinta de gromgit/fuse ya se pueden instalar. Un paquete cuyas fuentes están en Git se instala cuando sus autores lo publican compilado. De lo que más se instala desde otras fuentes, FERRO sigue el 94 % de las fórmulas y el 99 % de las aplicaciones en un Mac con Apple Silicon.",
         ),
+        (
+            "0.107",
+            "FERRO demuestra quién hizo cada paquete de Homebrew. Mientras un paquete se descarga, FERRO pide la atestación firmada por la CI que lo compiló, y la verifica en su máquina, sin cuenta ni otro programa. Una falsa lo detiene todo antes de cualquier cambio, y una ausente también, allí donde Homebrew publica una para cada paquete. ferro info dice quién hizo un paquete, ferro brew verify lo pregunta antes de instalarlo, y un espejo lleva estas pruebas a las máquinas sin red. Una política que exige atestaciones deja entrar ahora a los paquetes de Homebrew que tienen una.",
+        ),
+        (
+            "0.108",
+            "FERRO es más estricto con lo que viene de otras fuentes que la de Homebrew. Lo que sus recetas hacen una vez instalado el paquete solo puede cambiar el paquete mismo y sus ajustes: una receta que escribiría en otro lugar, en sus archivos o en otro paquete, se rechaza antes de descargar nada, incluso a través de un enlace escondido en su archivo. Las órdenes que ejecuta una receta así se muestran antes de su sí. Una receta escrita para no terminar nunca, o para llenar la memoria, también se rechaza. Algunas recetas se leen con más exactitud: la versión de macOS que piden, los archivos que piden dejar tal cual, los enlaces que hacen.",
+        ),
+        (
+            "0.109",
+            "FERRO resiste mejor cuando algo sale mal. Una vuelta atrás después de una actualización dice cómo volver cuando la versión anterior sigue ahí, y no deshace otra cosa en su lugar. Cuando otra orden cambia sus paquetes mientras FERRO le hace una pregunta, se detiene en vez de hacer lo que ya no es cierto. La nueva versión de una aplicación conserva lo que escribe donde la anterior dejaba sus archivos. Repetir la orden de instalación nunca pone un FERRO más antiguo en lugar de uno más reciente, y la versión de antes queda a mano. Un archivo que cambia en su servidor mientras se descarga se vuelve a descargar desde el principio, y un archivo comprimido hecho para llenar la memoria, o cuyos enlaces llevan fuera uno a través de otro, se rechaza.",
+        ),
+        (
+            "0.110",
+            "FERRO toma el relevo de Homebrew sin perder nada. Cuando traslada sus paquetes al lugar habitual, las aplicaciones los siguen, un traslado interrumpido se termina repitiendo la misma orden, y FERRO nombra lo que se queda atrás antes de empezar: los servicios que se detienen, las bases de datos, los ajustes que usted cambió. También limpia con más cuidado: en un Linux antiguo ya no retira las bibliotecas que sus otros paquetes necesitan. Un paquete compilado en su máquina vuelve compilado de la misma manera tras una vuelta atrás o desde una instantánea. Y los archivos de un proyecto que acaba de descargar ya no pueden escribir lo que quieran en su terminal.",
+        ),
+        (
+            "0.111",
+            "FERRO instala ahora todo lo que enumera un Brewfile, como Homebrew. Extensiones de VS Code, herramientas de npm, Cargo, Go y uv, complementos de kubectl, aplicaciones del App Store y de Flatpak: cada una la instala su propio programa, cuya orden se muestra, y ese programa viene con lo demás cuando falta. La misma orden escribe lo que usted tiene, listo para otra máquina. Cuando FERRO traslada sus paquetes al lugar habitual, continúa tras una interrupción sin cambiar lo que usted había pedido o fijado, y se niega a abandonar un lugar que usted eligió. La búsqueda de vulnerabilidades conocidas lee mejor algunas correcciones.",
+        ),
+        (
+            "0.112",
+            "Las aplicaciones de Homebrew se siguen más de cerca. La que falla ya no impide que las demás se actualicen o se retiren: FERRO continúa y luego dice cuál falló y por qué. Una aplicación que Homebrew cambió de nombre toma el nuevo en su próxima actualización, y el nombre anterior sigue llevando a ella. Retirar una con todo lo que dejó hace ahora todo lo que dice su editor, servicios y archivos del sistema incluidos, y lo muestra primero. Una actualización ya no retira al final lo que el instalador de la nueva versión acaba de poner. Si una retirada se interrumpe, la orden siguiente dice lo que queda por hacer.",
+        ),
+        (
+            "0.113",
+            "Las vueltas atrás y las actualizaciones de aplicaciones son más prudentes. Cuando FERRO deshace una orden, un paquete nunca vuelve sin lo que necesita, y si algo falla por el camino, dice todo lo que ya había vuelto. Una actualización que también dio su nuevo nombre a una aplicación se deshace como las demás. Una actualización nunca pone en la papelera, ni le pide que borre, un archivo que la nueva versión acaba de escribir. Una aplicación que otra necesita ya no se retira sin avisar, venga de donde venga esa otra. Tras una interrupción, o un disco lleno, FERRO sabe todo lo que queda por hacer.",
+        ),
+        (
+            "0.114",
+            "Lo que usted tiene está mejor protegido. La limpieza ya no elimina una versión compilada aquí desde las últimas fuentes, ni una que otra cosa aún necesita. Restaurar una instantánea ya no retira una aplicación que ha cambiado de nombre desde entonces. ferro brew link --force y --overwrite son dos opciones, como en Homebrew: la primera enlaza lo que no se enlaza por defecto, la segunda reemplaza lo que estorba. Un archivo o una aplicación que cede su lugar nunca se pierde: se aparta, y FERRO dice dónde. Una aplicación fijada en su versión se puede retirar con --force.",
+        ),
+        (
+            "0.115",
+            "ferro brew bundle hace todo lo que dice un Brewfile. Un paquete que no está enlazado se enlaza, y ferro brew bundle check dice cuándo no lo está. pin: true conserva la versión presente en lugar de actualizarla primero. link: false instala un paquete junto a aquellos con los que está en conflicto. Lo que no se puede hacer ya no detiene el resto del archivo. La limpieza conserva lo que otra cosa dice que aún necesita. Las aplicaciones también siguen su línea: pin, require_sha, no_binaries; la que ya está se adopta, y la que falla no detiene a las demás. Un enlace que usted hizo hacia una aplicación nunca se reemplaza sin que lo pida, y el servicio de un paquete desaparecido se puede detener.",
+        ),
+        (
+            "0.116",
+            "FERRO sigue la receta de todas las aplicaciones de Homebrew que macOS 26 puede tener en Apple silicon, salvo tres que sus autores guardan detrás de un formulario, y sabe quitarlas todas. Un servicio cuyo paquete elige su propio nombre se puede detener, y sigue con su nuevo nombre después de una actualización. Lo que viene de otras fuentes se lee como lo lee Homebrew en más casos: las partes de una versión, las listas que crecen, los archivos ocultos, los patrones que no encuentran nada. ferro brew services conoce los otros nombres de sus comandos, como unload o reload, y stop --all deja los servicios iniciados por root.",
+        ),
+        (
+            "0.117",
+            "Un paquete que Homebrew ha renombrado sin una versión nueva ya no retiene las otras actualizaciones, y todavía se encuentra por todos los nombres que tuvo. Antes de desinstalar un paquete, FERRO pregunta al catálogo qué necesitan los otros cuando su recibo es demasiado antiguo para decirlo. autoremove conserva lo que sirvió para compilar un paquete en la máquina. ferro brew services info dice que un servicio en reposo está cargado cuando lo está.",
+        ),
+        (
+            "0.118",
+            "Una descarga que se corta mientras el archivo cambia en su servidor se retoma desde el principio: dos versiones de un archivo nunca se juntan. El script de instalación da a un Mac con Apple silicon su propio FERRO también desde un terminal traducido por Rosetta, funciona donde el directorio temporal no ejecuta programas, y lo que instala root pertenece a root. ferro quarantine termina una cuarentena detenida a medias, y ferro doctor dice cuándo un paquete todavía se puede ejecutar. ferro rollback dice lo que falta en lugar de devolver un paquete sin lo que necesita.",
+        ),
+        (
+            "0.119",
+            "Seguridad: en Linux, el código fuente de un paquete compilado con Cargo podía hacer que se ejecutara un programa suyo durante la descarga de sus dependencias, con la red; ahora nada suyo se ejecuta antes de que termine ese paso. ferro exec coloca las versiones pedidas antes de los comandos del sistema, y deja la salida estándar al comando. Un FERRO_PROFILE mal escrito se rechaza, el perfil en uso ya no se borra desde otro, y ferro doctor --fix no quita nada mientras otro ferro instala. ferro use respeta un ferro.toml que es un enlace. FERRO está listo para los paquetes que Homebrew se dispone a compilar bajo una ruta más larga.",
+        ),
+        (
+            "0.120",
+            "Seguridad: un registro que cambió de claves ya no puede volver a una clave retirada ocultando su último cambio, y una fórmula ya no puede disfrazar los comandos que se muestran antes de una compilación. Una dirección que sale del repositorio declarado se dice que viene de otra parte. ferro upgrade ya no depende del nombre de los paquetes: una biblioteca y lo que la necesita se actualizan juntas, y cuando nada puede servir se dice enseguida. Los archivos comprimidos que contienen un fichero grande ya no se rechazan por error, y uno pequeño ya no puede llenar el disco de carpetas. Una firma interrumpida deja el registro como estaba. ferro verify y ferro watch ya no esperan sin fin una tubería dejada en un paquete.",
+        ),
+        (
+            "0.121",
+            "Lo que se publica se comprueba una vez más por el camino: nada que la CI de FERRO no haya firmado, ni nada más antiguo que lo que está en línea, llega al sitio. ferro install y ferro upgrade encuentran versiones que sirven donde decían que no había ninguna: cuando un paquete instalado retiene a otro y él mismo debe reemplazarse. Un registro puede volver a empezar la numeración de sus cambios de claves. Un paquete instalado hace tiempo siempre puede cambiar de versión o volver atrás, aunque su fórmula se rechazaría hoy. En ferro ui, el final de una palabra que se está escribiendo ya no acepta una pregunta llegada mientras tanto. Un paquete de Homebrew compilado en una ruta más larga nunca la conserva sin decirlo. FERRO_PROFILE puede nombrar el perfil que ferro profile create va a crear. Un perfil elegido se escribe de una vez, y un lote sin conexión de más de 4 GB se puede abrir.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.106.",
+        lead: "Respuestas breves, fieles a FERRO 0.121.",
     },
     faq_list: [
         (

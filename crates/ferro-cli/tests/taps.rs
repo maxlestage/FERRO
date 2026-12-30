@@ -957,6 +957,10 @@ fn a_package_of_another_tap_is_installed_by_its_full_name() {
     };
     let none = "github.com/acme/homebrew-tools has no public file of this name";
     fails("install acme/tools/none", none);
+    // Names that lead to one another.
+    world.in_tap("Aliases/here", "../Aliases/there.rb");
+    world.in_tap("Aliases/there", "../Aliases/here.rb");
+    assert_ne!(world.ferro("install acme/tools/here").code, Some(0));
     fails("info acme/tools/none", none);
     fails(
         "install acme/tools/computed",
@@ -1144,6 +1148,13 @@ fn a_tap_that_is_added_is_looked_in() {
     assert_eq!(world.there(), ["made", "only", "small"]);
     let said = world.ferro("brew untap acme/tools");
     assert!(said.err.contains("only came from it"), "{said:?}");
+    assert_eq!(world.there(), ["made", "only", "small"]);
+    ok("brew untap --force acme/tools");
+    assert_eq!(world.there(), ["made", "small"]);
+    assert_eq!(ok("brew tap").out, "");
+    assert_eq!(world.ferro("brew untap --force acme/tools").code, Some(1));
+    ok("brew tap acme/tools");
+    ok("install only --yes");
 
     // As a Brewfile asks for them.
     let brewfile = world.dir.path().join("Brewfile");
@@ -1363,6 +1374,8 @@ fn only_the_vulnerable_ones_are_upgraded() {
     let minimum = |of: &str| world.ferro(&format!("brew outdated --minimum-version {of}"));
     assert_eq!(minimum("2 deep").code, Some(1));
     assert_eq!(minimum("1 deep").code, Some(0));
+    let short = world.ferro("brew outdated --min-version 2 deep");
+    assert_eq!(short.code, Some(1), "{short:?}");
     let said = minimum("3 deep");
     let never = "the newest version of deep is 2: 3 is not published";
     assert!(said.err.contains(never), "{said:?}");

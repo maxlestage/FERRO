@@ -447,7 +447,7 @@ contact = "it@acme.example"      # whom to ask: said with each refusal
 
 [security]
 require_signed_registry = true   # nothing from an unsigned registry or a formula file
-require_attestation = false      # true: a verified build attestation for every artifact
+require_attestation = false      # true: a verified build attestation for every artifact, Homebrew's too
 require_checksum = true          # FERRO's own artifacts, always checked: false is refused
 require_vendor_checksum = false  # true: no application of Homebrew without a digest
 
@@ -765,7 +765,8 @@ A snapshot is the whole software environment of the machine, written down in
 asked for or is a dependency, pinned, built from source; the registries they come
 from with their source and keys; the SHA-256 of each formula; the services that were
 running; the machine (`linux x86_64`) and the FERRO that took it. `restore` makes the
-environment what it says, exactly like `ferro bundle sync --prune` (registries added,
+environment what it says (what was built from source is built again; a registry whose key was
+[rotated](#rotations) since is still the same one), exactly like `ferro bundle sync --prune` (registries added,
 packages installed at their versions or removed, pins set, the same formula or
 nothing), then starts its services again, and says so when it was taken on another
 machine. A snapshot is a bundle with these extras: `ferro bundle import` reads it
@@ -1103,7 +1104,8 @@ formulas of the delegated packages, with their SHA-256) and its signature: the t
 signs again after each change, without the registry's keys. Those who added the
 registry need nothing more: the delegation is checked through the registry's keys.
 `ferro tap verify` and `ferro tap info` show each delegation and the version of its
-manifest; an older delegated manifest than one already seen is refused. A package
+manifest; an older delegated manifest than one already seen is refused. Two delegations of a
+registry do not share a package: `tap delegate` refuses one whose names meet those of another. A package
 from a delegation records, as its provenance, the delegated key and the registry's
 keys that delegated it.
 
@@ -1134,7 +1136,10 @@ the rotations in order: one is followed when enough of the keys it trusts at tha
 point and enough of the keys it announces signed it, as TUF's root metadata is; then
 the manifest must be signed by the new keys, and FERRO records them in place of the
 old ones. A rotation that the trusted keys did not sign is not followed, and a gap in
-the numbers is refused. `ferro tap key` still lets you choose the keys yourself.
+the numbers is refused. It also records the rotations it followed, by their SHA-256, and
+never applies them nor those before them again: whoever holds a key that was taken away
+could otherwise serve the registry without the rotation that took it away, and be trusted
+again by one that comes before. A registry may put its old rotations away and start again at 1. `ferro tap key` still lets you choose the keys yourself.
 
 ### Trust policies
 
@@ -1287,7 +1292,7 @@ installed from.
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
 of the bundle (a newer installed version goes back to the exported one) and, with
-`--prune`, removes the packages the bundle does not have.
+`--prune`, removes the packages the bundle does not have, with the versions kept beside them.
 
 ### Where a formula of a bundle comes from
 
@@ -1552,7 +1557,8 @@ used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO t
 (`ferro use company/go@1.26`) is the one it comes from: the same version installed from another
 is refused, with what to do. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
-package by package. The rest of the file is yours: `ferro use` changes one line.
+package by package. The rest of the file is yours: `ferro use` changes one line, and the
+version only on it; where `ferro.toml` is a link, the file it leads to.
 
 | Command | Effect |
 |---|---|
@@ -1563,7 +1569,7 @@ package by package. The rest of the file is yours: `ferro use` changes one line.
 | `ferro current` | The versions this directory uses, and the file that asks for each; exit code `1` when one is not installed |
 | `ferro which go` | The file `go` runs here |
 | `ferro exec -- go build` (`ferro x`) | Run a command with the versions of the directory |
-| `ferro exec go@1.25 -- go test ./...` | … or with the versions given, for this run only (installed if they are not) |
+| `ferro exec go@1.25 -- go test ./...` | … or with the versions given, for this run only (installed if they are not, which is told on standard error). They come before the commands of the system |
 | `ferro activate [bash\|zsh\|fish]` | Print the shell hook |
 
 The versions are installed like any other, verified the same way: the first version
@@ -1636,7 +1642,8 @@ a package that two profiles have take their room once. The default environment i
 `~/.ferro` itself. The profile in use is remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
 `PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
 and `ferro doctor` accepts either. The profile in use and the default environment
-cannot be deleted. `FERRO_PROFILE` does what `--profile` does.
+cannot be deleted. The name of a profile is made as that of a package is: small letters, digits, `-`…,
+and no path. `FERRO_PROFILE` does what `--profile` does: a profile that is not there is refused.
 
 ## `ferro profile` (saved environments)
 
@@ -1676,7 +1683,7 @@ command (an installation of several packages, an upgrade, a sync: the operations
 one command share a batch in the history), most recent first, each one planned again
 just before it is undone; with `--transaction <id>`, that operation (its number in
 `ferro history`), and with `--all` too, every operation of the command that did it. `--dry-run` shows what would happen. A version that was built from source is built again, after the same
-confirmation as `install` (`--yes`).
+confirmation as `install` (`--yes`), and also when the registry has published a binary of it since.
 
 | Undone operation | What the rollback does |
 |---|---|
@@ -1694,9 +1701,18 @@ downloaded again from its address, and is verified as always. When a policy or
 install again are verified before anything is undone; otherwise, only those that were fetched
 before are, so that a rollback works without a network. It is refused, with the reason, when
 the package changed since the operation (undo the later operations
-first), when the package is pinned at another version, when another package needs
+first), when what the package needs is not installed any more (it says what to install first), when the package is pinned at another version, when another package needs
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
+
+`ferro switch`, and what is installed beside another version, are not undone by a rollback. When one
+of them is what was done last, `ferro rollback` does not undo what came before in its place: it says
+how to go back from it (`ferro switch tool 2.0.0`), and the number of the operation before
+(`ferro rollback 1`).
+
+What was shown is what is done. If another command changed the packages while the question was being
+asked, a rollback, an installation and an upgrade stop before they change anything: ask again to see
+the new plan.
 
 For the packages and applications of [Homebrew](../homebrew/README.md#coming-back), the whole last
 command is undone, dependencies included, with or without `--all`: one of its packages alone would
@@ -2075,7 +2091,7 @@ $ ferro reproduce tree --yes
 ✓ tree 2.3.2 is reproducible: two builds gave the same file
   source: https://gitlab.com/OldManProgrammer/unix-tree/-/archive/2.3.2/unix-tree-2.3.2.tar.gz
           SHA-256 513a53cb…, verified
-  not the same for the two builds:
+  made to differ on purpose, to see that it changes nothing:
     directory: …/tmp/reproduce-30086/build-a/sources / …/tmp/reproduce-30086/build-b/sources
     time: 2026-12-23 16:34:35 UTC / 2026-12-23 16:34:38 UTC
     parallel jobs: 2 / 1
@@ -2175,11 +2191,14 @@ A package that is no longer what was installed is kept from running until it is
 looked at, with what FERRO can do with the rights of the user: its commands are taken
 off the `PATH`, the execute permission is taken away from its files, its service is
 stopped. An incident report (the verification, what was changed, why) is written in
-`~/.ferro/quarantine/` and kept in the database; `ferro doctor` and `ferro verify`
+`~/.ferro/quarantine/` and kept in the database before anything is touched: one that is stopped
+in the middle can still be restored. `ferro doctor` and `ferro verify`
 show the packages in quarantine. It is a guard, not a prison: a copy of the program
 run by its full path, or given its permission back by the user, still runs.
 `restore` puts the commands and permissions back and says if the files still differ;
 installing the package again replaces its files and ends the quarantine.
+`ferro doctor` and `ferro verify` say when one can still be run all the same, stopped halfway or given
+back by hand: `ferro quarantine tool` again ends what was begun.
 
 ## `ferro watch [package]... [--interval 5] [--once] [--quarantine]`
 
@@ -2524,6 +2543,7 @@ ferro brew home wget               # the web page
 ferro brew source wget             # where its sources are
 ferro brew migrate <old name>      # the new name of a package that Homebrew renamed
 ferro brew fetch --deps wget       # downloaded and checked, to install it without a network
+ferro brew verify --deps wget      # who made it: the attestation of Homebrew's CI, verified before downloading (exit code 1: refused)
 ferro brew which-formula rg        # the packages that bring a command (exit code 1: none)
 ferro brew reinstall wget          # the version that is there, put back
 ferro brew install --last-intel wget   # on an Intel Mac, the last one Homebrew compiled for them
@@ -2550,8 +2570,8 @@ ferro brew services run redis                # for now: not at the next login
 
 | Command | Options |
 |---|---|
-| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--skip-link`: their commands stay out of the prefix until `ferro brew link`; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
-| `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite` |
+| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--skip-link`: their commands stay out of the prefix until `ferro brew link`; `--require-sha`: no application without a digest; `--force`: an application whose place is taken, `--overwrite`: a package whose links are, and what was there is kept; `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
+| `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite`: what is in the way is kept elsewhere; `link --force`: also what is not linked by default |
 | `info` | Without a name: how many packages there are, and their room; `--sizes`: the place that packages and applications take, those named or all of them |
 | `alias` | `--edit` |
 | `commands` | `--include-aliases` |
@@ -2624,7 +2644,7 @@ ferro config path
 | `build.sandbox` | `required` | Isolate builds: `required` (or do not build), `auto` (when the system can), `off` |
 | `build.readable` | (empty) | Directories an isolated build may read besides the system and its toolchains: absolute paths separated by `:` |
 | `security.require_signatures` | `false` | Use only registries signed with a key you gave (`tap add --key`), and refuse what a bundle holds that [no registry here vouches for](#where-a-formula-of-a-bundle-comes-from) |
-| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
+| `security.attestations` | `check` | Build attestations of artifacts: `check` verifies those published (GitHub, npm, PyPI, or named by the formula; those of the packages of Homebrew) and refuses a false one; `required` also refuses an artifact without one; `off` does not look. See [build attestations](../formulas/README.md#build-attestations) |
 | `security.advisories` | `https://api.osv.dev` | The service `ferro audit --vulnerabilities` asks, HTTPS only. Once it is changed, a FERRO that does not know it (before 0.44) refuses `config.toml` |
 | `homebrew.enabled` | `true` | Install the packages of [Homebrew](../homebrew/README.md) too |
 | `homebrew.prefix` | (empty) | The prefix they are in; empty: chosen by FERRO |
@@ -3010,7 +3030,8 @@ genuine, is about this very archive and was made by FERRO's CI
 (`.github/workflows/ci.yml` of its repository, on `dev` or `master`), verified
 offline against the roots of trust shipped in FERRO, and the binary runs here and
 says it is the version announced. The binary in use is then replaced in one step (a
-rename); the one it replaces is kept next to it as `ferro.previous`. A published
+rename); the one it replaces is kept next to it as `ferro.previous`, whose own
+`self update` puts `ferro` right again if the new one does not work. A published
 version older than this one, or the same, is not installed unless `--force`. [FERRO
 Desktop](#ferro-desktop), when it is installed, is updated with it.
 

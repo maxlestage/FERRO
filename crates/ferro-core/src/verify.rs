@@ -84,7 +84,7 @@ impl VerifyReport {
 impl Ferro {
     /// Verifies the packages named, or all of them.
     pub fn verify(
-        &self,
+        &mut self,
         names: &[String],
         deep: bool,
         progress: &mut dyn ferro_installer::Progress,
@@ -189,7 +189,7 @@ impl Ferro {
                 && let Some(formula) = package
                     .formula
                     .as_deref()
-                    .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                    .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
             {
                 match self.attest(&formula, false, downloader) {
                     Ok(Some(text)) => {
@@ -220,6 +220,16 @@ impl Ferro {
                 }
             }
             if let Some(quarantine) = &quarantine {
+                let (links, files) = self.still_runs(quarantine);
+                if !links.is_empty() || !files.is_empty() {
+                    notes.insert(
+                        0,
+                        format!(
+                            "it can still be run: `ferro quarantine {}` ends what was begun",
+                            package.name
+                        ),
+                    );
+                }
                 notes.insert(
                     0,
                     format!(

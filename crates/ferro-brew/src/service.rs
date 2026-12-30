@@ -139,6 +139,11 @@ impl Socket {
     }
 }
 
+/// Whether `text` is an address that a service can wait on.
+pub(crate) fn is_socket(text: &str) -> bool {
+    Socket::parse(text).is_some()
+}
+
 /// How a package runs as a service, on this system.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Service {
@@ -554,16 +559,25 @@ impl Service {
 
     /// What starts it at its times, for systemd.
     pub fn timer(&self) -> Option<String> {
-        let times = match &self.when {
+        let (also, times) = match &self.when {
             When::Always => return None,
-            When::Every(seconds) => format!("OnUnitActiveSec={seconds}"),
-            When::At(cron) => format!("Persistent=true\nOnCalendar={}", cron.calendar()),
+            // Counted from the last time it ran: something has to run it once after a restart
+            // of the machine.
+            When::Every(seconds) => (
+                format!("Also={}.service\n", self.unit_name),
+                format!("OnUnitActiveSec={seconds}"),
+            ),
+            When::At(cron) => (
+                String::new(),
+                format!("Persistent=true\nOnCalendar={}", cron.calendar()),
+            ),
         };
         Some(format!(
             "[Unit]\n\
              Description=Homebrew generated timer for {}\n\n\
              [Install]\n\
-             WantedBy=timers.target\n\n\
+             WantedBy=timers.target\n\
+             {also}\n\
              [Timer]\n\
              Unit={}.service\n\
              {times}\n",
@@ -903,7 +917,7 @@ mod tests {
         assert_eq!(
             every.timer().unwrap(),
             "[Unit]\nDescription=Homebrew generated timer for beanstalkd\n\n\
-             [Install]\nWantedBy=timers.target\n\n\
+             [Install]\nWantedBy=timers.target\nAlso=sh.brew.beanstalkd.service\n\n\
              [Timer]\nUnit=sh.brew.beanstalkd.service\nOnUnitActiveSec=5\n"
         );
         let plist = every.plist();

@@ -4,7 +4,7 @@
 
 use std::fmt::{self, Write as _};
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -137,6 +137,7 @@ pub fn init<W: Write + 'static>(
 ) {
     let terminal = tracing_subscriber::fmt::layer()
         .with_writer(move || Unless(listeners().is_empty().then(terminal)))
+        .with_ansi(std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none())
         .with_target(false)
         .without_time()
         .with_filter(LevelFilter::from_level(verbosity.level()).and(filter_fn(is_told)));

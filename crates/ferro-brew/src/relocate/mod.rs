@@ -8,6 +8,9 @@
 //! downloaded: it would start, and find neither its configuration nor its
 //! certificates.
 //!
+//! Homebrew can also build under a longer prefix than the usual one, to leave room. What says so
+//! is not in the bottle, but the prefix itself is, and is known: it is replaced as a whole.
+//!
 //! No tool is needed: neither `patchelf`, nor `install_name_tool`, nor (on Apple
 //! silicon) `codesign`.
 
@@ -25,7 +28,7 @@ use ferro_platform::Twins;
 use regex::bytes::{Captures, Regex};
 
 use crate::fs::{failed, relative};
-use crate::{BrewError, BrewFormula, Prefix, Tag};
+use crate::{BrewError, BrewFormula, Need, Prefix, Tag};
 
 /// What the paths of a bottle become.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -37,6 +40,8 @@ pub struct Recipe {
     java: Option<String>,
     /// The prefix of the machine that built it.
     built: String,
+    /// The longer prefix it may have been built in instead.
+    padded: Option<String>,
     /// It has strings to overwrite.
     hard_coded: bool,
     name: String,
@@ -61,8 +66,13 @@ fn system_perl(macos: u32) -> &'static str {
 
 impl Recipe {
     /// The recipe of the bottle of `formula` for `prefix`. Refuses a prefix it cannot
-    /// work in.
-    pub fn new(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> Result<Recipe, BrewError> {
+    /// work in. `needed`: all that it needs, what it does not name itself too.
+    pub fn new(
+        formula: &BrewFormula,
+        needed: &[Need],
+        prefix: &Prefix,
+        tag: &Tag,
+    ) -> Result<Recipe, BrewError> {
         let refused = |problem: String| BrewError::Relocation {
             name: formula.name.clone(),
             problem,
@@ -105,14 +115,15 @@ impl Recipe {
             });
         }
         // The Perl of the system, unless it asks for the other.
-        let own_perl = formula.dependencies.iter().any(|d| d == "perl");
+        let mut perls = formula.dependencies.iter().chain([&formula.name]);
+        let own_perl = perls.any(|name| name == "perl");
         let perl = match tag.macos() {
             Some(macos) if !own_perl => system_perl(macos).to_owned(),
             _ => format!("{root}/opt/perl/bin/perl"),
         };
-        let java = formula
-            .dependencies
-            .iter()
+        let needed = needed.iter().map(|need| &need.name);
+        let mut needed = formula.dependencies.iter().chain(needed);
+        let java = needed
             .find(|name| {
                 name.strip_prefix("openjdk").is_some_and(|rest| {
                     rest.is_empty()
@@ -141,10 +152,29 @@ impl Recipe {
             perl,
             java,
             built,
+            padded: tag.padded_prefix(),
             hard_coded,
             name: formula.name.clone(),
             version: formula.version.clone(),
         })
+    }
+
+    /// The one of a bottle built in the longer prefix.
+    fn of_padded(&self) -> Option<Recipe> {
+        Some(Recipe {
+            built: self.padded.clone()?,
+            padded: None,
+            // Nobody else has this prefix: even where the bottle can be anywhere, what still
+            // says it is to be changed.
+            hard_coded: true,
+            ..self.clone()
+        })
+    }
+
+    /// Whether a file has the prefix of the machine that built it, in its instructions too.
+    fn is_of(&self, bytes: &[u8]) -> bool {
+        strings::holds(bytes, &self.built)
+            || self.hard_coded && strings::holds_in_instructions(bytes, &self.built)
     }
 
     /// Whether strings are to be overwritten.
@@ -219,6 +249,7 @@ impl Recipe {
 /// where the same files, changed in the same way, may already be.
 pub fn relocate(keg: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<Relocation, BrewError> {
     let mut relocation = Relocation::default();
+    let padded = recipe.of_padded();
     let mut waiting = vec![keg.to_path_buf()];
     while let Some(directory) = waiting.pop() {
         for entry in fs::read_dir(&directory).map_err(failed("list", &directory))? {
@@ -229,10 +260,39 @@ pub fn relocate(keg: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<Reloca
                 waiting.push(path.clone());
                 false
             } else if kind.is_symlink() {
-                link(keg, &path, recipe)?
+                match &padded {
+                    Some(padded) if link(keg, &path, padded)? => true,
+                    _ => link(keg, &path, recipe)?,
+                }
             } else if kind.is_file() {
                 let name = path.strip_prefix(keg).unwrap_or(&path);
-                file(&path, name, recipe, twins)?
+                let old = fs::read(&path).map_err(failed("read", &path))?;
+                let recipe = match &padded {
+                    Some(padded) if padded.is_of(&old) => padded,
+                    _ if is_padded(&old) => {
+                        return Err(BrewError::Relocation {
+                            name: recipe.name.clone(),
+                            problem: format!(
+                                "{}: it was built in a way this version of FERRO does not know: \
+                                 update FERRO",
+                                name.display()
+                            ),
+                        });
+                    }
+                    _ => recipe,
+                };
+                let of_padded = is_padded(&old);
+                let changed = file(&path, name, old, recipe, twins)?;
+                if of_padded && is_padded(&fs::read(&path).map_err(failed("read", &path))?) {
+                    return Err(BrewError::Relocation {
+                        name: recipe.name.clone(),
+                        problem: format!(
+                            "{}: a path of the machine that built it could not be changed",
+                            name.display()
+                        ),
+                    });
+                }
+                changed
             } else {
                 false
             };
@@ -246,8 +306,14 @@ pub fn relocate(keg: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<Reloca
     Ok(relocation)
 }
 
-fn file(path: &Path, name: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<bool, BrewError> {
-    let old = fs::read(path).map_err(failed("read", path))?;
+/// Changes the paths of the file at `path`, which has `old` in it.
+fn file(
+    path: &Path,
+    name: &Path,
+    old: Vec<u8>,
+    recipe: &Recipe,
+    twins: &mut Twins,
+) -> Result<bool, BrewError> {
     let refused = |problem: String| BrewError::Relocation {
         name: recipe.name.clone(),
         problem: format!(
@@ -255,11 +321,6 @@ fn file(path: &Path, name: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<
             path.file_name().unwrap_or_default().to_string_lossy()
         ),
     };
-    if is_padded(&old) {
-        return Err(refused(
-            "it was built in a way this version of FERRO does not know: update FERRO".to_owned(),
-        ));
-    }
     let mut codesign = false;
     let new = if old.starts_with(b"\x7fELF") {
         let linked = if is_glibc(&recipe.name) {
@@ -315,8 +376,8 @@ fn file(path: &Path, name: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<
 }
 
 /// Whether a file has the path of a prefix Homebrew made longer than the usual one, to
-/// leave room for others. No bottle has any yet. Such a path would have to be replaced as
-/// a whole: with the usual one, half of it would stay, and nothing would say so.
+/// leave room for others. Such a path has to be replaced as a whole: with the usual one, half of
+/// it would stay, and nothing would say so.
 fn is_padded(bytes: &[u8]) -> bool {
     static PADDED: OnceLock<Regex> = OnceLock::new();
     PADDED
@@ -429,6 +490,8 @@ mod bytes {
 pub(crate) mod tests {
     use super::*;
 
+    mod perl;
+
     pub fn recipe(prefix: &str, built: &str, hard_coded: bool) -> Recipe {
         Recipe {
             prefix: prefix.to_owned(),
@@ -437,6 +500,7 @@ pub(crate) mod tests {
             perl: format!("{prefix}/opt/perl/bin/perl"),
             java: None,
             built: built.to_owned(),
+            padded: Tag::parse("x86_64_linux").unwrap().padded_prefix(),
             hard_coded,
             name: "tool".to_owned(),
             version: "1.0".to_owned(),
@@ -456,7 +520,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_bottle_of_a_longer_prefix_is_refused() {
+    fn a_bottle_of_an_unknown_longer_prefix_is_refused() {
         let dir = ferro_testkit::TempDir::new("relocate-padded");
         let keg = dir.path().join("tool/1.0");
         fs::create_dir_all(&keg).unwrap();
@@ -470,6 +534,47 @@ pub(crate) mod tests {
             .to_string();
         assert!(error.contains("update FERRO"), "{error}");
         assert_eq!(fs::read(keg.join("tool")).unwrap(), padded);
+    }
+
+    #[test]
+    fn a_bottle_of_the_longer_prefix_gets_the_one_of_the_machine() {
+        let usual = "/home/linuxbrew/.linuxbrew";
+        let built = Tag::parse("x86_64_linux").unwrap().padded_prefix().unwrap();
+        // Also where the bottle says that it can be anywhere.
+        for (prefix, anywhere) in [(usual, false), ("/p", false), (usual, true), ("/p", true)] {
+            let dir = ferro_testkit::TempDir::new("relocate-longer");
+            let keg = dir.path().join("tool/1.0");
+            fs::create_dir_all(&keg).unwrap();
+            let long = keg.join("data");
+            fs::write(&long, format!("\x01\0{built}/etc/tool\0A={built}\0")).unwrap();
+            fs::write(keg.join("text"), format!("dir = {built}/etc\n")).unwrap();
+            fs::write(keg.join("placeholder"), "@@HOMEBREW_PREFIX@@/etc").unwrap();
+            let link = keg.join("link");
+            std::os::unix::fs::symlink(format!("{built}/opt/x"), &link).unwrap();
+            let program = keg.join("program");
+            fs::write(&program, strings::tests::copying(&format!("{built}/"))).unwrap();
+
+            let recipe = recipe(prefix, usual, !anywhere);
+            let done = relocate(&keg, &recipe, &mut Twins::none()).unwrap();
+            let names = ["data", "link", "placeholder", "program", "text"];
+            assert_eq!(done.files, names.map(PathBuf::from));
+            let whole = format!("{prefix:/<64}");
+            let read = |path: &Path| fs::read(path).unwrap();
+            assert_eq!(
+                read(&long),
+                format!("\x01\0{whole}/etc/tool\0A={whole}\0").as_bytes()
+            );
+            assert_eq!(
+                read(&keg.join("text")),
+                format!("dir = {prefix}/etc\n").as_bytes()
+            );
+            assert_eq!(
+                read(&program),
+                strings::tests::copying(&format!("{whole}/"))
+            );
+            // From `Cellar/tool/1.0`.
+            assert_eq!(fs::read_link(&link).unwrap(), Path::new("../../../opt/x"));
+        }
     }
 
     #[test]

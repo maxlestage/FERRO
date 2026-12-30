@@ -77,7 +77,10 @@ Several versions of one tool may be installed together (`ferro brew install llvm
 commands are those of the one without a number, and `ferro brew link llvm@21` gives them to
 another, as `brew link` does. When files that are of no package keep the commands of one out of
 the prefix, FERRO leaves them and says so: `ferro brew link --overwrite <package>` replaces
-them.
+them. They are not lost: they go to `var/homebrew/ferro-replaced/` of the prefix, and FERRO says
+where. `--force` does something else, as in Homebrew: it links a package that is not linked by
+default. One that would hide what macOS has is not linked at all, in the place where Homebrew
+installs: FERRO says what to add to your `PATH`.
 
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
 `audit`, `bump`…) are not here.
@@ -93,7 +96,7 @@ the same packages, one after the other.
 The prefix is, in this order:
 
 1. the one `homebrew.prefix` names (`ferro config set homebrew.prefix /opt/homebrew`);
-2. FERRO's own directory, if packages of Homebrew are in it already;
+2. FERRO's own directory, if packages or applications of Homebrew are in it already;
 3. the Homebrew of this machine, if it is made for this processor and this user can
    write in it;
 4. the place Homebrew uses by default, if `ferro brew setup` prepared it;
@@ -106,11 +109,20 @@ instead of installing a program that would not start. They are many: on a Mac wi
 silicon, 3,785 of the 8,806 packages work only in `/opt/homebrew`, or need one that does (27
 December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in its own registry too
 (`node`, `python`, `tmux`…); `git`, `wget` and `ffmpeg` are among the others.
+Homebrew is preparing packages built under a longer path, which leaves more room; FERRO puts the
+path of your prefix in these too.
 `ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
-moves the packages there. An installation that needs it proposes it, in a terminal, and goes on
+moves the packages there, each from its own source, with the commands and the records of the
+applications. The services stop (`ferro brew services start` starts them again from there), and what the packages keep (a database in `var`, the settings that
+you changed in `etc`) stays in FERRO's directory: it names them before it does anything, and asks.
+Stopped before the end, it loses nothing: until all is there, FERRO goes on with what it has, and
+`ferro brew setup` again does what is left. What was linked stays linked, and what was not stays
+so; a pinned package keeps its version, and when it cannot, FERRO says so and stops there.
+An installation that needs it proposes it, in a terminal, and goes on
 once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
-`Brewfile` leaves out what cannot be installed yet, and says it.
+`Brewfile` leaves out what cannot be installed yet, and says it. Packages that are in another
+prefix that you chose do not move: `setup` refuses, rather than leave them there without a word.
 
 `eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
 `PATH`. When another program of the same name comes before one of them (`/usr/bin/git`, or the
@@ -133,13 +145,15 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 |---|---|
 | `--cask`, `--formula` | Only the applications, only the packages |
 | `install --adopt` | Take over an application already there, when it is the same |
+| `install --force`, and `reinstall`, `upgrade` | Install an application though its place is taken: what is there goes to `var/homebrew/ferro-replaced/` of the prefix, and FERRO says where. What only an administrator can change stays, and the application is refused |
+| `install --overwrite`, and `reinstall`, `upgrade` | Link a package though files of yours are in the way: they go to the same place |
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
-| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
+| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside; the last of them wins, and quotes are read as in a shell |
 | `install --skip-post-install` | Leaves what finishes the installation of these packages for later, in an image for instance: `ferro brew postinstall` does it |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version. Without it, one that updates itself is upgraded when the one on your Mac is older for sure: it did not do it. `info` says which version it brought itself to |
-| `uninstall --zap` | Also put in the trash what the application wrote for you |
+| `uninstall --zap` | Also what the application left behind, as its catalog says: what it wrote for you goes to the trash, and its services, its packages of macOS and the files only an administrator removes go too. What that runs is shown and accepted with the rest |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
@@ -188,6 +202,13 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **With several applications.** With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.
+- **One that fails keeps none of the others back.** In an upgrade, or when several are removed,
+  FERRO goes on with the others, then says which failed and why, and ends with an error. One
+  that needs another that failed is left as it is.
+- **Renamed by Homebrew.** An application that has another name now takes it at its next upgrade,
+  or with `ferro brew migrate`; the former name still leads to it.
+- **Stopped while an administrator's commands run**, once the application is gone: the next
+  command says which of them are still to be typed.
 - **What is there belongs to the administrator**: the application itself, what it put in
   `/Library`, or a directory that its older version has to delete, where the new one goes.
   FERRO sees it before it installs or removes anything: without a terminal nor `--yes`, it
@@ -205,8 +226,13 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   administrator moved something, the next command cannot put it back alone: it says what is
   left, and the command to type.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
-  needs a form to be filled in, what writes elsewhere (`/etc`, `/tmp`), and a step that FERRO
-  does not know.
+  needs a form to be filled in, what writes elsewhere (`/etc`), and a step that FERRO does not
+  know. In `/tmp`, only the empty file by which a cask tells its installer to ask nothing is made.
+- **How many that is.** On 30 December 2026, on macOS 26 with Apple silicon, 7,108 of the 7,986
+  applications of Homebrew can be installed. It disabled 849 of the others itself, 26 are for
+  another system, and the vendors of 3 want a form filled in. No package is refused that Homebrew
+  would install there. Of those that are there already, whoever installed them, all 7,986 can be
+  removed, with what they leave (`--zap`).
 - **Refused with what it brings.** When everything is upgraded, an application that is
   refused does not keep the others back, and the packages and applications that only it
   needs are not installed.
@@ -255,33 +281,52 @@ eval "$(ferro brew bundle env)"         # the same in this shell
 - **`args:` holds for what is not there yet**, as for Homebrew. `force`, `overwrite` and the like
   change nothing to a compiled package; one to be compiled (`HEAD`, `build-from-source`) is left to
   you.
+- **What a line says of a package is done, and checked**: `link: true`, `false` or `:overwrite`,
+  `pin: true`, its service, its `version_file:`, written where the command runs. Without `link:`,
+  a package is linked, unless it is one that is not by default: that one stays as you left it.
+  `pin: true` holds the version that is there, and does not upgrade it first. With `link: false`, a
+  package is installed beside those it conflicts with. What cannot be done is said, does not keep
+  the rest back, and the exit code is 1.
+- **An application takes its `args:` too**: its places, `language`, `require_sha: true` (not without
+  a digest), `no_binaries: true` and `force: true`. One that is there already, and the same, is
+  taken over, as with `--adopt`. `postinstall:` is only run for what was just installed or upgraded.
 - **`add` and `remove` leave the rest of the file as you wrote it.** A package or an application
   that Homebrew does not have is not added. An entry that shares its line with something else is
   left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,
   `--cask`, `--tap`… says which, and those for another system too.
-- **`cleanup` keeps what the file lists and all that needs**: the packages of an application, and
-  Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It shows what would go and asks;
-  without a terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is
-  given. What an application runs when it is removed is accepted apart, or with `--yes`. The
-  sources, and what other programs installed (App Store, extensions, npm…), are never touched.
-  What the file lists counts as asked for from then on: `autoremove` does not take it.
+- **`cleanup` keeps what the file lists and all that needs**: the packages of an application,
+  and Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It also keeps a package
+  whose `.keepme` says that something needs it. It shows what would go and asks; without a
+  terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is given. What
+  an application runs when it is removed is accepted apart, or with `--yes`. The sources, and
+  what other programs installed (App Store, extensions, npm…), are never touched. What the file
+  lists counts as asked for from then on: `autoremove` does not take it.
 - **`exec`, `sh` and `env`** put the commands of the packages listed first on the `PATH`, and
   give compilers the headers and the libraries of those that are not linked (`CPPFLAGS`,
   `LDFLAGS`, `PKG_CONFIG_PATH`, `CMAKE_PREFIX_PATH`). `--check` runs nothing unless all that is
   listed is there; `--no-secrets` leaves out the variables that look like secrets. The rest of
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
 - **What comes from other sources** (`someone/tools/app`) and is installed already is there for
-  `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
-  so is what other programs install (`npm`, `cargo`, App Store…), with the command to type. A name
-  Homebrew does not have comes with what it may stand for, as for
-  [an installation](#which-package-a-name-is).
+  `check` and `install` too. What is missing is installed from there, under
+  [the same conditions](#what-comes-from-another-source) as by its name. A name Homebrew does not
+  have comes with what it may stand for, as for [an installation](#which-package-a-name-is).
+- **What other programs install** (`mas`, `vscode`, `go`, `npm`, `cargo`, `uv`, `krew`, `flatpak`)
+  is installed by them, once the packages are there. FERRO shows each command and runs it without
+  asking: the line of the file is what asks for it. When Go, Rust, Node, `uv`, `mas` or `krew` is
+  missing, its package is installed too; an editor or `flatpak` that is missing is left to you.
+  What is there already is left as it is, unless with `upgrade` or `--upgrade`. As with Homebrew,
+  a package of `npm` is at least one day old and runs no script of its own. A command that fails
+  is told at the end, the others go on, and the exit code is 1.
+- **One file for several machines**: what is only for another system (`mas` and most applications
+  on Linux, `flatpak` on macOS, `winget` on both) is left out, and is not missing.
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
-  does. What other programs installed is not written; `--no-describe`, `--no-restart`,
-  `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.
+  does, then what other programs installed. When one of these does not say what it has, nothing is
+  written: `--no-cargo`, for instance, leaves it out. `--no-describe`, `--no-restart`, `--formula`,
+  `--cask`, `--tap`, `--npm`… and `--no-…` say what it writes.
 - The variables of Homebrew count: `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL`,
-  `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),
+  `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`, `NPM`…),
   `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
-  `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
+  `TAP`, `NPM`…), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
 
 ### Your own words for `brew`
 
@@ -352,6 +397,9 @@ windows. They read what `brew` prints, so that FERRO has its words under this na
   `deps --brewfile`, `--prefix --installed` and `--prefix --unbrewed` answer as Homebrew;
 - `brew deps --graph` writes the graph of what needs what, in the language of Graphviz, as with
   `--dot`: Homebrew sends it to a web site that draws it, and FERRO sends it nowhere;
+- the few packages that do nothing without Xcode (`swiftlint`, `sourcery`…) are refused on a Mac
+  that does not have it, or has an older one, with the version they need. `brew info --json` lists
+  what a package needs that is no package, in `requirements`;
 - `brew vulns` takes `--brewfile`, `--severity`, `--fix-available`, `--no-fix-available` and
   `--fix-type=released` or `unreleased`. The other types are about corrections that are only in the
   sources, which FERRO does not read. One that nobody rated is never left out;
@@ -381,6 +429,11 @@ ferro brew command-not-found-init                   # the line that has your she
   Python, Node.js and Ruby that are installed, with the links that Homebrew makes.
 - `ferro brew tab --installed-on-request jq` (or `--no-installed-on-request`) says whether a
   package is there for itself: `autoremove` never takes one that is.
+- **A package that has another name now** takes it as soon as something that is installed or upgraded
+  needs it, and is still found by all the names it had.
+- **Before it uninstalls**, FERRO looks at what the others need. When the receipt of one is too old to
+  say it, the catalog does.
+- **What was compiled here by Homebrew** keeps what it was compiled with: `autoremove` leaves it.
 
 ### The libraries that programs load
 
@@ -415,13 +468,15 @@ The settings you, or the administrator of the machine, gave to Homebrew go on co
 variables of the shell, then `/etc/homebrew/brew.env`, `<prefix>/etc/homebrew/brew.env` and
 `~/.homebrew/brew.env` (or `$XDG_CONFIG_HOME/homebrew/brew.env`), each before the ones that come
 earlier. With `HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY`, the first file has the last word. `ferro brew
-config` shows what they say, and what is `for Homebrew only`.
+config` shows what they say, and what is `for Homebrew only`. As for Homebrew, `0`, `false`, `no` and
+`off` are a no for those that are read so (`HOMEBREW_UPGRADE_GREEDY=0`); any word sets the others.
 
 | Variable | What FERRO does |
 | --- | --- |
 | `HOMEBREW_FORBIDDEN_FORMULAE`, `…_CASKS`, `…_TAPS`, `…_LICENSES`, `…_CASK_ARTIFACTS`, `HOMEBREW_FORBID_CASKS` | Refuses them, also when something else needs them, and says who forbids it (`HOMEBREW_FORBIDDEN_OWNER`, `…_CONTACT`) and in which file |
 | `HOMEBREW_ALLOWED_TAPS` | Installs nothing from the other sources than these |
 | `HOMEBREW_NO_SUDO` | Refuses, before anything begins, an application that needs the administrator |
+| `HOMEBREW_NO_VERIFY_ATTESTATIONS` | Does not look at [who made](#what-is-checked) the packages, unless `security.attestations` or a policy requires it |
 | `HOMEBREW_NO_UPGRADE_QUIT_CASKS` | Upgrades an application without closing it, as `--no-quit`: it is the old one until it is opened again |
 | `HOMEBREW_BOTTLE_DOMAIN`, `HOMEBREW_ARTIFACT_DOMAIN`, `HOMEBREW_API_DOMAIN` | Asks this mirror first, then the usual address. With `HOMEBREW_ARTIFACT_DOMAIN_NO_FALLBACK`, packages and applications come from the mirror alone |
 | `HOMEBREW_DOCKER_REGISTRY_TOKEN`, `HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN` | Tells the mirror of `HOMEBREW_ARTIFACT_DOMAIN` who asks, for its packages, and nobody else |
@@ -436,7 +491,8 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS` | Leaves the applications that update themselves to do it, also when they are late |
 | `HOMEBREW_NO_INSTALL_UPGRADE` | Leaves what is installed at its version when `install` names it again: it is said how to upgrade it |
 | `HOMEBREW_NO_PATH_SHADOW_CHECK` | Does not look for the commands that others come before on the `PATH` |
-| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove`, by any of their names, and keeps all their versions |
+| `HOMEBREW_NO_INSTALL_CLEANUP` | Keeps, after an upgrade, the versions older than the one before it too |
 | `HOMEBREW_CLEANUP_MAX_AGE_DAYS` | Removes in `cleanup` the downloads of Homebrew after that many days, 120 otherwise |
 | `HOMEBREW_NO_AUTOREMOVE` | Under the name of `brew`: `uninstall` leaves what came with a package, even when nothing needs it any more |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |
@@ -484,12 +540,14 @@ finished. What was there first and can no longer go back is kept in
 working on that package, FERRO leaves it as it is, for the next command, as it does with
 a change that cannot be undone; the other packages can still be changed.
 
-After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
-back to it, `ferro brew cleanup` removes it. Without the name of a package, it also removes the
-links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
-does (`--prune-prefix`: only these; `-n` shows them), and what a Homebrew that was stopped left
-halfway: what it had opened, once an hour has passed and unless a Homebrew is at work, and the
-version it had put aside to install it again, when that version is there.
+After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes back to
+it, `ferro brew cleanup` removes it. As in Homebrew, that leaves a version compiled here from
+the newest sources (`HEAD`), and one that something still needs, as its `.keepme` says. Without
+the name of a package, it also removes the links of the prefix that lead nowhere and its empty
+directories, whoever made them, as Homebrew does (`--prune-prefix`: only these; `-n` shows
+them), and what a Homebrew that was stopped left halfway: what it had opened, once an hour has
+passed and unless a Homebrew is at work, and the version it had put aside to install it again,
+when that version is there.
 
 It also looks at what Homebrew downloaded (`~/Library/Caches/Homebrew`, `~/.cache/Homebrew`, or
 `HOMEBREW_CACHE`), which nobody else removes once FERRO works in its place. The rules are its
@@ -616,9 +674,9 @@ Install all the same? [y/N]
   Each file comes from Homebrew's servers and is checked by the SHA-256 written in its formula, but no
   signature of Homebrew says that this list is right. So a policy with `require_signed_registry` refuses
   them, and `allow_last_intel = false` in [`[versions]`](../commands/README.md#ferro-policy-show--test---file-f--apply-file---force--clear)
-  refuses them alone. No build attestation is looked for, as for any package of Homebrew:
-  `security.attestations` is about FERRO's own packages, and a policy with `require_attestation` refuses
-  all those of Homebrew.
+  refuses them alone. Their [build attestation](#what-is-checked) is looked for, and
+  a false one is refused; most have none, and they are installed without, unless
+  `security.attestations` is `required` or a policy requires one.
 - **How long.** As long as Homebrew's servers have the files, which nobody promises: they are not
   FERRO's. A file that was installed stays in the cache as [any other](#coming-back). It goes on
   without any catalog of Homebrew, the day it publishes none for these Macs: FERRO then says so, asks
@@ -692,6 +750,10 @@ are still published. `snapshot create` names what it already knows could not be 
 nothing was kept of (Homebrew installed it, and its catalog or its tap has another version
 already), and the applications that update themselves or have no digest.
 
+Some applications have their own program write their completions for the shell, as in Homebrew: it
+runs at the installation, once for each shell, with your rights, as it would if you had typed its
+name.
+
 An installation script of an application is not undone, and the steps that Homebrew runs after an
 installation are not run again for a version that is still in the prefix, as `brew switch` did.
 
@@ -727,6 +789,19 @@ last one that is there, says its date, and [goes on with the rest](../commands/R
 - **Every package** is checked against the SHA-256 of that signed catalog before it is
   unpacked, then unpacked like FERRO's own: nothing can be written outside of it, and its links
   may lead only inside the prefix.
+- **Who made it.** Homebrew publishes with each package it compiles an attestation signed by its CI,
+  through [Sigstore](https://www.sigstore.dev). FERRO asks for it while the package is downloaded, and
+  verifies it on this machine, with no account and no other program: it must be about this very package,
+  and be signed by one of the four workflows of `Homebrew/homebrew-core` that publish them, from its main
+  branch, or by the one that signed in one go those published before the spring of 2024. A false one stops the
+  installation before anything changes. So does a missing one on Linux and on a Mac with Apple Silicon since
+  macOS 15, when the package comes straight from Homebrew's registry; from a [mirror](#what-homebrew-was-told), on
+  another Mac, or for the package of another tap, which only has to be signed by its own repository, it is installed
+  without (unless the tap says, in its `attestations.json`, that each of its packages has one), and so is an older version that is brought back: before December 2026, they had none. `security.attestations` says otherwise: `required` wants one from everywhere, applications
+  aside, which have none, and `off` looks at none, as `HOMEBREW_NO_VERIFY_ATTESTATIONS` does.
+  `ferro info` and `ferro verify --json` say who made a package that is installed, and `ferro brew verify`
+  asks it of any other. The attestation stays in the cache: a
+  package that is already there is not asked about again.
 - **The formulas are never executed.** What has to be done after an installation comes
   from the signed catalog as a list of simple steps, which FERRO carries out itself. A
   step FERRO does not know is an error, never skipped in silence. A package whose
@@ -771,11 +846,21 @@ that it does not follow. Nothing is guessed.
   a third one is to be installed first, by its full name: you are told which.
 - **It is installed as Homebrew does it**, with the same files, links, modes and receipt:
   Homebrew lists it, upgrades it and removes it like its own.
+- **Its service can have a name that its formula chooses** (`com.acme.agent`). `ferro brew services`
+  starts it, stops it and shows it under this name, also after an upgrade that changed it.
+- **What Ruby would make of its words is what FERRO makes of them**: the parts of a version, a list
+  that grows, what is asked by default. A file that is there or not decides once the archive is
+  open.
 - **Its completions for the shell** are there when its archive has them. When its formula runs the
   program to make them, FERRO does not run it, and says so.
-- **What its formula does after** (`post_install`, `postflight`) follows
-  the same rules as for Homebrew's own; the programs a
-  vendor's cask runs are shown, and wait for your yes.
+- **What its formula does after** (`post_install`, `post_install_steps`) changes only what is its
+  own: the package, `etc` and `var`. A formula that would write elsewhere is refused before anything
+  is downloaded, and a link that its archive carries leads nowhere out of there. Homebrew's own
+  formulas come from a signed catalog; these do not. The commands that it runs are shown before
+  you say yes: its own programs by name, the others with all that they are given.
+- **What a cask does after** (`postflight`) follows the same rules as for Homebrew's own; the
+  programs that it runs are shown, and wait for your yes. What it would do once it is removed, in
+  code that only Homebrew can run, is not done: FERRO says so when it installs it.
 - **When its tap renamed it**, the former name gives the new one. When the tap left it to Homebrew,
   to another tap, or has it as an application now, FERRO says which one to install; for one that is
   installed, `ferro outdated` and `ferro upgrade` say how to go on with it.
@@ -801,7 +886,8 @@ $ ferro install app
 From then on, a name that neither FERRO's registries nor Homebrew's catalog have is looked for
 there too. An address on GitHub can follow the name, when the repository has another one. Nothing
 is copied on the machine. `ferro brew tap` lists the sources, `ferro brew untap acme/tools` takes
-one away; what was installed from it stays.
+one away, once nothing that came from it is installed: it says what is. With `--force`, it uninstalls
+it first.
 
 ### Never mixed up
 

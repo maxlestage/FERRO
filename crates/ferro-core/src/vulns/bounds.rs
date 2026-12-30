@@ -147,9 +147,13 @@ pub fn is_of_another(text: &str, project: &str) -> bool {
     project == "nginx" && number.is_some_and(|rest| rest.first().is_some_and(u8::is_ascii_digit))
 }
 
-/// Whether a text is a commit, whole or shortened. A number alone is not: `20160923`.
+/// Whether a text is a commit, whole or shortened. A number alone is not: `20160923`; nor the
+/// one of a build: `b10123`.
 fn is_commit(text: &str) -> bool {
+    let build = text.strip_prefix('b').filter(|rest| rest.len() < 7);
+    let is_build = build.is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()));
     (6..=40).contains(&text.len())
+        && !is_build
         && text.bytes().all(|b| b.is_ascii_hexdigit())
         && (text.len() == 40 || text.bytes().any(|b| b.is_ascii_alphabetic()))
 }
@@ -375,7 +379,7 @@ pub fn read(text: &str, project: &str, names: &[String]) -> Said {
         && commit.len() == 12
         && commit.bytes().all(|b| b.is_ascii_hexdigit())
         && time.len() >= 14
-        && time[time.len() - 14..].bytes().all(|b| b.is_ascii_digit())
+        && (time.bytes().rev().take(14)).all(|b| b.is_ascii_digit())
     {
         return Said::Commit;
     }
@@ -538,6 +542,13 @@ fn ranges(tokens: &[Token]) -> Option<Vec<Range>> {
             }
             [Branch(branch), Comma, ..] | [Branch(branch)] => (Range::Branch(branch.clone()), 1),
             _ => return None,
+        };
+        // `Fixed in 2.1.x`, `fixed in 1.2.3 and later`: it ends there, and does not start.
+        let range = match range {
+            Range::Branch(end) | Range::Since(end) if before => {
+                Range::Between(None, Stop::Before(end))
+            }
+            range => range,
         };
         found.push(range);
         rest = &rest[used..];

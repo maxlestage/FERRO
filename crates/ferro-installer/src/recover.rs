@@ -322,7 +322,7 @@ pub(crate) fn commands_of(package: &InstalledPackage) -> Result<Vec<(String, Str
 }
 
 fn commands_in(formula: &str, name: &str) -> Result<Vec<(String, String)>, String> {
-    let formula = ferro_formula::parse(formula, name).map_err(|e| e.to_string())?;
+    let formula = ferro_formula::parse_kept(formula, name).map_err(|e| e.to_string())?;
     let bins = formula.install.bin.iter();
     bins.map(|bin| {
         let command = command_name(bin).ok_or(format!("`{bin}` is not a path inside the package"));

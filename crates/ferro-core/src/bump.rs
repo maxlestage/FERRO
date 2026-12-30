@@ -1158,12 +1158,7 @@ impl Ferro {
         Ok(match downloader.resolve(&at(mirror, &latest)) {
             Ok(page) => {
                 let tag = release_tag(&page);
-                tag.as_deref().and_then(tag_version).ok_or_else(|| {
-                    format!(
-                        "its latest release ({}) names no version",
-                        tag.unwrap_or(page)
-                    )
-                })
+                released_version(tag.as_deref().unwrap_or(&page), formula)
             }
             Err(error) => Err(format!("no latest release: {error}")),
         })

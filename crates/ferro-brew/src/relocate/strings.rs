@@ -17,6 +17,16 @@ fn positions<'a>(bytes: &'a [u8], wanted: &str) -> impl Iterator<Item = usize> +
     })
 }
 
+/// Whether `bytes` has the path `built` in it.
+pub fn holds(bytes: &[u8], built: &str) -> bool {
+    positions(bytes, built).next().is_some()
+}
+
+/// Whether an ELF program has it in its instructions, in slices.
+pub fn holds_in_instructions(bytes: &[u8], built: &str) -> bool {
+    bytes.starts_with(b"\x7fELF") && in_instructions(bytes, built, built).is_some()
+}
+
 /// Each string of `bytes` (between two NULs) that holds the path `built` gets
 /// `prefix` in its place, which is not longer; `None` if there is none.
 ///
@@ -88,11 +98,9 @@ fn keeping_length(string: &[u8], built: &str, prefix: &str) -> Vec<u8> {
 /// [`overwrite`] for an ELF program, and the short paths its instructions hold.
 pub fn overwrite_program(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
     let mut new = overwrite(bytes, built, prefix);
-    if bytes.get(18..20) == Some(&[62, 0]) {
-        let current = new.as_deref().unwrap_or(bytes);
-        if let Some(patched) = in_instructions(current, built, prefix) {
-            new = Some(patched);
-        }
+    let current = new.as_deref().unwrap_or(bytes);
+    if let Some(patched) = in_instructions(current, built, prefix) {
+        new = Some(patched);
     }
     new
 }
@@ -103,6 +111,9 @@ pub fn overwrite_program(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<
 /// of something else.
 fn in_instructions(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
     use super::bytes::{at, u16, u32, u64};
+    if bytes.get(18..20) != Some(&[62, 0]) {
+        return None;
+    }
     let old = format!("{built}/");
     let padded = format!("{prefix:/<width$}/", width = built.len());
     let mut expression = String::from("(?s-u)");
@@ -201,7 +212,7 @@ pub fn replace(bytes: &[u8], built: &str, prefix: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const B: &str = "/opt/homebrew";
@@ -258,6 +269,7 @@ mod tests {
     /// An ELF header, one executable section, the code.
     fn program(code: &[u8]) -> Vec<u8> {
         let mut file = vec![0u8; 128];
+        file[..6].copy_from_slice(b"\x7fELF\x02\x01");
         file[40..48].copy_from_slice(&64u64.to_le_bytes());
         file[60..62].copy_from_slice(&1u16.to_le_bytes());
         file[18] = 62;
@@ -267,6 +279,18 @@ mod tests {
         file[96..104].copy_from_slice(&(code.len() as u64).to_le_bytes());
         file.extend_from_slice(code);
         file
+    }
+
+    /// A program that copies `text`, eight bytes at a time.
+    pub fn copying(text: &str) -> Vec<u8> {
+        let mut code = Vec::new();
+        for slice in text.as_bytes().chunks(8) {
+            code.extend_from_slice(&[0x48, 0xb8]);
+            code.extend_from_slice(slice);
+            code.resize(code.len() + 8 - slice.len(), b'e');
+            code.extend_from_slice(&[0x48, 0x89, 0x07]);
+        }
+        program(&code)
     }
 
     #[test]
@@ -312,15 +336,7 @@ mod tests {
     #[test]
     fn a_path_in_the_instructions_is_found() {
         let built = "/home/linuxbrew/.linuxbrew";
-        let text = format!("{built}/");
-        let mut code = Vec::new();
-        for slice in text.as_bytes().chunks(8) {
-            code.extend_from_slice(&[0x48, 0xb8]);
-            code.extend_from_slice(slice);
-            code.resize(code.len() + 8 - slice.len(), b'e');
-            code.extend_from_slice(&[0x48, 0x89, 0x07]);
-        }
-        let file = program(&code);
+        let file = copying(&format!("{built}/"));
         let done = overwrite_program(&file, built, "/root/.ferro").unwrap();
         assert_eq!(done.len(), file.len());
         let mut found = Vec::new();

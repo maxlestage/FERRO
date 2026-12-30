@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ferro_brew::api::Catalog;
 use ferro_brew::cask::CaskEntry;
 use ferro_brew::plan::Mode;
-use ferro_brew::{Bottle, BrewFormula, Index};
+use ferro_brew::{Bottle, BrewFormula, Index, Prefix};
 use ferro_model::TransactionStatus;
 use ferro_testkit::{Entry, TempDir, TestServer, publish_tool, sha256, tar_gz};
 
@@ -535,6 +535,75 @@ fn cask(ferro: &mut Ferro, mode: Mode, options: &CaskOptions) -> Result<Vec<Cask
     ferro.cask_install(&plan, options, &mut Silent)
 }
 
+/// The applications of FERRO's own directory go to the new place with the packages, those that
+/// nobody asked for too, and a move that was stopped is finished by the next one.
+#[test]
+fn everything_moves_to_the_place_of_homebrew() {
+    if !ready() {
+        return;
+    }
+    let mut world = World::new();
+    world.publish("app", "1.0", &["lib"]);
+    world.publish("lib", "1.0", &[]);
+    world.publish("alone", "1.0", &[]);
+    font(&mut world, "1.0", true);
+    let mut ferro = world.ferro();
+    let options = CaskOptions {
+        places: vec![(
+            "fontdir".to_owned(),
+            world.dir.path().join("fonts").display().to_string(),
+        )],
+        ..CaskOptions::default()
+    };
+    install(&mut ferro, &["app", "alone"], Mode::Install).unwrap();
+    cask(&mut ferro, Mode::Install, &options).unwrap();
+    let asked = |ferro: &Ferro, name: &str| {
+        let here = ferro.brew_installed(name).unwrap().unwrap();
+        here.receipt.on_request()
+    };
+    let mut alone = ferro.brew_installed("alone").unwrap().unwrap();
+    alone.receipt.set_on_request(false);
+    alone.receipt.write(&alone.keg.path).unwrap();
+    let own = Prefix::new(&world.root());
+    std::fs::create_dir_all(world.root().join("var/app")).unwrap();
+    std::fs::write(world.root().join("var/app/data"), "kept").unwrap();
+
+    let there = world.dir.path().join("there");
+    // What it needs is not to be had any more: nothing changed.
+    let lib = world.catalog.formulas.iter().find(|f| f.name == "lib");
+    let digest = lib.unwrap().bottle.clone().unwrap().sha256;
+    let path = format!("/bottles/lib/blobs/sha256:{digest}");
+    world.server.refuse(&path, 404);
+    let _ = std::fs::remove_dir_all(world.root().join("cache"));
+    if ferro.brew_move(&there, &mut Silent).is_err() {
+        assert_eq!(own.names(), ["alone", "app", "lib"]);
+        assert_eq!(ferro.brew_place().unwrap().prefix, own);
+        assert_eq!(ferro.cask_list().unwrap().len(), 1);
+    }
+    let archive = tar_gz(&[
+        Entry::bin(
+            "lib/1.0/bin/lib",
+            "#!/bin/sh\necho lib 1.0 @@HOMEBREW_PREFIX@@\n",
+        ),
+        Entry::file("lib/1.0/README.md", "1.0"),
+    ]);
+    world.server.refuse(&path, 200);
+    world.server.serve(&path, archive);
+    // Stopped once the place was changed: it is seen, and finished.
+    let moved = ferro.brew_move(&there, &mut Silent).unwrap();
+    assert_eq!(moved.casks, ["font-test"]);
+    assert_eq!(moved.left, [""; 0]);
+    assert!(own.names().is_empty() && !ferro_brew::caskroom::any(&own));
+    let new = Prefix::new(&there);
+    assert_eq!(new.names(), ["alone", "app", "lib"]);
+    assert!(asked(&ferro, "app") && !asked(&ferro, "alone") && !asked(&ferro, "lib"));
+    assert_eq!(ferro.cask_list().unwrap()[0].token, "font-test");
+    assert!(world.root().join("var/app/data").is_file());
+    ferro
+        .cask_uninstall(&["font-test".to_owned()], false, false, &options)
+        .unwrap();
+}
+
 #[test]
 fn what_applications_run_goes_through_the_caller() {
     use ferro_brew::caskroom::{Answer, Call, Runner};
@@ -1034,8 +1103,11 @@ fn a_brewfile_is_followed() {
     world.publish("other", "1.0", &[]);
     let mut ferro = world.ferro();
     let path = world.dir.path().join("Brewfile");
-    let text =
-        "brew \"app\", pin: true, version_file: \".app-version\"\nbrew \"other\"\nbrew \"a/b/c\"\n";
+    let version_file = world.dir.path().join(".app-version");
+    let text = format!(
+        "brew \"app\", pin: true, version_file: \"{}\"\nbrew \"other\"\nbrew \"a/b/c\"\n",
+        version_file.display()
+    );
     std::fs::write(&path, text).unwrap();
     let file = ferro.brewfile(&path).unwrap();
     let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
@@ -1044,8 +1116,8 @@ fn a_brewfile_is_followed() {
     let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
     let done = ferro.brew_install(&plan, false, &mut Silent).unwrap();
     let changed: Vec<String> = done.into_iter().map(|d| d.name).collect();
-    ferro.brew_bundle_settle(&path, &file, &changed).unwrap();
-    let version = std::fs::read_to_string(world.dir.path().join(".app-version")).unwrap();
+    ferro.brew_bundle_settle(&file, &changed).unwrap();
+    let version = std::fs::read_to_string(version_file).unwrap();
     assert_eq!(version, "1.0\n");
     assert_eq!(
         ferro.brew_bundle_dump(&EVERYTHING).unwrap(),
@@ -1089,9 +1161,14 @@ const EVERYTHING: crate::BundleDump = crate::BundleDump {
     describe: false,
 };
 
+mod among;
+mod asbrew;
 mod back;
+mod backagain;
+mod bundled;
 mod lastintel;
 mod stopping;
+mod taken;
 
 /// What another one needs is brought up to date for it, and stays what its user asked for: they
 /// would lose it when nothing needs it any more.
@@ -1264,6 +1341,10 @@ fn what_homebrew_was_told_is_followed() {
     assert_eq!(orphans(&ferro), 1);
     told(&mut ferro, &[("NO_CLEANUP_FORMULAE", "other,lib")]);
     assert_eq!(orphans(&ferro), 0);
+    let error = ferro
+        .brew_cleanup_of(&["lib".to_owned()], true)
+        .unwrap_err();
+    assert!(error.to_string().contains("NO_CLEANUP_FORMULAE"), "{error}");
 
     // An old catalog is renewed, unless only `update` is to do it.
     let store = ferro.brew_store(&ferro.brew_tag().unwrap());

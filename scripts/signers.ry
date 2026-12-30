@@ -1,0 +1,88 @@
+# Who signs the packages of Homebrew, as Homebrew itself says it, beside what FERRO holds: the
+# numbers, the workflows and the branches of crates/ferro-core/src/brewattest.rs, and the roots
+# of trust of crates/ferro-attest. When Homebrew changes them, FERRO would refuse what it signs.
+#
+#   rythme scripts/signers.ry          # from the root of the repository
+#
+# Exit code 1 when they differ. scripts/attested.sh then verifies packages with FERRO.
+
+theirs = "https://raw.githubusercontent.com/Homebrew/brew/HEAD/Library/Homebrew/attestation"
+ours = "crates/ferro-core/src/brewattest.rs"
+roots = "crates/ferro-attest/src/trusted_root.json"
+
+fn text_of(url tries = 4) = match http_get(url {"user-agent": "ferro-validation"})
+  Ok(answer) -> Ok(answer)
+  Err(why) if tries <= 1 -> Err("{url}: {slice(why 0 200)}")
+  Err(_) -> do
+    sleep(5)
+    text_of(url tries - 1)
+  end
+end
+
+## What the policies of Homebrew name: from `policies = [` to `]` on a line of its own.
+fn named_by_homebrew(source)
+  parts = split(source "policies = [\n")
+  if len(parts) < 2 then return Err("its policies are not where they were")
+  block = split(parts[1] "\n      ]")[0]
+  numbers = find_all(block "\\b[0-9]\{6,12\}\\b")
+  workflows = find_all(block "[a-z_-]+\\.yml")
+  branches = map(find_all(block "refs/heads/[a-z]+") fn(name) = replace(name "refs/heads/" ""))
+  if numbers == [] or workflows == [] or branches == [] then return Err("its policies are not written as they were")
+  Ok(sort(unique([..numbers ..workflows ..branches])))
+end
+
+## The same, of what FERRO holds: from `const CORE` to `impl Signers`.
+fn named_by_ferro(source)
+  parts = split(source "const CORE: Signers")
+  if len(parts) < 2 then return Err("{ours} has no CORE")
+  block = split(parts[1] "impl Signers")[0]
+  numbers = find_all(block "\\b[0-9]\{6,12\}\\b")
+  workflows = find_all(block "[a-z_-]+\\.yml")
+  branches = map(find_all(block "\\(\"[a-z]+\"") fn(name) = replace(replace(name "(\"" "") "\"" ""))
+  Ok(sort(unique([..numbers ..workflows ..branches])))
+end
+
+## What one has and the other does not.
+fn differences(homebrew ferro) = [
+  ..map(filter(homebrew fn(name) = not contains(ferro name)) fn(name) = "Homebrew trusts {name}, FERRO does not")
+  ..map(filter(ferro fn(name) = not contains(homebrew name)) fn(name) = "FERRO trusts {name}, Homebrew does not")
+]
+
+fn compared()
+  homebrew = named_by_homebrew(text_of("{theirs}/verifier.rb")?)?
+  ferro = named_by_ferro(read_file(ours)?)?
+  root = parse_json(text_of("{theirs}/trusted_root.json")?)?
+  same = root == parse_json(read_file(roots)?)?
+  Ok([..differences(homebrew ferro) ..(if same then [] else ["the roots of trust are not the same: {roots}"])])
+end
+
+fn main() = match compared()
+  Ok([]) -> print("Homebrew's packages are signed by those FERRO knows, under the same roots of trust.")
+  Ok(all) -> do
+    for each_line in all do print_error(each_line)
+    exit(1)
+  end
+  Err(why) -> do
+    print_error(why)
+    exit(1)
+  end
+end
+
+test "both are read, and each difference is told"
+  homebrew = "policies = [\n Policy.new(id: \"52855516\", workflows: %w[publish-a.yml sign_b.yml], refs: \{ \"refs/heads/main\" => nil \}),\n      ]\nother.yml"
+  ferro = "const CORE: Signers = \{ id: \"52855516\", workflows: &[\"publish-a.yml\"], branches: [(\"main\", None), (\"old\", None)] \};\nimpl Signers \{ \"no.yml\""
+  there = unwrap(named_by_homebrew(homebrew))
+  here = unwrap(named_by_ferro(ferro))
+  assert_eq(there ["52855516" "main" "publish-a.yml" "sign_b.yml"])
+  assert_eq(here ["52855516" "main" "old" "publish-a.yml"])
+  assert_eq(differences(there here) ["Homebrew trusts sign_b.yml, FERRO does not" "FERRO trusts old, Homebrew does not"])
+  assert_eq(differences(there there) [])
+end
+
+test "a file that is not written as before is not taken for the same"
+  assert(is_err(named_by_homebrew("nothing")))
+  assert(is_err(named_by_homebrew("policies = [\n      ]")))
+  assert(is_err(named_by_ferro("nothing")))
+end
+
+main()

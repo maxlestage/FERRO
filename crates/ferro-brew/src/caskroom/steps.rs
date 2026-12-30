@@ -12,6 +12,7 @@ use super::artifact::{Attempt, Phase, Site, texts};
 use super::foresight::Foreseen;
 use super::run::{Call, find, system_path, word};
 use super::{Context, Rooted, Work};
+use crate::cask::is_in_tmp;
 use crate::fs::{copy_all, failed, is_real_dir, present, writable};
 use crate::steps::{self, Runner};
 use crate::{BrewError, Keg, glob};
@@ -39,6 +40,7 @@ fn formula<'a>(context: &Context<'a>, keg: &'a Keg) -> steps::Context<'a> {
         home: Some(context.home.to_path_buf()),
         user: Some(context.user.to_owned()),
         path: std::env::var_os("PATH"),
+        apart: false,
     }
 }
 
@@ -55,6 +57,7 @@ fn numbers(version: &str) -> (String, String) {
 /// A step with the paths of a formula.
 fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Value> {
     let appdir = context.appdir().display().to_string();
+    let home = context.home.display().to_string();
     let room = format!("Caskroom/{}", site.token);
     let (major, minor) = numbers(site.version);
     let words = [
@@ -64,6 +67,7 @@ fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Va
             format!("{{{{HOMEBREW_PREFIX}}}}/{room}"),
         ),
         ("{{appdir}}", appdir.clone()),
+        ("{{user_home}}", home.clone()),
         ("{{token}}", site.token.to_owned()),
         ("{{version}}", site.version.to_owned()),
         ("{{version.major}}", major),
@@ -101,6 +105,9 @@ fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Va
     let text = step.to_string();
     if glob::is_pattern(&appdir) && text.contains("appdir") {
         return Err(format!("the name of {appdir} has characters it cannot use"));
+    }
+    if glob::is_pattern(&home) && text.contains("{{user_home}}") {
+        return Err(format!("the name of {home} has characters it cannot use"));
     }
     let step = walk(step, &words, &room, &appdir);
     if !text.contains("{{arch}}") {
@@ -212,11 +219,20 @@ pub(super) fn check(
         // What a program prints is written by FERRO, whoever ran it.
         let own = |_: &&Value| !flag(&step, "sudo") || kind(&step) == "run";
         if let Some(location) = written(&step).filter(own) {
-            let own = [context.home, context.prefix.root(), context.appdir()];
             let temporary = std::env::temp_dir();
+            // On macOS, `/var` is a link.
+            let real = temporary.canonicalize();
+            let real = real.as_deref().unwrap_or(&temporary);
+            let (home, appdir) = (context.home, context.appdir());
+            let own = [home, context.prefix.root(), appdir, &temporary, real];
             let path = runner.path(location).map_err(problem)?;
             let inside = |dir: &Path| path != dir && path.starts_with(dir);
-            if !own.iter().any(|dir| inside(dir)) && !inside(&temporary) {
+            let told = kind(&step) == "touch" && path.to_str().is_some_and(is_in_tmp);
+            // Everybody writes there: what another put in its place is left alone.
+            if told && path.symlink_metadata().is_ok_and(|there| !there.is_file()) {
+                return Err(problem(format!("{} is not a file", path.display())));
+            }
+            if !told && !own.iter().any(|dir| inside(dir)) {
                 return Err(problem(format!(
                     "it changes {}, which is not a place for casks",
                     path.display()
@@ -520,7 +536,7 @@ fn links(context: &Context<'_>, site: Site<'_>, steps: &[&Value]) -> Vec<PathBuf
         }
         let one = |key: &str| runner.path(step.get(key)?).ok();
         let (source, target) = (one("source")?, one("target")?);
-        let same = fs::read_link(&target).is_ok_and(|found| found == source);
+        let same = fs::read_link(&target).is_ok_and(|found| context.current(&found) == source);
         same.then_some(target)
     };
     steps.iter().filter_map(link).collect()
@@ -604,8 +620,15 @@ impl Work<'_> {
             found.retain(|path| present(path));
             Ok(found)
         };
-        if let Some(location) = written(step).filter(|_| kind(step) != "move") {
-            self.keep(step, &runner.path(location)?)?;
+        let place = written(step).map(|location| runner.path(location));
+        let place = place.transpose()?;
+        self.make_way(step, place.as_deref())?;
+        if let Some(path) = place.filter(|_| kind(step) != "move") {
+            let source = match kind(step) {
+                "copy" => Some(one("source")?),
+                _ => None,
+            };
+            self.keep(step, &path, source.as_deref())?;
         }
         match kind(step) {
             // Through the journal: it may be what the user has made with the cask.
@@ -741,8 +764,36 @@ impl Work<'_> {
         }
     }
 
+    /// What the older version still has to remove is removed before the new one writes there:
+    /// it would go with it.
+    fn make_way(&mut self, step: &Value, place: Option<&Path>) -> Attempt {
+        if !self.upgrade {
+            return Ok(());
+        }
+        let done = match place {
+            // Nobody knows where a program writes, but for what it prints.
+            _ if kind(step) == "run" => match self.trash.is_empty() && self.older.is_empty() {
+                true => Ok(()),
+                false => self.settle(),
+            },
+            Some(place)
+                if self.in_the_way(place)
+                    || self.trash.iter().any(|old| old.starts_with(place)) =>
+            {
+                self.make_room(place)
+            }
+            _ => Ok(()),
+        };
+        done.map_err(|error| error.to_string())
+    }
+
     /// Prepares what a step writes at `path` to be as it was if the rest fails.
-    fn keep(&mut self, step: &Value, path: &Path) -> Attempt {
+    fn keep(&mut self, step: &Value, path: &Path, source: Option<&Path>) -> Attempt {
+        // A copy goes in the directory that is there.
+        let inside = source.filter(|_| !is_whole(step) && path.is_dir());
+        if let Some(name) = inside.and_then(Path::file_name) {
+            return self.keep(step, &path.join(name), None);
+        }
         if !present(path) {
             self.journal.created(path);
             return Ok(());
@@ -757,13 +808,27 @@ impl Work<'_> {
                 self.journal.created(path);
             }
             // Added to what is there: the whole of it is changed at once.
-            "copy" if is_whole(step) && is_real_dir(path) && !self.context.protected(path) => {
+            "copy" if is_real_dir(path) && !self.context.protected(path) => {
                 let copy = self.aside.join("copy");
                 copy_all(path, &copy).map_err(because("copy", path))?;
                 self.journal.remove(path).map_err(because("move", path))?;
                 self.journal
                     .rename(&copy, path)
                     .map_err(because("move", &copy))?;
+            }
+            // It is itself replaced, when it is a link.
+            "copy"
+                if crate::fs::is_link(path)
+                    && step.get("overwrite") != Some(&Value::Bool(false)) =>
+            {
+                self.journal.remove(path).map_err(because("remove", path))?;
+                self.journal.created(path);
+            }
+            "copy" if path.is_file() && step.get("overwrite") != Some(&Value::Bool(false)) => {
+                let content = fs::read(path).map_err(because("read", path))?;
+                self.journal
+                    .write_to_change(path, &content)
+                    .map_err(because("write", path))?;
             }
             "inreplace" | "write"
                 if path.is_file() && (kind(step) == "inreplace" || flag(step, "overwrite")) =>

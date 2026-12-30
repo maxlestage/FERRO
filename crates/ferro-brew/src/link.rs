@@ -17,7 +17,7 @@ use regex::bytes::Regex;
 
 use crate::fs::{Journal, failed, is_link, is_real_dir, present, relative, resolved};
 use crate::prefix::DIRECTORIES;
-use crate::{BrewError, BrewFormula, Keg, Prefix, Receipt, api};
+use crate::{BrewError, BrewFormula, Keg, Prefix, Receipt, api, caskroom};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Options {
@@ -380,9 +380,46 @@ fn obstacle(dir: &Path) -> Option<&Path> {
     (!first.is_dir()).then_some(first)
 }
 
-/// A link to something a cask installed, which the link of a formula replaces.
+/// A link to something a cask installed, which the link of a formula replaces: in the
+/// `Caskroom`, or in an application that left a link there.
 fn is_cask_link(prefix: &Prefix, path: &Path) -> bool {
-    is_link(path) && resolved(path).starts_with(prefix.root().join("Caskroom"))
+    if !is_link(path) {
+        return false;
+    }
+    let caskroom = prefix.root().join("Caskroom");
+    let to = resolved(path);
+    if to.starts_with(&caskroom) {
+        return true;
+    }
+    // In the application that a cask left a link to, as one of the commands of the cask: the
+    // others are links of the user.
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lists = |room: &Path| {
+        let token = room.file_name().and_then(|token| token.to_str());
+        let cask = token.and_then(|token| caskroom::installed(prefix, token));
+        cask.is_some_and(|cask| {
+            // An older Homebrew did not write what it made.
+            let links = caskroom::links(&cask.artifacts);
+            cask.artifacts.is_empty() || links.iter().any(|link| link == name)
+        })
+    };
+    fn leads(directory: &Path, to: &Path, depth: u32) -> bool {
+        let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).any(|path| {
+            (is_link(&path) && to.starts_with(resolved(&path)))
+                || (depth > 0 && is_real_dir(&path) && leads(&path, to, depth - 1))
+        })
+    }
+    // A package has most of the links there are.
+    if prefix.owner(path).is_some() {
+        return false;
+    }
+    let rooms = fs::read_dir(&caskroom).into_iter().flatten().flatten();
+    let mut rooms = rooms.map(|room| room.path());
+    // The former name of a cask is a link too.
+    rooms.any(|room| is_real_dir(&room) && leads(&room, &to, 3) && lists(&room))
 }
 
 /// Links for good.
@@ -402,10 +439,13 @@ impl Linker<'_> {
     /// Takes away what is at `path`, if it may be.
     fn free(&mut self, path: &Path) -> Result<(), Stop> {
         let is_top = path.parent() == Some(self.prefix.root());
-        if is_free(self.prefix, path) || (self.overwrite && !is_top && !is_full(path)) {
+        let overwrite = self.overwrite && !is_top && !is_full(path);
+        // What another package has, or an empty directory, is not lost.
+        let theirs = is_in_package(self.prefix, path) || is_real_dir(path);
+        if is_free(self.prefix, path) || (overwrite && theirs) {
             return Ok(self.journal.remove(path).map_err(failed("replace", path))?);
         }
-        if is_top || !self.may_replace(path) {
+        if is_top || !(overwrite || self.may_replace(path)) {
             return Err(Stop::Conflict(Conflict::new(self.prefix, path)));
         }
         let kept = self
@@ -1159,6 +1199,8 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
+
+    mod users;
 
     fn prefix(dir: &TempDir) -> Prefix {
         let prefix = Prefix::new(dir.path());

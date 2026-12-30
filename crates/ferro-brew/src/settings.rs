@@ -122,6 +122,14 @@ impl Settings {
         self.get(name).is_some()
     }
 
+    /// The same of those that Homebrew reads as yes or no: `0` and `false` are no. The others
+    /// are set by any word.
+    pub fn is_true(&self, name: &str) -> bool {
+        let no = ["0", "false", "no", "nil", "off"];
+        let said = self.get(name).map(str::to_ascii_lowercase);
+        said.is_some_and(|said| !no.contains(&said.as_str()))
+    }
+
     /// The words of a list.
     pub fn list(&self, name: &str) -> Vec<&str> {
         self.get(name)
@@ -185,7 +193,7 @@ impl Settings {
 
     /// The same of one of this tap; `None`: homebrew/cask.
     pub fn forbids_cask_of(&self, tap: Option<&str>, cask: &CaskEntry) -> Option<String> {
-        if self.is_set("FORBID_CASKS") {
+        if self.is_true("FORBID_CASKS") {
             return Some(format!(
                 "applications are forbidden {}",
                 self.by("FORBID_CASKS")
@@ -260,6 +268,32 @@ fn is_forbidden(expression: &str, forbidden: &[String]) -> bool {
         let same = name == family && version.is_some();
         *forbidden == license || (same && (version == from || (or_later && version > from)))
     })
+}
+
+/// The words of a text as a shell cuts it: quotes hold a space, and `\` what follows it.
+pub fn shell_words(text: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    let mut characters = text.chars();
+    while let Some(c) = characters.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some('"'), '\\') => {
+                let next = characters.next();
+                let held = next.is_some_and(|next| "$`\"\\\n".contains(next));
+                let word = word.get_or_insert_default();
+                word.extend((!held).then_some('\\').into_iter().chain(next));
+            }
+            (None, '\\') => word.get_or_insert_default().extend(characters.next()),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 /// The parts of a text between `word`, out of any parenthesis.
@@ -347,6 +381,14 @@ mod tests {
         );
         let user = read(None);
         assert_eq!(user.get("A"), Some("user"));
+        for (said, yes) in [("1", true), ("0", false), ("False", false), ("off", false)] {
+            let mut settings = Settings::default();
+            settings.say("HOMEBREW_X", said, None);
+            assert!(
+                settings.is_set("X") && settings.is_true("X") == yes,
+                "{said}"
+            );
+        }
         assert!(!user.is_set("S") && !user.is_set("X") && !user.is_set("PREFIX"));
         assert_eq!(user.get("ALONE"), Some("environment"));
         let all: Vec<_> = user.all().map(|(name, ..)| name).collect();

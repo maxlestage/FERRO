@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 struct World {
     dir: TempDir,
+    /// Without the programs of this machine: one can have `go`, and another not.
+    alone: bool,
 }
 
 impl World {
@@ -23,6 +25,7 @@ impl World {
     fn new() -> World {
         let world = World {
             dir: TempDir::new("cli-brewask"),
+            alone: false,
         };
         std::fs::create_dir_all(world.home()).unwrap();
         let server = TestServer::start();
@@ -181,6 +184,11 @@ impl World {
             casks: vec![
                 cask("viewer", "latest", json!({ "formulas": ["app"] })),
                 cask("suite", "3", json!({ "casks": ["viewer"] })),
+                CaskEntry {
+                    names: Vec::new(),
+                    description: "Sits in the bar".into(),
+                    ..cask("menu", "3", json!({ "macos": true }))
+                },
             ],
             ..Catalog::default()
         };
@@ -213,6 +221,15 @@ impl World {
             .env("HOME", self.dir.path())
             .env("NO_COLOR", "1")
             .env("SOME_TOKEN", "hidden")
+            // Not the programs of who runs these tests.
+            .env(
+                "PATH",
+                format!(
+                    "{}{}",
+                    self.dir.path().join("tools").display(),
+                    if self.alone { "" } else { ":/usr/bin:/bin" }
+                ),
+            )
             .env_remove("CPPFLAGS")
             .env_remove("FERRO_HOMEBREW")
             .env_remove("HOMEBREW_PREFIX")
@@ -619,11 +636,14 @@ fn a_brewfile_is_changed_where_it_has_to_be() {
 /// What is left out of a Brewfile is told with what can be done about it.
 #[test]
 fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
-    let world = World::new();
+    let world = World {
+        alone: true,
+        ..World::new()
+    };
     let file = world.dir.path().join("Brewfile");
     let lines = "brew \"oo\"\nbrew \"base\"\ncask \"viewr\"\n\
                  vscode \"rust-lang.rust-analyzer\"\ngo \"example.com/tool\"\n\
-                 npm \"a;b\"\nuv \"ruff\", with: [\"x\"]\ncask \"base\"\n";
+                 npm \"a b\"\ncargo \"x\", git: \"y\"\ncask \"base\"\n";
     std::fs::write(&file, lines).unwrap();
     let args = format!("bundle check --verbose --file={}", file.display());
     let [out, _] = world.said(&args, 1);
@@ -631,12 +651,11 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     let said = [
         "line 1: oo: no package of Homebrew has this name. `oo` is a command of other, in Homebrew.",
         "line 3: viewr: no application of Homebrew has this name. Did you mean viewer?",
-        "line 4: vscode rust-lang.rust-analyzer: not a package of Homebrew: \
-         `code --install-extension rust-lang.rust-analyzer`",
-        "line 5: go example.com/tool: not a package of Homebrew: `go install example.com/tool@latest`",
-        // What a shell would read otherwise, or that asks for more, is not written.
-        "line 6: npm a;b: not a package of Homebrew",
-        "line 7: uv ruff: not a package of Homebrew",
+        "line 4: vscode rust-lang.rust-analyzer: none of `code`, `codium` and `cursor` is on the PATH",
+        "line 5: go example.com/tool: go, which installs it, cannot be: \
+         Homebrew's catalog does not have `go`",
+        "line 6: npm a b: this is not a name",
+        "line 7: cargo x: FERRO does not know its option `git`",
         "line 8: base: it is a package, not an application: `brew \"base\"`",
     ];
     for line in said {
@@ -646,6 +665,7 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     assert!(lines.is_sorted(), "{out}");
 
     // Options: only those that compile, and of what is not there yet.
+    world.brew("link app lib");
     let lines = "brew \"app\", args: [\"HEAD\"]\nbrew \"lib\", args: [\"force\"]\n";
     std::fs::write(&file, lines).unwrap();
     world.said(&args, 0);
@@ -663,6 +683,224 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
         out.contains("line 1: other: compiled with HEAD, and"),
         "{out}"
     );
+}
+
+/// What other programs install is installed by them, with a Brewfile, and written down.
+#[test]
+fn what_other_programs_install_is_asked_of_them() {
+    let world = World::new();
+    let tools = world.dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    // Each knows what it was given, and refuses one.
+    let program = "#!/bin/sh\nname=${0##*/}\n[ \"$PWD\" = \"$HOME\" ] || exit 9\n\
+        case \"$*\" in\n\
+        'root -g') echo \"$HOME/modules\" ;;\n\
+        'install --list') cat \"$HOME/cargo.list\" 2>/dev/null; exit 0 ;;\n\
+        --list-extensions) cat \"$HOME/code.list\" 2>/dev/null; exit 0 ;;\n\
+        *bad*) echo \"$name $*\" >> \"$HOME/log\"; exit 1 ;;\n\
+        *) echo \"$name $*\" >> \"$HOME/log\"; echo working; for last; do :; done\n\
+           case $name in\n\
+           npm) mkdir -p \"$HOME/modules/$last\"; echo '{}' > \"$HOME/modules/$last/package.json\" ;;\n\
+           cargo) echo \"$last v1.0.0:\" >> \"$HOME/cargo.list\" ;;\n\
+           code) echo \"$2\" >> \"$HOME/code.list\" ;;\n\
+           esac ;;\nesac\n";
+    // Written by another process: nothing here has them open when they run.
+    for name in ["npm", "cargo", "code"] {
+        let file = tools.join(name);
+        let made = Command::new("sh")
+            .args([
+                "-c",
+                "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+                program,
+            ])
+            .arg(&file)
+            .status();
+        assert!(made.unwrap().success());
+    }
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    let log = || {
+        let log = world.dir.path().join("log");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(log);
+        text
+    };
+    let lines =
+        "brew \"app\"\nnpm \"@acme/tool\"\ncargo \"bad\"\ncargo \"ripgrep\"\nvscode \"A.b\"\n";
+    std::fs::write(&file, lines).unwrap();
+    let [out, _] = world.said(&of("check"), 1);
+    for line in ["line 2: npm @acme/tool is not", "line 5: vscode A.b is not"] {
+        assert!(out.contains(line) && !out.contains("left to you"), "{out}");
+    }
+    assert_eq!(log(), "");
+
+    let [out, _] = world.said(&of("--json"), 1);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said["others"].as_array().unwrap().len(), 3, "{said}");
+    assert_eq!(said["left"].as_array().unwrap().len(), 1, "{said}");
+    let line = "npm install --min-release-age=1 --ignore-scripts -g @acme/tool\n";
+    let all = format!(
+        "{line}cargo install --locked bad\ncargo install --locked ripgrep\n\
+         code --install-extension A.b\n"
+    );
+    assert_eq!(log(), all);
+    let [out, _] = world.said(&of(""), 1);
+    assert!(
+        out.contains("this command failed: cargo install --locked bad"),
+        "{out}"
+    );
+    assert_eq!(log(), "cargo install --locked bad\n");
+
+    // All is there. They are only brought up to date when it is asked for.
+    std::fs::write(&file, lines.replace("cargo \"bad\"\n", "")).unwrap();
+    world.said(&of("check"), 0);
+    world.said(&of(""), 0);
+    assert_eq!(log(), "");
+    world.said(&of("upgrade"), 0);
+    let all =
+        format!("{line}cargo install --locked ripgrep\ncode --install-extension A.b --force\n");
+    assert_eq!(log(), all);
+
+    let [out, _] = world.said("bundle dump --file=- --no-describe --no-cargo", 0);
+    assert!(
+        out.ends_with("vscode \"a.b\"\nnpm \"@acme/tool\"\n"),
+        "{out}"
+    );
+    let [out, _] = world.said("bundle dump --file=- --cargo", 0);
+    assert_eq!(out, "cargo \"ripgrep\"\n");
+}
+
+/// A program of `world`, which notes in `log` what it is asked, but for what `answers` does.
+fn program(world: &World, name: &str, answers: &str) {
+    let tools = world.dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap_or_else(|e| panic!("{e}"));
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in\n{answers}\n*) echo \"{name} $*\" >> \"$HOME/log\" ;;\nesac\n"
+    );
+    // Written by another process: nothing here has it open when it runs.
+    let made = Command::new("sh")
+        .args([
+            "-c",
+            "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"",
+            "sh",
+            &text,
+        ])
+        .arg(tools.join(name))
+        .status();
+    assert!(made.is_ok_and(|status| status.success()));
+}
+
+#[test]
+fn what_other_programs_say_is_followed_to_the_letter() {
+    let world = World::new();
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    let log = || {
+        let log = world.dir.path().join("log");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(log);
+        text
+    };
+    let write = |text: &str| std::fs::write(&file, text).unwrap();
+    let dumped = |kind: &str| {
+        let [out, _] = world.said(&format!("bundle dump --file=- --{kind}"), 0);
+        write(&out);
+        world.said(&of("check"), 0);
+        world.said(&of(""), 0);
+        assert_eq!(log(), "", "{kind}");
+        out
+    };
+
+    // One that does not answer: nothing is written over, nor said to be missing.
+    let lines = "brew \"app\"\ncargo \"ripgrep\"\ncargo \"fd-find\"\n";
+    write(lines);
+    program(&world, "cargo", "*list) echo 'no toolchain' >&2; exit 1 ;;");
+    let [_, err] = world.said(&of("dump --force"), 1);
+    assert!(
+        err.contains("(no toolchain)") && err.contains("--no-cargo"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), lines);
+    let [out, _] = world.said(&of("check"), 1);
+    assert!(
+        out.contains("ripgrep: what cargo has here is not known"),
+        "{out}"
+    );
+    world.said(&of(""), 1);
+    assert_eq!(log(), "");
+
+    let remotes = "'remote-list --columns=name,url') printf \
+                   'acme\\thttps://acme.org/repo/\\norg.x.One-origin\\thttps://x.org/repo/\\n' ;;\n\
+                   'remote-list --columns=name') printf 'acme\\norg.x.One-origin\\n' ;;";
+    let here = "list*) printf 'org.acme.App\\tacme\\norg.x.One\\torg.x.One-origin\\n' ;;\n";
+    program(&world, "flatpak", &format!("{here}{remotes}"));
+    let lines = "flatpak \"org.acme.App\", remote: \"acme\", url: \"https://acme.org/repo/\"\n\
+                 flatpak \"org.x.One\", remote: \"https://x.org/repo/\"\n";
+    match cfg!(target_os = "linux") {
+        true => {
+            assert_eq!(dumped("flatpak"), lines);
+            world.said(&of("upgrade"), 0);
+            let update = "flatpak update -y --noninteractive";
+            assert_eq!(
+                log(),
+                format!("{update} org.acme.App\n{update} org.x.One\n")
+            );
+            // Where the source is, and not the application.
+            program(&world, "flatpak", &format!("list*) ;;\n{remotes}"));
+            let [out, _] = world.said(&of(""), 1);
+            assert!(
+                out.contains("org.x.One: its source does not say who signs it"),
+                "{out}"
+            );
+            assert_eq!(log(), "flatpak install -y --system acme org.acme.App\n");
+        }
+        // It has none.
+        false => {
+            write(lines);
+            world.said(&of("check"), 0);
+        }
+    }
+
+    program(&world, "kubectl-krew", "list) printf 'mine/ctx\\nns\\n' ;;");
+    assert_eq!(dumped("krew"), "krew \"mine/ctx\"\nkrew \"ns\"\n");
+    write("krew \"mine/ctx\"\nkrew \"default/ns\"\n");
+    world.said(&of("upgrade"), 0);
+    assert_eq!(log(), "kubectl-krew upgrade ctx\nkubectl-krew upgrade ns\n");
+
+    let with = "'black v1 [with: foo https://acme.org/foo.whl, barfile:///x/bar.whl, baz>=1, <2]'";
+    program(&world, "uv", &format!("*list*) echo {with} ;;"));
+    let line = "uv \"black\", with: [\"bar @ file:///x/bar.whl\", \"baz>=1, <2\", \
+                \"foo @ https://acme.org/foo.whl\"]\n";
+    assert_eq!(dumped("uv"), line);
+
+    program(&world, "npm", "'root -g') echo \"$HOME/modules\" ;;");
+    for name in ["corepack", "eslint", "npm"] {
+        let module = world.dir.path().join("modules").join(name);
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("package.json"), "{}").unwrap();
+    }
+    assert_eq!(dumped("npm"), "npm \"eslint\"\n");
+    // One list for all the machines: what is for another system is not missing.
+    if cfg!(target_os = "linux") {
+        write("cask \"menu\"\nmas \"Xcode\", id: 497799835\n");
+        let [out, _] = world.said(&of("check"), 0);
+        assert!(
+            out.contains("line 1: menu is only for macOS: left out"),
+            "{out}"
+        );
+        world.said(&of("exec --check -- true"), 0);
+        world.said(&of(""), 0);
+        let [out, _] = world.said(&of("check --json"), 0);
+        let said: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            (&said["satisfied"], &said["skipped"][0]["line"]),
+            (&json!(true), &json!(1))
+        );
+    }
+    // As a list made by Homebrew has it.
+    write("npm \"corepack\"\nwinget \"Git\", id: \"Git.Git\"\n");
+    world.said(&of("check"), 0);
 }
 
 /// What a Brewfile does not list goes, and nothing that something it lists needs.
@@ -735,8 +973,12 @@ fn a_command_runs_with_what_a_brewfile_lists() {
     let [_, err] = world.said(&of("exec nothing-of-this-name"), 1);
     assert!(err.contains("no such command"), "{err}");
 
+    // `--check` counts one whose commands are not linked as missing.
     std::fs::write(&file, "brew \"app\"\nbrew \"other\"\n").unwrap();
     world.brew(&of("exec tool"));
+    let [_, err] = world.said(&of("exec --check tool"), 1);
+    assert!(err.contains("line 1: app is not linked"), "{err}");
+    world.brew("link app");
     let [_, err] = world.said(&of("exec --check tool"), 1);
     assert!(err.contains("line 2: other is not installed"), "{err}");
 }
@@ -1208,6 +1450,28 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     assert!(err.starts_with("Error: "), "{err}");
 }
 
+/// One that cannot be removed is told, once those that could be are shown; and it is an error.
+#[test]
+fn an_application_that_stays_does_not_hide_those_that_went() {
+    let world = World::new();
+    for token in ["alpha", "beta"] {
+        world.cask(token, &[]);
+    }
+    let receipt = world
+        .prefix()
+        .join("Caskroom/alpha/.metadata/INSTALL_RECEIPT.json");
+    let mut said: Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+    said["uninstall_artifacts"] =
+        json!([{ "uninstall": [{ "script": { "executable": "/usr/bin/false" } }] }]);
+    std::fs::write(&receipt, said.to_string()).unwrap();
+    let [out, error] = world.said("uninstall --yes alpha beta", 1);
+    assert!(out.contains("beta") && !out.contains("alpha 3"), "{out}");
+    assert!(error.contains("alpha was not removed: "), "{error}");
+    assert!(error.contains("removed all the same: beta"), "{error}");
+    let there = |token: &str| world.prefix().join("Caskroom").join(token).exists();
+    assert!(there("alpha") && !there("beta"));
+}
+
 #[test]
 fn an_application_is_held_at_its_version() {
     let world = World::new();
@@ -1228,6 +1492,14 @@ fn an_application_is_held_at_its_version() {
     assert_eq!(world.brew("list --pinned"), "");
     let [_, err] = world.said("pin --cask suite", 1);
     assert!(err.contains("suite is not installed"), "{err}");
+
+    // `--force` removes it all the same, as Homebrew does.
+    world.brew("pin --cask viewer");
+    world.said("uninstall --cask --dry-run --force viewer", 0);
+    assert!(record.symlink_metadata().is_ok());
+    world.said("uninstall --cask --force --yes viewer", 0);
+    assert!(record.symlink_metadata().is_err());
+    assert_eq!(world.brew("list --cask"), "");
 }
 
 /// Raycast shows what would be done from these lines.
@@ -1367,6 +1639,29 @@ fn brew_upgrades_all_for_an_empty_name() {
         command.output().unwrap().status.success()
     };
     assert!(upgrade(true) && !upgrade(false));
+}
+
+/// A script asks what uses a package that Homebrew no longer has: `brew` says so, and nothing
+/// uses it.
+#[test]
+fn as_brew_nothing_uses_what_is_not_known() {
+    let world = World::new();
+    let uses = |brew: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ferro"));
+        command
+            .args(["brew", "uses", "gone"])
+            .env("FERRO_HOME", world.home())
+            .env("HOME", world.dir.path());
+        if brew {
+            command.env("FERRO_AS_BREW", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("gone"), "{said}");
+        output.status.success()
+    };
+    assert!(uses(true) && !uses(false));
 }
 
 /// `HOMEBREW_NO_COLOR` is followed by both names, `HOMEBREW_COLOR` for those who call `brew`:

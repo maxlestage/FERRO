@@ -1243,7 +1243,7 @@ fn wrong_registries_are_refused() {
     // `test` exists as a plain directory under registries/: the name is taken.
     assert!(matches!(
         ferro.tap_add("test", registry.to_str().unwrap(), None),
-        Err(Error::TapExists(_))
+        Err(Error::TapNotAdded { .. })
     ));
     let taps: Vec<String> = ferro
         .taps()
@@ -1562,6 +1562,52 @@ fn packages_without_a_binary_are_planned_and_built_from_source() {
     assert!(rollback.build, "the restored version has no binary");
     ferro.rollback(&rollback, &mut Silent).unwrap();
     assert_eq!(version_of(&ferro, "maker").as_deref(), Some("1.0.0"));
+}
+
+/// What was built from source comes back built from source, also when a binary is published.
+#[test]
+fn what_was_built_is_built_again() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    let file =
+        ferro_testkit::publish_source_tool(&world.server, &registries, "test", "maker", "1.0.0");
+    let binary = "#!/bin/sh\necho downloaded\n";
+    let url = world.server.serve("/maker-bin", binary);
+    let digest = ferro_testkit::sha256(binary.as_bytes());
+    let mut formula = std::fs::read_to_string(&file).unwrap();
+    for os in ["macos", "linux"] {
+        for arch in ["x86_64", "aarch64"] {
+            formula.push_str(&format!(
+                "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{digest}\"\nformat = \"binary\"\n"
+            ));
+        }
+    }
+    std::fs::write(&file, formula).unwrap();
+    let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
+    let said = |ferro: &Ferro| {
+        let run = ferro_testkit::output(&ferro.paths().bin().join("maker"));
+        String::from_utf8_lossy(&run.stdout).trim().to_owned()
+    };
+    for (build_from_source, says) in [(true, "maker 1.0.0 built"), (false, "downloaded")] {
+        let options = InstallOptions {
+            build_from_source,
+            ..InstallOptions::default()
+        };
+        install(&mut ferro, &["maker"], options).unwrap();
+        assert_eq!(said(&ferro), says);
+        let (name, _, _) = ferro.snapshot_create(None).unwrap();
+        ferro.uninstall("maker", false).unwrap();
+        let rollback = ferro.plan_rollback(None).unwrap();
+        assert_eq!(rollback.build, build_from_source);
+        ferro.rollback(&rollback, &mut Silent).unwrap();
+        assert_eq!(said(&ferro), says);
+        ferro.uninstall("maker", false).unwrap();
+        let (_, saved) = ferro.snapshot(&name).unwrap();
+        let plan = ferro.plan_bundle(&saved).unwrap();
+        assert_eq!(plan.steps[0].build, build_from_source);
+        ferro.snapshot_remove(&name).unwrap();
+    }
 }
 
 #[test]
@@ -1976,6 +2022,22 @@ fn a_registry_key_is_rotated_and_removed() {
         ferro.db.tap("mine").unwrap().unwrap().key.as_deref(),
         Some(old_public.as_str())
     );
+    // What an environment was saved with before is still the same registry after a rotation,
+    // and only then.
+    install(&mut ferro, &["mine/tool"], InstallOptions::default()).unwrap();
+    let bundle = ferro.bundle_export().unwrap();
+    assert_eq!(bundle.taps[0].key.as_deref(), Some(old_public.as_str()));
+    let is_here = |ferro: &Ferro| ferro.bundle_taps_missing(&bundle);
+    assert_eq!(is_here(&ferro).unwrap(), [""; 0]);
+    ferro.db.set_tap_key("mine", Some(&new_public)).unwrap();
+    is_here(&ferro).unwrap_err();
+    crate::rotate_registry(&directory, &old, &new_public).unwrap();
+    crate::cosign_rotation(&directory, &new).unwrap();
+    assert_eq!(is_here(&ferro).unwrap(), [""; 0]);
+    std::fs::remove_dir_all(directory.join("rotations")).unwrap();
+    ferro.db.set_tap_key("mine", Some(&old_public)).unwrap();
+    ferro.uninstall("tool", false).unwrap();
+
     // Signed again with the new key (version 2): accepted.
     sign_registry(&directory, &new, 30).unwrap();
     let tap = ferro.tap_key("mine", Some(&new_public)).unwrap();
@@ -2001,6 +2063,27 @@ fn a_registry_key_is_rotated_and_removed() {
     drop(ferro);
     let mut ferro = world.ferro();
     assert_eq!(ferro.tap_key("mine", None).unwrap().key, None);
+}
+
+/// One that is there and that nobody recorded is not taken for one that was added.
+#[test]
+fn a_registry_that_was_not_recorded_is_told_of() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    let directory = world.paths().registries().join("test");
+    let source = directory.display().to_string();
+    let error = ferro.tap_add("test", &source, None).unwrap_err();
+    assert!(matches!(&error, Error::TapNotAdded { path, .. } if *path == source));
+    // Nothing is left of one that could not be put in its place.
+    let registries = world.paths().registries();
+    let moved = world.dir.path().join("moved");
+    std::fs::rename(&registries, &moved).unwrap();
+    let source = moved.join("test").display().to_string();
+    ferro.tap_add("test", &source, None).unwrap_err();
+    assert!(ferro.db.tap("test").unwrap().is_none());
+    std::fs::create_dir(&registries).unwrap();
+    ferro.tap_add("test", &source, None).unwrap();
 }
 
 /// A second FERRO home with the same registries as `world`.
@@ -3098,9 +3181,12 @@ fn versions_side_by_side_are_installed_switched_and_removed() {
         ferro.plan_rollback(Some(switch_id)),
         Err(Error::NotUndoable { .. })
     ));
-    // The last operation it can undo is the installation of 2.0.0, no longer active.
+    // Without a number, what goes back is said, and nothing before it is undone in its place.
+    let said = ferro.plan_rollback(None).unwrap_err().to_string();
+    assert!(said.contains("`ferro switch tool 2.0.0`"), "{said}");
+    assert!(said.contains("`ferro rollback 1`"), "{said}");
     assert!(matches!(
-        ferro.plan_rollback(None),
+        ferro.plan_rollback(Some(1)),
         Err(Error::ChangedSince { id: 1, .. })
     ));
 
@@ -3679,6 +3765,58 @@ fn doctor_finds_problems_around_ferro_and_fixes_them_when_asked() {
     assert!(!ferro.paths().packages().join("ghost").exists());
 }
 
+/// While someone is asked, another command can end.
+#[test]
+fn a_plan_that_is_not_true_any_more_is_not_done() {
+    let world = World::new();
+    world.publish("library", "1.0.0", &[]);
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["library", "tool"], InstallOptions::default()).unwrap();
+    world.publish("tool", "2.0.0", &[]);
+    world.publish("app", "1.0.0", &["library"]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let outdated = |done: Result<Vec<InstalledPackage>, Error>, of: &str| {
+        assert!(matches!(done, Err(Error::Outdated(name)) if name == of));
+    };
+
+    let app = [Target::parse("app").unwrap()];
+    let app = ferro.plan_install(&app, InstallOptions::default()).unwrap();
+    let upgrade = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    let back = ferro.plan_rollback_package("tool").unwrap();
+    ferro.uninstall("library", false).unwrap();
+    outdated(ferro.install(&app, &mut Silent), "library");
+
+    world.publish("tool", "3.0.0", &[]);
+    drop(ferro);
+    let mut ferro = world.ferro();
+    let newer = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    ferro.install(&newer, &mut Silent).unwrap();
+    outdated(ferro.install(&upgrade, &mut Silent), "tool");
+    ferro.rollback(&back, &mut Silent).unwrap_err();
+    assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "3.0.0");
+    // Done already by the other one.
+    let after = ferro.plan_upgrade(&["tool".to_owned()]).unwrap();
+    assert!(after.steps.is_empty());
+}
+
+#[test]
+fn a_rollback_does_not_leave_a_version_without_its_package() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    world.publish("tool", "2.0.0", &[]);
+    let mut ferro = world.ferro();
+    install(&mut ferro, &["tool"], InstallOptions::default()).unwrap();
+    beside(&mut ferro, "tool@1.0.0");
+    let back = ferro.plan_rollback(None).unwrap();
+    assert!(matches!(
+        ferro.rollback(&back, &mut Silent),
+        Err(Error::KeptVersions { .. })
+    ));
+    assert_eq!(ferro.installed("tool").unwrap().unwrap().version, "2.0.0");
+}
+
 // ----- Recovery: rollback by package and by command, snapshots, clean -----------------------
 
 #[test]
@@ -3920,6 +4058,15 @@ fn a_package_in_quarantine_cannot_run_until_restored_or_reinstalled() {
     assert!(ferro_platform::is_executable(&link));
     assert!(ferro.verify(&[], false, &mut Silent).unwrap().intact());
 
+    // What cannot be recorded changes nothing.
+    let reports = ferro.paths().root.join("quarantine");
+    std::fs::remove_dir_all(&reports).unwrap();
+    std::fs::write(&reports, "a file").unwrap();
+    let report = ferro.verify(&[], false, &mut Silent).unwrap();
+    ferro.quarantine("tool", "suspicious", &report).unwrap_err();
+    assert!(ferro_platform::is_executable(&link));
+    std::fs::remove_file(&reports).unwrap();
+
     // Installing it again ends a quarantine.
     let report = ferro.verify(&[], false, &mut Silent).unwrap();
     ferro.quarantine("tool", "suspicious", &report).unwrap();
@@ -4116,6 +4263,15 @@ fn isolated_profiles_keep_their_packages_apart_and_share_the_cache() {
         Path::new(".")
     );
     drop(research);
+    // Not the directory of all of them, nor the one of FERRO.
+    for name in ["", ".", "..", "../envs/research", "research/../.."] {
+        assert!(
+            matches!(default.environment_delete(name), Err(Error::Name(_))),
+            "{name}"
+        );
+        default.environment_switch(name).unwrap_err();
+    }
+    assert!(paths.root.is_dir() && names(&default) == ["tool"]);
     default.environment_delete("research").unwrap();
     assert!(!paths.root.exists());
     assert_eq!(names(&default), ["tool"]);
@@ -5215,11 +5371,13 @@ fn an_upgrade_ends_the_quarantine_of_a_version_a_project_holds() {
     assert!(!report.unwrap().packages[0].quarantined);
 }
 
+mod apart;
 mod builds;
 mod cache;
 mod carried;
 mod claimed;
 mod followed;
+mod halfway;
 mod kept;
 mod machine;
 mod rules;

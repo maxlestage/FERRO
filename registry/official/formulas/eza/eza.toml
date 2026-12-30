@@ -34,6 +34,12 @@ arch = "aarch64"
 url = "https://github.com/eza-community/eza/releases/download/v0.23.5/eza_aarch64-unknown-linux-gnu.tar.gz"
 sha256 = "40b87ae8628aa2ff0f0d2dc24ab52f689631366385c3da630bae745671fd71ec"
 
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://maxlestage.github.io/FERRO/dl/made/eza-0.23.5-macos-aarch64.tar.gz"
+sha256 = "0be6db7698d73ab52e3ba84d0bc5dd6efe11ae956375424ec0c2a82ba5c6acf0"
+
 [install]
 artifacts = ["target/release/eza"]
 bin = ["eza"]

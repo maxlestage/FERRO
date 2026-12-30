@@ -21,6 +21,7 @@ mod plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ferro_brew::{BrewFormula, Tag};
 use ferro_downloader::{Downloader, Mirror};
 use ferro_model::Formula;
 use ferro_security::{Sha256Hex, printable};
@@ -28,6 +29,8 @@ use serde::{Deserialize, Serialize};
 
 pub use fill::{MirrorCheck, MirrorDone};
 pub use plan::{MirrorAsk, MirrorPlan};
+
+pub(crate) use fill::NONE;
 
 use crate::{Error, Ferro};
 
@@ -261,6 +264,15 @@ pub struct MirrorInfo {
     pub notes: Vec<String>,
 }
 
+/// Whose attestation a file is to have.
+#[derive(Clone, Debug)]
+enum Maker {
+    /// The project of a formula of FERRO, and where that says its attestation is.
+    Project(Box<Formula>, Option<String>),
+    /// Homebrew, for a system.
+    Homebrew(Box<BrewFormula>, Tag),
+}
+
 /// A file to have, known by its SHA-256.
 #[derive(Clone, Debug)]
 struct Piece {
@@ -269,8 +281,8 @@ struct Piece {
     headers: Vec<(String, String)>,
     /// `cmake 4.2.1`
     of: String,
-    /// The formula of FERRO it is of, and where that says its attestation is.
-    attested: Option<(Formula, Option<String>)>,
+    /// Who is to have made it, when that can be verified.
+    attested: Option<Maker>,
     /// It is an application: what Homebrew says of the kind of its file.
     cask: Option<Option<String>>,
 }

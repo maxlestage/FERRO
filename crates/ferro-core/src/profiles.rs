@@ -103,7 +103,14 @@ impl Ferro {
             else {
                 continue;
             };
-            let bundle = Bundle::load(&path)?;
+            let bundle = match Bundle::load(&path) {
+                Ok(bundle) => bundle,
+                // The others are still of use.
+                Err(error) => {
+                    tracing::warn!("{} cannot be read: {error}", path.display());
+                    continue;
+                }
+            };
             profiles.push(ProfileInfo {
                 active: active == Some(ProfileRef::Named(name.to_owned())),
                 name: name.to_owned(),

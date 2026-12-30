@@ -7,6 +7,8 @@
 #   scripts/made.sh plan  <registry> <list>        what is to be compiled, once each formula
 #                                                   is at the latest release of its project
 #   scripts/made.sh make  <registry> <list> <out>  compiles, twice, what is for this machine
+#   scripts/made.sh take  <registry> <plan>        the planned formulas that nobody changed
+#                                                   meanwhile, and their lines of the list
 #   scripts/made.sh write <registry> <list> <out>  writes in the formulas where it will be
 #   scripts/made.sh keep  <registry> <dl> [<new>]  what the site publishes: what it had, and
 #                                                   what is new
@@ -113,6 +115,20 @@ make_() {
     return $failed
 }
 
+# The formulas that were planned, in the registry they are to be written in, and the lines of the
+# list they are of. One that was changed there meanwhile is left: what was compiled is not of it.
+take() {
+    cut -d ' ' -f 1 "$2/list" | sort -u | while read -r name; do
+        formula="formulas/$name/$name.toml"
+        if cmp -s "$2/before/$formula" "$1/$formula"; then
+            cp "$2/registry/$formula" "$1/$formula"
+            awk -v name="$name" '$1 == name' "$2/list"
+        else
+            echo "::warning::$name was changed on dev while it was compiled: it is left to the next time" >&2
+        fi
+    done
+}
+
 write() {
     registry=$1
     cut -d ' ' -f 1,2 "$2" | sort -u | while read -r name version; do
@@ -170,12 +186,13 @@ keep() {
     [ -z "$missing" ] || fail "a formula names $missing, which is not there"
 }
 
-usage="usage: made.sh plan|make|write|keep …"
+usage="usage: made.sh plan|make|take|write|keep …"
 command="${1:?$usage}"
 shift
 case "$command" in
     plan) plan "${1:?$usage}" "${2:?$usage}" ;;
     make) make_ "${1:?$usage}" "${2:?$usage}" "${3:?$usage}" ;;
+    take) take "${1:?$usage}" "${2:?$usage}" ;;
     write)
         list=${2:?$usage}
         out=${3:?$usage}

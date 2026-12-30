@@ -93,6 +93,17 @@ fn next_token(text: &str) -> Option<(usize, Kind)> {
     (letters > 0).then_some((letters, Kind::Str))
 }
 
+/// The parts of the version of a package, as `major` and `minor` give them: `2.0b3` has `2`,
+/// `0` and `b3`; a number is without its leading zeros.
+pub(crate) fn parts(version: &str) -> Vec<String> {
+    let part = |token: Token| match token.kind {
+        Kind::Num if token.is_zero() => "0".to_owned(),
+        Kind::Num => token.digits().to_owned(),
+        _ => token.text,
+    };
+    tokens(version).into_iter().map(part).collect()
+}
+
 fn tokens(version: &str) -> Vec<Token> {
     let mut found = Vec::new();
     let mut rest = version;

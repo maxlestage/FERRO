@@ -176,7 +176,14 @@ impl TestServer {
     /// has it already is answered `304`.
     pub fn answer_with(&self, path: &str, name: &str, value: &str) {
         let header = (name.to_owned(), value.to_owned());
-        self.route(path, |route| route.headers.push(header));
+        self.route(path, |route| {
+            // A file has one form at a time.
+            let form = |name: &str| name.eq_ignore_ascii_case("etag");
+            route
+                .headers
+                .retain(|(other, _)| !form(other) || !form(name));
+            route.headers.push(header);
+        });
     }
 
     /// How many requests `path` received.
@@ -248,6 +255,7 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
         found.next().map(|(_, value)| value.clone())
     };
     let (range, known) = (header("range"), header("if-none-match"));
+    let form = header("if-range");
 
     // Decide the answer while holding the state, send it afterwards.
     let (route, fail, cut) = {
@@ -320,8 +328,13 @@ fn handle(stream: TcpStream, state: &Mutex<State>) {
     if let Some(at) = route.answers.iter().position(|(t, _)| sent.contains(t)) {
         route.body = route.answers.swap_remove(at).1;
     }
-    // `Range: bytes=N-` resumes a download.
+    // `Range: bytes=N-` resumes a download, of the form that is still served.
+    let own = route.headers.iter();
+    let mut own = own.filter(|(name, _)| name.eq_ignore_ascii_case("etag"));
+    let own = own.next().map(|(_, value)| value);
+    let same = form.is_none() || form.as_ref() == own;
     let start = range
+        .filter(|_| same)
         .as_deref()
         .and_then(|r| r.strip_prefix("bytes="))
         .and_then(|r| r.strip_suffix('-'))

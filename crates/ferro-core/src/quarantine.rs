@@ -45,7 +45,7 @@ impl Ferro {
     /// What `ferro quarantine inspect` reports: the package verified against what
     /// was installed and its registry (deep), with its provenance.
     pub fn quarantine_inspect(
-        &self,
+        &mut self,
         name: &str,
         progress: &mut dyn ferro_installer::Progress,
     ) -> Result<VerifyReport, Error> {
@@ -66,8 +66,8 @@ impl Ferro {
                 name: name.to_owned(),
             })
         })?;
-        if self.db.quarantine(name)?.is_some() {
-            return Err(Error::AlreadyQuarantined(name.to_owned()));
+        if let Some(record) = self.db.quarantine(name)? {
+            return self.quarantine_again(record);
         }
         let io = |action: &'static str, path: &Path, source| Error::Io {
             action,
@@ -84,6 +84,9 @@ impl Ferro {
         if service_stopped {
             self.stop_service_of(name)?;
         }
+        // What it had is recorded before anything of it changes: wherever this stops, it can be
+        // given back.
+        //
         // Its commands off the PATH: only links that lead into the package.
         let mut links = BTreeMap::new();
         for command in &package.bins {
@@ -91,7 +94,6 @@ impl Ferro {
             if let Ok(target) = std::fs::read_link(&link)
                 && crate::is_inside(&target, &directory)
             {
-                std::fs::remove_file(&link).map_err(|e| io("remove", &link, e))?;
                 links.insert(command.clone(), target.display().to_string());
             }
         }
@@ -105,8 +107,6 @@ impl Ferro {
                 .permissions()
                 .mode();
             if mode & 0o111 != 0 {
-                std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & !0o111))
-                    .map_err(|e| io("change the permissions of", file, e))?;
                 modes.insert(file.display().to_string(), mode);
             }
         }
@@ -142,6 +142,15 @@ impl Ferro {
             links: serde_json::to_string(&saved.links).unwrap_or_default(),
             report: text,
         })?;
+        for command in links.keys() {
+            let link = self.paths.bin().join(command);
+            std::fs::remove_file(&link).map_err(|e| io("remove", &link, e))?;
+        }
+        for (file, mode) in &modes {
+            let file = Path::new(file);
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & !0o111))
+                .map_err(|e| io("change the permissions of", file, e))?;
+        }
         tracing::info!(package = name, reason, "put in quarantine");
         Ok(Quarantine {
             name: package.name,
@@ -152,6 +161,65 @@ impl Ferro {
             files: modes.len(),
             service_stopped,
             report_file: Some(report_file),
+        })
+    }
+
+    /// What still lets a package in quarantine run, as an interruption leaves it, or somebody
+    /// who gave it back: links in `bin/`, by command, and files with their permissions.
+    pub(crate) fn still_runs(
+        &self,
+        record: &QuarantineRecord,
+    ) -> (BTreeMap<String, PathBuf>, BTreeMap<PathBuf, u32>) {
+        let modes: BTreeMap<String, u32> = serde_json::from_str(&record.modes).unwrap_or_default();
+        let links: BTreeMap<String, String> =
+            serde_json::from_str(&record.links).unwrap_or_default();
+        let bin = self.paths.bin();
+        let links = links.into_iter().filter_map(|(command, target)| {
+            let link = bin.join(&command);
+            let there = std::fs::read_link(&link).ok()?;
+            (there == Path::new(&target)).then_some((command, link))
+        });
+        let files = modes.into_keys().filter_map(|file| {
+            let mode = std::fs::metadata(&file).ok()?.permissions().mode();
+            (mode & 0o111 != 0).then(|| (PathBuf::from(file), mode))
+        });
+        (links.collect(), files.collect())
+    }
+
+    /// Finishes a quarantine that does not hold.
+    fn quarantine_again(&mut self, record: QuarantineRecord) -> Result<Quarantine, Error> {
+        let (links, files) = self.still_runs(&record);
+        if links.is_empty() && files.is_empty() {
+            return Err(Error::AlreadyQuarantined(record.name));
+        }
+        let io = |action: &'static str, path: &Path, source| Error::Io {
+            action,
+            path: path.display().to_string(),
+            source,
+        };
+        let service = self
+            .service_manager()
+            .file(&self.service_name(&record.name));
+        let service_stopped = service.is_file();
+        if service_stopped {
+            self.stop_service_of(&record.name)?;
+        }
+        for link in links.values() {
+            std::fs::remove_file(link).map_err(|e| io("remove", link, e))?;
+        }
+        for (file, mode) in &files {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & !0o111))
+                .map_err(|e| io("change the permissions of", file, e))?;
+        }
+        Ok(Quarantine {
+            name: record.name,
+            version: record.version,
+            reason: record.reason,
+            at: record.at,
+            commands: links.into_keys().collect(),
+            files: files.len(),
+            service_stopped,
+            report_file: None,
         })
     }
 

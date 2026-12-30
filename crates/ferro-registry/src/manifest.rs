@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferro_model::{format_date, parse_date, parse_version};
-use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file};
+use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file, hash_reader};
 use serde::{Deserialize, Serialize};
 
 use crate::Withdrawal;
@@ -339,6 +339,22 @@ pub struct Verified {
     /// The keys that the rotations it announces replaced, from those it was checked with.
     #[serde(skip)]
     pub retired: Vec<String>,
+    /// The rotations that led to `trusted`, for [`Seen::rotations`].
+    #[serde(skip)]
+    pub rotations: BTreeSet<String>,
+}
+
+/// What was seen of a registry before: an older manifest is a rollback.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Seen {
+    /// The highest version of its manifest.
+    pub version: u64,
+    /// The highest version of each delegated manifest.
+    pub delegations: BTreeMap<String, u64>,
+    /// The SHA-256 of the rotations that led to the keys it is trusted with, and of those before
+    /// them. They are never applied again: a key that was taken away could come back by one of
+    /// them, if the next ones are hidden. Not their numbers: a registry can start again at 1.
+    pub rotations: BTreeSet<String>,
 }
 
 /// A delegation of a registry whose signature holds.
@@ -435,11 +451,10 @@ pub fn delegate(
             )));
         }
         for other in &delegations {
-            if let Some(pattern) = delegation
-                .packages
-                .iter()
-                .find(|p| other.packages.contains(p))
-            {
+            // Each package has one place: one that two of them cover has none that holds.
+            let mine = delegation.packages.iter().find(|p| other.contains(p));
+            let theirs = other.packages.iter().find(|p| delegation.contains(p));
+            if let Some(pattern) = mine.or(theirs) {
                 return Err(TrustError::Invalid(format!(
                     "`{pattern}` is already delegated by `{}`",
                     other.name
@@ -756,19 +771,29 @@ fn rotation_numbers(directory: &Path) -> Result<Vec<u64>, TrustError> {
 /// followed: a rotation is applied when enough of the keys trusted at that point
 /// and enough of the keys it announces signed it. One already applied (its keys
 /// are those trusted) is passed; one signed by neither is refused. With them, those that
-/// were replaced, `trusted` first.
-fn follow_rotations(
+/// were replaced, `trusted` first, and the digests of the rotations that led to them. Those of
+/// `seen` are passed.
+pub fn follow_rotations(
     directory: &Path,
     trusted: &KeySet,
-) -> Result<(KeySet, Vec<String>), TrustError> {
+    seen: &BTreeSet<String>,
+) -> Result<(KeySet, Vec<String>, BTreeSet<String>), TrustError> {
     let mut keys = trusted.clone();
     let mut retired = Vec::new();
+    let mut followed = seen.clone();
+    let mut before = Vec::new();
     for number in rotation_numbers(directory)? {
         let (manifest_file, signature_file) = rotation_files(number);
         let in_rotation =
             |error: TrustError| TrustError::Invalid(format!("rotation {number}: {error}"));
         let (text, signatures) =
             read_signed(directory, &manifest_file, &signature_file).map_err(in_rotation)?;
+        let digest = hash_reader(text.as_slice())
+            .map_err(|error| io("read", &directory.join(&manifest_file), error))?;
+        if seen.contains(digest.as_str()) {
+            continue;
+        }
+        before.push(digest.to_string());
         let body = std::str::from_utf8(&text)
             .map_err(|_| in_rotation(TrustError::Invalid("not UTF-8".to_owned())))?;
         let rotation: Rotation = toml::from_str(body)
@@ -791,14 +816,17 @@ fn follow_rotations(
         let by_trusted = signers_of(&keys, ROTATION_CONTEXT, &text, &signatures)
             .0
             .len();
-        if by_trusted >= keys.threshold() && next != keys {
-            retired.push(keys.to_string());
-            keys = next;
+        let known = next == keys;
+        if !known && by_trusted >= keys.threshold() {
+            retired.push(std::mem::replace(&mut keys, next).to_string());
+        } else if !known {
+            // A rotation of keys this client never trusted: the next ones may still lead to
+            // the keys it trusts, or the manifest's check fails.
+            continue;
         }
-        // Otherwise a rotation of keys this client never trusted: the next ones may
-        // still lead to the keys it trusts, or the manifest's check fails.
+        followed.extend(before.drain(..));
     }
-    Ok((keys, retired))
+    Ok((keys, retired, followed))
 }
 
 /// The root manifest as it is, unverified (to sign the next one).
@@ -1139,23 +1167,26 @@ pub fn verify(
     seen: u64,
     now: i64,
 ) -> Result<Verified, TrustError> {
-    verify_with(directory, keys, seen, &BTreeMap::new(), now)
+    let version = seen;
+    let seen = Seen {
+        version,
+        ..Seen::default()
+    };
+    verify_with(directory, keys, &seen, now)
 }
 
-/// [`verify`], with the highest version seen of each delegated manifest: an older
-/// one is a rollback.
+/// [`verify`], with all that was seen of the registry before.
 pub fn verify_with(
     directory: &Path,
     keys: &KeySet,
-    seen: u64,
-    seen_delegations: &BTreeMap<String, u64>,
+    seen: &Seen,
     now: i64,
 ) -> Result<Verified, TrustError> {
     if !crate::is_registry(directory) {
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
     // The keys announced by the registry's rotations, from those trusted.
-    let (keys, retired) = follow_rotations(directory, keys)?;
+    let (keys, retired, rotations) = follow_rotations(directory, keys, &seen.rotations)?;
     let (text, signatures) = read_signed(directory, MANIFEST, SIGNATURE)?;
     // Nothing of the manifest is believed before its signatures hold: each key
     // counts once, whatever the number of its signatures.
@@ -1170,13 +1201,14 @@ pub fn verify_with(
             }
         });
     }
-    let manifest = check_header(&text, seen, now)?;
-    let (files, delegations) = verify_files(directory, &manifest, seen_delegations, now)?;
+    let manifest = check_header(&text, seen.version, now)?;
+    let (files, delegations) = verify_files(directory, &manifest, &seen.delegations, now)?;
     let mut verified = verified(&signers, &manifest);
     verified.files = files;
     verified.delegations = delegations;
     verified.trusted = keys.to_string();
     verified.retired = retired;
+    verified.rotations = rotations;
     let mut root = manifest.files.iter();
     let policy = root.find(|file| file.path == crate::carried::PLACE);
     verified.policy = policy.map(|file| file.sha256.clone());
@@ -1435,6 +1467,7 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
         trusted: key.clone(),
         policy: None,
         retired: Vec::new(),
+        rotations: BTreeSet::new(),
         key,
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),
@@ -1508,7 +1541,8 @@ fn write(path: &Path, text: &str) -> Result<(), TrustError> {
     if path.is_symlink() {
         return Err(TrustError::Link(path.display().to_string()));
     }
-    fs::write(path, text).map_err(|e| io("write", path, e))
+    // In one step: half of a manifest could be neither used nor signed again.
+    ferro_platform::replace_flushed(path, text).map_err(|e| io("write", path, e))
 }
 
 pub(crate) fn io(action: &'static str, path: &Path, error: impl std::fmt::Display) -> TrustError {
@@ -1724,6 +1758,10 @@ mod tests {
 
     #[test]
     fn delegated_packages_are_signed_by_their_key_only() {
+        let with = |delegations: BTreeMap<String, u64>| Seen {
+            delegations,
+            ..Seen::default()
+        };
         let (directory, root) = registry();
         fs::create_dir_all(directory.join("formulas/libz")).unwrap();
         fs::write(
@@ -1753,6 +1791,14 @@ mod tests {
                 "formulas/libz/libz-1.0.0.toml".to_owned()
             ))
         );
+        // A package has one place: neither one of them, nor more than all of them.
+        for pattern in ["libz", "lib*", "li*"] {
+            let to = KeySet::from(SecretKey::generate().unwrap().public());
+            let packages = vec![pattern.to_owned()];
+            let error = delegate(&directory, &root, "other", &to, packages, None, 30, NOW);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("already delegated"), "{error}");
+        }
         // Another key cannot sign for the team.
         assert!(sign_delegation(&directory, &root, "team", 30, NOW).is_err());
         assert!(sign_delegation(&directory, &team, "nobody", 30, NOW).is_err());
@@ -1777,7 +1823,7 @@ mod tests {
         sign_delegation(&directory, &team, "team", 30, NOW).unwrap();
         let seen: BTreeMap<String, u64> = [("team".to_owned(), 2)].into();
         assert_eq!(
-            verify_with(&directory, &keys, 0, &seen, NOW)
+            verify_with(&directory, &keys, &with(seen), NOW)
                 .unwrap()
                 .delegations[0]
                 .version,
@@ -1786,7 +1832,7 @@ mod tests {
         // An older team manifest is a rollback.
         let ahead: BTreeMap<String, u64> = [("team".to_owned(), 3)].into();
         assert!(matches!(
-            verify_with(&directory, &keys, 0, &ahead, NOW),
+            verify_with(&directory, &keys, &with(ahead), NOW),
             Err(TrustError::Invalid(message)) if message.contains("older than version 3")
         ));
 
@@ -1978,7 +2024,7 @@ mod tests {
                 now: NOW,
                 ..Default::default()
             };
-            let keys = (KeySet::from(root.public()), 0);
+            let keys = (KeySet::from(root.public()), Default::default());
             trust.keys.insert(name.clone(), keys);
             // Among the registries of the other tests: this one is looked at.
             let set = crate::RegistrySet::load_trusted(directory.parent().unwrap(), &trust);

@@ -556,7 +556,9 @@ impl<'a> Installer<'a> {
             source_url,
             sha256: digest.as_str().to_owned(),
             // Reinstalling a package the user asked for keeps it "asked for".
-            explicit: request.explicit || previous.is_some_and(|p| p.explicit),
+            // What undoes an operation says what it was before.
+            explicit: request.explicit
+                || request.reverts.is_none() && previous.is_some_and(|p| p.explicit),
             installed_at: now(),
             formula: Some(ferro_formula::to_toml(formula)),
             built: request.build,
@@ -652,8 +654,10 @@ impl<'a> Installer<'a> {
         progress: &mut dyn Progress,
     ) -> Result<Vec<ferro_model::InstalledFile>, InstallError> {
         let staging = self.paths.tmp().join(format!(
-            "audit-{}-{}",
-            formula.package.name, formula.package.version
+            "audit-{}-{}-{}",
+            std::process::id(),
+            formula.package.name,
+            formula.package.version
         ));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| io_error("create", &staging, e))?;
@@ -917,12 +921,17 @@ impl<'a> Installer<'a> {
         // Read once more from the disk: what is installed is what was verified.
         verify_file(&file, digest)?;
         if let Some(cache) = &self.cache {
-            let path = cache.store(&file, digest)?;
-            let _ = fs::remove_file(&file);
-            return Ok(Artifact {
-                path,
-                temporary: false,
-            });
+            match cache.store(&file, digest) {
+                Ok(path) => {
+                    let _ = fs::remove_file(&file);
+                    return Ok(Artifact {
+                        path,
+                        temporary: false,
+                    });
+                }
+                // It is there, and verified: it is only not kept for the next time.
+                Err(error) => tracing::warn!("{name} is not kept in the cache: {error}"),
+            }
         }
         Ok(Artifact {
             path: file,
@@ -1328,6 +1337,7 @@ fn state(package: &InstalledPackage) -> PackageState {
         registry: package.registry.clone(),
         explicit: package.explicit,
         signed_by: package.signed_by.clone(),
+        built: package.built,
     }
 }
 

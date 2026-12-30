@@ -470,7 +470,13 @@ fn exec(paths: &Paths, env: &Env, command: &[String]) -> Result<ExitCode, Error>
         path: paths.tools().display().to_string(),
         source,
     })?;
-    let path = project::path_with(shell::current_path(), paths, directory.as_deref());
+    let mut path = project::path_with(shell::current_path(), paths, directory.as_deref());
+    if !env.tools.is_empty() {
+        // Before those of the system too: these versions were asked for.
+        let first: Vec<PathBuf> = directory.into_iter().chain([paths.bin()]).collect();
+        path.retain(|entry| !first.contains(entry));
+        path.splice(..0, first);
+    }
     let file = shell::find_program(program, &path).ok_or_else(|| Error::Io {
         action: "run",
         path: program.clone(),

@@ -72,6 +72,8 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// The packages asked for that are not at their newest version because of one, and why.
     pub(crate) left_out: BTreeMap<String, String>,
+    /// What the steps need, and that was installed when they were decided.
+    pub(crate) relies_on: Vec<String>,
 }
 
 /// How what an installation or an upgrade would do is asked.
@@ -131,6 +133,15 @@ pub(crate) fn unusable(formula: &Formula, platform: Platform) -> Option<String> 
 }
 
 /// The registries, formula files and installed packages, as the resolver sees them.
+/// What is known of the packages of a plan that is given whole.
+#[derive(Default)]
+pub(crate) struct Roles {
+    /// Those that only others of them need.
+    pub needed: HashSet<String>,
+    /// Those that are to be built from source, as they were, whatever is published.
+    pub built: HashSet<String>,
+}
+
 struct Planner<'a> {
     ferro: &'a Ferro,
     /// Names whose formulas are fixed: a formula file, or a registry the user named.
@@ -141,6 +152,8 @@ struct Planner<'a> {
     requested: HashSet<String>,
     /// Those of them that only others need.
     needed: HashSet<String>,
+    /// Those that were built from source, and are again.
+    built: HashSet<String>,
     /// The version asked for, when there is one.
     wanted: HashMap<String, Wanted>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
@@ -361,6 +374,9 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
         }
         Failure::Provider(error) => error,
         Failure::Cycle(chain) => Error::Cycle { chain },
+        Failure::TooLong => Error::Conflict {
+            message: failure.to_string(),
+        },
         Failure::Conflict {
             ref package,
             ref available,
@@ -459,6 +475,7 @@ impl Ferro {
             claimed: HashMap::new(),
             requested: HashSet::new(),
             needed: HashSet::new(),
+            built: HashSet::new(),
             wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
         }
@@ -481,7 +498,8 @@ impl Ferro {
             let (registry, formula) = handed[key].clone();
             let installed = self.db.installed(&decision.name)?;
             let build = formula.binary_for(self.platform).is_none()
-                || (from_source && decision.requested && buildable(&formula));
+                || (from_source && decision.requested && buildable(&formula))
+                || (planner.built.contains(&decision.name) && buildable(&formula));
             if from_source && decision.requested && !buildable(&formula) {
                 return Err(Error::NotBuildable {
                     name: decision.name.clone(),
@@ -530,9 +548,47 @@ impl Ferro {
             }
             plan.steps.push(step);
         }
+        for step in &plan.steps {
+            for needed in &step.formula.dependencies.packages {
+                let Ok(needed) = Dependency::parse(needed) else {
+                    continue;
+                };
+                let name = needed.name.as_str();
+                let known = plan.relies_on.iter().any(|n| n == name);
+                if !known && self.db.installed(name)?.is_some() {
+                    plan.relies_on.push(name.to_owned());
+                }
+            }
+        }
         if planner.asking.told {
             self.tell_dependencies(plan)?;
             self.notes(planner, resolution, plan)?;
+        }
+        Ok(())
+    }
+
+    /// Whether what is installed is still what `plan` was decided from: another command may
+    /// have ended while someone was asked.
+    pub(crate) fn still_so(&self, plan: &Plan) -> Result<(), Error> {
+        for step in &plan.steps {
+            let package = &step.formula.package;
+            let here = self.db.installed(&package.name)?.map(|here| here.version);
+            let expected = match (&here, &step.replaces) {
+                // Done by the other one: once more changes nothing.
+                (Some(here), _) if *here == package.version => true,
+                (here, Some(replaced)) => here.as_ref() == Some(replaced),
+                // The installer refuses it by itself, unless it is told to replace it.
+                (Some(_), None) => !plan.upgrade,
+                (None, None) => true,
+            };
+            if !expected {
+                return Err(Error::Outdated(package.name.clone()));
+            }
+        }
+        for name in &plan.relies_on {
+            if self.db.installed(name)?.is_none() {
+                return Err(Error::Outdated(name.clone()));
+            }
         }
         Ok(())
     }
@@ -916,20 +972,19 @@ impl Ferro {
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
     /// exact versions, from exact registries), for the packages `requested`. `claimed`: the
-    /// registries some are said to come from, without anything here that shows it. `needed`:
-    /// those that only others of them need.
+    /// registries some are said to come from, without anything here that shows it.
     pub(crate) fn plan_fixed(
         &self,
         fixed: HashMap<String, Vec<(String, Formula)>>,
         claimed: HashMap<String, String>,
         requested: &[String],
-        needed: HashSet<String>,
+        roles: Roles,
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
         let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
         planner.claimed = claimed;
-        planner.needed = needed;
+        (planner.needed, planner.built) = (roles.needed, roles.built);
         let mut requests = Vec::new();
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {

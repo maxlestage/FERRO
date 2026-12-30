@@ -45,6 +45,8 @@ pub enum PlatformError {
         "the home directory is unknown: set HOME, or FERRO_HOME to the directory FERRO should use"
     )]
     NoHome,
+    #[error("no profile has the name that FERRO_PROFILE gives: it is not UTF-8")]
+    ProfileName,
 }
 
 /// The platform FERRO was built for, which is the one it runs on.

@@ -188,6 +188,7 @@ impl Ferro {
             last_intel: source.is_none()
                 && !policy.versions.allow_last_intel
                 && self.brew_is_last(keg),
+            attested: !policy.security.require_attestation || self.brew_made_by(keg).is_some(),
             ..Asked::brewed(&keg.name, &keg.version, !receipt.on_request())
         };
         let compiled = receipt.says("poured_from_bottle") == Some(false);

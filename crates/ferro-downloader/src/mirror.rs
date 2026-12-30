@@ -187,6 +187,11 @@ impl Downloader {
         self
     }
 
+    /// Whether a mirror is asked first.
+    pub fn has_mirror(&self) -> bool {
+        self.mirror.is_some()
+    }
+
     /// Whether nothing but the mirror may be asked.
     pub fn is_mirror_only(&self) -> bool {
         self.mirror.as_ref().is_some_and(|mirror| mirror.only)
@@ -212,7 +217,11 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Downloaded, DownloadError> {
-        self.ask_known(url, digest, &Ask::default(), destination, progress)?
+        let ask = Ask {
+            resume: true,
+            ..Ask::default()
+        };
+        self.ask_known(url, digest, &ask, destination, progress)?
             .file(url)
     }
 

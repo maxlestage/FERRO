@@ -1,0 +1,44 @@
+# Whether FERRO still verifies who made the packages of Homebrew: if Homebrew changes who signs
+# them, FERRO must know it before it refuses them. See scripts/attested.sh. Nothing is installed.
+name: Attestations of Homebrew
+
+on:
+  schedule:
+    - cron: "41 5 * * 2,5"
+  push:
+    branches: [dev]
+    paths:
+      - crates/ferro-core/src/brewattest.rs
+      - crates/ferro-attest/src/trusted_root.json
+      - scripts/attested.sh
+      - scripts/signers.ry
+      - .github/workflows/attested.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-latest, macos-26]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The latest one, checked against its SHA-256 by its installer. It has no token.
+      - name: Rythme
+        run: |
+          curl -fsSL --retry 3 https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh -o "$RUNNER_TEMP/rythme.sh"
+          sh "$RUNNER_TEMP/rythme.sh" --dir "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/rythme" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: cargo build --locked --release --bin ferro
+      - run: scripts/attested.sh 200

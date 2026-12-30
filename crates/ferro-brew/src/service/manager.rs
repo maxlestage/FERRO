@@ -194,16 +194,38 @@ impl Manager {
         all
     }
 
+    /// Whether a service is registered for a package of another place: its file names a
+    /// program that is there, out of this prefix, and nothing in it.
+    pub fn is_elsewhere(&self, name: &str) -> bool {
+        let own = format!("{}/", self.prefix.root().display());
+        self.registered_as(name).iter().any(|registered| {
+            let text = fs::read(&registered.file).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let end = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '=');
+            let mut words = text.split(end).filter(|word| word.contains("/opt/"));
+            !text.contains(&own) && words.any(|word| Path::new(word).exists())
+        })
+    }
+
     /// What the service of the package `name` is doing, whatever its name and whoever
     /// started it.
     pub fn state(&self, name: &str) -> State {
+        self.state_and_loaded(name).0
+    }
+
+    /// Also whether the manager has it now, be it at rest.
+    pub fn state_and_loaded(&self, name: &str) -> (State, bool) {
         let registered = self.registered_as(name);
-        let mut states = Vec::new();
+        let (mut states, mut loaded) = (Vec::new(), false);
+        let mut add = |states: &mut Vec<State>, probe: Probe| {
+            loaded |= !probe.loaded.is_empty();
+            states.push(probe.state);
+        };
         if registered.iter().any(|r| !r.root) {
             states.push(State::Stopped);
         }
         match self.probe_all(&self.labels(name, &registered)) {
-            Ok(probes) => states.extend(probes.into_iter().map(|probe| probe.state)),
+            Ok(probes) => probes.into_iter().for_each(|p| add(&mut states, p)),
             // No manager to ask, and nothing it should have started.
             Err(error) if states.is_empty() => tracing::debug!("{error}"),
             Err(error) => states.push(State::Unknown(error.to_string())),
@@ -211,10 +233,10 @@ impl Manager {
         for service in registered.iter().filter(|r| r.root) {
             states.push(State::Stopped);
             if let Ok(probe) = self.probe(&service.label, true) {
-                states.push(probe.state);
+                add(&mut states, probe);
             }
         }
-        states
+        let state = states
             .into_iter()
             .min_by_key(|state| match state {
                 State::Running { .. } => 0,
@@ -224,7 +246,8 @@ impl Manager {
                 State::Stopped => 4,
                 State::NotRegistered => 5,
             })
-            .unwrap_or(State::NotRegistered)
+            .unwrap_or(State::NotRegistered);
+        (state, loaded)
     }
 
     /// Starts a service, now and at every login. Whatever name it was running under,
@@ -235,8 +258,18 @@ impl Manager {
     }
 
     /// The same, but one that runs is always started again: after an upgrade, it is
-    /// still the program of the former version.
+    /// still the program of the former version. On a Mac, one that only runs for now is still
+    /// not started at login, as with Homebrew.
     pub fn restart(&self, service: &Service, keg: &Keg) -> Result<Vec<String>, BrewError> {
+        let name = service.formula();
+        let registered = self.registered_as(name);
+        if !self.linux && registered.is_empty() && !service.require_root() {
+            let probes = self.probe_all(&self.labels(name, &registered))?;
+            if probes.iter().any(|probe| !probe.loaded.is_empty()) {
+                self.unload(name, &probes)?;
+                return self.run(service, keg);
+            }
+        }
         self.launch(service, keg, true)
     }
 
@@ -794,6 +827,7 @@ impl Manager {
         let on_disk = registered.iter().filter(|r| !r.root);
         for label in known
             .into_iter()
+            .chain(self.own_label(name))
             .chain(usual)
             .chain(on_disk.map(|r| r.label.clone()))
         {
@@ -810,11 +844,40 @@ impl Manager {
         all
     }
 
+    /// The name that the installed package gives to its service, when it is one of its own:
+    /// the formula of another source can choose any.
+    fn own_label(&self, formula: &str) -> Option<String> {
+        let extension = if self.linux { "service" } else { "plist" };
+        let keg = self.prefix.opt(formula);
+        // The usual one, whatever else it comes with.
+        if keg.join(format!("sh.brew.{formula}.{extension}")).is_file() {
+            return None;
+        }
+        let files = fs::read_dir(keg).ok()?;
+        let mut labels: Vec<String> = files
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == extension) && path.is_file())
+            .filter(|path| self.is_ours(path, formula))
+            .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+            .filter(|label| usual(label).is_none() && named(label, self.linux).is_none())
+            .collect();
+        labels.sort();
+        labels.into_iter().next()
+    }
+
+    /// The name of the service of `formula` now.
+    fn current(&self, formula: &str) -> String {
+        special(formula, self.linux)
+            .map(str::to_owned)
+            .or_else(|| self.own_label(formula))
+            .unwrap_or_else(|| format!("sh.brew.{formula}"))
+    }
+
     /// The file that describes the service of `formula` in its package.
     pub fn file_in(&self, prefix: &Prefix, formula: &str) -> Option<PathBuf> {
         let extension = if self.linux { "service" } else { "plist" };
-        let label = special(formula, self.linux)
-            .map_or_else(|| format!("sh.brew.{formula}"), str::to_owned);
+        let label = self.current(formula);
         let file = prefix.opt(formula).join(format!("{label}.{extension}"));
         file.is_file().then_some(file)
     }
@@ -833,10 +896,8 @@ impl Manager {
                 // name is not to be deleted, even with the same name inside.
                 let formula = self.formula(&stem, &file)?;
                 let label = self.plist_label_of(&file).unwrap_or(stem);
-                let current = special(&formula, self.linux)
-                    .map_or_else(|| format!("sh.brew.{formula}"), str::to_owned);
                 Some(Registered {
-                    legacy: label != current,
+                    legacy: label != self.current(&formula),
                     formula,
                     label,
                     file,
@@ -852,11 +913,42 @@ impl Manager {
             // These names are not Homebrew's: `netatalk` may be the distribution's.
             return self.is_ours(file, formula).then(|| formula.to_owned());
         }
-        ["homebrew.mxcl.", "sh.brew.", "homebrew."]
-            .iter()
-            .find_map(|prefix| label.strip_prefix(prefix))
-            .filter(|name| valid_name(name))
-            .map(str::to_owned)
+        match usual(label) {
+            Some(name) => valid_name(name).then(|| name.to_owned()),
+            None => self.owner(label, file),
+        }
+    }
+
+    /// Whether a version of `formula` that is here has this file: an upgrade can change the
+    /// name of a service that runs.
+    fn came_with(&self, formula: &str, name: &str) -> bool {
+        let versions = fs::read_dir(self.prefix.rack(formula));
+        let mut versions = versions.into_iter().flatten().flatten();
+        versions.any(|version| version.path().join(name).is_file())
+    }
+
+    /// The installed package whose service has a name of its own, `label`: the one the file
+    /// speaks of, if it came with a file of this name.
+    fn owner(&self, label: &str, file: &Path) -> Option<String> {
+        let content = fs::read(file).ok()?;
+        let name = file_name(label, self.linux);
+        let opt = format!("{}/", self.prefix.root().join("opt").display());
+        let cellar = format!("{}/", self.prefix.cellar().display());
+        [opt, cellar].iter().find_map(|root| {
+            let after = |at: usize| {
+                let rest = &content[at + root.len()..];
+                let end = rest.iter().position(|b| *b == b'/')?;
+                std::str::from_utf8(&rest[..end]).ok()
+            };
+            let mut found = content
+                .windows(root.len())
+                .enumerate()
+                .filter(|(_, part)| *part == root.as_bytes())
+                .filter_map(|(at, _)| after(at));
+            found
+                .find(|formula| valid_name(formula) && self.came_with(formula, &name))
+                .map(str::to_owned)
+        })
     }
 
     /// The file of another program that has a special name: MacPorts has the same one
@@ -1164,6 +1256,13 @@ fn plist_with_environment(text: &str, variables: &[(String, String)]) -> String 
     )
 }
 
+/// The package of a service that has one of the usual names of Homebrew.
+fn usual(label: &str) -> Option<&str> {
+    ["homebrew.mxcl.", "sh.brew.", "homebrew."]
+        .iter()
+        .find_map(|prefix| label.strip_prefix(prefix))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -1467,6 +1566,10 @@ mod tests {
             // It runs: nothing more is asked.
             manager.run(&service, &keg).unwrap();
             assert!(machine.fake.asked().is_empty());
+            // Started again, after an upgrade: it is another process, and still for now.
+            manager.restart(&service, &keg).unwrap();
+            assert!(!machine.fake.asked().is_empty());
+            assert_eq!((running(), files()), (true, usize::from(linux)));
             assert!(manager.stop("redis").unwrap());
             assert_eq!((manager.state("redis"), files()), (State::NotRegistered, 0));
 
@@ -1617,6 +1720,16 @@ mod tests {
             State::Failed { code: 78 }
         );
         assert_eq!(state("x = {\n\tlast exit code = 0\n}"), State::Stopped);
+        // At rest, but there; and one that is only to be started at login is not.
+        assert_eq!(
+            machine.manager.state_and_loaded("x"),
+            (State::Stopped, true)
+        );
+        machine.register("sh.brew.y.plist", "");
+        assert_eq!(
+            machine.manager.state_and_loaded("y"),
+            (State::Stopped, false)
+        );
         let file = machine.register("sh.brew.x.plist", "<key>StartInterval</key>");
         assert_eq!(
             state(&format!(
@@ -2002,4 +2115,6 @@ mod tests {
         assert_eq!(shell(Path::new("/a/b@1+2_c.d-e")), "/a/b@1+2_c.d-e");
         assert_eq!(shell(Path::new("/a b/it's")), "'/a b/it'\\''s'");
     }
+
+    mod names;
 }

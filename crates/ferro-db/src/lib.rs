@@ -217,6 +217,16 @@ const SEEN_WITHDRAWALS: &str = "
         PRIMARY KEY (registry, withdrawal)
     )";
 
+/// The rotations of keys that were followed in each signed registry (their SHA-256, one after
+/// the other), and the keys they led to: they say nothing once the registry is trusted with others. Not a step of the schema either:
+/// an older FERRO goes on without it.
+const ROTATIONS: &str = "
+    CREATE TABLE IF NOT EXISTS tap_rotations (
+        tap    TEXT PRIMARY KEY,
+        keys   TEXT NOT NULL,
+        followed TEXT NOT NULL
+    )";
+
 /// What an operation on a package of Homebrew found before it, to undo it: these packages
 /// have no line of their own here, the prefix says what is installed. Not a step of the schema
 /// either: the operations of an older FERRO only have no line in it.
@@ -328,13 +338,29 @@ enum Batch {
 /// The keys that signed a formula are kept with it in the history, in a comment at its end:
 /// every FERRO that reads this database reads the formula.
 const SIGNED_BY: &str = "\n# signed by ";
+/// And before them, that the package was built from source.
+const BUILT: &str = "\n# built from source";
 
 fn signed_text(state: &PackageState) -> Option<String> {
-    let formula = state.formula.as_ref()?;
-    Some(match &state.signed_by {
-        Some(signer) => format!("{formula}{SIGNED_BY}{signer}"),
-        None => formula.clone(),
-    })
+    let mut text = state.formula.clone()?;
+    if state.built {
+        text.push_str(BUILT);
+    }
+    if let Some(signer) = &state.signed_by {
+        text.push_str(SIGNED_BY);
+        text.push_str(signer);
+    }
+    Some(text)
+}
+
+/// The formula in a text of the history, who signed it, and whether it was built from source.
+fn state_in(text: Option<String>) -> (Option<String>, Option<String>, bool) {
+    let (formula, signer) = signer_in(text);
+    let built = formula.as_deref().and_then(|text| text.strip_suffix(BUILT));
+    match built.map(str::to_owned) {
+        Some(formula) => (Some(formula), signer, true),
+        None => (formula, signer, false),
+    }
 }
 
 fn signer_in(text: Option<String>) -> (Option<String>, Option<String>) {
@@ -440,7 +466,7 @@ impl Database {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
         // macOS: the disk itself is asked, not only the system. Here only, it is slow: the
         // rest is history and settings.
-        run(self, "PRAGMA fullfsync = 1; SAVEPOINT together")?;
+        run(self, "PRAGMA fullfsync = 1")?;
         let result = self.within(work);
         run(self, "PRAGMA fullfsync = 0")?;
         result
@@ -451,10 +477,22 @@ impl Database {
         work: impl FnOnce(&mut Database) -> Result<T, E>,
     ) -> Result<T, E> {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
+        // Another ferro may be writing: one that reads first and writes next would be refused
+        // at once, instead of waiting.
+        let alone = self.connection.is_autocommit();
+        run(
+            self,
+            match alone {
+                true => "BEGIN IMMEDIATE",
+                false => "SAVEPOINT together",
+            },
+        )?;
         let result = work(self);
-        let end = match &result {
-            Ok(_) => "RELEASE together",
-            Err(_) => "ROLLBACK TO together; RELEASE together",
+        let end = match (&result, alone) {
+            (Ok(_), true) => "COMMIT",
+            (Err(_), true) => "ROLLBACK",
+            (Ok(_), false) => "RELEASE together",
+            (Err(_), false) => "ROLLBACK TO together; RELEASE together",
         };
         if let Err(error) = run(self, end) {
             let _ = run(self, "ROLLBACK");
@@ -731,7 +769,8 @@ impl Database {
                 Ok(InstalledPackage {
                     name: row.get(0)?,
                     version: row.get(1)?,
-                    description: row.get(2)?,
+                    // One line, even kept from a formula that had several.
+                    description: one_line(&row.get::<_, String>(2)?),
                     license: row.get(3)?,
                     homepage: row.get(4)?,
                     registry: row.get(5)?,
@@ -896,6 +935,38 @@ impl Database {
         Ok(())
     }
 
+    /// The rotations that led registry `tap` to `keys`, those that are known.
+    pub fn tap_rotations(&self, tap: &str, keys: &str) -> Result<BTreeSet<String>, DbError> {
+        if !self.has_table("tap_rotations")? {
+            return Ok(BTreeSet::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare("SELECT followed FROM tap_rotations WHERE tap = ?1 AND keys = ?2")?;
+        let mut rows = statement.query_map([tap, keys], |row| row.get::<_, String>(0))?;
+        let followed = rows.next().transpose()?.unwrap_or_default();
+        Ok(followed.split_whitespace().map(str::to_owned).collect())
+    }
+
+    /// Records the rotations that led registry `tap` to `keys`, with those that are known to.
+    pub fn saw_tap_rotations(
+        &self,
+        tap: &str,
+        keys: &str,
+        rotations: &BTreeSet<String>,
+    ) -> Result<(), DbError> {
+        let mut followed = self.tap_rotations(tap, keys)?;
+        followed.extend(rotations.iter().cloned());
+        let followed: Vec<String> = followed.into_iter().collect();
+        self.connection.execute(ROTATIONS, [])?;
+        self.connection.execute(
+            "INSERT INTO tap_rotations (tap, keys, followed) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tap) DO UPDATE SET keys = excluded.keys, followed = excluded.followed",
+            params![tap, keys, followed.join(" ")],
+        )?;
+        Ok(())
+    }
+
     /// The highest version seen of each delegated manifest of registry `tap`.
     pub fn delegation_versions(
         &self,
@@ -934,6 +1005,10 @@ impl Database {
     pub fn remove_tap(&self, name: &str) -> Result<bool, DbError> {
         self.connection
             .execute("DELETE FROM tap_delegations WHERE tap = ?1", [name])?;
+        if self.has_table("tap_rotations")? {
+            self.connection
+                .execute("DELETE FROM tap_rotations WHERE tap = ?1", [name])?;
+        }
         Ok(self
             .connection
             .execute("DELETE FROM taps WHERE name = ?1", [name])?
@@ -1083,7 +1158,6 @@ impl Database {
         before: &str,
     ) -> Result<i64, DbError> {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
-        run(self, "SAVEPOINT together")?;
         self.within(|db| {
             run(db, BEFORE)?;
             let id = db.begin(action, package, version)?;
@@ -1173,8 +1247,8 @@ impl Database {
                 [id],
                 |row| {
                     let previous_version: Option<String> = row.get(4)?;
-                    let (formula, signed_by) = signer_in(row.get(3)?);
-                    let (previous_formula, previous_signer) = signer_in(row.get(7)?);
+                    let (formula, signed_by, built) = state_in(row.get(3)?);
+                    let (previous_formula, previous_signer, was) = state_in(row.get(7)?);
                     Ok(Snapshot {
                         package: PackageState {
                             version: row.get(0)?,
@@ -1182,6 +1256,7 @@ impl Database {
                             explicit: row.get(2)?,
                             formula,
                             signed_by,
+                            built,
                         },
                         previous: match previous_version {
                             Some(version) => Some(PackageState {
@@ -1190,6 +1265,7 @@ impl Database {
                                 explicit: row.get(6)?,
                                 formula: previous_formula,
                                 signed_by: previous_signer,
+                                built: was,
                             }),
                             None => None,
                         },
@@ -1384,6 +1460,18 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(records)
     }
+}
+
+#[cfg(test)]
+mod turns;
+/// `text` without what would start another line, or move the cursor of a terminal.
+fn one_line(text: &str) -> String {
+    if !text.contains(char::is_control) {
+        return text.to_owned();
+    }
+    let words = text.split(|c: char| c.is_control() || c == ' ');
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
 }
 
 #[cfg(test)]
@@ -1582,6 +1670,21 @@ mod tests {
         assert_eq!((seen["team"], seen["other"], seen.len()), (3, 2, 2));
         assert!(db.delegation_versions("mine").unwrap().is_empty());
         // The version seen only goes up.
+        // The rotations that led to some keys say nothing of others.
+        let some = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let known = |db: &Database, keys| db.tap_rotations("community", keys).unwrap();
+        assert!(known(&db, "a").is_empty());
+        db.saw_tap_rotations("community", "a", &some(&["1", "2"]))
+            .unwrap();
+        db.saw_tap_rotations("community", "a", &some(&["3"]))
+            .unwrap();
+        assert_eq!(known(&db, "a"), some(&["1", "2", "3"]));
+        assert!(known(&db, "b").is_empty());
+        db.saw_tap_rotations("community", "b", &some(&["4"]))
+            .unwrap();
+        assert_eq!(known(&db, "b"), some(&["4"]));
         db.saw_tap_version("community", 2).unwrap();
         assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 3);
         db.saw_tap_version("community", 5).unwrap();
@@ -1657,6 +1760,7 @@ mod tests {
                 registry: "community".to_owned(),
                 explicit: true,
                 signed_by: Some("ed25519:ab (delegation `team` of ed25519:cd)".to_owned()),
+                built: true,
             },
             previous: Some(PackageState {
                 version: "0.9.0".to_owned(),
@@ -1664,6 +1768,7 @@ mod tests {
                 registry: "community".to_owned(),
                 explicit: false,
                 signed_by: None,
+                built: false,
             }),
         };
         db.set_snapshot(first, &snapshot).unwrap();

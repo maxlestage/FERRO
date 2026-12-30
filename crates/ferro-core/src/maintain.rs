@@ -300,6 +300,11 @@ impl Ferro {
     /// Removes what [`plan_autoremove`](Self::plan_autoremove) finds. One that cannot be
     /// removed stays, with the reason, and the others go all the same.
     pub fn autoremove(&mut self) -> Result<Autoremove, Error> {
+        self.autoremove_of(None)
+    }
+
+    /// The same, of these alone.
+    pub(crate) fn autoremove_of(&mut self, names: Option<&[&str]>) -> Result<Autoremove, Error> {
         let plan = self.plan_autoremove()?;
         if plan.removed.is_empty() {
             return Ok(plan);
@@ -307,7 +312,9 @@ impl Ferro {
         self.lock()?;
         // Again: another command may have ended just before.
         let mut plan = self.plan_autoremove()?;
-        for package in std::mem::take(&mut plan.removed) {
+        let wanted = |name: &str| names.is_none_or(|names| names.contains(&name));
+        let removed = std::mem::take(&mut plan.removed);
+        for package in removed.into_iter().filter(|p| wanted(&p.name)) {
             match self.uninstall(&package.name, false) {
                 Ok(package) => plan.removed.push(package),
                 Err(error) => plan.left.push(Left {
@@ -365,13 +372,15 @@ impl Ferro {
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
             if all || kept.lets_go(&digest) {
+                if !dry_run && let Err(error) = cache.remove(&digest) {
+                    failed.get_or_insert(error.into());
+                    continue;
+                }
                 report.cache_files += 1;
                 report.bytes += bytes;
-                if !dry_run {
-                    cache.remove(&digest)?;
-                }
             }
         }
+        report.bytes += self.let_go_attestations(dry_run, |digest| all || kept.lets_go(digest));
         // Last: on a full disk, there is only room for it once something is removed.
         if dry_run {
             report.interrupted = self.db.interrupted()?.len() as u64;
@@ -451,7 +460,7 @@ impl Ferro {
             };
             let Some(formula) = state
                 .and_then(|state| state.formula)
-                .and_then(|text| ferro_formula::parse(&text, &record.package).ok())
+                .and_then(|text| ferro_formula::parse_kept(&text, &record.package).ok())
             else {
                 continue;
             };
@@ -484,7 +493,9 @@ impl Ferro {
             return Ok(Usage::default());
         }
         let keep: Vec<Sha256Hex> = kept.digests.into_iter().map(|(d, _)| d).collect();
-        let removed = ArtifactCache::new(self.paths.cache()).trim(limit * 1024 * 1024, &keep)?;
+        let cache = ArtifactCache::new(self.paths.cache());
+        let removed = cache.trim(limit * 1024 * 1024, &keep)?;
+        self.let_go_attestations(false, |digest| !cache.has(digest) && !keep.contains(digest));
         if removed.files > 0 {
             tracing::info!(
                 "cache above {limit} MB: {} unused artifact(s) removed, {} bytes freed",
@@ -493,6 +504,25 @@ impl Ferro {
             );
         }
         Ok(removed)
+    }
+
+    /// Removes the build attestations kept for artifacts that `lets_go`: each is one small
+    /// file, asked for again if it is ever needed. Returns their size.
+    fn let_go_attestations(&self, dry_run: bool, lets_go: impl Fn(&Sha256Hex) -> bool) -> u64 {
+        let directory = self.paths.cache().join("attestations");
+        let mut bytes = 0;
+        for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let digest = (name.to_str()).and_then(|name| name.strip_suffix(".json"));
+            let Some(Ok(digest)) = digest.map(Sha256Hex::parse) else {
+                continue;
+            };
+            let size = entry.metadata().map_or(0, |meta| meta.len());
+            if lets_go(&digest) && (dry_run || fs::remove_file(entry.path()).is_ok()) {
+                bytes += size;
+            }
+        }
+        bytes
     }
 
     /// The cached artifacts, with the package each belongs to: an installed one, or

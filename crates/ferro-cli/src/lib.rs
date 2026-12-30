@@ -270,11 +270,29 @@ fn answer(
         _ => {}
     }
 
-    let paths = Paths::resolve_in(cli.profile.as_deref())?.with_machine_policy(machine_policy);
-    if let Some(name) = &cli.profile
-        && !paths.root.is_dir()
-    {
-        return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
+    if let Some(name) = &cli.profile {
+        ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
+    }
+    let mut paths = Paths::resolve_in(cli.profile.as_deref())?;
+    // What lists, creates and chooses profiles can be asked from one that is not there yet.
+    let about_profiles = matches!(
+        &cli.command,
+        Command::Profile {
+            command: ProfileCommand::List
+                | ProfileCommand::Create { .. }
+                | ProfileCommand::Switch { .. }
+        }
+    );
+    if about_profiles && !paths.root.is_dir() {
+        paths = Paths::at(paths.base);
+    }
+    let paths = paths.with_machine_policy(machine_policy);
+    // Also the one that `FERRO_PROFILE` names; the one that was switched to is there.
+    if let Some(name) = &paths.profile {
+        ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
+        if !paths.root.is_dir() {
+            return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
+        }
     }
     // The versions of the directory are read from files and links alone.
     if let Some(code) = here::without_installation(&cli.command, &paths, out)? {
@@ -345,6 +363,7 @@ fn answer(
         yes,
     } = &cli.command
     {
+        output::aside();
         return here::exec_with(ferro, packages, command, *yes, out);
     }
     if matches!(cli.command, Command::Ui) {
@@ -810,6 +829,12 @@ fn own(
             } else {
                 for (rollback, package) in plans.iter().zip(&restored) {
                     out.rolled_back(rollback, package.as_ref());
+                }
+                for (name, version) in ferro.left_beside(&plans)? {
+                    out.hint(&format!(
+                        "{name} {version} stays the active version: what it replaced is beside it \
+                         (`ferro list {name}`, `ferro switch {name} <version>`)."
+                    ));
                 }
             }
         }
@@ -1943,6 +1968,15 @@ fn environment(
 fn in_use() -> Result<std::path::PathBuf, ferro_core::Error> {
     std::env::current_exe()
         .and_then(|path| path.canonicalize())
+        // The one that was kept is run to put the other right, and not to be replaced.
+        .map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let own = name.trim_end_matches(".previous");
+            match own.is_empty() {
+                true => path.clone(),
+                false => path.with_file_name(own),
+            }
+        })
         .map_err(|source| ferro_core::Error::Io {
             action: "find",
             path: "the ferro binary in use".to_owned(),

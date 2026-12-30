@@ -42,7 +42,9 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   trust shipped in FERRO), and the new binary runs and says it is the version
   announced. The replacement is one rename; the previous binary is kept as
   `ferro.previous`. The CI tries all of it on each platform, a binary without its
-  signature included (refused). [FERRO Desktop](../commands/README.md#ferro-desktop) is held to the
+  signature included (refused). The site asks as much before it publishes: an archive that
+  `ci.yml` did not sign on `dev`, or one that is older than what is online, stops the deployment, and
+  what is published stays ([`scripts/binaries.sh`](../../scripts/binaries.sh)). [FERRO Desktop](../commands/README.md#ferro-desktop) is held to the
   same: the archive is signed under its own name, so that neither is taken for the other. It is
   put in one step in the place of the one before, and never in that of another application.
 - **Isolated builds.** A build from source is isolated: with bubblewrap on Linux
@@ -56,7 +58,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   `rust-toolchain.toml` runs then ([what is taken from
   them](../formulas/README.md#cargo)). No code of the package has the network, on
   condition that builds are isolated. FERRO 0.40.1 and older ran `cargo fetch` in the
-  source: a package could have a program of its own run at that moment. Where builds cannot be isolated
+  source: a package could have a program of its own run at that moment. Until FERRO 0.118, the
+  tools were asked for their versions in the source before that step: on Linux, a toolchain that
+  the package brings could then choose a program for `cargo fetch` to run. They are asked after it
+  now. Where builds cannot be isolated
   (Linux without bubblewrap), nothing is built: `build.sandbox` is `required` unless
   you choose `auto` or `off`.
 - **A build cannot change what another one compiles.** The only thing builds share is
@@ -142,7 +147,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Rotations announced by the registry.** A registry announces new keys in
   `rotations/<n>.toml`, signed by the keys it replaces and by the new ones (`ferro tap
   rotate`); FERRO follows the chain from the keys it trusts and records the new ones,
-  as TUF's root metadata works. A rotation the trusted keys did not sign is ignored.
+  as TUF's root metadata works. A rotation the trusted keys did not sign is ignored, and so are
+  those already followed: a key that was taken away does not come back when the last ones are
+  hidden. FERRO records them since 0.121, when it first reads the registry: whoever adds a
+  registry for the first time gets the rotations that are shown.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
@@ -212,7 +220,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
   `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
-  policy --provenance declared`). This compares addresses: it says where an artifact
+  policy --provenance declared`). An address that climbs out of the repository (`..`) is from
+  elsewhere. This compares addresses: it says where an artifact
   is downloaded from; build attestations, below, say how it was built. A text that a formula
   [adds itself](../formulas/README.md#installfile) comes from no repository: it is shown, with its
   path, wherever the package is, and `declared` refuses the formulas that have one.
@@ -221,7 +230,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   installed. Its packages must have the SHA-256 that a catalog gives, its catalogs the signature of
   Homebrew or of FERRO's CI, and `ferro self update` asks as much of the `ferro` it has. An attestation
   that it has is used, and kept, only when it proves that this file was built in the project of this
-  package; anything else is not an answer, and the project is asked. The policies, and the records of what is installed, see the
+  package, or by Homebrew; anything else is not an answer, and the project is asked. The policies, and the records of what is installed, see the
   address where a file is published. A file of the mirror that is not the right one is not used: the
   one of its address is, or, with `download.mirror_only`, the installation stops. A catalog of the
   mirror only serves when no address has the published one, is said to, with its date, and never takes the
@@ -236,7 +245,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   names them (`attestation = "…"`, such as a `.sigstore.json` file), and verifies them
   entirely offline, with Sigstore's roots of trust shipped in the binary: the
   certificate of the signer was issued by Sigstore's authority (Fulcio) for signing
-  code; the signature is that certificate's; the transparency log (Rekor) signed the
+  code, and is in the public log of certificates, whose signed timestamp it holds; the signature is that certificate's; the transparency log (Rekor) signed the
   promise of the entry, which dates it while the certificate was valid, and its proof
   of inclusion up to a checkpoint signed by the log holds; the entry is about this
   very signature; the statement names the artifact's digest. The repository the
@@ -244,7 +253,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   the installation whatever the setting; `security.attestations` is `check` (where
   published, the default), `required` (no artifact without one) or `off`. What was
   verified (repository, workflow, commit, runner) is recorded with the package and
-  shown by `ferro audit`.
+  shown by `ferro audit`. The packages of Homebrew are verified in the same way, by [the rules
+  Homebrew has](../homebrew/README.md#what-is-checked): only its own workflows can sign for it.
 - **A bill of materials that claims no more than FERRO knows.** `ferro sbom` writes what
   is installed as SPDX or CycloneDX: the SHA-256 are those FERRO checked, or are said to
   be Homebrew's own word; licences are declared ones, never guessed; what is not known, or
@@ -433,8 +443,7 @@ keys it tells is not recorded in `ferro history`.
   issued by another authority (GitHub's own instance, which signs private
   repositories and the attestations GitHub makes of releases), signed with a publisher's key (npm's
   publication attestations), or dated by a timestamp authority instead of the log's
-  promise (Rekor v2) are not verified, nor are the certificate transparency
-  timestamps (SCT) of certificates; they count as no attestation, and
+  promise (Rekor v2) are not verified; they count as no attestation, and
   `security.attestations required` refuses them. The roots of trust are those shipped
   with FERRO: a new root of Sigstore needs a new FERRO. GitHub answers 60 requests an
   hour without an account: beyond that, an attestation cannot be fetched and counts
@@ -478,6 +487,9 @@ keys it tells is not recorded in `ferro history`.
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.
   Once FERRO is installed, `ferro self update` verifies the signature of every next
   binary. The script itself is trusted as the HTTPS server it comes from.
+  Run again where FERRO is already, it keeps the one it replaces as `ferro.previous` (the same
+  version again leaves it as it is), and puts no
+  older one in its place unless `FERRO_OLDER=1` says so.
 
 - **Watching.** `ferro watch` tells a change once it happened, it does not prevent
   it; between two looks a file can be changed and put back unseen, and a program

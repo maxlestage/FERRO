@@ -113,6 +113,8 @@ impl Ferro {
     /// Makes `name` the profile in use for the next commands (`default`: the
     /// default environment).
     pub fn environment_switch(&self, name: &str) -> Result<PathBuf, Error> {
+        // The name of a profile, not a path that leads elsewhere.
+        PackageName::new(name)?;
         let target = if name == DEFAULT_PROFILE {
             Paths::at(self.paths.base.clone())
         } else {
@@ -136,10 +138,15 @@ impl Ferro {
     /// installed goes with it. Neither the default environment nor the profile in
     /// use can be deleted.
     pub fn environment_delete(&self, name: &str) -> Result<PathBuf, Error> {
+        // An empty one would be the directory of all of them, and `..` that of FERRO.
+        PackageName::new(name)?;
         if name == DEFAULT_PROFILE {
             return Err(Error::ProfileInUse(name.to_owned()));
         }
-        if self.paths.profile.as_deref() == Some(name) {
+        // The one of this command, and the one that `switch` chose for the next ones.
+        if self.paths.profile.as_deref() == Some(name)
+            || Paths::remembered(&self.paths.base).as_deref() == Some(name)
+        {
             return Err(Error::ProfileInUse(name.to_owned()));
         }
         let paths = Paths::profile(&self.paths.base, name);
@@ -148,21 +155,23 @@ impl Ferro {
         }
         // Its services do not outlive it.
         {
-            let other = Ferro::open(Paths {
+            let mut other = Ferro::open(Paths {
                 machine_policy: self.paths.machine_policy.clone(),
                 ..paths.clone()
             })?;
+            // Not under a command that is changing it.
+            other.hold()?;
             for service in other.services().unwrap_or_default() {
                 if service.state != "stopped" {
                     other.stop_service_of(&service.package)?;
                 }
             }
+            fs::remove_dir_all(&paths.root).map_err(|source| Error::Io {
+                action: "remove",
+                path: paths.root.display().to_string(),
+                source,
+            })?;
         }
-        fs::remove_dir_all(&paths.root).map_err(|source| Error::Io {
-            action: "remove",
-            path: paths.root.display().to_string(),
-            source,
-        })?;
         Ok(paths.root)
     }
 }

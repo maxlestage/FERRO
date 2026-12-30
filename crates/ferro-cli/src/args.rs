@@ -1256,9 +1256,12 @@ pub enum BrewCommand {
     Install {
         #[arg(required = true)]
         packages: Vec<String>,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         /// Show what would be installed, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -1286,9 +1289,12 @@ pub enum BrewCommand {
     Reinstall {
         #[arg(required = true)]
         packages: Vec<String>,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         /// Also those that are the last ones Homebrew compiled for Intel Macs
         #[arg(long)]
         last_intel: bool,
@@ -1306,7 +1312,7 @@ pub enum BrewCommand {
         /// Every version goes, as always here, and one that is not there is no error
         #[arg(short, long)]
         force: bool,
-        /// Also put in the trash what an application wrote for you
+        /// Also remove what an application left behind; what it wrote for you goes to the trash
         #[arg(long)]
         zap: bool,
         /// Show what would be removed, and what that runs, and change nothing
@@ -1323,9 +1329,12 @@ pub enum BrewCommand {
         /// Show what would be upgraded, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         #[command(flatten)]
         greedy: BrewGreedy,
         #[command(flatten)]
@@ -1457,6 +1466,19 @@ pub enum BrewCommand {
         #[arg(short, long)]
         force: bool,
     },
+    /// Who made the compiled packages that Homebrew publishes: the attestation signed by its CI,
+    /// verified on this machine, before anything is downloaded (exit code 1 when one is refused)
+    #[command(arg_required_else_help = true)]
+    Verify {
+        #[arg(required = true)]
+        packages: Vec<String>,
+        /// All they need too
+        #[arg(long)]
+        deps: bool,
+        /// Accepted for the scripts that say it: each is verified again in any case
+        #[arg(short, long)]
+        force: bool,
+    },
     /// The name of every package of the catalog
     Formulae,
     /// The name of every application and font of the catalog
@@ -1582,8 +1604,10 @@ pub enum BrewCommand {
     Link {
         packages: Vec<String>,
         /// Replace the files in the way (they are kept aside)
-        // Scripts give both names at once.
-        #[arg(long, visible_alias = "overwrite", overrides_with = "force")]
+        #[arg(long)]
+        overwrite: bool,
+        /// Also those that are not linked by default
+        #[arg(long)]
         force: bool,
         /// Show what would be linked, and what is in the way, and change nothing
         #[arg(short = 'n', long)]
@@ -1644,7 +1668,12 @@ pub enum BrewCommand {
     },
     /// Take away a source that was added
     #[command(arg_required_else_help = true)]
-    Untap { names: Vec<String> },
+    Untap {
+        names: Vec<String>,
+        /// Uninstall what came from it first
+        #[arg(short, long)]
+        force: bool,
+    },
     /// What is known of these sources, or of some
     TapInfo {
         names: Vec<String>,
@@ -1771,7 +1800,12 @@ pub struct BrewOnly {
     )]
     pub severity: Option<String>,
     /// Only if the one that is named is installed in a version below this one
-    #[arg(long, value_name = "VERSION", requires = "packages")]
+    #[arg(
+        long,
+        alias = "min-version",
+        value_name = "VERSION",
+        requires = "packages"
+    )]
     pub minimum_version: Option<String>,
 }
 
@@ -1812,7 +1846,7 @@ pub struct BrewDeps {
     #[arg(long)]
     pub missing: bool,
     /// Those it asks for itself alone
-    #[arg(short = '1', long, alias = "1")]
+    #[arg(short = '1', long, aliases = ["1", "declared"])]
     pub direct: bool,
     /// Of several packages, what any of them needs
     #[arg(long)]
@@ -2089,6 +2123,30 @@ pub struct BrewEntries {
     /// All but the sources
     #[arg(long, aliases = ["no-dump-tap", "no-cleanup-tap"], global = true)]
     pub no_tap: bool,
+    /// All but the applications of the App Store
+    #[arg(long, aliases = ["no-dump-mas", "no-cleanup-mas"], global = true)]
+    pub no_mas: bool,
+    /// All but the extensions of Visual Studio Code
+    #[arg(long, aliases = ["no-dump-vscode", "no-cleanup-vscode"], global = true)]
+    pub no_vscode: bool,
+    /// All but the programs of Go
+    #[arg(long, aliases = ["no-dump-go", "no-cleanup-go"], global = true)]
+    pub no_go: bool,
+    /// All but the programs of Cargo
+    #[arg(long, aliases = ["no-dump-cargo", "no-cleanup-cargo"], global = true)]
+    pub no_cargo: bool,
+    /// All but the tools of uv
+    #[arg(long, aliases = ["no-dump-uv", "no-cleanup-uv"], global = true)]
+    pub no_uv: bool,
+    /// All but the packages of Flatpak
+    #[arg(long, aliases = ["no-dump-flatpak", "no-cleanup-flatpak"], global = true)]
+    pub no_flatpak: bool,
+    /// All but the extensions of kubectl
+    #[arg(long, aliases = ["no-dump-krew", "no-cleanup-krew"], global = true)]
+    pub no_krew: bool,
+    /// All but the packages of npm
+    #[arg(long, aliases = ["no-dump-npm", "no-cleanup-npm"], global = true)]
+    pub no_npm: bool,
 }
 
 /// A command run with what a Brewfile lists.
@@ -2169,15 +2227,18 @@ pub enum BrewBundleCommand {
 #[derive(Debug, Subcommand)]
 pub enum BrewServicesCommand {
     /// The packages that run in the background, and what they are doing
+    #[command(aliases = ["ls"])]
     List,
     /// All that is known of some services
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["i"])]
     Info {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Start at once, and at each login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["launch", "load", "s", "l"])]
     Start {
         #[command(flatten)]
         which: BrewServicesNamed,
@@ -2190,6 +2251,7 @@ pub enum BrewServicesCommand {
     },
     /// Stop, and no longer start at login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["unload", "terminate", "term", "t", "u"])]
     Stop {
         #[command(flatten)]
         which: BrewServicesNamed,
@@ -2199,17 +2261,20 @@ pub enum BrewServicesCommand {
     },
     /// Stop, and start again at the next login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["k"])]
     Kill {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Stop and start again
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["relaunch", "reload", "r"])]
     Restart {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Take away the services of packages that are gone
+    #[command(aliases = ["clean", "cl", "rm"])]
     Cleanup,
 }
 

@@ -71,6 +71,39 @@ fn plain(value: &Value) -> Answer<Json> {
     })
 }
 
+/// What a step runs, to be shown before.
+pub(super) enum Command {
+    /// A program of the package.
+    Own(String),
+    /// Another one, with all that it is given.
+    Other(String),
+}
+
+pub(super) fn command(step: &Json) -> Option<Command> {
+    (step["type"] == "run").then_some(())?;
+    let path = step["command"]["path"].as_str()?;
+    let base = step["command"]["base"].as_str();
+    if let Some("prefix" | "opt_prefix" | "bin" | "sbin" | "lib" | "libexec" | "share") = base
+        && !path.contains("..")
+    {
+        return Some(Command::Own(path.to_owned()));
+    }
+    let mut line = match base {
+        Some(base) => format!("{{{{{base}}}}}/{path}"),
+        None => path.to_owned(),
+    };
+    for arg in step["args"].as_array().into_iter().flatten() {
+        let arg = arg.as_str().unwrap_or_default();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_=+./:,@{}".contains(c);
+        line.push(' ');
+        match !arg.is_empty() && arg.chars().all(plain) {
+            true => line.push_str(arg),
+            false => line.push_str(&format!("{arg:?}")),
+        }
+    }
+    Some(Command::Other(line))
+}
+
 impl Words for Steps {
     fn word(&mut self, run: &mut Run<'_>, call: &Called<'_>) -> Answer<Option<Value>> {
         let known = |name: &str| Ok(Some(Value::Text(format!("{{{{{name}}}}}"))));

@@ -22,6 +22,24 @@ sha256 = "cee2d8d958bbbe166867f95c85eb95ce0c67cdf6377ef8cd3186ce843c3f752c"
 [build]
 system = "cargo"
 
+[[binary]]
+os = "macos"
+arch = "aarch64"
+url = "https://maxlestage.github.io/FERRO/dl/made/tokei-15.0.0-macos-aarch64.tar.gz"
+sha256 = "053ea0a271a084b07f1cf6718f52bcb5bfc34d97fe86c029efe4f3d41b1728a3"
+
+[[binary]]
+os = "linux"
+arch = "x86_64"
+url = "https://maxlestage.github.io/FERRO/dl/made/tokei-15.0.0-linux-x86_64.tar.gz"
+sha256 = "360cf9a5de4dfe91d3bc24471af4ad2cb05ffddc3d96b32000c8b2cf5552c1e3"
+
+[[binary]]
+os = "linux"
+arch = "aarch64"
+url = "https://maxlestage.github.io/FERRO/dl/made/tokei-15.0.0-linux-aarch64.tar.gz"
+sha256 = "cfa2406beed37bac6ef02ae60fe15a3f36c1db9f7a2249070e9d94695a05d82a"
+
 [install]
 artifacts = ["target/release/tokei"]
 bin = ["tokei"]

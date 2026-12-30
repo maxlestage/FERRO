@@ -428,13 +428,17 @@ fn files_are_touched_and_their_permissions_set() {
         (0o444, "u+w,go-r", Some(0o600)),
         (0o777, "go=rx", Some(0o755)),
         (0o644, "a+x", Some(0o755)),
-        (0o644, "+x", None),
+        (0o644, "+x", Some(0o755)),
+        (0o444, "+w", Some(0o644)),
+        (0o644, "a+rX", Some(0o644)),
+        (0o700, "go+rX", Some(0o755)),
         (0o644, "u+s", None),
         (0o644, "0999", None),
         (0o644, "", None),
     ] {
-        assert_eq!(new_mode(from, change), to, "{change}");
+        assert_eq!(new_mode(from, false, change), to, "{change}");
     }
+    assert_eq!(new_mode(0o600, true, "a+rX"), Some(0o755));
 }
 
 #[test]
@@ -1077,4 +1081,63 @@ fn what_goes_to_another_disk_stays_private() {
     moved.unwrap();
     assert_eq!(modes, (0o700, 0o600));
     assert!(!place.at("etc/keys").exists());
+}
+
+#[test]
+fn the_steps_of_another_source_change_only_its_own() {
+    let place = Place::new("tool", "1.0");
+    let own = |path: &str| json!({"base": "prefix", "path": path});
+    let run = |step: Value| {
+        let context = Context {
+            home: Some(place.dir.path().join("home")),
+            ..Context::new(&place.prefix, &place.keg, true)
+        };
+        run(&context.of_another(true), &[step]).map_err(|error| error.problem)
+    };
+    place.write("Cellar/other/1.0/bin/other", "other");
+    place.write("Cellar/tool/1.0/a", "a");
+    fs::create_dir_all(place.dir.path().join("home")).unwrap();
+    let write =
+        |path: Value| json!({"type": "write", "path": path, "content": "x", "overwrite": true});
+    for step in [
+        write(own("b")),
+        write(json!({"base": "etc", "path": "tool/conf"})),
+        write(json!({"base": "var", "path": "deep/er/tool"})),
+        json!({"type": "symlink", "source": own("a"), "target": own("c"), "force": true}),
+        json!({"type": "copy", "source": own("a"), "target": own("d")}),
+    ] {
+        run(step.clone()).unwrap_or_else(|problem| panic!("{step}: {problem}"));
+    }
+
+    symlink(place.at("Cellar/other"), place.at("Cellar/tool/1.0/out")).unwrap();
+    symlink(
+        place.at("Cellar/other/1.0/bin/other"),
+        place.at("Cellar/tool/1.0/link"),
+    )
+    .unwrap();
+    let home = place.dir.path().join("home/.profile");
+    for step in [
+        write(json!({"base": "home", "path": ".profile"})),
+        write(json!({"base": "absolute", "path": home.to_str().unwrap()})),
+        write(json!({"path": "~/.profile"})),
+        write(own("../../other/1.0/bin/other")),
+        // Through links that it came with.
+        write(own("out/1.0/bin/other")),
+        write(own("link")),
+        json!({"type": "remove", "paths": [json!({"base": "homebrew_prefix", "path": "Cellar/other"})],
+               "recursive": true}),
+        json!({"type": "remove", "paths": [own("out/1.0")], "recursive": true}),
+        json!({"type": "move", "source": own("out/1.0/bin/other"), "target": own("z")}),
+        json!({"type": "copy", "source": {"path": "/etc/passwd"}, "target": own("z")}),
+        json!({"type": "symlink", "source": own("a"),
+               "target": {"base": "homebrew_prefix", "path": "bin/other"}}),
+        json!({"type": "terminate_process", "name": "sshd"}),
+    ] {
+        assert!(run(step.clone()).is_err(), "{step}");
+    }
+    assert!(!home.exists());
+    assert_eq!(place.read("Cellar/other/1.0/bin/other"), "other");
+    // A link is itself what is removed.
+    run(json!({"type": "remove", "paths": [own("link")]})).unwrap();
+    assert!(place.at("Cellar/other/1.0/bin/other").exists());
 }

@@ -207,7 +207,7 @@ impl Ferro {
     /// others of these names first. The user can tell Homebrew not to look
     /// (`HOMEBREW_NO_PATH_SHADOW_CHECK`).
     pub fn brew_shadows(&self, name: &str) -> Result<Vec<BrewShadow>, Error> {
-        if self.brew_settings().is_set("NO_PATH_SHADOW_CHECK") {
+        if self.brew_settings().is_true("NO_PATH_SHADOW_CHECK") {
             return Ok(Vec::new());
         }
         let prefix = self.brew_place()?.prefix;

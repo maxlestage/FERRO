@@ -326,6 +326,8 @@ pub(crate) struct Asked<'a> {
     pub others: &'a [String],
     /// It is what Homebrew last compiled for Intel Macs.
     pub last_intel: bool,
+    /// Who made it is, or will be before it is installed, verified.
+    pub attested: bool,
 }
 
 impl<'a> Asked<'a> {
@@ -338,6 +340,7 @@ impl<'a> Asked<'a> {
             application: false,
             others: &[],
             last_intel: false,
+            attested: false,
         }
     }
 
@@ -345,7 +348,7 @@ impl<'a> Asked<'a> {
         std::iter::once(self.name).chain(self.others.iter().map(String::as_str))
     }
 
-    /// A package of Homebrew.
+    /// A package of Homebrew. That it is attested is to be said.
     pub(crate) fn brewed(name: &'a str, version: &'a str, needed: bool) -> Asked<'a> {
         Asked {
             registry: HOMEBREW,
@@ -355,6 +358,7 @@ impl<'a> Asked<'a> {
             application: false,
             others: &[],
             last_intel: false,
+            attested: false,
         }
     }
 
@@ -695,7 +699,13 @@ impl Ferro {
                 "{} requires signed registries, and `{registry}` is not here (`ferro tap add` adds it)",
                 policy.named()
             ),
-            false => policy.unsigned(registry),
+            false => match self.db.tap(registry) {
+                Ok(Some(tap)) if tap.key.is_some() => format!(
+                    "{} requires signed registries, and the signature of `{registry}` does not hold any more, or has expired (`ferro tap verify {registry}` says why)",
+                    policy.named()
+                ),
+                _ => policy.unsigned(registry),
+            },
         })
     }
 
@@ -717,11 +727,16 @@ impl Ferro {
     }
 
     fn brew_refusal_under(&self, policy: &Policy, asked: Asked<'_>) -> Option<String> {
-        if policy.security.require_attestation {
-            return Some(format!(
-                "{} requires a build attestation, which FERRO does not verify for the packages of Homebrew",
-                policy.named()
-            ));
+        if policy.security.require_attestation && !asked.attested {
+            let named = policy.named();
+            return Some(match asked.application {
+                true => format!(
+                    "{named} requires a build attestation, and the applications of Homebrew have none"
+                ),
+                false => format!(
+                    "{named} requires a build attestation, and none was verified for this one"
+                ),
+            });
         }
         self.refusal_by_name(policy, asked)
     }

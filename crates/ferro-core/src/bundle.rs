@@ -14,12 +14,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use ferro_config::Attestations;
-use ferro_model::{Formula, PackageState, format_date};
+use ferro_model::{Formula, PackageState, Tap, format_date};
 use ferro_registry::OFFICIAL_REGISTRY;
+use ferro_registry::manifest::KeySet;
 use ferro_security::hash_reader;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::signed_with_trusted_keys;
+use crate::plan::Roles;
 use crate::policy::{Asked, Policy};
 use crate::snapshot::BrewPart;
 use crate::{Error, Ferro, Plan, Progress, plan};
@@ -216,7 +218,7 @@ impl Ferro {
             let formula = package
                 .formula
                 .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
                 .ok_or_else(|| Error::Bundle {
                     origin: package.name.clone(),
                     problem: "installed by FERRO 0.3 or older, its formula was not kept: install it again first".to_owned(),
@@ -307,7 +309,7 @@ impl Ferro {
         let text = package
             .formula
             .filter(|_| from && package.version == wanted.version);
-        let formula = text.and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
+        let formula = text.and_then(|text| ferro_formula::parse_kept(&text, &wanted.name).ok());
         let same = formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256);
         Ok(same.map(|formula| (package.registry, formula)))
     }
@@ -330,6 +332,7 @@ impl Ferro {
             registry: kept.registry,
             explicit: kept.explicit,
             signed_by: kept.signed_by,
+            built: kept.built,
         });
         // What came from a registry that is signed was recorded with its keys. FERRO 0.49 and
         // before believed the bundles, but credited no key.
@@ -346,7 +349,7 @@ impl Ferro {
                 && credited(state.signed_by.as_deref())
                 && state
                     .formula
-                    .and_then(|text| ferro_formula::parse(&text, name).ok())
+                    .and_then(|text| ferro_formula::parse_kept(&text, name).ok())
                     .is_some_and(|known| formula_digest(&known) == digest)
         }))
     }
@@ -649,6 +652,7 @@ impl Ferro {
                     application: false,
                     others: &[],
                     last_intel: false,
+                    attested: false,
                 })
             {
                 let name = name.clone();
@@ -658,12 +662,26 @@ impl Ferro {
         Ok(missing)
     }
 
+    /// Whether the rotations that the registry `tap` announces lead from the keys of `wanted`
+    /// to those it has here: it is the same one, since they were replaced.
+    fn has_followed(&self, tap: &Tap, wanted: &BundleTap) -> bool {
+        let keys = wanted.key.as_deref().map(KeySet::parse);
+        let (Some(Ok(keys)), Some(now)) = (keys, &tap.key) else {
+            return false;
+        };
+        let here = self.paths.registries().join(&tap.name);
+        ferro_registry::manifest::follow_rotations(&here, &keys, &Default::default())
+            .is_ok_and(|(led_to, ..)| led_to.to_string() == *now)
+    }
+
     /// Whether the registry `wanted` is to be added; an error when another has its name.
     fn lacks_tap(&self, wanted: &BundleTap) -> Result<bool, Error> {
         match self.db.tap(&wanted.name)? {
             Some(tap)
                 if tap.source == wanted.source
-                    && (wanted.key.is_none() || tap.key == wanted.key) =>
+                    && (wanted.key.is_none()
+                        || tap.key == wanted.key
+                        || self.has_followed(&tap, wanted)) =>
             {
                 Ok(false)
             }
@@ -697,7 +715,10 @@ impl Ferro {
         let needed = bundle.packages.iter().filter(|p| !p.explicit);
         let needed = needed.filter(|p| needs(&p.name)).map(|p| p.name.clone());
         let needed = needed.collect();
-        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested, needed)?;
+        let built = bundle.packages.iter().filter(|p| p.built);
+        let built = built.map(|p| p.name.clone()).collect();
+        let roles = Roles { needed, built };
+        let mut plan = self.plan_fixed(fixed, claimed.clone(), &requested, roles)?;
         // Dependencies of the bundle are dependencies here too.
         for step in &mut plan.steps {
             if let Some(package) = bundle
@@ -801,6 +822,13 @@ impl Ferro {
                 let mut left = Vec::new();
                 for name in extra {
                     if self.db.dependents(&name)?.is_empty() {
+                        // With it go the versions kept beside it.
+                        self.lock()?;
+                        self.once_only(&name)?;
+                        for kept in self.db.kept_versions(&name)? {
+                            self.remove_kept(&name, &kept.version)?;
+                            synced.removed.push(format!("{name}@{}", kept.version));
+                        }
                         self.uninstall(&name, false)?;
                         synced.removed.push(name);
                     } else {

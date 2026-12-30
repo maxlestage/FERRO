@@ -97,6 +97,18 @@ impl Tag {
         macos_major(self.0.strip_prefix("arm64_").unwrap_or(&self.0))
     }
 
+    /// The prefix, longer than the usual one, where Homebrew builds what has its paths compiled
+    /// in, to leave room for others.
+    pub fn padded_prefix(&self) -> Option<String> {
+        let arch = match self.platform().arch {
+            _ if self.is_intel_mac() => return None,
+            Arch::Aarch64 => "arm64",
+            Arch::X86_64 => "x86_64",
+        };
+        let usual = self.default_prefix();
+        Some(format!("{:_<64}", format!("{usual}/.brew-padded-{arch}")))
+    }
+
     /// Where Homebrew installs by default on this system: some bottles work only
     /// there.
     pub fn default_prefix(&self) -> &'static str {
@@ -145,5 +157,15 @@ mod tests {
         assert_eq!(Tag::parse("sonoma").unwrap().platform(), intel);
         assert_eq!(Tag::parse("arm64_tahoe").unwrap().platform(), mac);
         assert_eq!(Tag::parse("linux"), None);
+        let padded = |tag: &str| Tag::parse(tag).unwrap().padded_prefix();
+        assert_eq!(
+            padded("arm64_tahoe").as_deref(),
+            Some("/opt/homebrew/.brew-padded-arm64________________________________")
+        );
+        assert_eq!(
+            padded("x86_64_linux").as_deref(),
+            Some("/home/linuxbrew/.linuxbrew/.brew-padded-x86_64__________________")
+        );
+        assert_eq!(padded("sonoma"), None);
     }
 }

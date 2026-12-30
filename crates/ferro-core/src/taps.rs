@@ -21,9 +21,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ferro_archive::{Options as ExtractOptions, extract};
+use ferro_db::Database;
 use ferro_model::{ArchiveFormat, Formula, PackageName, Tap, TapKind};
 use ferro_registry::{
-    KeySet, OFFICIAL_REGISTRY, RESERVED, Verified, Withdrawal, is_registry, manifest, read_registry,
+    KeySet, OFFICIAL_REGISTRY, RESERVED, Seen, Verified, Withdrawal, is_registry, manifest,
+    read_registry,
 };
 use ferro_security::{PublicKey, SecretKey, check_url};
 use serde::Serialize;
@@ -239,13 +241,9 @@ impl Ferro {
             .key
             .as_deref()
             .ok_or_else(|| Error::TapNotSigned(tap.name.clone()))?;
-        verify(
-            &tap.name,
-            &self.tap_dir(&tap.name),
-            &key_set(key)?,
-            tap.signed_version,
-            &self.db.delegation_versions(&tap.name)?,
-        )
+        let keys = key_set(key)?;
+        let seen = seen(&self.db, tap, &keys)?;
+        verify(&tap.name, &self.tap_dir(&tap.name), &keys, &seen)
     }
 
     /// Changes the trust policy of a registry: builds from source allowed or not, the
@@ -300,8 +298,8 @@ impl Ferro {
         match key {
             Some(key) => {
                 let key = key_set(key)?;
-                let seen = self.db.delegation_versions(name)?;
-                let verified = verify(name, &self.tap_dir(name), &key, tap.signed_version, &seen)?;
+                let seen = seen(&self.db, &tap, &key)?;
+                let verified = verify(name, &self.tap_dir(name), &key, &seen)?;
                 self.db.set_tap_key(name, Some(&key.to_string()))?;
                 self.saw(name, &verified)?;
             }
@@ -321,6 +319,10 @@ impl Ferro {
     fn saw(&self, name: &str, verified: &Verified) -> Result<(), Error> {
         self.db.saw_tap_version(name, verified.version)?;
         // The keys announced by the registry's rotations, from now on.
+        if !verified.rotations.is_empty() {
+            self.db
+                .saw_tap_rotations(name, &verified.trusted, &verified.rotations)?;
+        }
         if self.db.tap(name)?.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
             self.db.set_tap_key(name, Some(&verified.trusted))?;
         }
@@ -375,6 +377,7 @@ impl Ferro {
             application: false,
             others: &[],
             last_intel: false,
+            attested: false,
         };
         if let Some(reason) = self.policy_file_refusal(asked, build) {
             return Ok(Some(reason));
@@ -470,30 +473,33 @@ impl Ferro {
             return Err(Error::TapRefused { name, reason });
         }
         let destination = self.tap_dir(&name);
-        if self.db.tap(&name)?.is_some() || fs::symlink_metadata(&destination).is_ok() {
+        if self.db.tap(&name)?.is_some() {
             return Err(Error::TapExists(name));
+        }
+        if fs::symlink_metadata(&destination).is_ok() {
+            let path = destination.display().to_string();
+            return Err(Error::TapNotAdded { name, path });
         }
         let (kind, source) = classify(source)?;
         let mut version = 0;
         let mut delegated = Vec::new();
-        match kind {
+        let (staging, path) = match kind {
             TapKind::Local => {
                 let path = PathBuf::from(&source);
                 if !is_registry(&path) {
                     return Err(Error::NotARegistry { origin: source });
                 }
                 if let Some(key) = &key {
-                    let verified = verify(&name, &path, key, 0, &BTreeMap::new())?;
+                    let verified = verify(&name, &path, key, &Seen::default())?;
                     version = verified.version;
                     delegated = verified.delegations;
                 }
-                ferro_platform::symlink(&path, &destination)
-                    .map_err(|e| io("link", &destination, e))?;
+                (None, path)
             }
             _ => {
                 let staging = self.fetch(&name, kind, &source)?;
                 if let Some(key) = &key {
-                    match verify(&name, &staging, key, 0, &BTreeMap::new()) {
+                    match verify(&name, &staging, key, &Seen::default()) {
                         Ok(verified) => {
                             version = verified.version;
                             delegated = verified.delegations;
@@ -504,12 +510,29 @@ impl Ferro {
                         }
                     }
                 }
-                fs::rename(&staging, &destination).map_err(|e| io("install", &destination, e))?;
+                (Some(staging.clone()), staging)
             }
-        }
+        };
         let key = key.map(|key| key.to_string());
-        self.db
-            .add_tap(&name, kind, &source, key.as_deref(), version)?;
+        // Recorded first: a registry that is there without its key would be read as one that is
+        // not signed. One that is recorded and not there is only fetched again.
+        let recorded = self
+            .db
+            .add_tap(&name, kind, &source, key.as_deref(), version);
+        let placed = recorded.map_err(Error::from).and_then(|()| {
+            let placed = match &staging {
+                Some(staging) => fs::rename(staging, &destination),
+                None => ferro_platform::symlink(&path, &destination),
+            };
+            placed.map_err(|e| io("install", &destination, e))
+        });
+        if let Err(error) = placed {
+            let _ = self.db.remove_tap(&name);
+            if let Some(staging) = &staging {
+                let _ = fs::remove_dir_all(staging);
+            }
+            return Err(error);
+        }
         for delegation in &delegated {
             self.db
                 .saw_delegation_version(&name, &delegation.name, delegation.version)?;
@@ -629,8 +652,8 @@ impl Ferro {
             // A signed registry is replaced only by a newer copy that verifies.
             verified = match &key {
                 Some(key) => {
-                    let seen = self.db.delegation_versions(&tap.name)?;
-                    match verify(&tap.name, &staging, key, tap.signed_version, &seen) {
+                    let seen = seen(&self.db, tap, key)?;
+                    match verify(&tap.name, &staging, key, &seen) {
                         Ok(verified) => Some(verified),
                         Err(error) => {
                             let _ = fs::remove_dir_all(&staging);
@@ -664,9 +687,8 @@ impl Ferro {
                 origin: tap.source.clone(),
             });
         } else if let Some(key) = &key {
-            let seen = self.db.delegation_versions(&tap.name)?;
-            let found = verify(&tap.name, &destination, key, tap.signed_version, &seen)?;
-            verified = Some(found);
+            let seen = seen(&self.db, tap, key)?;
+            verified = Some(verify(&tap.name, &destination, key, &seen)?);
         } else {
             verified = None;
         }
@@ -740,15 +762,18 @@ impl Ferro {
     }
 }
 
+/// What was seen before of the signed registry `tap`, for `keys` that it is checked with.
+pub(crate) fn seen(db: &Database, tap: &Tap, keys: &KeySet) -> Result<Seen, Error> {
+    Ok(Seen {
+        version: tap.signed_version,
+        delegations: db.delegation_versions(&tap.name)?,
+        rotations: db.tap_rotations(&tap.name, &keys.to_string())?,
+    })
+}
+
 /// Checks the signature of the registry `name` in `directory`.
-fn verify(
-    name: &str,
-    directory: &Path,
-    key: &KeySet,
-    seen: u64,
-    delegations: &BTreeMap<String, u64>,
-) -> Result<Verified, Error> {
-    manifest::verify_with(directory, key, seen, delegations, ferro_db::now()).map_err(|problem| {
+fn verify(name: &str, directory: &Path, key: &KeySet, seen: &Seen) -> Result<Verified, Error> {
+    manifest::verify_with(directory, key, seen, ferro_db::now()).map_err(|problem| {
         Error::Untrusted {
             name: name.to_owned(),
             problem,
@@ -943,6 +968,11 @@ fn run_clone(url: &str, destination: &Path, shallow: bool) -> Result<(), Error> 
         origin: url.to_owned(),
         message,
     };
+    // Of this machine, for those who try one.
+    let protocols = match url.starts_with("http://") {
+        true => "http:https:ssh",
+        false => "https:ssh",
+    };
     let mut command = Command::new("git");
     command.args(["clone", "--quiet"]);
     if shallow {
@@ -953,6 +983,8 @@ fn run_clone(url: &str, destination: &Path, shallow: bool) -> Result<(), Error> 
         .arg(destination)
         // Never wait for a password: a registry is public, or it fails.
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Nor follow a redirection to what anyone on the way can change.
+        .env("GIT_ALLOW_PROTOCOL", protocols)
         .output()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {

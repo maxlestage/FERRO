@@ -79,7 +79,7 @@ impl Ferro {
         let formula = package
             .formula
             .as_deref()
-            .and_then(|text| ferro_formula::parse(text, name).ok())
+            .and_then(|text| ferro_formula::parse_kept(text, name).ok())
             .filter(|formula| formula.service.is_some())
             .ok_or_else(|| Error::NoService(name.to_owned()))?;
         Ok((package, formula))
@@ -144,7 +144,7 @@ impl Ferro {
             let Some(formula) = package
                 .formula
                 .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
             else {
                 continue;
             };

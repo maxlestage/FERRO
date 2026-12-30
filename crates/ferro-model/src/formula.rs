@@ -335,15 +335,26 @@ fn host_and_path(url: &str) -> Option<(String, String)> {
     Some((host, format!("/{path}")))
 }
 
+/// Whether what is asked for is not under the directories that the path starts with: `..`,
+/// written as it is or not, is followed before anything is asked.
+fn climbs(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let path = path.replace("%2e", ".").replace("%2f", "/");
+    path.contains(['\\']) || path.contains("%5c") || path.split('/').any(|part| part == "..")
+}
+
 /// Where the artifact at `url` comes from, for a formula whose repository is
 /// `repository`.
 pub fn origin(url: &str, repository: Option<&str>) -> Origin {
-    if url.starts_with(MADE_AT) {
-        return Origin::Made;
-    }
     let Some((host, path)) = host_and_path(url) else {
         return Origin::Elsewhere(url.to_owned());
     };
+    if climbs(&path) {
+        return Origin::Elsewhere(host);
+    }
+    if url.starts_with(MADE_AT) {
+        return Origin::Made;
+    }
     if let Some((repo_host, repo_path)) = repository.and_then(host_and_path) {
         let repo_path = repo_path.trim_end_matches('/').trim_end_matches(".git");
         if host == repo_host && repo_path.len() > 1 && path.starts_with(&format!("{repo_path}/")) {

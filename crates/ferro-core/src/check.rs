@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use crate::bump::unfit;
 use crate::followed::Lost;
+use crate::plan::Roles;
 use crate::policy::carried_problem;
 use crate::tested::{Bench, NO_TEST, PackageTests, Trying, Work};
 use crate::{Error, Ferro};
@@ -706,7 +707,7 @@ impl Ferro {
             fixed,
             HashMap::new(),
             std::slice::from_ref(&package.name),
-            HashSet::new(),
+            Roles::default(),
         ) {
             Ok(plan) => plan,
             Err(error) => {

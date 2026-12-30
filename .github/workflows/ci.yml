@@ -37,6 +37,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Each job that needs more says so.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # The number of a catalog is (this + the number of the run) * 100, plus the attempt:
@@ -521,7 +525,14 @@ jobs:
           git config user.email "maxlestage@icloud.com"
           if git merge-base --is-ancestor "$SHA" HEAD; then
             echo "$BRANCH is already in master."
-            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+            # A newer commit brought it there when this run was the slower one: its binaries
+            # would take the place of those of that commit.
+            git fetch -q origin "$BRANCH"
+            if [ "$(git rev-parse FETCH_HEAD)" = "$SHA" ]; then
+              echo "deploy=yes" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice title=Auto-merge::$BRANCH has newer commits: the site is left to their CI"
+            fi
             exit 0
           fi
           # master only receives dev: where both changed the same lines, dev is right.

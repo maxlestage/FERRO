@@ -187,7 +187,11 @@ fn entry(entry: &Value) -> Result<Entry, AttestError> {
         log_id: b64(text(field(entry, "logId")?, "keyId")?)?,
         kind: text(kind, "kind")?.to_owned(),
         version: text(kind, "version")?.to_owned(),
-        integrated_time: number(entry, "integratedTime")?,
+        // The logs that came after say no time of their own.
+        integrated_time: match entry.get("integratedTime") {
+            Some(_) => number(entry, "integratedTime")?,
+            None => 0,
+        },
         body: b64(text(entry, "canonicalizedBody")?)?,
         promise: entry
             .get("inclusionPromise")

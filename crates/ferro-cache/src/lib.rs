@@ -79,8 +79,14 @@ impl ArtifactCache {
         }
         // Copied under another name first: a cache entry is always a whole file.
         let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
-        fs::copy(file, &temporary).map_err(|e| error(&temporary, e))?;
-        fs::rename(&temporary, &path).map_err(|e| error(&path, e))?;
+        let copied = fs::copy(file, &temporary).map_err(|e| error(&temporary, e));
+        let copied =
+            copied.and_then(|_| fs::rename(&temporary, &path).map_err(|e| error(&path, e)));
+        if copied.is_err() {
+            // The disk may be full: what came of it only takes room.
+            let _ = fs::remove_file(&temporary);
+        }
+        copied?;
         touch(&path);
         Ok(path)
     }
@@ -89,7 +95,7 @@ impl ArtifactCache {
     /// cache holds at most `limit` bytes. What is in `keep` stays, even above the
     /// limit. Returns what was removed.
     pub fn trim(&self, limit: u64, keep: &[Sha256Hex]) -> Result<Usage, CacheError> {
-        let mut removed = Usage::default();
+        let mut removed = self.sweep();
         let mut total = self.usage().bytes;
         if total <= limit {
             return Ok(removed);
@@ -111,6 +117,25 @@ impl ArtifactCache {
             removed.bytes += bytes;
         }
         Ok(removed)
+    }
+
+    /// Removes what a FERRO that was killed left of its copies: they are done in minutes.
+    pub fn sweep(&self) -> Usage {
+        let mut removed = Usage::default();
+        for path in self.files() {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let old = last_use(&path)
+                .elapsed()
+                .is_ok_and(|elapsed| elapsed > std::time::Duration::from_secs(24 * 3600));
+            if name.contains(".tmp-") && old {
+                let bytes = fs::metadata(&path).map_or(0, |m| m.len());
+                if fs::remove_file(&path).is_ok() {
+                    removed.files += 1;
+                    removed.bytes += bytes;
+                }
+            }
+        }
+        removed
     }
 
     /// Every cached artifact: its digest, its path and its size, by digest.
@@ -201,6 +226,8 @@ fn last_use(path: &Path) -> std::time::SystemTime {
         .unwrap_or(std::time::UNIX_EPOCH)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod full;
 #[cfg(test)]
 mod tests {
     use ferro_testkit::{TempDir, sha256};
@@ -225,6 +252,33 @@ mod tests {
         assert_eq!(cache.clear().unwrap(), Usage { files: 1, bytes: 8 });
         assert_eq!(cache.lookup(&digest), None);
         assert_eq!(cache.clear().unwrap(), Usage::default());
+    }
+
+    #[test]
+    fn a_copy_that_was_cut_short_goes_away() {
+        let dir = TempDir::new("cache-cut");
+        let cache = ArtifactCache::new(dir.path().join("cache"));
+        let file = dir.path().join("download");
+        fs::write(&file, "artifact").unwrap();
+        let digest = Sha256Hex::parse(&sha256(b"artifact")).unwrap();
+        let stored = cache.store(&file, &digest).unwrap();
+        let (cut, now) = (
+            stored.with_extension("tmp-1"),
+            stored.with_extension("tmp-2"),
+        );
+        for path in [&cut, &now, &stored] {
+            fs::write(path, "artifact").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 3600);
+        for path in [&cut, &stored] {
+            fs::File::open(path).unwrap().set_modified(old).unwrap();
+        }
+        assert_eq!(
+            cache.trim(u64::MAX, &[]).unwrap(),
+            Usage { files: 1, bytes: 8 }
+        );
+        // Someone may still be writing the other one.
+        assert!(!cut.exists() && now.exists() && stored.exists());
     }
 
     #[test]

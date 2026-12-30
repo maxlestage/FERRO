@@ -183,7 +183,9 @@ fn write(file: &Path, text: &str, name: &str, want: Option<&Want>) -> Result<(),
     if tools.get(name) != want {
         return Err(cannot());
     }
-    ferro_platform::replace_flushed(file, text).map_err(io("write", file))
+    // A link stays one: what it leads to is changed.
+    let real = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    ferro_platform::replace_flushed(&real, text).map_err(io("write", file))
 }
 
 /// A key as TOML takes it bare, or quoted (`"python3.13"`).
@@ -201,6 +203,11 @@ fn key(name: &str) -> String {
 /// The text with the line of `name` in `[tools]` replaced by `value`, added, or
 /// (`None`) removed; and whether the line was there.
 fn edit(text: &str, name: &str, value: Option<&str>) -> (String, bool) {
+    // Those of Windows stay as they are.
+    let end = match text.lines().next() {
+        Some(first) if text[first.len()..].starts_with("\r\n") => "\r\n",
+        _ => "\n",
+    };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let line = value.map(|value| format!("{} = \"{value}\"", key(name)));
     let mut in_tools = false;
@@ -238,7 +245,10 @@ fn edit(text: &str, name: &str, value: Option<&str>) -> (String, bool) {
         }
     }
     match (at, line) {
-        (Some(index), Some(line)) => lines[index] = line,
+        (Some(index), Some(line)) => {
+            let edited = value.and_then(|value| in_place(&lines[index], value));
+            lines[index] = edited.unwrap_or(line);
+        }
         (Some(index), None) => {
             lines.remove(index);
         }
@@ -254,11 +264,22 @@ fn edit(text: &str, name: &str, value: Option<&str>) -> (String, bool) {
         },
         (None, None) => {}
     }
-    let mut edited = lines.join("\n");
+    let mut edited = lines.join(end);
     if !edited.is_empty() {
-        edited.push('\n');
+        edited.push_str(end);
     }
     (edited, at.is_some())
+}
+
+/// The line `key = "old" # why`, with `value` in the place of the old one.
+fn in_place(line: &str, value: &str) -> Option<String> {
+    let (before, after) = line.split_once('=')?;
+    let old = after.trim_start();
+    let quote = old.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (_, rest) = old[1..].split_once(quote)?;
+    let space = &after[..after.len() - old.len()];
+    let is_a_comment = rest.trim().is_empty() || rest.trim_start().starts_with('#');
+    is_a_comment.then(|| format!("{before}={space}\"{value}\"{rest}"))
 }
 
 #[cfg(test)]
@@ -367,11 +388,25 @@ mod tests {
         set(&file, "python3.13", &Want::Latest).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            "# Versions of this project.\n\n[tools]\n# the compiler\ngo = \"1.27\"\n\"python3.13\" = \"latest\"\n\n[other]\nkey = [\n  \"x\",\n]\n"
+            "# Versions of this project.\n\n[tools]\n# the compiler\ngo = \"1.27\"   # held\n\"python3.13\" = \"latest\"\n\n[other]\nkey = [\n  \"x\",\n]\n"
         );
         assert!(unset(&file, "go").unwrap());
         assert!(!unset(&file, "go").unwrap());
         assert_eq!(tools(dir.path()).unwrap().len(), 1);
+
+        // The ends of its lines, and the link it may be, are not FERRO's to change.
+        let shared = dir.path().join("shared.toml");
+        let text = "# é\r\n[tools]\r\ngo = '1'\r\n[other]\r\nx = 1\r\n";
+        fs::write(&shared, text).unwrap();
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("shared.toml", &file).unwrap();
+        set(&file, "go", &want("2")).unwrap();
+        assert!(file.is_symlink());
+        assert_eq!(
+            fs::read_to_string(&shared).unwrap(),
+            text.replace("'1'", "\"2\"")
+        );
+        fs::remove_file(&file).unwrap();
 
         // No [tools] yet: added at the end.
         fs::write(&file, "[other]\nkey = 1").unwrap();

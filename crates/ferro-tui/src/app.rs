@@ -104,8 +104,8 @@ pub struct Dialog {
     pub focus: usize,
     /// The first line that is seen: the drawing knows how far it can go.
     pub(crate) scroll: Cell<usize>,
-    /// Whether `y` and `n` answer. Not when it came over a text that was being typed: a
-    /// letter of it would agree to what was not read.
+    /// Whether letters are keys (`y`, `n`, those that move). Not when it came over a text that
+    /// was being typed: the rest of it would agree to what was not read.
     letters: bool,
     about: About,
 }
@@ -748,18 +748,28 @@ impl App {
                 .scroll
                 .set(dialog.scroll.get().saturating_add_signed(by))
         };
+        // The letters of a text that was being typed do nothing: not even move the choice, that
+        // the Enter which ends it would make.
+        let key = match key {
+            KeyCode::Char('l') if dialog.letters => KeyCode::Right,
+            KeyCode::Char('h') if dialog.letters => KeyCode::Left,
+            KeyCode::Char('j') if dialog.letters => KeyCode::Down,
+            KeyCode::Char('k') if dialog.letters => KeyCode::Up,
+            KeyCode::Char(_) if !dialog.letters => return,
+            key => key,
+        };
         match key {
-            KeyCode::Down | KeyCode::Char('j') => scroll(1),
-            KeyCode::Up | KeyCode::Char('k') => scroll(-1),
+            KeyCode::Down => scroll(1),
+            KeyCode::Up => scroll(-1),
             KeyCode::PageDown => scroll(8),
             KeyCode::PageUp => scroll(-8),
-            KeyCode::Right | KeyCode::Tab | KeyCode::Char('l') => {
+            KeyCode::Right | KeyCode::Tab => {
                 dialog.focus = (dialog.focus + 1) % (last + 1);
             }
-            KeyCode::Left | KeyCode::BackTab | KeyCode::Char('h') => {
+            KeyCode::Left | KeyCode::BackTab => {
                 dialog.focus = (dialog.focus + last) % (last + 1);
             }
-            KeyCode::Char('y' | 'Y' | 'o' | 'O') if last > 0 && dialog.letters => {
+            KeyCode::Char('y' | 'Y' | 'o' | 'O') if last > 0 => {
                 self.answer(true);
             }
             KeyCode::Enter => {
@@ -767,7 +777,7 @@ impl App {
                 self.answer(yes);
             }
             KeyCode::Esc => self.answer(false),
-            KeyCode::Char('n' | 'N' | 'q') if dialog.letters => self.answer(false),
+            KeyCode::Char('n' | 'N' | 'q') => self.answer(false),
             _ => {}
         }
     }

@@ -118,6 +118,7 @@ struct World {
     administrator: bool,
     leave_open: bool,
     no_commands: bool,
+    zap: bool,
     vendor_programs: bool,
 }
 
@@ -148,6 +149,7 @@ impl World {
             administrator: false,
             leave_open: false,
             no_commands: false,
+            zap: false,
             vendor_programs: false,
         }
     }
@@ -165,6 +167,7 @@ impl World {
             vendor_programs: self.vendor_programs,
             leave_open: self.leave_open,
             no_commands: self.no_commands,
+            zap: self.zap,
             host: Some("com.example.terminal"),
         }
     }
@@ -669,18 +672,56 @@ fn the_commands_of_others_stay() {
     );
 }
 
-fn bundle(version: &str, id: &str) -> Vec<u8> {
-    let info = format!(
+fn bundle_info(version: &str, id: &str) -> String {
+    format!(
         "<plist version=\"1.0\"><dict>\n<key>CFBundleIdentifier</key>\n<string>{id}</string>\n\
          <key>CFBundleShortVersionString</key>\n<string>{version}</string>\n\
          <key>CFBundleVersion</key>\n<string>{version}.7</string></dict></plist>"
-    );
+    )
+}
+
+fn bundle(version: &str, id: &str) -> Vec<u8> {
     zip(&[
-        Entry::file("X.app/Contents/Info.plist", &info),
+        Entry::file("X.app/Contents/Info.plist", &bundle_info(version, id)),
         Entry::bin("X.app/Contents/MacOS/x", &format!("x {version}")),
         Entry::file(&format!("X.app/Contents/only-{version}"), ""),
         Entry::symlink("X.app/Contents/Current", "MacOS"),
     ])
+}
+
+#[test]
+fn an_application_that_is_there_is_told_apart_by_a_build_that_is_a_number() {
+    let world = World::new(false);
+    let app = |build: &str| {
+        let info = bundle_info("3.0", "com.example.x");
+        let info = info.replace("<string>3.0.7</string>", build);
+        zip(&[
+            Entry::file("X.app/Contents/Info.plist", &info),
+            Entry::bin("X.app/Contents/MacOS/x", "x"),
+        ])
+    };
+    let artifacts = [json!({"app": ["X.app"], "target": "/Applications/X.app"})];
+    let there = world.path("Applications/X.app/Contents");
+    fs::create_dir_all(there.join("MacOS")).unwrap();
+    let info = bundle_info("3.0", "com.example.x");
+    let info = info.replace("<string>3.0.7</string>", "<integer>41</integer>");
+    fs::write(there.join("Info.plist"), info).unwrap();
+    fs::write(there.join("MacOS/x"), "x").unwrap();
+    let adopting = Order {
+        adopt: true,
+        ..order("x", "3.0", &artifacts)
+    };
+    for (other, number) in [
+        ("<integer>42</integer>", "42"),
+        ("<real>41.5</real>", "41.5"),
+    ] {
+        let error = world.install(&adopting, &app(other)).unwrap_err();
+        let said = format!("it is build 41 of version 3.0, not build {number}");
+        assert!(error.to_string().ends_with(&said), "{error}");
+    }
+    world
+        .install(&adopting, &app("<integer> 41 </integer>"))
+        .unwrap();
 }
 
 fn app_artifacts() -> Vec<Value> {
@@ -1432,6 +1473,31 @@ fn what_is_not_understood_or_allowed_is_refused_before() {
     assert!(stage(&world.context(), &bad, Path::new("/none")).is_err());
 }
 
+/// By a file in `/tmp`, some installers are told to ask nothing. Anybody can write there.
+#[test]
+fn a_file_in_tmp_is_made_and_nothing_else_there() {
+    let world = World::new(false);
+    let name = format!("/tmp/.ferro-test-silent-{}", std::process::id());
+    let file = Path::new(&name);
+    let step = json!({"type": "touch", "path": {"path": name}});
+    let artifacts = [
+        json!({"stage_only": true}),
+        json!({"preflight_steps": [{"steps": [step]}]}),
+    ];
+    let order = order("x", "1", &artifacts);
+    fs::create_dir(file).unwrap();
+    let refused = check(&world.context(), &order).unwrap_err().to_string();
+    fs::remove_dir(file).unwrap();
+    assert!(refused.contains("is not a file"), "{refused}");
+    std::os::unix::fs::symlink("/none", file).unwrap();
+    let refused = check(&world.context(), &order);
+    fs::remove_file(file).unwrap();
+    assert!(refused.is_err());
+    let done = world.install(&order, &bundle("1", "com.x"));
+    let made = fs::remove_file(file);
+    assert!(done.is_ok() && made.is_ok(), "{done:?}");
+}
+
 #[test]
 fn steps_are_done_with_the_paths_of_the_cask() {
     let world = World::new(false);
@@ -1547,8 +1613,6 @@ fn directives_stop_and_remove_what_the_application_left() {
             &bundle("1.0", "com.example.x"),
         )
         .unwrap();
-    let cask = installed(&world.prefix, "x").unwrap();
-    assert_eq!(zap(&world.context(), &cask), [library.join("X")]);
 
     // An upgrade does not end it by a signal, nor forget that it is opened at login.
     world
@@ -2306,6 +2370,65 @@ fn a_file_that_steps_change_comes_back() {
     let whole = order("x", "1", &artifacts[..1]);
     world.install(&whole, &archive).unwrap();
     assert_eq!(fs::read_to_string(&settings).unwrap(), "all");
+}
+
+#[test]
+fn a_file_that_a_step_copies_over_comes_back() {
+    let world = World::new(true);
+    let (settings, folder) = (world.home.join("settings"), world.home.join("folder"));
+    fs::write(&settings, "mine").unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a"), "mine too").unwrap();
+    let before = world.state();
+    let path = |path: &Path| json!({"path": path.display().to_string()});
+    let theirs = |name: &str| json!({"base": "staged_path", "path": name});
+    let artifacts = [
+        json!({"preflight_steps": [{"steps": [
+            {"type": "copy", "source": theirs("a"), "target": path(&settings)},
+            {"type": "copy", "source": theirs("a"), "target": path(&folder)},
+            {"type": "copy", "source": theirs("b"), "target": path(&folder)},
+        ]}]}),
+        json!({"binary": ["none"]}),
+    ];
+    let archive = zip(&[Entry::file("a", "theirs"), Entry::file("b", "theirs")]);
+    world
+        .install(&order("x", "1", &artifacts), &archive)
+        .unwrap_err();
+    let mut after = world.state();
+    after.retain(|path, what| before.contains_key(path) || what != "/");
+    assert_eq!(after, before);
+    world
+        .install(&order("x", "1", &artifacts[..1]), &archive)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "theirs");
+    assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "theirs");
+}
+
+/// What the older version throws away leaves before the new one writes there.
+#[test]
+fn an_upgrade_keeps_what_its_steps_write() {
+    let world = World::new(true);
+    let support = world.home.join("Library/Application Support/X");
+    let place = json!({"path": support.join("new").display().to_string()});
+    let artifacts = [
+        json!({"uninstall": [{"trash": "~/Library/Application Support/X"}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "write", "path": place, "content": "new", "overwrite": true},
+        ]}]}),
+    ];
+    let first = order("x", "1", &artifacts[..2]);
+    world
+        .install(&first, &bundle("1", "com.example.x"))
+        .unwrap();
+    fs::create_dir_all(&support).unwrap();
+    fs::write(support.join("old"), "old").unwrap();
+    let second = order("x", "2", &artifacts);
+    world
+        .upgrade(&second, &bundle("2", "com.example.x"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(support.join("new")).unwrap(), "new");
+    assert!(!support.join("old").exists());
 }
 
 #[test]
@@ -3233,3 +3356,346 @@ fn a_word_is_read_as_it_is() {
     }
     assert_eq!(plain("a\n\u{1b}é\u{200b}"), "a\\u{a}\\u{1b}é\\u{200b}");
 }
+
+/// Parallels Desktop: its `inittool` (postflight, with sudo) puts `/usr/local/bin/prlctl`,
+/// which its `uninstall delete:` names.
+#[test]
+fn what_the_program_of_the_new_version_puts_stays() {
+    let mut world = closed_mac();
+    let bin = world.library.join("bin");
+    close(&bin);
+    let command = bin.join("prlctl");
+    let made = command.clone();
+    world.mac.reply = Box::new(move |call| {
+        // `env …/inittool init`
+        if call.shown().contains("inittool") {
+            fs::write(&made, "of the version just installed").unwrap();
+            return says("");
+        }
+        as_root(call)
+    });
+    let artifacts = [
+        json!({"uninstall": [{"delete": [command]}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "run", "sudo": true, "args": ["init"],
+             "command": {"base": "appdir", "path": "X.app/Contents/MacOS/inittool"}}]}]}),
+    ];
+    world
+        .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+        .unwrap();
+    assert!(command.exists());
+    let done = world.upgrade(&order("x", "2", &artifacts), &bundle("2", "com.x"));
+    for call in world.mac.calls.borrow().iter() {
+        if call.root {
+            eprintln!("{}", call.shown());
+        }
+    }
+    eprintln!("{done:?}");
+    done.unwrap();
+    assert!(
+        command.exists(),
+        "the upgrade removed the command it had just installed"
+    );
+}
+
+/// The same with a service of the system.
+#[test]
+fn the_service_of_the_new_version_is_not_unloaded() {
+    let mut world = closed_mac();
+    let loaded = std::rc::Rc::new(Cell::new(false));
+    let state = loaded.clone();
+    world.mac.reply = Box::new(move |call| {
+        let line = call.shown();
+        if line.contains("/keybase install-auto") {
+            state.set(true);
+            return says("");
+        }
+        if line.contains("launchctl print system/keybase.Helper") {
+            return if state.get() { says("") } else { fails("") };
+        }
+        if call.root && line.contains("launchctl remove keybase.Helper") {
+            state.set(false);
+            return says("");
+        }
+        as_root(call)
+    });
+    let artifacts = [
+        json!({"uninstall": [{"launchctl": "keybase.Helper"}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "run", "args": ["install-auto"],
+             "command": {"base": "appdir", "path": "X.app/Contents/SharedSupport/bin/keybase"}}]}]}),
+    ];
+    world
+        .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+        .unwrap();
+    assert!(loaded.get());
+    world
+        .upgrade(&order("x", "2", &artifacts), &bundle("2", "com.x"))
+        .unwrap();
+    for call in world.mac.calls.borrow().iter() {
+        eprintln!("{}", call.shown());
+    }
+    assert!(
+        loaded.get(),
+        "the upgrade stopped the service it had just installed"
+    );
+}
+
+#[test]
+fn the_options_of_homebrew_are_read_as_a_shell_does() {
+    let home = Path::new("/Users/ada");
+    let at = |set: &str| {
+        Places::new(home, false, None)
+            .options(set)
+            .get("appdir")
+            .unwrap()
+    };
+    let wrong: Vec<_> = [
+        (
+            r#"--appdir="/Applications/My Apps""#,
+            "/Applications/My Apps",
+        ),
+        (r"--appdir=/Applications/My\ Apps", "/Applications/My Apps"),
+        (
+            "--appdir='/Users/ada/Applications'",
+            "/Users/ada/Applications",
+        ),
+        (
+            "'--appdir=/Users/ada/Applications'",
+            "/Users/ada/Applications",
+        ),
+    ]
+    .into_iter()
+    .map(|(set, wanted)| (set, wanted, at(set)))
+    .filter(|(_, wanted, got)| got != Path::new(wanted))
+    .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Killed while the administrator's commands of an uninstallation run: what is left is told.
+#[test]
+fn an_uninstallation_that_is_interrupted_says_what_is_left() {
+    let mut world = closed_mac();
+    let vendor = world.library.join("Vendor");
+    close(&vendor);
+    let (daemon, kept) = (vendor.join("daemon"), world.home.join("Library/Kept"));
+    let artifacts = [
+        json!({"uninstall": [{"delete": [daemon], "trash": "~/Library/Kept"}]}),
+        json!({"app": ["X.app"]}),
+    ];
+    world
+        .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+        .unwrap();
+    fs::write(&daemon, "running").unwrap();
+    fs::create_dir_all(&kept).unwrap();
+    let cask = installed(&world.prefix, "x").unwrap();
+    let (staging, copy) = (world.prefix.staging(), world.path("copy"));
+    let (from, to) = (staging.clone(), copy.clone());
+    world.mac.reply = Box::new(move |call| {
+        if call.shown().contains("/bin/rm") {
+            // Only what is on the disk is left of a program that is killed.
+            crate::fs::copy_all(&from, &to).unwrap();
+            panic!("killed here");
+        }
+        as_root(call)
+    });
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = uninstall(&world.context(), &cask);
+    }));
+    assert!(killed.is_err());
+    let _ = fs::remove_dir_all(&staging);
+    crate::fs::copy_all(&copy, &staging).unwrap();
+    let recovered = crate::pour::recover(&world.prefix).unwrap();
+    let [found] = recovered.as_slice() else {
+        panic!("{recovered:?}");
+    };
+    assert_eq!((found.name.as_str(), &found.version), ("x", &None));
+    assert!(found.problems.is_empty());
+    let [commands, trash] = found.notes.as_slice() else {
+        panic!("{found:?}");
+    };
+    let command = format!("sudo /bin/rm -r -f -- {}", daemon.display());
+    assert!(commands.ends_with(&command), "{commands}");
+    assert!(trash.starts_with(&kept.display().to_string()), "{trash}");
+    // Told once.
+    assert!(crate::pour::recover(&world.prefix).unwrap().is_empty());
+}
+
+/// Homebrew: `next if artifact.is_a?(Artifact::Binary) && !binaries?`, and `CommandWrapper < Binary`.
+#[test]
+fn without_the_commands_there_is_no_wrapper_either() {
+    let mut world = World::new(false);
+    world.no_commands = true;
+    world
+        .install(&order("x", "1", &app_artifacts()), &bundle("1", "com.x"))
+        .unwrap();
+    let there: Vec<_> = ["xx", "xw"]
+        .into_iter()
+        .filter(|name| present(&world.path("brew/bin").join(name)))
+        .collect();
+    assert!(there.is_empty(), "{there:?}");
+}
+
+/// `--zap` does all that the cask says, not only what goes to the trash; without it, nothing.
+#[test]
+fn zap_does_all_that_its_cask_says() {
+    let mut world = closed_mac();
+    let vendor = world.library.join("Vendor");
+    close(&vendor);
+    let helper = vendor.join("helper");
+    let library = world.home.join("Library");
+    let artifacts = [
+        json!({"uninstall": [{"launchctl": "com.google.agent"}]}),
+        json!({"app": ["X.app"]}),
+        json!({"zap": [{"launchctl": "com.google.agent",
+                        "script": {"executable": "/usr/bin/true", "sudo": true},
+                        "delete": [helper, "~/Library/X"],
+                        "trash": ["~/Library/X", "~/Library/Y", "~/Library/Preferences"],
+                        "rmdir": "~/Library/Google/Empty"}]}),
+    ];
+    let make = |world: &World| {
+        fs::write(&helper, "").unwrap();
+        for dir in ["X", "Y", "Preferences", "Google/Empty"] {
+            fs::create_dir_all(library.join(dir)).unwrap();
+        }
+        world
+            .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+            .unwrap();
+        world.mac.calls.borrow_mut().clear();
+    };
+    let ran = |world: &World, what: &str| {
+        let calls = world.mac.calls.borrow();
+        calls.iter().filter(|c| c.shown().contains(what)).count()
+    };
+
+    make(&world);
+    world.uninstall("x").unwrap();
+    assert!(helper.exists() && library.join("X").exists());
+    assert!(library.join("Google/Empty").exists());
+    assert_eq!(ran(&world, "/usr/bin/true"), 0);
+
+    make(&world);
+    world.zap = true;
+    // Refused before anything is touched when its program is not allowed.
+    let cask = installed(&world.prefix, "x").unwrap();
+    world.vendor_programs = false;
+    assert!(can_be_removed(&world.context(), &cask).is_err());
+    world.vendor_programs = true;
+    let done = world.uninstall("x").unwrap();
+    assert!(!helper.exists());
+    assert!(!library.join("Google/Empty").exists());
+    assert!(library.join("Preferences").exists());
+    assert_eq!(ran(&world, "/usr/bin/true"), 2);
+    for name in ["X", "Y"] {
+        let path = library.join(name).display().to_string();
+        assert_eq!(ran(&world, &path), 1, "{name} once, to the trash");
+        assert!(done.notes.iter().any(|note| note.starts_with(&path)));
+    }
+}
+
+/// Homebrew: `return :link unless target.exist?`, then `ln -h -f -s`.
+#[test]
+fn a_link_that_leads_nowhere_is_not_in_the_way() {
+    let world = World::new(false);
+    symlink("/Applications/Gone.app/xx", world.path("brew/bin/xx")).unwrap();
+    let order = order("x", "1", &[]);
+    let artifacts = app_artifacts();
+    let order = Order {
+        artifacts: &artifacts,
+        ..order
+    };
+    world.install(&order, &bundle("1", "com.x")).unwrap();
+}
+
+/// Without the administrator, a program of the new version does not run before what only the
+/// administrator removes of the older one: typed afterwards, it would take away the new files.
+#[test]
+fn what_is_left_to_type_does_not_undo_a_program_of_the_new_version() {
+    let mut world = closed_mac();
+    world.mac.reply = Box::new(|call| match call.shown().ends_with("MacOS/X") {
+        true => says(""),
+        false => as_root(call),
+    });
+    let vendor = world.library.join("Vendor");
+    close(&vendor);
+    let helper = vendor.join("helper");
+    let artifacts = [
+        json!({"uninstall": [{"delete": [helper]}]}),
+        json!({"app": ["X.app"]}),
+        json!({"postflight_steps": [{"steps": [
+            {"type": "run", "command": {"base": "appdir", "path": "X.app/Contents/MacOS/X"}}]}]}),
+    ];
+    world
+        .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+        .unwrap();
+    fs::write(&helper, "").unwrap();
+    world.administrator = false;
+    let next = order("x", "2", &artifacts);
+    let error = world.upgrade(&next, &bundle("2", "com.x")).unwrap_err();
+    let command = format!("sudo /bin/rm -r -f -- {}", helper.display());
+    assert!(error.to_string().contains(&command), "{error}");
+    let version = || installed(&world.prefix, "x").unwrap().version.unwrap();
+    assert_eq!(version(), "1");
+    // Typed, as told.
+    fs::remove_file(&helper).unwrap();
+    world.upgrade(&next, &bundle("2", "com.x")).unwrap();
+    assert_eq!(version(), "2");
+}
+
+/// Homebrew renamed it: what was linked under the former name is of the cask all the same.
+#[test]
+fn a_cask_takes_its_new_name() {
+    let world = World::new(false);
+    let artifacts = app_artifacts();
+    world
+        .install(&order("x", "1", &artifacts), &bundle("1", "com.x"))
+        .unwrap();
+    let room = world.path("brew/Caskroom");
+    let saved = survey::installed_version(&room.join("x"), "x").unwrap().1;
+    // As Homebrew itself saves them.
+    let ruby = saved.with_file_name("x.rb");
+    fs::write(&ruby, "cask \"x\" do\n  name \"x\"\nend\n").unwrap();
+    fs::write(&saved, r#"{"token": "x", "artifacts": []}"#).unwrap();
+    symlink("x", room.join("older")).unwrap();
+    rename(&world.prefix, "x", "y").unwrap();
+    assert!(installed(&world.prefix, "x").is_none());
+    assert_eq!(installed(&world.prefix, "y").unwrap().version.unwrap(), "1");
+    for former in ["x", "older"] {
+        assert_eq!(current_name(&world.prefix, former), "y");
+        assert_eq!(fs::read_link(room.join(former)).unwrap(), Path::new("y"));
+    }
+    let (_, now) = survey::installed_version(&room.join("y"), "y").unwrap();
+    let said = fs::read_to_string(&now).unwrap();
+    assert!(said.contains(r#""token":"y""#), "{said}");
+    let ruby = fs::read_to_string(now.with_file_name("y.rb")).unwrap();
+    assert_eq!(ruby, "cask \"y\" do\n  name \"x\"\nend\n");
+    let commands = || ["xx", "xw"].map(|name| world.path("brew/bin").join(name));
+    assert!(commands().iter().all(|path| path.exists()));
+    let done = world
+        .upgrade(&order("y", "2", &artifacts), &bundle("2", "com.x"))
+        .unwrap();
+    assert_eq!(done.previous.as_deref(), Some("1"));
+    for path in commands() {
+        let to = fs::read_link(&path).unwrap();
+        assert!(!to.starts_with(room.join("x")), "{}", to.display());
+        assert!(path.exists());
+    }
+    world.uninstall("y").unwrap();
+    assert!(commands().iter().all(|path| !present(path)));
+    assert_eq!(fs::read_dir(&room).unwrap().count(), 0);
+
+    // Not over another one.
+    for token in ["x", "y"] {
+        let own = [json!({"font": ["X.app", {"target": token}]})];
+        world
+            .install(&order(token, "1", &own), &bundle("1", "com.x"))
+            .unwrap();
+    }
+    assert!(rename(&world.prefix, "x", "y").is_err());
+    assert!(installed(&world.prefix, "x").is_some());
+}
+
+mod older;
+mod place;
