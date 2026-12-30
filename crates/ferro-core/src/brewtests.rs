@@ -1113,7 +1113,7 @@ fn a_brewfile_is_followed() {
     let plan = ferro.brew_bundle_plan(&file, &needs).unwrap();
     let done = ferro.brew_install(&plan, false, &mut Silent).unwrap();
     let changed: Vec<String> = done.into_iter().map(|d| d.name).collect();
-    ferro.brew_bundle_settle(&path, &file, &changed).unwrap();
+    ferro.brew_bundle_settle(&file, &changed).unwrap();
     let version = std::fs::read_to_string(world.dir.path().join(".app-version")).unwrap();
     assert_eq!(version, "1.0\n");
     assert_eq!(
@@ -1161,6 +1161,7 @@ const EVERYTHING: crate::BundleDump = crate::BundleDump {
 mod among;
 mod back;
 mod backagain;
+mod bundled;
 mod lastintel;
 mod stopping;
 mod taken;

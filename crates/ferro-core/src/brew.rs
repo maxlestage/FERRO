@@ -2779,7 +2779,7 @@ pub(crate) fn is_left(now: &str, others: &[&str], other: &str) -> bool {
 }
 
 /// What still needs a version, as its `.keepme` says: paths that are there.
-fn needing(keg: &Keg) -> Vec<String> {
+pub(crate) fn needing(keg: &Keg) -> Vec<String> {
     let text = std::fs::read_to_string(keg.path.join(".keepme")).unwrap_or_default();
     let paths = text.lines().map(str::trim).filter(|path| !path.is_empty());
     let there = paths.filter(|path| Path::new(path).exists());

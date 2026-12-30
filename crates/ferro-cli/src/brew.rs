@@ -3493,7 +3493,7 @@ pub fn bundle_check(
 /// installed is brought up to date too.
 pub fn bundle_install(
     ferro: &mut Ferro,
-    (path, file): (&std::path::Path, &Brewfile),
+    file: &Brewfile,
     (upgrade, newer): (&dyn Fn(&str) -> bool, bool),
     yes: bool,
     out: &mut Output,
@@ -3535,7 +3535,7 @@ pub fn bundle_install(
     out.go_on()?;
     out.last(Vec::new());
     let changed: Vec<String> = done.iter().map(|d| d.name.clone()).collect();
-    let said = ferro.brew_bundle_settle(path, file, &changed)?;
+    let (said, unsettled) = ferro.brew_bundle_settle(file, &changed)?;
     for line in &said {
         out.note(&format!("  {line}"));
     }
@@ -3550,6 +3550,7 @@ pub fn bundle_install(
                 .iter()
                 .any(|name| gap.what.starts_with(&format!("{name} ")))
     });
+    left.extend(unsettled);
     for ((line, package, command), run) in needs.commands.iter().zip(run) {
         out.line(&format!("For {package}: {command}"));
         if !run || agreed.refused.contains(package) {

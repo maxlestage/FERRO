@@ -274,11 +274,18 @@ eval "$(ferro brew bundle env)"         # the same in this shell
 - **`args:` holds for what is not there yet**, as for Homebrew. `force`, `overwrite` and the like
   change nothing to a compiled package; one to be compiled (`HEAD`, `build-from-source`) is left to
   you.
+- **What a line says of a package is done, and checked**: `link: true`, `false` or `:overwrite`,
+  `pin: true`, its service, its `version_file:`, written where the command runs. Without `link:`,
+  a package is linked, unless it is one that is not by default: that one stays as you left it.
+  `pin: true` holds the version that is there, and does not upgrade it first. With `link: false`, a
+  package is installed beside those it conflicts with. What cannot be done is said, does not keep
+  the rest back, and the exit code is 1.
 - **`add` and `remove` leave the rest of the file as you wrote it.** A package or an application
   that Homebrew does not have is not added. An entry that shares its line with something else is
   left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,
   `--cask`, `--tap`… says which, and those for another system too.
-- **`cleanup` keeps what the file lists and all that needs**: the packages of an application, and
+- **`cleanup` keeps what the file lists and all that needs**, and what a `.keepme` in a package
+  says is needed: the packages of an application, and
   Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It shows what would go and asks;
   without a terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is
   given. What an application runs when it is removed is accepted apart, or with `--yes`. The

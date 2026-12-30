@@ -12,7 +12,7 @@ use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
 use ferro_brew::{BrewError, CaskLookup, Installed, Lookup, caskroom, survey};
 
-use crate::brew::{RUNTIME, home, today};
+use crate::brew::{RUNTIME, home, needing, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::brewnear;
 use crate::brewneeds::Node;
@@ -88,6 +88,20 @@ fn described(index: &Index, kind: Kind, name: &str) -> Option<(String, String)> 
 fn core_name(name: &str) -> Option<&str> {
     name.strip_prefix("homebrew/core/")
         .or_else(|| (!name.contains('/')).then_some(name))
+}
+
+/// Those of `file` whose commands stay out of the prefix (`link: false`), as a plan is told.
+fn apart(index: &Index, file: &Brewfile) -> Result<Vec<(String, bool)>, Error> {
+    let mut apart = Vec::new();
+    for entry in file.formulas.iter().filter(|e| e.link == Some(Link::No)) {
+        let Some(name) = core_name(&entry.name) else {
+            continue;
+        };
+        if let Lookup::Formula(formula) | Lookup::Renamed { formula, .. } = index.resolve(name)? {
+            apart.push((formula.name, false));
+        }
+    }
+    Ok(apart)
 }
 
 fn is_on(state: &State) -> bool {
@@ -193,7 +207,8 @@ impl Ferro {
         let index = self.brew_index()?;
         let place = self.brew_place()?;
         let today = today();
-        let system = self.brew_system(&place, Some(&index), &today)?;
+        let mut system = self.brew_system(&place, Some(&index), &today)?;
+        system.moving.extend(apart(&index, file)?);
         let planner = Planner::new(&index, &system)?;
         let mut outdated = match file.formulas.iter().any(|entry| upgrade(&entry.name)) {
             true => self.brew_outdated()?,
@@ -265,6 +280,8 @@ impl Ferro {
                 .as_ref()
                 .and_then(|i| outdated.iter().find(|o| o.name == i.keg.name));
             let theirs = installed.as_ref().filter(|here| !plan::is_published(here));
+            // One to pin is held at the version that is there.
+            let theirs = theirs.filter(|_| !entry.pin);
             let theirs = theirs.and_then(|here| newer_of(Kind::Package, &here.keg.name));
             if let Some(newer) = theirs {
                 let what = format!("{name} {} can be {}", newer.installed, newer.available);
@@ -312,7 +329,7 @@ impl Ferro {
                 }
                 // One that stays as it is still is what the file asks for.
                 (Some(_), Some(old))
-                    if !old.pinned && self.brew_possible(&planner, name).is_ok() =>
+                    if !old.pinned && !entry.pin && self.brew_possible(&planner, name).is_ok() =>
                 {
                     let what = format!("{name} {} can be {}", old.installed, old.available);
                     gap(entry.line, what, true);
@@ -323,6 +340,10 @@ impl Ferro {
             if let Some(installed) = &installed {
                 if entry.pin && installed.pinned.is_none() {
                     gap(entry.line, format!("{name} is not pinned"), true);
+                }
+                if let Some(link) = self.brew_bundle_link(Some(&index), entry, installed)? {
+                    let is = if link { "is not linked" } else { "is linked" };
+                    gap(entry.line, format!("{name} {is}"), true);
                 }
                 let wanted = entry.start_service == Some(true)
                     || entry.restart_service.is_some_and(|r| r != Restart::No);
@@ -618,7 +639,12 @@ impl Ferro {
                 }
             }
         }
+        // Those whose commands stay out of the prefix are in nobody's way.
+        let apart = apart(&self.brew_index()?, file)?;
+        let before = self.brew_moving.clone();
+        self.brew_moving.extend(apart);
         let plan = self.brew_plan(&needs.packages, Mode::Install);
+        self.brew_moving = before;
         if plan.is_err() {
             // Nothing takes their place.
             for name in unlinked {
@@ -649,14 +675,16 @@ impl Ferro {
     }
 
     /// Once the packages of a bundle are there: links, pins, services, version files.
-    /// `changed`: the packages just installed. Returns what was done or could not be.
+    /// `changed`: the packages just installed. Returns what was done, and what could not be,
+    /// which does not keep the rest back.
     pub fn brew_bundle_settle(
         &mut self,
-        path: &Path,
         file: &Brewfile,
         changed: &[String],
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<(Vec<String>, Vec<BundleGap>), Error> {
+        let index = self.brew_known().ok().flatten();
         let mut said = Vec::new();
+        let mut left = Vec::new();
         self.brew_bundle_ask_for(file)?;
         for entry in &file.formulas {
             let name = core_name(&entry.name).unwrap_or(&entry.name);
@@ -664,22 +692,25 @@ impl Ferro {
                 continue;
             };
             let name = installed.keg.name.clone();
-            let link = match entry.link {
-                Some(Link::No) if installed.linked => Some((false, false)),
-                Some(Link::Yes) if !installed.linked => Some((true, false)),
-                Some(Link::Overwrite) if !installed.linked => Some((true, true)),
-                _ => None,
+            let mut could_not = |what: &str, error: &dyn std::fmt::Display| {
+                left.push(BundleGap {
+                    line: entry.line,
+                    what: format!("{name} is not {what}: {error}"),
+                    possible: false,
+                });
             };
-            if let Some((link, force)) = link {
-                self.brew_link(&name, link, force)?;
-                said.push(format!(
-                    "{name} {}",
-                    if link { "linked" } else { "unlinked" }
-                ));
+            if let Some(link) = self.brew_bundle_link(index.as_ref(), entry, &installed)? {
+                let what = if link { "linked" } else { "unlinked" };
+                match self.brew_link(&name, link, entry.link == Some(Link::Overwrite)) {
+                    Ok(_) => said.push(format!("{name} {what}")),
+                    Err(error) => could_not(what, &error),
+                }
             }
             if entry.pin && installed.pinned.is_none() {
-                self.brew_pin(&name, true)?;
-                said.push(format!("{name} pinned"));
+                match self.brew_pin(&name, true) {
+                    Ok(_) => said.push(format!("{name} pinned")),
+                    Err(error) => could_not("pinned", &error),
+                }
             }
             if let Some(action) = self.brew_bundle_service(entry, &name, changed)? {
                 match self.brew_service(&name, action) {
@@ -687,21 +718,52 @@ impl Ferro {
                         said.push(format!("the service of {name} is started"));
                         said.extend(messages.unwrap_or_default());
                     }
-                    Err(error) => said.push(format!("the service of {name}: {error}")),
+                    Err(error) => left.push(BundleGap {
+                        line: entry.line,
+                        what: format!("the service of {name}: {error}"),
+                        possible: false,
+                    }),
                 }
             }
             if let Some(version_file) = &entry.version_file {
-                let beside = path.parent().unwrap_or(Path::new(""));
-                let target = beside.join(version_file);
+                // Where the command runs, wherever the Brewfile is.
                 let version = installed.keg.version.split('_').next().unwrap_or_default();
-                std::fs::write(&target, format!("{version}\n")).map_err(|source| Error::Io {
-                    action: "write",
-                    path: target.display().to_string(),
-                    source,
-                })?;
+                if let Err(error) = std::fs::write(version_file, format!("{version}\n")) {
+                    left.push(BundleGap {
+                        line: entry.line,
+                        what: format!("{version_file} cannot be written: {error}"),
+                        possible: false,
+                    });
+                }
             }
         }
-        Ok(said)
+        Ok((said, left))
+    }
+
+    /// Whether what `entry` lists is to be linked, or unlinked; nothing when it is as it should
+    /// be. One that says nothing of it is linked, unless it is not by default: that one stays
+    /// as its user left it.
+    fn brew_bundle_link(
+        &self,
+        index: Option<&Index>,
+        entry: &FormulaEntry,
+        here: &Installed,
+    ) -> Result<Option<bool>, Error> {
+        let name = &here.keg.name;
+        let link = match (entry.link, index) {
+            (Some(link), _) => link != Link::No,
+            (None, Some(index)) if plan::is_published(here) => {
+                let formula = index.get(name)?;
+                if formula.is_none_or(|formula| formula.keg_only.is_some()) {
+                    return Ok(None);
+                }
+                true
+            }
+            (None, _) => return Ok(None),
+        };
+        // What macOS has is never hidden: nothing is left to do.
+        let as_it_is = link == here.linked || link && self.brew_not_linked(name, true)?.is_some();
+        Ok((!as_it_is).then_some(link))
     }
 
     fn brew_bundle_service(
@@ -774,6 +836,17 @@ impl Ferro {
         for cask in &file.casks {
             let here = self.cask_installed(&cask.token)?;
             waiting.extend(here.map(|here| (Kind::Cask, here.token)));
+        }
+        // What something says it needs, as Homebrew writes it beside the package.
+        let prefix = self.brew_place()?.prefix;
+        for name in prefix.names() {
+            if prefix
+                .kegs(&name)
+                .iter()
+                .any(|keg| !needing(keg).is_empty())
+            {
+                waiting.push((Kind::Package, name));
+            }
         }
         // What installs the others of its lines.
         for other in &file.others {

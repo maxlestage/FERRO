@@ -17,7 +17,7 @@ use regex::bytes::Regex;
 
 use crate::fs::{Journal, failed, is_link, is_real_dir, present, relative, resolved};
 use crate::prefix::DIRECTORIES;
-use crate::{BrewError, BrewFormula, Keg, Prefix, Receipt, api};
+use crate::{BrewError, BrewFormula, Keg, Prefix, Receipt, api, caskroom};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Options {
@@ -391,6 +391,20 @@ fn is_cask_link(prefix: &Prefix, path: &Path) -> bool {
     if to.starts_with(&caskroom) {
         return true;
     }
+    // In the application that a cask left a link to, as one of the commands of the cask: the
+    // others are links of the user.
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lists = |room: &Path| {
+        let token = room.file_name().and_then(|token| token.to_str());
+        let cask = token.and_then(|token| caskroom::installed(prefix, token));
+        cask.is_some_and(|cask| {
+            caskroom::links(&cask.artifacts)
+                .iter()
+                .any(|link| link == name)
+        })
+    };
     fn leads(directory: &Path, to: &Path, depth: u32) -> bool {
         let entries = fs::read_dir(directory).into_iter().flatten().flatten();
         entries.map(|entry| entry.path()).any(|path| {
@@ -405,7 +419,7 @@ fn is_cask_link(prefix: &Prefix, path: &Path) -> bool {
     let rooms = fs::read_dir(&caskroom).into_iter().flatten().flatten();
     let mut rooms = rooms.map(|room| room.path());
     // The former name of a cask is a link too.
-    rooms.any(|room| is_real_dir(&room) && leads(&room, &to, 3))
+    rooms.any(|room| is_real_dir(&room) && leads(&room, &to, 3) && lists(&room))
 }
 
 /// Links for good.
@@ -1185,6 +1199,8 @@ mod tests {
     use ferro_testkit::TempDir;
 
     use super::*;
+
+    mod users;
 
     fn prefix(dir: &TempDir) -> Prefix {
         let prefix = Prefix::new(dir.path());

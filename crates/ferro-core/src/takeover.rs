@@ -668,9 +668,19 @@ impl Ferro {
             self.lock()?;
         }
         let place = self.brew_place()?;
-        let installed = self.brew_need(name)?;
-        let keg = &installed.keg;
         let manager = Manager::for_system(&place.prefix, &home());
+        let installed = match self.brew_need(name) {
+            // One that is gone may still have its service.
+            Err(_) if stops && manager.registered().iter().any(|r| r.formula == name) => {
+                return Ok(match action {
+                    ServiceAction::Kill => manager.kill(name)?,
+                    _ => manager.stop(name)?,
+                }
+                .then(Vec::new));
+            }
+            installed => installed?,
+        };
+        let keg = &installed.keg;
         if stops {
             let was_there = match action {
                 ServiceAction::Kill => manager.kill(&keg.name)?,

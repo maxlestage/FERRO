@@ -248,8 +248,18 @@ impl Manager {
     }
 
     /// The same, but one that runs is always started again: after an upgrade, it is
-    /// still the program of the former version.
+    /// still the program of the former version. On a Mac, one that only runs for now is still
+    /// not started at login, as with Homebrew.
     pub fn restart(&self, service: &Service, keg: &Keg) -> Result<Vec<String>, BrewError> {
+        let name = service.formula();
+        let registered = self.registered_as(name);
+        if !self.linux && registered.is_empty() && !service.require_root() {
+            let probes = self.probe_all(&self.labels(name, &registered))?;
+            if probes.iter().any(|probe| !probe.loaded.is_empty()) {
+                self.unload(name, &probes)?;
+                return self.run(service, keg);
+            }
+        }
         self.launch(service, keg, true)
     }
 
@@ -1480,6 +1490,10 @@ mod tests {
             // It runs: nothing more is asked.
             manager.run(&service, &keg).unwrap();
             assert!(machine.fake.asked().is_empty());
+            // Started again, after an upgrade: it is another process, and still for now.
+            manager.restart(&service, &keg).unwrap();
+            assert!(!machine.fake.asked().is_empty());
+            assert_eq!((running(), files()), (true, usize::from(linux)));
             assert!(manager.stop("redis").unwrap());
             assert_eq!((manager.state("redis"), files()), (State::NotRegistered, 0));
 

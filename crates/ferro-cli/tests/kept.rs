@@ -1133,6 +1133,23 @@ fn scripts_clean_and_remove_as_with_homebrew() {
     assert!(!here());
 }
 
+/// The service of a package that was removed by hand goes on: it can be stopped by its name.
+#[test]
+fn a_service_whose_package_is_gone_can_be_stopped() {
+    let Some(world) = World::new() else { return };
+    let (good, out, err) = world.brew("services start server");
+    assert!(good, "{out}{err}");
+    let cellar = std::path::PathBuf::from(world.ok("brew --cellar").trim());
+    std::fs::remove_dir_all(cellar.join("server")).unwrap();
+    let (good, out, err) = world.brew("services stop server");
+    assert!(
+        good && out.contains("Successfully stopped `server`"),
+        "{out}{err}"
+    );
+    let (good, _, err) = world.brew("services stop server");
+    assert!(!good && err.contains("not installed"), "{err}");
+}
+
 /// Its files are there; whoever installs it in a script must know that it may not work.
 #[test]
 fn an_installation_whose_last_step_fails_says_so_by_its_code() {

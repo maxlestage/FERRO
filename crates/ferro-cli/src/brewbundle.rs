@@ -137,13 +137,7 @@ fn install(
     let file = to_follow(ferro, asked.path)?;
     let newer = upgrades || asked.with.upgrade;
     let upgrade = upgrade(ferro, asked.with, upgrades);
-    brew::bundle_install(
-        ferro,
-        (asked.path, &file),
-        (&upgrade, newer),
-        asked.yes,
-        out,
-    )
+    brew::bundle_install(ferro, &file, (&upgrade, newer), asked.yes, out)
 }
 
 /// The entries that are neither packages nor applications of Homebrew, asked for by name.

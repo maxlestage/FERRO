@@ -412,6 +412,28 @@ pub fn installed(prefix: &Prefix, token: &str) -> Option<Cask> {
     there.then(|| survey::cask(prefix, &room))
 }
 
+/// The names of the links that a cask makes in the prefix, for the commands, the manual pages
+/// and the completions that `artifacts` lists.
+pub(crate) fn links(artifacts: &[Value]) -> Vec<String> {
+    let of = |artifact: &Value| -> Option<String> {
+        let (stanza, value) = artifact.as_object()?.iter().next()?;
+        let is_page = stanza == "manpage";
+        if !is_page && stanza != "binary" && !stanza.ends_with("_completion") {
+            return None;
+        }
+        let values = value
+            .as_array()
+            .map_or(std::slice::from_ref(value), Vec::as_slice);
+        let target = values
+            .iter()
+            .find_map(|value| value.get("target")?.as_str());
+        let name = target.or_else(|| values.first()?.as_str())?;
+        let name = Path::new(name).file_name()?.to_str()?;
+        Some(artifact::completion(stanza, name))
+    };
+    artifacts.iter().filter_map(of).collect()
+}
+
 /// Says what there is to remove of a cask that was left halfway, whose receipt does not:
 /// `artifacts`, of the catalog. Homebrew does the same.
 pub fn complete(context: &Context<'_>, cask: &mut Cask, artifacts: &[Value]) {

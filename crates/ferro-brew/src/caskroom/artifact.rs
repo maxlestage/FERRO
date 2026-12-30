@@ -207,7 +207,7 @@ fn section(name: &str) -> Option<&str> {
 }
 
 /// The name of a completion where the shell looks for it.
-fn completion(stanza: &str, name: &str) -> String {
+pub(super) fn completion(stanza: &str, name: &str) -> String {
     match stanza {
         "bash_completion" => stem(name).to_owned(),
         "zsh_completion" if !name.starts_with('_') => format!("_{}", stem(name)),
