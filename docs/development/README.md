@@ -69,7 +69,8 @@ runs it on the three machines, every Tuesday and by hand:
    and nothing is deployed when one is missing or changed. They stay for good: a FERRO
    that was not updated may ask for an old one.
 4. Once they answer, `write` puts them in the formulas, and the commit goes to `dev`: its CI
-   installs them on each machine before anyone has the new catalog.
+   installs them on each machine before anyone has the new catalog. A formula that somebody changed on
+   `dev` while its source was compiled is left as it is (`take`): the next Tuesday sees it.
 
 A formula is written only when all its machines have their archive; the others keep the version they
 had. To add a package: a formula with a `[source]` and a `[build]` that needs nothing else than a
@@ -387,7 +388,8 @@ commit ([`scripts/catalog.sh`](../../scripts/catalog.sh)), signs the archive as 
 the binaries, and tries it with the `ferro` of the same run
 ([`scripts/catalog-check.sh`](../../scripts/catalog-check.sh)): taken as it is, refused
 without its signature or with the binary in its place. It is published with the binaries. If
-this job fails, the rest is published without it: every FERRO keeps the catalog it has.
+this job fails, the rest is published with the catalog that was online: every FERRO keeps the one
+it has.
 
 Its number is that of the run, times 100, plus the attempt; the binaries of a run embed the
 number of the run times 100. Runs are counted for all branches together, and a run started
@@ -398,7 +400,16 @@ longer accept anything it signs: they know the name of the file). A `ferro` buil
 else has the number 0, not known.
 
 A catalog is not taken any more 45 days after it was made; [`catalog.yml`](../../.github/workflows/catalog.yml)
-starts the CI on Mondays when three weeks of them are left, if nothing else did.
+starts the CI on Mondays when three weeks of them are left, or when none is published, if nothing
+else did.
+
+What goes online is chosen by [`scripts/binaries.sh`](../../scripts/binaries.sh), in
+[`pages.yml`](../../.github/workflows/pages.yml): the run that led there, or the last successful one
+of `dev` that this repository started (the branch of a pull request can have the same name). Each
+archive must have its SHA-256 and the signature of `ci.yml` on `dev`; a FERRO or a catalog with a
+lower number than those online is refused, so that a slow run does not undo a newer one. To go back,
+revert the commit on `dev`. The steps are tried with a `gh` and a `curl` that ask nobody anything
+(`crates/ferro-cli/tests/publishing.rs`).
 
 ### The official catalog
 
