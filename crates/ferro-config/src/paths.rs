@@ -131,10 +131,12 @@ impl Paths {
         create_private(&state)?;
         let file = state.join("profile");
         match name {
-            Some(name) => std::fs::write(&file, format!("{name}\n"))?,
-            None => {
-                let _ = std::fs::remove_file(&file);
-            }
+            // Half of it would be another name, or none: the default environment.
+            Some(name) => ferro_platform::replace_flushed(&file, format!("{name}\n"))?,
+            None => match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            },
         }
         let link = self.base.join("active");
         // In one step: the commands on the `PATH` go through it.

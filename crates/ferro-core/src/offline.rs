@@ -187,13 +187,14 @@ impl Ferro {
             .join(format!("unpack-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         let result = (|| {
-            ferro_archive::extract(
-                file,
-                ferro_model::ArchiveFormat::TarGz,
-                &work,
-                &ferro_archive::Options::default(),
-            )
-            .map_err(|e| Error::Pack(format!("{}: {e}", file.display())))?;
+            // What it holds is compressed already: one of ten gigabytes holds little more.
+            let size = std::fs::metadata(file).map_or(0, |meta| meta.len());
+            let mut options = ferro_archive::Options::default();
+            let most = options.limits.max_bytes;
+            options.limits.max_bytes = most.max(size.saturating_mul(8));
+            let format = ferro_model::ArchiveFormat::TarGz;
+            ferro_archive::extract(file, format, &work, &options)
+                .map_err(|e| Error::Pack(format!("{}: {e}", file.display())))?;
             let mut bundle = Bundle::load(&work.join(INSIDE))?;
             let cache = ArtifactCache::new(self.paths.cache());
             for entry in std::fs::read_dir(work.join("artifacts"))
