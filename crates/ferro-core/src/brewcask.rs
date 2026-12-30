@@ -52,6 +52,8 @@ pub struct CaskOptions {
     pub no_commands: bool,
     /// What the applications made for the user goes with them, as their vendor says.
     pub zap: bool,
+    /// Those that are pinned go too.
+    pub unpin: bool,
     /// They are, whatever `HOMEBREW_CASK_OPTS` says.
     pub commands: bool,
     /// Directories to use (`appdir`, `fontdir`).
@@ -62,6 +64,14 @@ pub struct CaskOptions {
 }
 
 impl CaskOptions {
+    /// An installed cask as its removal sees it.
+    fn free(&self, cask: &Cask) -> Cask {
+        Cask {
+            pinned: cask.pinned.clone().filter(|_| !self.unpin),
+            ..cask.clone()
+        }
+    }
+
     /// Refuses what an application runs, when that was not accepted.
     fn accepts(&self, name: &str, consent: Option<Consent>) -> Result<(), BrewError> {
         let Some(consent) = consent else {
@@ -2005,16 +2015,17 @@ impl Ferro {
     pub fn cask_removal_runs(
         &self,
         casks: &[Cask],
-        zap: bool,
+        (zap, unpin): (bool, bool),
     ) -> Result<Vec<(String, Consent)>, Error> {
         let options = CaskOptions {
             zap,
+            unpin,
             ..CaskOptions::default()
         };
         let ground = self.cask_ground(options)?;
         let context = ground.context();
         let runs = casks.iter().filter_map(|cask| {
-            let consent = cask::removal(&context, cask)?;
+            let consent = cask::removal(&context, &ground.options.free(cask))?;
             Some((cask.token.clone(), consent))
         });
         Ok(runs.collect())
@@ -2024,7 +2035,7 @@ impl Ferro {
     /// [`cask_uninstall`](Self::cask_uninstall) says the same, and touches nothing.
     pub fn cask_can_go(&self, name: &str, options: &CaskOptions) -> Result<(), Error> {
         let ground = self.cask_ground(options.clone())?;
-        let cask = self.cask_need(name)?;
+        let cask = ground.options.free(&self.cask_need(name)?);
         Ok(caskroom::can_be_removed(&ground.context(), &cask)?)
     }
 
@@ -2066,7 +2077,7 @@ impl Ferro {
         // Things can have changed since the user was asked. When nobody was, what is not
         // allowed is refused, or left for the user to type.
         let runs = |cask: &Cask| -> Result<Vec<String>, BrewError> {
-            let runs = cask::removal(&context, cask);
+            let runs = cask::removal(&context, &options.free(cask));
             if options.accepted.is_some() {
                 ground.options.accepts(&cask.token, runs.clone())?;
             }
@@ -2074,7 +2085,7 @@ impl Ferro {
         };
         // All of them, before the first one goes.
         for cask in &casks {
-            caskroom::can_be_removed(&context, cask)?;
+            caskroom::can_be_removed(&context, &options.free(cask))?;
             runs(cask)?;
         }
         let goes_on = !undoes.goes_back && !undoes.whole;
@@ -2130,9 +2141,20 @@ impl Ferro {
         let before = Before::of_application(&ground.prefix, &cask.token);
         let before = before.undoing(undone.is_some()).whole(undoes.whole);
         let id = self.brew_begin("brew-uninstall", (&cask.token, &version), &before)?;
-        let removed = match caskroom::uninstall(&ground.context(), cask) {
+        let prefix = &ground.prefix;
+        let pinned = cask.pinned.as_ref().filter(|_| ground.options.unpin);
+        let hold = |held| match pinned {
+            Some(at) => pour::pin_cask(prefix, &cask.token, at, held),
+            None => Ok(()),
+        };
+        let removed = hold(false)
+            .and_then(|()| caskroom::uninstall(&ground.context(), &ground.options.free(cask)));
+        let removed = match removed {
             Ok(removed) => removed,
             Err(error) => {
+                if let Err(problem) = hold(true) {
+                    tracing::warn!("{} is not pinned any more: {problem}", cask.token);
+                }
                 let failed = TransactionStatus::Failed;
                 self.db.finish(id, failed, Some(&error.to_string()))?;
                 return Err(error.into());

@@ -425,6 +425,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         no_commands: asked.no_binaries,
         commands: asked.binaries,
         zap: false,
+        unpin: false,
     }
 }
 
@@ -651,7 +652,7 @@ pub fn agree_removal(
         return Ok(Some(Accepted::new()));
     }
     let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
-    let runs = ferro.cask_removal_runs(&casks, removal.zap)?;
+    let runs = ferro.cask_removal_runs(&casks, (removal.zap, removal.force))?;
     let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
     match removal.yes {
         true => show_consents(consents, true, |line| out.note(line)),
@@ -678,12 +679,13 @@ pub fn show_removal(
         administrator: true,
         vendor_programs: true,
         zap: removal.zap,
+        unpin: removal.force,
         ..CaskOptions::default()
     };
     for cask in &casks {
         ferro.cask_can_go(&cask.token, &options)?;
     }
-    let runs = ferro.cask_removal_runs(&casks, removal.zap)?;
+    let runs = ferro.cask_removal_runs(&casks, (removal.zap, removal.force))?;
     for cask in &casks {
         let version = cask.version.as_deref().unwrap_or("of an unknown version");
         let mut line = format!("  {} {version} (homebrew cask)", cask.token);
@@ -717,6 +719,7 @@ pub fn uninstall(
         administrator: consent,
         vendor_programs: consent,
         accepted: (consent && !removal.yes).then_some(accepted),
+        unpin: removal.force,
         ..CaskOptions::default()
     };
     let removed = ferro

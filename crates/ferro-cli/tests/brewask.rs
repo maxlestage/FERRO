@@ -1487,6 +1487,14 @@ fn an_application_is_held_at_its_version() {
     assert_eq!(world.brew("list --pinned"), "");
     let [_, err] = world.said("pin --cask suite", 1);
     assert!(err.contains("suite is not installed"), "{err}");
+
+    // `--force` removes it all the same, as Homebrew does.
+    world.brew("pin --cask viewer");
+    world.said("uninstall --cask --dry-run --force viewer", 0);
+    assert!(record.symlink_metadata().is_ok());
+    world.said("uninstall --cask --force --yes viewer", 0);
+    assert!(record.symlink_metadata().is_err());
+    assert_eq!(world.brew("list --cask"), "");
 }
 
 /// Raycast shows what would be done from these lines.
