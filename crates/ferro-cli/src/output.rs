@@ -13,6 +13,7 @@ use ferro_core::{
     Verified, WithdrawnPackage,
 };
 use ferro_model::{InstalledPackage, TransactionRecord, TransactionStatus, format_timestamp};
+use ferro_security::printable_lines;
 use serde_json::{Value, json};
 
 use crate::brew::as_brew;
@@ -478,10 +479,12 @@ impl Output {
             return;
         }
         let word = if as_brew() { "Error:" } else { "error:" };
-        complain!("{} {error}", self.paint(RED, word));
+        // It may quote what others wrote: nothing of it is for the terminal to obey.
+        let shown = |error: &dyn std::error::Error| printable_lines(&error.to_string());
+        complain!("{} {}", self.paint(RED, word), shown(error));
         let mut source = error.source();
         while let Some(cause) = source {
-            complain!("  {} {cause}", self.paint(DIM, "caused by:"));
+            complain!("  {} {}", self.paint(DIM, "caused by:"), shown(cause));
             source = cause.source();
         }
         if let Some(advice) = self.advice.take() {

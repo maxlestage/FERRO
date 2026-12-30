@@ -149,7 +149,8 @@ pub fn hook_env(shell: Shell) {
     let previous = std::env::var(STATE).unwrap_or_default();
     let hook = project::hook(&paths, &here, &current_path(), &previous);
     for note in &hook.notes {
-        eprintln!("ferro: {note}");
+        // They quote the files of the directory, which anyone may have written.
+        eprintln!("ferro: {}", ferro_security::printable_lines(note));
     }
     crate::output::say(&shell.commands(&hook));
 }

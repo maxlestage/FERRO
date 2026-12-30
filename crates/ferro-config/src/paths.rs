@@ -59,7 +59,12 @@ impl Paths {
                 .filter(|name| !name.is_empty())
         });
         Ok(match profile {
-            Some(name) if name != DEFAULT_PROFILE && base.join("envs").join(&name).is_dir() => {
+            Some(name)
+                if name != DEFAULT_PROFILE
+                    && !name.starts_with('.')
+                    && !name.contains('/')
+                    && base.join("envs").join(&name).is_dir() =>
+            {
                 Paths::profile(&base, &name)
             }
             _ => Paths::at(base),

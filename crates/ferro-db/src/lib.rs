@@ -328,13 +328,29 @@ enum Batch {
 /// The keys that signed a formula are kept with it in the history, in a comment at its end:
 /// every FERRO that reads this database reads the formula.
 const SIGNED_BY: &str = "\n# signed by ";
+/// And before them, that the package was built from source.
+const BUILT: &str = "\n# built from source";
 
 fn signed_text(state: &PackageState) -> Option<String> {
-    let formula = state.formula.as_ref()?;
-    Some(match &state.signed_by {
-        Some(signer) => format!("{formula}{SIGNED_BY}{signer}"),
-        None => formula.clone(),
-    })
+    let mut text = state.formula.clone()?;
+    if state.built {
+        text.push_str(BUILT);
+    }
+    if let Some(signer) = &state.signed_by {
+        text.push_str(SIGNED_BY);
+        text.push_str(signer);
+    }
+    Some(text)
+}
+
+/// The formula in a text of the history, who signed it, and whether it was built from source.
+fn state_in(text: Option<String>) -> (Option<String>, Option<String>, bool) {
+    let (formula, signer) = signer_in(text);
+    let built = formula.as_deref().and_then(|text| text.strip_suffix(BUILT));
+    match built.map(str::to_owned) {
+        Some(formula) => (Some(formula), signer, true),
+        None => (formula, signer, false),
+    }
 }
 
 fn signer_in(text: Option<String>) -> (Option<String>, Option<String>) {
@@ -1173,8 +1189,8 @@ impl Database {
                 [id],
                 |row| {
                     let previous_version: Option<String> = row.get(4)?;
-                    let (formula, signed_by) = signer_in(row.get(3)?);
-                    let (previous_formula, previous_signer) = signer_in(row.get(7)?);
+                    let (formula, signed_by, built) = state_in(row.get(3)?);
+                    let (previous_formula, previous_signer, was) = state_in(row.get(7)?);
                     Ok(Snapshot {
                         package: PackageState {
                             version: row.get(0)?,
@@ -1182,6 +1198,7 @@ impl Database {
                             explicit: row.get(2)?,
                             formula,
                             signed_by,
+                            built,
                         },
                         previous: match previous_version {
                             Some(version) => Some(PackageState {
@@ -1190,6 +1207,7 @@ impl Database {
                                 explicit: row.get(6)?,
                                 formula: previous_formula,
                                 signed_by: previous_signer,
+                                built: was,
                             }),
                             None => None,
                         },
@@ -1657,6 +1675,7 @@ mod tests {
                 registry: "community".to_owned(),
                 explicit: true,
                 signed_by: Some("ed25519:ab (delegation `team` of ed25519:cd)".to_owned()),
+                built: true,
             },
             previous: Some(PackageState {
                 version: "0.9.0".to_owned(),
@@ -1664,6 +1683,7 @@ mod tests {
                 registry: "community".to_owned(),
                 explicit: false,
                 signed_by: None,
+                built: false,
             }),
         };
         db.set_snapshot(first, &snapshot).unwrap();

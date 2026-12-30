@@ -435,11 +435,10 @@ pub fn delegate(
             )));
         }
         for other in &delegations {
-            if let Some(pattern) = delegation
-                .packages
-                .iter()
-                .find(|p| other.packages.contains(p))
-            {
+            // Each package has one place: one that two of them cover has none that holds.
+            let mine = delegation.packages.iter().find(|p| other.contains(p));
+            let theirs = other.packages.iter().find(|p| delegation.contains(p));
+            if let Some(pattern) = mine.or(theirs) {
                 return Err(TrustError::Invalid(format!(
                     "`{pattern}` is already delegated by `{}`",
                     other.name
@@ -757,7 +756,7 @@ fn rotation_numbers(directory: &Path) -> Result<Vec<u64>, TrustError> {
 /// and enough of the keys it announces signed it. One already applied (its keys
 /// are those trusted) is passed; one signed by neither is refused. With them, those that
 /// were replaced, `trusted` first.
-fn follow_rotations(
+pub fn follow_rotations(
     directory: &Path,
     trusted: &KeySet,
 ) -> Result<(KeySet, Vec<String>), TrustError> {

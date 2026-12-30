@@ -471,13 +471,17 @@ impl Ferro {
             return Err(Error::TapRefused { name, reason });
         }
         let destination = self.tap_dir(&name);
-        if self.db.tap(&name)?.is_some() || fs::symlink_metadata(&destination).is_ok() {
+        if self.db.tap(&name)?.is_some() {
             return Err(Error::TapExists(name));
+        }
+        if fs::symlink_metadata(&destination).is_ok() {
+            let path = destination.display().to_string();
+            return Err(Error::TapNotAdded { name, path });
         }
         let (kind, source) = classify(source)?;
         let mut version = 0;
         let mut delegated = Vec::new();
-        match kind {
+        let (staging, path) = match kind {
             TapKind::Local => {
                 let path = PathBuf::from(&source);
                 if !is_registry(&path) {
@@ -488,8 +492,7 @@ impl Ferro {
                     version = verified.version;
                     delegated = verified.delegations;
                 }
-                ferro_platform::symlink(&path, &destination)
-                    .map_err(|e| io("link", &destination, e))?;
+                (None, path)
             }
             _ => {
                 let staging = self.fetch(&name, kind, &source)?;
@@ -505,12 +508,29 @@ impl Ferro {
                         }
                     }
                 }
-                fs::rename(&staging, &destination).map_err(|e| io("install", &destination, e))?;
+                (Some(staging.clone()), staging)
             }
-        }
+        };
         let key = key.map(|key| key.to_string());
-        self.db
-            .add_tap(&name, kind, &source, key.as_deref(), version)?;
+        // Recorded first: a registry that is there without its key would be read as one that is
+        // not signed. One that is recorded and not there is only fetched again.
+        let recorded = self
+            .db
+            .add_tap(&name, kind, &source, key.as_deref(), version);
+        let placed = recorded.map_err(Error::from).and_then(|()| {
+            let placed = match &staging {
+                Some(staging) => fs::rename(staging, &destination),
+                None => ferro_platform::symlink(&path, &destination),
+            };
+            placed.map_err(|e| io("install", &destination, e))
+        });
+        if let Err(error) = placed {
+            let _ = self.db.remove_tap(&name);
+            if let Some(staging) = &staging {
+                let _ = fs::remove_dir_all(staging);
+            }
+            return Err(error);
+        }
         for delegation in &delegated {
             self.db
                 .saw_delegation_version(&name, &delegation.name, delegation.version)?;
@@ -944,6 +964,11 @@ fn run_clone(url: &str, destination: &Path, shallow: bool) -> Result<(), Error> 
         origin: url.to_owned(),
         message,
     };
+    // Of this machine, for those who try one.
+    let protocols = match url.starts_with("http://") {
+        true => "http:https:ssh",
+        false => "https:ssh",
+    };
     let mut command = Command::new("git");
     command.args(["clone", "--quiet"]);
     if shallow {
@@ -954,6 +979,8 @@ fn run_clone(url: &str, destination: &Path, shallow: bool) -> Result<(), Error> 
         .arg(destination)
         // Never wait for a password: a registry is public, or it fails.
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Nor follow a redirection to what anyone on the way can change.
+        .env("GIT_ALLOW_PROTOCOL", protocols)
         .output()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {

@@ -133,6 +133,15 @@ pub(crate) fn unusable(formula: &Formula, platform: Platform) -> Option<String> 
 }
 
 /// The registries, formula files and installed packages, as the resolver sees them.
+/// What is known of the packages of a plan that is given whole.
+#[derive(Default)]
+pub(crate) struct Roles {
+    /// Those that only others of them need.
+    pub needed: HashSet<String>,
+    /// Those that are to be built from source, as they were, whatever is published.
+    pub built: HashSet<String>,
+}
+
 struct Planner<'a> {
     ferro: &'a Ferro,
     /// Names whose formulas are fixed: a formula file, or a registry the user named.
@@ -143,6 +152,8 @@ struct Planner<'a> {
     requested: HashSet<String>,
     /// Those of them that only others need.
     needed: HashSet<String>,
+    /// Those that were built from source, and are again.
+    built: HashSet<String>,
     /// The version asked for, when there is one.
     wanted: HashMap<String, Wanted>,
     /// The formulas handed to the resolver; a candidate's key is its index here.
@@ -461,6 +472,7 @@ impl Ferro {
             claimed: HashMap::new(),
             requested: HashSet::new(),
             needed: HashSet::new(),
+            built: HashSet::new(),
             wanted: HashMap::new(),
             handed: RefCell::new(Vec::new()),
         }
@@ -483,7 +495,8 @@ impl Ferro {
             let (registry, formula) = handed[key].clone();
             let installed = self.db.installed(&decision.name)?;
             let build = formula.binary_for(self.platform).is_none()
-                || (from_source && decision.requested && buildable(&formula));
+                || (from_source && decision.requested && buildable(&formula))
+                || (planner.built.contains(&decision.name) && buildable(&formula));
             if from_source && decision.requested && !buildable(&formula) {
                 return Err(Error::NotBuildable {
                     name: decision.name.clone(),
@@ -956,20 +969,19 @@ impl Ferro {
 
     /// A plan where each package of `fixed` can only be the formula given (a bundle:
     /// exact versions, from exact registries), for the packages `requested`. `claimed`: the
-    /// registries some are said to come from, without anything here that shows it. `needed`:
-    /// those that only others of them need.
+    /// registries some are said to come from, without anything here that shows it.
     pub(crate) fn plan_fixed(
         &self,
         fixed: HashMap<String, Vec<(String, Formula)>>,
         claimed: HashMap<String, String>,
         requested: &[String],
-        needed: HashSet<String>,
+        roles: Roles,
     ) -> Result<Plan, Error> {
         let mut plan = Plan::default();
         let mut planner = self.planner(Asking::REALLY);
         planner.fixed = fixed;
         planner.claimed = claimed;
-        planner.needed = needed;
+        (planner.needed, planner.built) = (roles.needed, roles.built);
         let mut requests = Vec::new();
         for name in requested {
             let req = planner.fixed.get(name).and_then(|formulas| {

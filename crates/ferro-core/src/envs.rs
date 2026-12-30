@@ -113,6 +113,8 @@ impl Ferro {
     /// Makes `name` the profile in use for the next commands (`default`: the
     /// default environment).
     pub fn environment_switch(&self, name: &str) -> Result<PathBuf, Error> {
+        // The name of a profile, not a path that leads elsewhere.
+        PackageName::new(name)?;
         let target = if name == DEFAULT_PROFILE {
             Paths::at(self.paths.base.clone())
         } else {
@@ -136,6 +138,8 @@ impl Ferro {
     /// installed goes with it. Neither the default environment nor the profile in
     /// use can be deleted.
     pub fn environment_delete(&self, name: &str) -> Result<PathBuf, Error> {
+        // An empty one would be the directory of all of them, and `..` that of FERRO.
+        PackageName::new(name)?;
         if name == DEFAULT_PROFILE {
             return Err(Error::ProfileInUse(name.to_owned()));
         }

@@ -270,6 +270,9 @@ fn answer(
         _ => {}
     }
 
+    if let Some(name) = &cli.profile {
+        ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
+    }
     let paths = Paths::resolve_in(cli.profile.as_deref())?.with_machine_policy(machine_policy);
     if let Some(name) = &cli.profile
         && !paths.root.is_dir()

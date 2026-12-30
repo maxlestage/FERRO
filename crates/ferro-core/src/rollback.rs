@@ -105,6 +105,11 @@ impl Ferro {
             name: target.package.clone(),
             now,
         };
+        // What is brought back is what it was: built from source, or not.
+        let was_built = match (target.action.as_str(), &snapshot.previous) {
+            ("install", previous) => previous.as_ref().is_some_and(|previous| previous.built),
+            _ => snapshot.package.built,
+        };
         let action = match target.action.as_str() {
             "install" => {
                 // The package must still be what the operation left.
@@ -166,7 +171,10 @@ impl Ferro {
             _ => return Err(Error::NoSnapshot { id }),
         };
         let build = match &action {
-            RollbackAction::Restore { formula, .. } => formula.binary_for(self.platform).is_none(),
+            RollbackAction::Restore { formula, .. } => {
+                formula.binary_for(self.platform).is_none()
+                    || (was_built && crate::plan::buildable(formula))
+            }
             RollbackAction::Remove { .. } => false,
         };
         self.restore_allowed(&action, build)?;

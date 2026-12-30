@@ -699,7 +699,13 @@ impl Ferro {
                 "{} requires signed registries, and `{registry}` is not here (`ferro tap add` adds it)",
                 policy.named()
             ),
-            false => policy.unsigned(registry),
+            false => match self.db.tap(registry) {
+                Ok(Some(tap)) if tap.key.is_some() => format!(
+                    "{} requires signed registries, and the signature of `{registry}` does not hold any more, or has expired (`ferro tap verify {registry}` says why)",
+                    policy.named()
+                ),
+                _ => policy.unsigned(registry),
+            },
         })
     }
 

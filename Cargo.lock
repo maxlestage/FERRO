@@ -748,6 +748,7 @@ dependencies = [
  "ferro-logging",
  "ferro-model",
  "ferro-platform",
+ "ferro-security",
  "ferro-session",
  "ferro-testkit",
  "ferro-tui",

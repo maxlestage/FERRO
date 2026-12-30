@@ -31,6 +31,7 @@ serde_json.workspace = true
 signal-hook.workspace = true
 tracing.workspace = true
 ferro-platform.workspace = true
+ferro-security.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
