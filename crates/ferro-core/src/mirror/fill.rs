@@ -68,6 +68,9 @@ enum Came {
     Brought(u64),
     /// It is not there, and why.
     Missing(String),
+    /// The same, and nothing says that another one could be had: the network, or a server that
+    /// refuses.
+    Silent(String),
 }
 
 enum Said {
@@ -111,7 +114,8 @@ impl Room<'_> {
             return match error {
                 DownloadError::Io { path, source } => missing_or(source, Path::new(&path)),
                 DownloadError::Stopped => Err(DownloadError::Stopped.into()),
-                error => Ok(Came::Missing(error.to_string())),
+                error if error.is_gone() => Ok(Came::Missing(error.to_string())),
+                error => Ok(Came::Silent(error.to_string())),
             };
         }
         // Read once more from the disk: another one may have written there too.
@@ -364,7 +368,7 @@ impl Ferro {
                     done.brought.add(Some(bytes));
                     there.insert(digest, bytes);
                 }
-                Came::Missing(why) => {
+                Came::Missing(why) | Came::Silent(why) => {
                     missing.insert(digest, format!("{}: {why}", piece.of));
                 }
             }
@@ -585,7 +589,12 @@ impl Ferro {
                                 silent.store(0, Ordering::Relaxed);
                                 progress.prefetched(&pieces[i].of, true);
                             }
-                            Came::Missing(why) => {
+                            // Its server answered: it is only this one that is gone.
+                            Came::Missing(_) => {
+                                silent.store(0, Ordering::Relaxed);
+                                progress.prefetched(&pieces[i].of, false);
+                            }
+                            Came::Silent(why) => {
                                 progress.prefetched(&pieces[i].of, false);
                                 if silent.fetch_add(1, Ordering::Relaxed) + 1 >= GONE {
                                     halt.store(true, Ordering::Relaxed);

@@ -223,7 +223,7 @@ fn dump(
         formulas: asked.means("brew", true) && !is_set(ferro, "BUNDLE_DUMP_NO_BREW"),
         casks: asked.means("cask", true) && !is_set(ferro, "BUNDLE_DUMP_NO_CASK"),
         services: !no_restart,
-        describe: !no_describe && !is_set(ferro, "BUNDLE_NO_DESCRIBE"),
+        describe: !no_describe && !ferro.brew_settings().is_true("BUNDLE_NO_DESCRIBE"),
     })?;
     if out.json {
         out.json(&json!({ "brewfile": text }));
@@ -291,7 +291,7 @@ fn add(
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    let describe = !no_describe && !is_set(ferro, "BUNDLE_NO_DESCRIBE");
+    let describe = !no_describe && !ferro.brew_settings().is_true("BUNDLE_NO_DESCRIBE");
     let (mut added, mut already) = (Vec::new(), Vec::new());
     for name in names {
         // One that does not exist is not written down; those of other sources are not known.

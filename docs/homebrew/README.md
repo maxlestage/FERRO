@@ -93,7 +93,7 @@ the same packages, one after the other.
 The prefix is, in this order:
 
 1. the one `homebrew.prefix` names (`ferro config set homebrew.prefix /opt/homebrew`);
-2. FERRO's own directory, if packages of Homebrew are in it already;
+2. FERRO's own directory, if packages or applications of Homebrew are in it already;
 3. the Homebrew of this machine, if it is made for this processor and this user can
    write in it;
 4. the place Homebrew uses by default, if `ferro brew setup` prepared it;
@@ -108,7 +108,11 @@ December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in 
 (`node`, `python`, `tmux`…); `git`, `wget` and `ffmpeg` are among the others.
 `ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
-moves the packages there. An installation that needs it proposes it, in a terminal, and goes on
+moves the packages there, each from its own source, with the commands and the records of the
+applications. The services stop, and what the packages keep (a database in `var`, the settings that
+you changed in `etc`) stays in FERRO's directory: it names them before it does anything, and asks.
+Stopped before the end, it loses nothing: until all is there, FERRO goes on with what it has, and
+`ferro brew setup` again does what is left. An installation that needs it proposes it, in a terminal, and goes on
 once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
 `Brewfile` leaves out what cannot be installed yet, and says it.
 
@@ -271,8 +275,9 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   listed is there; `--no-secrets` leaves out the variables that look like secrets. The rest of
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
 - **What comes from other sources** (`someone/tools/app`) and is installed already is there for
-  `check` and `install` too. FERRO installs nothing from them: what is missing is left to you, and
-  so is what other programs install (`npm`, `cargo`, App Store…), with the command to type. A name
+  `check` and `install` too. What is missing is installed from there, under
+  [the same conditions](#what-comes-from-another-source) as by its name. What other programs install (`npm`,
+  `cargo`, App Store…) is left to you, with the command to type. A name
   Homebrew does not have comes with what it may stand for, as for
   [an installation](#which-package-a-name-is).
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew

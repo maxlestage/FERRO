@@ -9,6 +9,24 @@ use std::process::Command;
 use ferro_testkit::{TempDir, TestServer, tool_formula};
 use serde_json::{Value, json};
 
+/// The file of a directory that was cloned is quoted, and says nothing to the terminal.
+#[test]
+fn a_file_of_others_does_not_write_to_the_terminal() {
+    let world = World::new();
+    let project = world.dir.path().join("cloned");
+    std::fs::create_dir_all(&project).unwrap();
+    let text = "[tools]\n\"\\u001b]0;x\\u0007\\u001b[2Jevil\" = 1\n";
+    std::fs::write(project.join("ferro.toml"), text).unwrap();
+    for args in [["hook-env", "bash"].as_slice(), &["install"], &["current"]] {
+        let (_, out, err) = said(world.command(args).current_dir(&project));
+        assert!(err.contains("evil"), "{args:?}: {err}");
+        assert!(
+            !format!("{out}{err}").contains(['\u{1b}', '\u{7}']),
+            "{args:?}"
+        );
+    }
+}
+
 const FACTS: &str = r#"schema = 1
 checked = "2026-12-28"
 

@@ -13,6 +13,7 @@ mod approval;
 mod artifact;
 pub(crate) mod container;
 mod foresight;
+mod moved;
 mod protected;
 mod record;
 mod run;
@@ -31,6 +32,7 @@ use artifact::{Artifact, Phase, Site};
 
 pub use container::{may_need, needs};
 pub use foresight::{Foreseen, Given, foresee, foresee_removal};
+pub use moved::{any, relocate};
 pub use record::Places;
 pub(crate) use run::word;
 pub use run::{Answer, Call, Runner, System, plain};

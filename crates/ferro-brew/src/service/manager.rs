@@ -194,6 +194,19 @@ impl Manager {
         all
     }
 
+    /// Whether a service is registered for a package of another place: its file names a
+    /// program that is there, out of this prefix, and nothing in it.
+    pub fn is_elsewhere(&self, name: &str) -> bool {
+        let own = format!("{}/", self.prefix.root().display());
+        self.registered_as(name).iter().any(|registered| {
+            let text = fs::read(&registered.file).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let end = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '=');
+            let mut words = text.split(end).filter(|word| word.contains("/opt/"));
+            !text.contains(&own) && words.any(|word| Path::new(word).exists())
+        })
+    }
+
     /// What the service of the package `name` is doing, whatever its name and whoever
     /// started it.
     pub fn state(&self, name: &str) -> State {

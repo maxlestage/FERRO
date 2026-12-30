@@ -12,7 +12,7 @@ use ferro_brew::plan::{self, Mode, Plan, Planner};
 use ferro_brew::service::{Manager, State};
 use ferro_brew::{BrewError, CaskLookup, Installed, Lookup, caskroom, survey};
 
-use crate::brew::{home, today};
+use crate::brew::{RUNTIME, home, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::brewnear;
 use crate::brewneeds::Node;
@@ -604,6 +604,10 @@ impl Ferro {
                 kind => kind,
             };
             waiting.push((Kind::Package, manager.to_owned()));
+        }
+        // What this Linux is too old to give, that no receipt names.
+        if self.brew_place()?.tag.is_linux() && self.brew_lacks().any() {
+            waiting.extend(RUNTIME.map(|name| (Kind::Package, name.to_owned())));
         }
         let mut kept: HashSet<Node> = HashSet::new();
         while let Some(node) = waiting.pop() {

@@ -3211,6 +3211,27 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
         out.done("homebrew", &detail);
         return Ok(ExitCode::SUCCESS);
     };
+    if !setup.services.is_empty() || !setup.staying.is_empty() {
+        for name in &setup.services {
+            out.line(&format!(
+                "The service of {name} stops, and is not started again."
+            ));
+        }
+        if !setup.staying.is_empty() {
+            out.line("What the packages keep stays where it is, for you to copy:");
+            for path in &setup.staying {
+                out.line(&format!("  {}", path.display()));
+            }
+        }
+        // The command is a question already.
+        if setup.command.is_empty() && !yes && !out.ask("Move the packages?") {
+            if out.json {
+                out.json(&json!({ "prefix": setup.prefix, "changed": false }));
+            }
+            out.line("Nothing was changed.");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     if !setup.command.is_empty() {
         let line = setup.command.join(" ");
         out.line(&format!(
@@ -3238,12 +3259,28 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
             setup.moving.join(", ")
         ));
     }
-    let done = ferro.brew_move(&setup.prefix, out)?;
+    let moved = out.stoppable(setup.moving.clone(), |out| {
+        ferro.brew_move(&setup.prefix, out)
+    })?;
     if out.json {
-        out.json(&json!({ "prefix": setup.prefix, "changed": true, "installed": done }));
+        out.json(&json!({
+            "prefix": setup.prefix,
+            "changed": true,
+            "installed": moved.packages,
+            "casks": moved.casks,
+            "services_stopped": setup.services,
+            "staying": setup.staying,
+            "left": moved.left,
+        }));
         return Ok(ExitCode::SUCCESS);
     }
-    show_done(&done, Mode::Install, NOTHING_NEWER, out);
+    show_done(&moved.packages, Mode::Install, NOTHING_NEWER, out);
+    if !moved.casks.is_empty() {
+        out.done("applications", &moved.casks.join(", "));
+    }
+    for why in &moved.left {
+        out.warning(why);
+    }
     out.done(
         "homebrew",
         &format!("the packages go to {}", setup.prefix.display()),

@@ -1752,6 +1752,14 @@ mod tests {
                 "formulas/libz/libz-1.0.0.toml".to_owned()
             ))
         );
+        // A package has one place: neither one of them, nor more than all of them.
+        for pattern in ["libz", "lib*", "li*"] {
+            let to = KeySet::from(SecretKey::generate().unwrap().public());
+            let packages = vec![pattern.to_owned()];
+            let error = delegate(&directory, &root, "other", &to, packages, None, 30, NOW);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("already delegated"), "{error}");
+        }
         // Another key cannot sign for the team.
         assert!(sign_delegation(&directory, &root, "team", 30, NOW).is_err());
         assert!(sign_delegation(&directory, &team, "nobody", 30, NOW).is_err());

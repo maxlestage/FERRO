@@ -78,7 +78,7 @@ fn described(
 impl Ferro {
     /// Whether those who ask want to be told what is new (`HOMEBREW_NO_UPDATE_REPORT_NEW`).
     pub fn brew_tells_news(&self) -> bool {
-        !self.brew_settings().is_set("NO_UPDATE_REPORT_NEW")
+        !self.brew_settings().is_true("NO_UPDATE_REPORT_NEW")
     }
 }
 

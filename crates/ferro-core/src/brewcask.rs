@@ -476,7 +476,7 @@ impl Ferro {
             options.no_commands |= !options.commands && said == Some("--no-binaries");
         }
         options.no_sudo |= settings.is_set("NO_SUDO");
-        options.leave_open |= settings.is_set("NO_UPGRADE_QUIT_CASKS");
+        options.leave_open |= settings.is_true("NO_UPGRADE_QUIT_CASKS");
         for (key, path) in &options.places {
             places = places.choose(key, path)?;
         }

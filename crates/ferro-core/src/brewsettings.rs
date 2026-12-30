@@ -44,6 +44,7 @@ const FOLLOWED: [&str; 41] = [
     "NO_CLEANUP_FORMULAE",
     "NO_COLOR",
     "NO_EMOJI",
+    "NO_INSTALL_CLEANUP",
     "NO_INSTALL_UPGRADE",
     "NO_PATH_SHADOW_CHECK",
     "NO_SUDO",
@@ -58,7 +59,6 @@ const FOLLOWED: [&str; 41] = [
     // Always so here.
     "NO_ANALYTICS",
     "NO_ENV_HINTS",
-    "NO_INSTALL_CLEANUP",
 ];
 
 /// Where the compiled packages are, the first to ask being the first.
@@ -255,7 +255,7 @@ impl Ferro {
     /// Whether what nothing needs any more goes with the packages that are uninstalled, when it
     /// is done as Homebrew does.
     pub fn brew_autoremoves(&self) -> bool {
-        !self.brew_settings().is_set("NO_AUTOREMOVE")
+        !self.brew_settings().is_true("NO_AUTOREMOVE")
     }
 
     /// How many packages of Homebrew are prepared at the same time.
@@ -273,14 +273,14 @@ impl Ferro {
 
     /// Whether what is installed and asked for again is brought up to date.
     pub fn brew_install_upgrades(&self) -> bool {
-        !self.brew_settings().is_set("NO_INSTALL_UPGRADE")
+        !self.brew_settings().is_true("NO_INSTALL_UPGRADE")
     }
 
     /// Whether an application is also upgraded when it updates itself, or has no version.
     pub(crate) fn brew_greedy(&self, greedy: Greedy, token: &str) -> Greedy {
         let settings = self.brew_settings();
         let named = || settings.list("UPGRADE_GREEDY_CASKS").contains(&token);
-        match settings.is_set("UPGRADE_GREEDY") || named() {
+        match settings.is_true("UPGRADE_GREEDY") || named() {
             true => Greedy::from(true),
             false => greedy,
         }

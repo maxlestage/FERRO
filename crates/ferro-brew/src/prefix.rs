@@ -334,6 +334,11 @@ impl Prefix {
         }
     }
 
+    /// The name here of a package that is called with its source, or by a former name.
+    pub fn called_here(&self, name: &str) -> String {
+        self.current_name(name.rsplit('/').next().unwrap_or(name).to_owned())
+    }
+
     /// What a package needs to run, by the names they have here: its receipt has those
     /// of the day it was installed.
     pub fn dependencies(&self, package: &Installed) -> Vec<String> {

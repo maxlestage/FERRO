@@ -10,12 +10,13 @@ use ferro_brew::retire::{self, Finding};
 use ferro_brew::service::{Manager, Registered, Service, State};
 use ferro_brew::survey::{Fate, Reason};
 use ferro_brew::{
-    BrewError, BrewFormula, Index, Installed, Keg, Lookup, Prefix, Survey, shellenv, survey,
+    BrewError, BrewFormula, Index, Installed, Keg, Lookup, Prefix, Survey, caskroom, shellenv,
+    survey,
 };
 use ferro_model::{InstalledPackage, PackageSpec, TransactionRecord};
 use ferro_registry::OFFICIAL_REGISTRY;
 
-use crate::brew::{home, is_other, today};
+use crate::brew::{holds_something, home, is_other, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::graph::GraphPackage;
 use crate::othertap::full_name;
@@ -81,6 +82,80 @@ pub struct Setup {
     pub command: Vec<String>,
     /// Packages FERRO has in its own directory, which move there.
     pub moving: Vec<String>,
+    /// Applications whose commands and records are there too, and move with them.
+    pub casks: Vec<String>,
+    /// Services that run from there: they stop.
+    pub services: Vec<String>,
+    /// Settings that were changed and data, which stay where they are.
+    pub staying: Vec<PathBuf>,
+}
+
+/// What came of moving to another place.
+#[derive(Debug, Default)]
+pub struct Moved {
+    pub packages: Vec<BrewDone>,
+    pub casks: Vec<String>,
+    /// What could not move, and why.
+    pub left: Vec<String>,
+}
+
+/// The packages of `prefix` that run in the background.
+fn running(prefix: &Prefix) -> Vec<String> {
+    let manager = Manager::for_system(prefix, &home());
+    let here = prefix.names();
+    let mut names: Vec<String> = manager
+        .registered()
+        .into_iter()
+        .map(|r| r.formula)
+        .collect();
+    names.dedup();
+    names
+        .retain(|name| here.contains(name) && matches!(manager.state(name), State::Running { .. }));
+    names
+}
+
+/// The settings of the packages of `prefix` that their user changed, and what they keep.
+fn staying(prefix: &Prefix) -> Vec<PathBuf> {
+    let entries = |directory: PathBuf| {
+        let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+        let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+        paths.sort();
+        paths
+    };
+    // Whether there is a file in it that `ours` does not know.
+    fn has(path: &Path, ours: &dyn Fn(&Path) -> bool) -> bool {
+        let Ok(meta) = path.symlink_metadata() else {
+            return false;
+        };
+        if !meta.is_dir() {
+            return meta.is_file() && !ours(path);
+        }
+        let entries = std::fs::read_dir(path).into_iter().flatten().flatten();
+        entries.into_iter().any(|entry| has(&entry.path(), ours))
+    }
+    let etc = prefix.root().join("etc");
+    let packages = prefix.all();
+    let as_given = |path: &Path| {
+        let Ok(within) = path.strip_prefix(&etc) else {
+            return false;
+        };
+        let content = std::fs::read(path).ok();
+        packages.iter().any(|package| {
+            let given = package.keg.path.join(".bottle/etc").join(within);
+            std::fs::read(given).is_ok_and(|given| Some(&given) == content.as_ref())
+        })
+    };
+    let settings = entries(etc.clone());
+    let settings = settings.into_iter().filter(|path| has(path, &as_given));
+    let kept = entries(prefix.root().join("var"));
+    let kept = kept.into_iter().filter(|path| {
+        let name = path.file_name().unwrap_or_default();
+        !["cache", "homebrew", "log", "run", "tmp"]
+            .iter()
+            .any(|own| name == *own)
+            && has(path, &|_| false)
+    });
+    settings.chain(kept).collect()
 }
 
 /// The name of a package asked for from Homebrew: `homebrew/jq`, `homebrew/core/jq`.
@@ -648,8 +723,10 @@ impl Ferro {
             .map(|r| r.formula)
             .collect();
         gone.dedup();
-        // One that was renamed is here under its new name.
-        gone.retain(|name| !here.contains(&place.prefix.current_name(name.clone())));
+        // One that was renamed is here under its new name. Another Homebrew has its own.
+        gone.retain(|name| {
+            !here.contains(&place.prefix.current_name(name.clone())) && !manager.is_elsewhere(name)
+        });
         let (mut stopped, mut left) = (Vec::new(), Vec::new());
         for name in gone {
             match manager.stop(&name) {
@@ -667,10 +744,11 @@ impl Ferro {
     pub fn brew_setup(&self) -> Result<Option<Setup>, Error> {
         let place = self.brew_place()?;
         let default = PathBuf::from(place.tag.default_prefix());
-        if place.prefix.root() == default {
+        let from = self.brew_moves_from(place.clone());
+        if place.prefix.root() == default && from.prefix.root() == default {
             return Ok(None);
         }
-        self.brew_movable(&place)?;
+        self.brew_movable(&from)?;
         let prefix = Prefix::new(&default);
         let shared = default == Path::new("/usr/local");
         let ready = default.is_dir()
@@ -695,8 +773,28 @@ impl Ferro {
         Ok(Some(Setup {
             prefix: default,
             command,
-            moving: place.prefix.all().into_iter().map(|p| p.keg.name).collect(),
+            casks: (Self::casks_in(&from.prefix).into_iter())
+                .map(|cask| cask.token)
+                .collect(),
+            services: running(&from.prefix),
+            staying: staying(&from.prefix),
+            moving: from.prefix.names(),
         }))
+    }
+
+    /// Where there is something to move from: FERRO's own directory, also when a move that was
+    /// stopped left something in it; `place`, the one in use, otherwise.
+    fn brew_moves_from(&self, place: Place) -> Place {
+        let own = Prefix::new(&self.paths.root);
+        if place.is_private(&self.paths.root) || !holds_something(&own) {
+            return place;
+        }
+        Place {
+            prefix: own,
+            homebrew: None,
+            passed_over: Vec::new(),
+            ..place
+        }
     }
 
     /// The packages that `names` and the applications `casks` bring here and that work only in
@@ -750,7 +848,7 @@ impl Ferro {
 
     /// Only what FERRO has in its own directory moves: a Homebrew keeps its packages.
     fn brew_movable(&self, place: &Place) -> Result<(), Error> {
-        if place.is_private(&self.paths.root) || place.prefix.names().is_empty() {
+        if place.is_private(&self.paths.root) || !holds_something(&place.prefix) {
             return Ok(());
         }
         Err(BrewError::Refused(format!(
@@ -761,15 +859,16 @@ impl Ferro {
     }
 
     /// Uses `prefix` from now on, with the packages FERRO had in its own directory:
-    /// installed there first, then removed here.
+    /// installed there first, then removed here. The applications follow. Stopped before the
+    /// end, it goes on when it is asked again: only what is there leaves from here.
     pub fn brew_move(
         &mut self,
         prefix: &Path,
         progress: &mut dyn Progress,
-    ) -> Result<Vec<BrewDone>, Error> {
+    ) -> Result<Moved, Error> {
         self.lock()?;
         self.brew_put_right()?;
-        let before = self.brew_place()?;
+        let before = self.brew_moves_from(self.brew_place()?);
         self.brew_movable(&before)?;
         let packages = before.prefix.all();
         let pinned = || packages.iter().filter(|p| p.pinned.is_some());
@@ -786,30 +885,58 @@ impl Ferro {
                 }
             }
         }
-        let previous = self.config.homebrew.prefix.clone();
-        self.set_config("homebrew.prefix", &prefix.display().to_string())?;
-        let done = self.brew_install_as(&packages, progress);
-        if done.is_err() {
-            self.set_config("homebrew.prefix", &previous)?;
-            return done;
-        }
-        let _alone = self.brew_alone(&before)?;
+        // Written once all is there: until then, what is here is what is used.
+        let there = prefix.display().to_string();
+        let previous = std::mem::replace(&mut self.config.homebrew.prefix, there.clone());
+        let installed = self.brew_install_as(&packages, progress);
+        self.config.homebrew.prefix = previous;
+        let mut moved = Moved {
+            packages: installed?,
+            ..Moved::default()
+        };
+        self.set_config("homebrew.prefix", &there)?;
+        let after = self.brew_place()?;
+        let alone = (self.brew_settle(&before)?, self.brew_alone(&after)?);
         let manager = Manager::for_system(&before.prefix, &home());
         for package in &packages {
             let name = &package.keg.name;
+            if self.brew_installed(name)?.is_none() {
+                let root = before.prefix.root().display();
+                moved
+                    .left
+                    .push(format!("{name} is still in {root}: it is not in {there}"));
+                continue;
+            }
             // It is in its new place: what cannot go from here is only in the way.
             let gone = manager
                 .stop(name)
                 .and_then(|_| ferro_brew::pour::remove(&before.prefix, name));
             if let Err(error) = gone {
                 let root = before.prefix.root().display();
-                tracing::warn!("{name} is still in {root} too: {error}");
+                moved
+                    .left
+                    .push(format!("{name} is still in {root} too: {error}"));
             }
         }
-        for package in pinned() {
-            self.brew_pin(&package.keg.name, true)?;
+        for cask in Self::casks_in(&before.prefix) {
+            match caskroom::relocate(&before.prefix, &after.prefix, &cask.token) {
+                Ok(in_the_way) => {
+                    let said = in_the_way.iter().map(|path| {
+                        format!("{} is not of {}: it stays", path.display(), cask.token)
+                    });
+                    moved.left.extend(said);
+                    moved.casks.push(cask.token);
+                }
+                Err(error) => moved.left.push(format!("{}: {error}", cask.token)),
+            }
         }
-        done
+        drop(alone);
+        for package in pinned() {
+            if self.brew_installed(&package.keg.name)?.is_some() {
+                self.brew_pin(&package.keg.name, true)?;
+            }
+        }
+        Ok(moved)
     }
 
     fn brew_install_as(
@@ -817,16 +944,25 @@ impl Ferro {
         packages: &[Installed],
         progress: &mut dyn Progress,
     ) -> Result<Vec<BrewDone>, Error> {
-        let names: Vec<String> = packages
-            .iter()
-            .filter(|p| p.receipt.on_request())
-            .map(|p| p.keg.name.clone())
-            .collect();
+        // Each from its own source, those that were not asked for too: an application may need
+        // them.
+        let names: Vec<String> = packages.iter().map(Installed::full_name).collect();
         if names.is_empty() {
             return Ok(Vec::new());
         }
+        let place = self.brew_place()?;
+        let there: HashSet<String> = place.prefix.names().into_iter().collect();
         let plan = self.brew_plan(&names, Mode::Install)?;
-        self.brew_install(&plan, false, progress)
+        let done = self.brew_install(&plan, false, progress)?;
+        for package in packages.iter().filter(|p| !p.receipt.on_request()) {
+            if let Some(mut here) = self.brew_installed(&package.keg.name)?
+                && !there.contains(&here.keg.name)
+            {
+                here.receipt.set_on_request(false);
+                here.receipt.write(&here.keg.path)?;
+            }
+        }
+        Ok(done)
     }
 
     // ----- Homebrew itself ---------------------------------------------------------------
@@ -862,7 +998,8 @@ impl Ferro {
     /// where they are.
     pub fn brew_retire(&mut self) -> Result<retire::Retired, Error> {
         self.lock()?;
-        let place = self.brew_place()?;
+        // Once its command is FERRO's, nothing else says where it is.
+        let place = self.brew_adopt()?;
         let _alone = self.brew_alone(&place)?;
         let ferro = std::env::current_exe().unwrap_or_else(|_| self.paths.bin().join("ferro"));
         let shim = shellenv::shim(&ferro);
@@ -902,7 +1039,7 @@ impl Ferro {
         let mut needed: HashSet<String> = all.iter().flat_map(|p| prefix.dependencies(p)).collect();
         for cask in self.cask_list()? {
             let names = cask.dependencies.into_iter();
-            needed.extend(names.map(|name| prefix.current_name(name)));
+            needed.extend(names.map(|name| prefix.called_here(&name)));
         }
         Ok(all
             .into_iter()

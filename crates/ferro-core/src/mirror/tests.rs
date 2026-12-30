@@ -713,6 +713,27 @@ fn what_could_not_be_had_is_said_and_never_announced() {
     assert_eq!((done.brought.files, done.missed.len()), (1, 0), "{done:?}");
 }
 
+/// Files that are gone for good do not keep the others from being brought up to date.
+#[test]
+fn many_files_that_are_gone_do_not_stop_the_rest() {
+    let mut world = World::full();
+    let gone: Vec<String> = (0..8)
+        .map(|i| world.package(&format!("lost{i}"), "1.0", &[]))
+        .collect();
+    world.publish();
+    let keeper = world.keeper();
+    for path in &gone {
+        world.server.refuse(path, 404);
+    }
+    let mut packages: Vec<String> = (0..8).map(|i| format!("lost{i}")).collect();
+    packages.push("app".to_owned());
+    let packages: Vec<&str> = packages.iter().map(String::as_str).collect();
+    let done = world.fill(&keeper, &create(&packages)).unwrap();
+    assert_eq!(done.missed.len(), 8, "{done:?}");
+    assert_eq!(names(&done.systems[0]), ["homebrew/app"]);
+    world.fill(&keeper, &update()).unwrap();
+}
+
 /// A FERRO is announced by its SHA-256: beside another one, it would be taken for a false one.
 #[test]
 fn what_announces_ferro_goes_before_what_it_announces() {

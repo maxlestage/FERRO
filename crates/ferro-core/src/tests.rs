@@ -1243,7 +1243,7 @@ fn wrong_registries_are_refused() {
     // `test` exists as a plain directory under registries/: the name is taken.
     assert!(matches!(
         ferro.tap_add("test", registry.to_str().unwrap(), None),
-        Err(Error::TapExists(_))
+        Err(Error::TapNotAdded { .. })
     ));
     let taps: Vec<String> = ferro
         .taps()
@@ -1562,6 +1562,52 @@ fn packages_without_a_binary_are_planned_and_built_from_source() {
     assert!(rollback.build, "the restored version has no binary");
     ferro.rollback(&rollback, &mut Silent).unwrap();
     assert_eq!(version_of(&ferro, "maker").as_deref(), Some("1.0.0"));
+}
+
+/// What was built from source comes back built from source, also when a binary is published.
+#[test]
+fn what_was_built_is_built_again() {
+    let world = World::new();
+    let registries = world.paths().registries();
+    let file =
+        ferro_testkit::publish_source_tool(&world.server, &registries, "test", "maker", "1.0.0");
+    let binary = "#!/bin/sh\necho downloaded\n";
+    let url = world.server.serve("/maker-bin", binary);
+    let digest = ferro_testkit::sha256(binary.as_bytes());
+    let mut formula = std::fs::read_to_string(&file).unwrap();
+    for os in ["macos", "linux"] {
+        for arch in ["x86_64", "aarch64"] {
+            formula.push_str(&format!(
+                "\n[[binary]]\nos = \"{os}\"\narch = \"{arch}\"\nurl = \"{url}\"\nsha256 = \"{digest}\"\nformat = \"binary\"\n"
+            ));
+        }
+    }
+    std::fs::write(&file, formula).unwrap();
+    let mut ferro = world.ferro();
+    accept_builds_here(&mut ferro);
+    let said = |ferro: &Ferro| {
+        let run = ferro_testkit::output(&ferro.paths().bin().join("maker"));
+        String::from_utf8_lossy(&run.stdout).trim().to_owned()
+    };
+    for (build_from_source, says) in [(true, "maker 1.0.0 built"), (false, "downloaded")] {
+        let options = InstallOptions {
+            build_from_source,
+            ..InstallOptions::default()
+        };
+        install(&mut ferro, &["maker"], options).unwrap();
+        assert_eq!(said(&ferro), says);
+        let (name, _, _) = ferro.snapshot_create(None).unwrap();
+        ferro.uninstall("maker", false).unwrap();
+        let rollback = ferro.plan_rollback(None).unwrap();
+        assert_eq!(rollback.build, build_from_source);
+        ferro.rollback(&rollback, &mut Silent).unwrap();
+        assert_eq!(said(&ferro), says);
+        ferro.uninstall("maker", false).unwrap();
+        let (_, saved) = ferro.snapshot(&name).unwrap();
+        let plan = ferro.plan_bundle(&saved).unwrap();
+        assert_eq!(plan.steps[0].build, build_from_source);
+        ferro.snapshot_remove(&name).unwrap();
+    }
 }
 
 #[test]
@@ -1976,6 +2022,22 @@ fn a_registry_key_is_rotated_and_removed() {
         ferro.db.tap("mine").unwrap().unwrap().key.as_deref(),
         Some(old_public.as_str())
     );
+    // What an environment was saved with before is still the same registry after a rotation,
+    // and only then.
+    install(&mut ferro, &["mine/tool"], InstallOptions::default()).unwrap();
+    let bundle = ferro.bundle_export().unwrap();
+    assert_eq!(bundle.taps[0].key.as_deref(), Some(old_public.as_str()));
+    let is_here = |ferro: &Ferro| ferro.bundle_taps_missing(&bundle);
+    assert_eq!(is_here(&ferro).unwrap(), [""; 0]);
+    ferro.db.set_tap_key("mine", Some(&new_public)).unwrap();
+    is_here(&ferro).unwrap_err();
+    crate::rotate_registry(&directory, &old, &new_public).unwrap();
+    crate::cosign_rotation(&directory, &new).unwrap();
+    assert_eq!(is_here(&ferro).unwrap(), [""; 0]);
+    std::fs::remove_dir_all(directory.join("rotations")).unwrap();
+    ferro.db.set_tap_key("mine", Some(&old_public)).unwrap();
+    ferro.uninstall("tool", false).unwrap();
+
     // Signed again with the new key (version 2): accepted.
     sign_registry(&directory, &new, 30).unwrap();
     let tap = ferro.tap_key("mine", Some(&new_public)).unwrap();
@@ -2001,6 +2063,27 @@ fn a_registry_key_is_rotated_and_removed() {
     drop(ferro);
     let mut ferro = world.ferro();
     assert_eq!(ferro.tap_key("mine", None).unwrap().key, None);
+}
+
+/// One that is there and that nobody recorded is not taken for one that was added.
+#[test]
+fn a_registry_that_was_not_recorded_is_told_of() {
+    let world = World::new();
+    world.publish("tool", "1.0.0", &[]);
+    let mut ferro = world.ferro();
+    let directory = world.paths().registries().join("test");
+    let source = directory.display().to_string();
+    let error = ferro.tap_add("test", &source, None).unwrap_err();
+    assert!(matches!(&error, Error::TapNotAdded { path, .. } if *path == source));
+    // Nothing is left of one that could not be put in its place.
+    let registries = world.paths().registries();
+    let moved = world.dir.path().join("moved");
+    std::fs::rename(&registries, &moved).unwrap();
+    let source = moved.join("test").display().to_string();
+    ferro.tap_add("test", &source, None).unwrap_err();
+    assert!(ferro.db.tap("test").unwrap().is_none());
+    std::fs::create_dir(&registries).unwrap();
+    ferro.tap_add("test", &source, None).unwrap();
 }
 
 /// A second FERRO home with the same registries as `world`.
@@ -4180,6 +4263,15 @@ fn isolated_profiles_keep_their_packages_apart_and_share_the_cache() {
         Path::new(".")
     );
     drop(research);
+    // Not the directory of all of them, nor the one of FERRO.
+    for name in ["", ".", "..", "../envs/research", "research/../.."] {
+        assert!(
+            matches!(default.environment_delete(name), Err(Error::Name(_))),
+            "{name}"
+        );
+        default.environment_switch(name).unwrap_err();
+    }
+    assert!(paths.root.is_dir() && names(&default) == ["tool"]);
     default.environment_delete("research").unwrap();
     assert!(!paths.root.exists());
     assert_eq!(names(&default), ["tool"]);

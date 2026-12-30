@@ -78,7 +78,7 @@ fn answers(installed: [u32; 3], minors: bool, strict: bool) -> Vec<[u32; 3]> {
 
 pub fn sync(ferro: &Ferro, tool: &Tool, out: &Output) -> Result<(), Error> {
     let settings = ferro.brew_settings();
-    let strict = settings.is_set("ENV_SYNC_STRICT");
+    let strict = settings.is_true("ENV_SYNC_STRICT");
     let root = std::env::var_os(tool.root).filter(|root| !root.is_empty());
     let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(tool.home);
     let versions = root.map_or_else(home, PathBuf::from).join("versions");

@@ -47,6 +47,9 @@ use crate::othertap::{full_name, of_homebrew};
 use crate::policy::{self, Asked};
 use crate::{Error, Ferro};
 
+/// What a Linux may be too old to give to the packages: they need it, and none says so.
+pub(crate) const RUNTIME: [&str; 2] = ["gcc", "glibc"];
+
 /// Older than this, the catalog is looked at again before it is used.
 pub(crate) const FRESH: Duration = Duration::from_secs(24 * 3600);
 
@@ -301,7 +304,7 @@ impl Ferro {
             return Ok(place);
         }
         // Packages are already in FERRO's directory: they stay together.
-        if !place.prefix.names().is_empty() {
+        if holds_something(&place.prefix) {
             place.passed_over = found
                 .iter()
                 .map(|h| {
@@ -2000,8 +2003,13 @@ impl Ferro {
         }
         // One version back is kept; those before it go.
         let previous = placed.previous.as_deref();
+        // As in Homebrew, both keep them all.
+        let settings = self.brew_settings();
+        let all = settings.is_set("NO_INSTALL_CLEANUP")
+            || (self.brew_not_cleaned()).is_ok_and(|left| left.contains(&formula.name));
         for keg in prefix.kegs(&formula.name) {
-            if keg.version != placed.keg.version
+            if !all
+                && keg.version != placed.keg.version
                 && Some(keg.version.as_str()) != previous
                 && previous.is_some()
                 && let Err(error) = pour::remove_version(prefix, &keg)
@@ -2151,9 +2159,27 @@ impl Ferro {
         for cask in self.cask_list()? {
             for name in &cask.dependencies {
                 needed
-                    .entry(name.clone())
+                    .entry(prefix.called_here(name))
                     .or_default()
                     .push(cask.token.clone());
+            }
+        }
+        // What this Linux is too old to give, that no receipt names.
+        if self.brew_place()?.tag.is_linux() && self.brew_lacks().any() {
+            let mut own: Vec<String> = RUNTIME.map(str::to_owned).to_vec();
+            let mut theirs = HashSet::new();
+            while let Some(name) = own.pop() {
+                let here = prefix.installed(&name).filter(|_| theirs.insert(name));
+                own.extend(here.into_iter().flat_map(|here| prefix.dependencies(&here)));
+            }
+            let mut others = prefix.names();
+            others.retain(|name| !theirs.contains(name) && !going.contains(name.as_str()));
+            if !others.is_empty() {
+                for name in RUNTIME {
+                    needed
+                        .entry(name.to_owned())
+                        .or_insert_with(|| others.clone());
+                }
             }
         }
         for package in &packages {
@@ -2208,25 +2234,36 @@ impl Ferro {
         Ok(())
     }
 
+    /// The packages that `HOMEBREW_NO_CLEANUP_FORMULAE` names, whatever name it gives them.
+    fn brew_not_cleaned(&self) -> Result<HashSet<String>, Error> {
+        let mut left = HashSet::new();
+        for name in self.brew_settings().list("NO_CLEANUP_FORMULAE") {
+            let short = name.rsplit('/').next().unwrap_or(name);
+            let here = self.brew_installed(short)?;
+            left.insert(here.map_or(short.to_owned(), |here| here.keg.name));
+        }
+        Ok(left)
+    }
+
     /// The packages installed only for others that are gone.
     pub fn brew_orphans(&self) -> Result<Vec<Installed>, Error> {
         let place = self.brew_place()?;
         let all = place.prefix.all();
         let mut needed: HashSet<String> = HashSet::new();
         let mut waiting: Vec<String> = Vec::new();
-        let left = self.brew_settings().list("NO_CLEANUP_FORMULAE");
+        let left = self.brew_not_cleaned()?;
         for package in &all {
             // What was compiled here, or comes from elsewhere, was wanted by someone.
             if package.receipt.on_request()
                 || package.pinned.is_some()
                 || !package.receipt.poured_from_bottle()
-                || left.contains(&package.keg.name.as_str())
+                || left.contains(&package.keg.name)
             {
                 waiting.push(package.keg.name.clone());
             }
         }
         if place.tag.is_linux() && self.brew_lacks().any() {
-            waiting.extend(["gcc".to_owned(), "glibc".to_owned()]);
+            waiting.extend(RUNTIME.map(str::to_owned));
         }
         let index = self.brew_known()?;
         let survey = survey::survey(&place.as_homebrew(), None, &today())?;
@@ -2405,9 +2442,14 @@ impl Ferro {
             false => Some(self.brew_settle(&place)?),
         };
         let mut removed = Vec::new();
-        let left: Vec<String> = (self.brew_settings().list("NO_CLEANUP_FORMULAE").into_iter())
-            .map(str::to_owned)
-            .collect();
+        let left = self.brew_not_cleaned()?;
+        if let Some(name) = named.iter().find(|n| left.contains(&n.keg.name)) {
+            return Err(BrewError::Refused(format!(
+                "{} is not cleaned up: HOMEBREW_NO_CLEANUP_FORMULAE names it",
+                name.keg.name
+            ))
+            .into());
+        }
         for package in place.prefix.all() {
             if left.contains(&package.keg.name)
                 || !names.is_empty() && !named.iter().any(|n| n.keg.name == package.keg.name)
@@ -2631,6 +2673,11 @@ pub(crate) fn possible(
 fn stays(prefix: &Prefix, formula: &BrewFormula) -> bool {
     let here = prefix.installed(&formula.name);
     here.is_some_and(|here| !plan::is_published(&here))
+}
+
+/// Whether there are packages, or applications, in `prefix`.
+pub(crate) fn holds_something(prefix: &Prefix) -> bool {
+    !prefix.names().is_empty() || ferro_brew::caskroom::any(prefix)
 }
 
 /// Whether what is installed under `name` is another package than Homebrew's own.
