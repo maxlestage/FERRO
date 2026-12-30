@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 112],
+    pub history_list: [(&'static str, &'static str); 113],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.115 · ",
+        "Version 0.116 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.115: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.116: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1439,11 +1439,15 @@ pub const EN: Texts = Texts {
             "0.115",
             "ferro brew bundle does all that a Brewfile says. A package that is not linked is linked, and ferro brew bundle check says when one is not. pin: true holds the version that is there instead of upgrading it first. link: false installs a package beside those it conflicts with. What cannot be done no longer stops the rest of the file. The cleanup keeps what something else says it still needs. Applications follow their line too: pin, require_sha, no_binaries; one that is there already is taken over, and one that fails does not stop the others. A link you made into an application is never replaced without being asked, and the service of a package that is gone can be stopped.",
         ),
+        (
+            "0.116",
+            "FERRO follows the recipe of every application of Homebrew that macOS 26 can have on Apple silicon, but for three that their authors keep behind a form, and knows how to remove them all. A service whose package chooses its own name can be stopped, and goes on under its new name after an upgrade. What comes from other sources is read as Homebrew reads it in more cases: the parts of a version, lists that grow, hidden files, patterns that find nothing. ferro brew services knows the other names of its commands, as unload or reload, and stop --all leaves the services started by root.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.115.",
+        lead: "Short answers, true to FERRO 0.116.",
     },
     faq_list: [
         (
@@ -1581,7 +1585,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.115 · ",
+        "Version 0.116 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2520,7 +2524,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.115 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.116 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3155,11 +3159,15 @@ pub const FR: Texts = Texts {
             "0.115",
             "ferro brew bundle fait tout ce que dit un Brewfile. Un paquet qui n'est pas lié le devient, et ferro brew bundle check dit quand il ne l'est pas. pin: true garde la version présente au lieu de la mettre d'abord à jour. link: false installe un paquet à côté de ceux avec lesquels il est en conflit. Ce qui ne peut pas être fait n'arrête plus le reste du fichier. Le nettoyage garde ce dont autre chose dit avoir encore besoin. Les applications suivent aussi leur ligne : pin, require_sha, no_binaries ; celle qui est déjà là est reprise, et celle qui échoue n'arrête pas les autres. Un lien que vous avez fait vers une application n'est jamais remplacé sans que vous le demandiez, et le service d'un paquet disparu peut être arrêté.",
         ),
+        (
+            "0.116",
+            "FERRO suit la recette de toutes les applications de Homebrew que macOS 26 peut avoir sur Apple silicon, sauf trois que leurs auteurs gardent derrière un formulaire, et sait toutes les retirer. Un service dont le paquet choisit lui-même le nom peut être arrêté, et continue sous son nouveau nom après une mise à jour. Ce qui vient d'autres sources est lu comme le lit Homebrew dans davantage de cas : les parties d'une version, les listes qui s'allongent, les fichiers cachés, les motifs qui ne trouvent rien. ferro brew services connaît les autres noms de ses commandes, comme unload ou reload, et stop --all laisse les services lancés par root.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.115.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.116.",
     },
     faq_list: [
         (
@@ -3305,7 +3313,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.115 · ",
+        "Versión 0.116 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4232,7 +4240,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.115: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.116: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4864,11 +4872,15 @@ pub const ES: Texts = Texts {
             "0.115",
             "ferro brew bundle hace todo lo que dice un Brewfile. Un paquete que no está enlazado se enlaza, y ferro brew bundle check dice cuándo no lo está. pin: true conserva la versión presente en lugar de actualizarla primero. link: false instala un paquete junto a aquellos con los que está en conflicto. Lo que no se puede hacer ya no detiene el resto del archivo. La limpieza conserva lo que otra cosa dice que aún necesita. Las aplicaciones también siguen su línea: pin, require_sha, no_binaries; la que ya está se adopta, y la que falla no detiene a las demás. Un enlace que usted hizo hacia una aplicación nunca se reemplaza sin que lo pida, y el servicio de un paquete desaparecido se puede detener.",
         ),
+        (
+            "0.116",
+            "FERRO sigue la receta de todas las aplicaciones de Homebrew que macOS 26 puede tener en Apple silicon, salvo tres que sus autores guardan detrás de un formulario, y sabe quitarlas todas. Un servicio cuyo paquete elige su propio nombre se puede detener, y sigue con su nuevo nombre después de una actualización. Lo que viene de otras fuentes se lee como lo lee Homebrew en más casos: las partes de una versión, las listas que crecen, los archivos ocultos, los patrones que no encuentran nada. ferro brew services conoce los otros nombres de sus comandos, como unload o reload, y stop --all deja los servicios iniciados por root.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.115.",
+        lead: "Respuestas breves, fieles a FERRO 0.116.",
     },
     faq_list: [
         (
