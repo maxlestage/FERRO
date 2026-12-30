@@ -469,6 +469,14 @@ impl Ferro {
         }
     }
 
+    /// Keeps under the name `now` too what is kept of an application whose name was `former`.
+    pub(crate) fn cask_keep_as(&self, former: &str, now: &str, version: &str) {
+        if let Some(mut kept) = self.brew_kept::<CaskEntry>(former, version) {
+            now.clone_into(&mut kept.entry.token);
+            self.brew_write(kept);
+        }
+    }
+
     /// Keeps here too what another environment has of this version, about to be put in place.
     pub(crate) fn brew_keep_other<T: Described>(&self, name: &str, version: &str) {
         if let Some(entry) = self.brew_kept::<T>(name, version) {

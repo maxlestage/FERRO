@@ -2127,7 +2127,7 @@ impl Ferro {
         let packages = self.brew_removal(names, force)?;
         let index = self.brew_known()?;
         for (i, package) in packages.iter().enumerate() {
-            let removed = self.brew_remove(&place, package, index.as_ref(), None);
+            let removed = self.brew_remove(&place, package, index.as_ref(), &Undoes::default());
             if let Err(error) = removed {
                 let done = packages[..i].iter();
                 let done = done.map(|p| format!("{} {}", p.keg.name, p.keg.version));
@@ -2206,9 +2206,10 @@ impl Ferro {
         place: &Place,
         package: &Installed,
         index: Option<&Index>,
-        undoes: Option<&Vec<i64>>,
+        undoes: &Undoes,
     ) -> Result<(), Error> {
         let keg = &package.keg;
+        let undone = undoes.packages.get(&keg.name);
         // For it to come back.
         if let Some(index) = index.filter(|_| plan::is_published(package)) {
             self.brew_keep_here(index, package);
@@ -2226,14 +2227,15 @@ impl Ferro {
                 tracing::warn!("{}: {error}", keg.name);
             }
         }
-        let before = Before::of(&place.prefix, &keg.name).undoing(undoes.is_some());
+        let before = Before::of(&place.prefix, &keg.name).undoing(undone.is_some());
+        let before = before.whole(undoes.whole);
         let id = self.brew_begin("brew-uninstall", (&keg.name, &keg.version), &before)?;
         if let Err(error) = pour::remove(&place.prefix, &keg.name) {
             let failed = TransactionStatus::Failed;
             self.db.finish(id, failed, Some(&error.to_string()))?;
             return Err(error.into());
         }
-        self.brew_done(id, None, undoes)?;
+        self.brew_done(id, None, undone)?;
         self.brew_look_again(&place.prefix, &keg.name);
         self.brew_forget(&keg.name);
         self.brew_unkeep::<BrewFormula>(&keg.name);
@@ -2353,13 +2355,15 @@ impl Ferro {
             let by = left.iter().find(|stays: &&Left| needs(&stays.name, name));
             let reason = match by {
                 Some(by) => format!("{} needs it, and stays", by.name),
-                None => match self.brew_remove(&place, &package, index.as_ref(), None) {
-                    Ok(()) => {
-                        removed.push(package);
-                        continue;
+                None => {
+                    match self.brew_remove(&place, &package, index.as_ref(), &Undoes::default()) {
+                        Ok(()) => {
+                            removed.push(package);
+                            continue;
+                        }
+                        Err(error) => error.to_string(),
                     }
-                    Err(error) => error.to_string(),
-                },
+                }
             };
             left.push(Left {
                 name: name.clone(),

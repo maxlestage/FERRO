@@ -318,6 +318,23 @@ pub(crate) fn wanted_languages(
     }
 }
 
+/// Says what there is to know of these when the operation fails further on: what is left to do
+/// by hand is not lost with those that did not come.
+fn tell(done: &[CaskDone]) {
+    for cask in done {
+        for note in &cask.notes {
+            tracing::warn!("{}: {note}", cask.name);
+        }
+        if !cask.remaining.is_empty() {
+            tracing::warn!(
+                "{} is not finished. To type yourself, as the administrator:\n    {}",
+                cask.name,
+                cask.remaining.join("\n    ")
+            );
+        }
+    }
+}
+
 /// The applications that an installed one needs.
 fn needed_by(index: Option<&Index>, cask: &Cask) -> Result<Vec<String>, Error> {
     // The catalog says nothing of what another one of this name needs.
@@ -1639,19 +1656,7 @@ impl Ferro {
         for (name, error) in &failed {
             tracing::warn!("{name}: {error}");
         }
-        // What is left to do by hand is not lost with those that did not come.
-        for cask in &done {
-            for note in &cask.notes {
-                tracing::warn!("{}: {note}", cask.name);
-            }
-            if !cask.remaining.is_empty() {
-                tracing::warn!(
-                    "{} is not finished. To type yourself, as the administrator:\n    {}",
-                    cask.name,
-                    cask.remaining.join("\n    ")
-                );
-            }
-        }
+        tell(&done);
         Err(error)
     }
 
@@ -1757,6 +1762,10 @@ impl Ferro {
         };
         self.db.finish(id, status, Some(&detail))?;
         renamed?;
+        // For the version it had to come back, once it is upgraded.
+        if let Some(version) = version {
+            self.cask_keep_as(former, now, version);
+        }
         self.cask_forget(former);
         self.brew_unkeep::<CaskEntry>(former);
         Ok(())
@@ -1978,10 +1987,6 @@ impl Ferro {
             let index = self.brew_known()?;
             let going = |token: &str| casks.iter().any(|c| c.token == token);
             for other in self.cask_list()? {
-                // The catalog says nothing of what another one of this name needs.
-                if !other.is_published() {
-                    continue;
-                }
                 let needs = needed_by(index.as_ref(), &other)?;
                 let needed = casks.iter().find(|cask| needs.contains(&cask.token));
                 if let Some(cask) = needed.filter(|_| !going(&other.token)) {
@@ -2092,10 +2097,9 @@ impl Ferro {
                 continue;
             }
             // What removes the others can change it too.
-            let result = runs(cask).map_err(Error::from).and_then(|runs| {
-                let undone = undoes.applications.get(&cask.token);
-                self.cask_remove(index.as_ref(), &ground, cask, runs, undone)
-            });
+            let result = runs(cask)
+                .map_err(Error::from)
+                .and_then(|runs| self.cask_remove(index.as_ref(), &ground, cask, runs, undoes));
             match result {
                 Ok(removed) => done.push(removed),
                 Err(error) => {
@@ -2115,15 +2119,16 @@ impl Ferro {
         ground: &Ground,
         cask: &Cask,
         runs: Vec<String>,
-        undone: Option<&Vec<i64>>,
+        undoes: &Undoes,
     ) -> Result<CaskDone, Error> {
+        let undone = undoes.applications.get(&cask.token);
         let version = cask.version.clone().unwrap_or_default();
         // For it to come back.
         if let Some(index) = index.filter(|_| cask.is_published()) {
             self.cask_keep_here(index, cask);
         }
         let before = Before::of_application(&ground.prefix, &cask.token);
-        let before = before.undoing(undone.is_some());
+        let before = before.undoing(undone.is_some()).whole(undoes.whole);
         let id = self.brew_begin("brew-uninstall", (&cask.token, &version), &before)?;
         let removed = match caskroom::uninstall(&ground.context(), cask) {
             Ok(removed) => removed,

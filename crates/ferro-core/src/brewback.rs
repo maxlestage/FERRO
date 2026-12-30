@@ -360,6 +360,11 @@ impl Todo {
 }
 
 impl BrewBack {
+    #[cfg(test)]
+    pub(crate) fn undoes(&self) -> &Undoes {
+        &self.todo.undoes
+    }
+
     /// Whether no package changes.
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
@@ -407,6 +412,37 @@ pub struct BrewBackDone {
     pub notes: Vec<(String, String)>,
     /// Those that stayed in the end: something changed meanwhile.
     pub left: Vec<BackLeft>,
+    /// What to tell if it stops there.
+    #[serde(skip)]
+    went: Vec<String>,
+}
+
+impl BrewBackDone {
+    /// Notes what was done of applications. Of several that go, some can fail.
+    fn casks(&mut self, result: Result<Vec<CaskDone>, Error>, how: &str) -> Result<(), Error> {
+        let (done, result) = match result {
+            Ok(done) => (done, Ok(())),
+            Err(Error::CasksPartly { done, failed, what }) => {
+                let error = Error::CasksPartly {
+                    done: Vec::new(),
+                    failed,
+                    what,
+                };
+                (done, Err(error))
+            }
+            Err(error) => (Vec::new(), Err(error)),
+        };
+        for cask in done {
+            self.went
+                .push(format!("{} {}{how}", cask.name, cask.version));
+            let left = cask.remaining.into_iter();
+            let left = left.map(|command| format!("to type yourself: {command}"));
+            let notes = cask.notes.into_iter().chain(left);
+            self.notes
+                .extend(notes.map(|note| (cask.name.clone(), note)));
+        }
+        result
+    }
 }
 
 /// Which operations are undone.
@@ -1019,6 +1055,11 @@ impl Ferro {
             }
         }
         loop {
+            // Brought for one that does not come after all: another one can need it too.
+            todo.more.retain(|(_, by)| ways.contains_key(by));
+            let brought =
+                |step: &Step| todo.more.iter().any(|(name, _)| *name == step.formula.name);
+            more.steps.retain(brought);
             let then = states(&place.prefix, &here, &ways, &going, &more);
             let moves = moves(&place.prefix, &ways);
             let gives = Gives {
@@ -1045,6 +1086,11 @@ impl Ferro {
                     Some((name.clone(), lacks.name.clone()))
                 });
                 let Some((name, need)) = lacking else { break };
+                // What is brought is brought for one of them.
+                let name = match todo.more.iter().find(|(brought, _)| *brought == name) {
+                    Some((_, by)) => by.clone(),
+                    None => name,
+                };
                 let found = index
                     .as_ref()
                     .ok_or_else(|| "Homebrew's catalog is not here".to_owned());
@@ -1057,11 +1103,10 @@ impl Ferro {
                             step.on_request =
                                 wanted.is_some_and(|w| w.as_ref().is_some_and(|w| w.explicit));
                             let known = |s: &Step| s.formula.name == step.formula.name;
-                            if !more.steps.iter().any(known) {
-                                back.warnings.push(format!(
-                                    "{name} needs {}, which is not here: {} comes with it",
-                                    step.formula.name, step.formula.version
-                                ));
+                            // One that comes back does at its own version.
+                            let known = more.steps.iter().any(known)
+                                || ways.contains_key(&step.formula.name);
+                            if !known {
                                 todo.more.push((step.formula.name.clone(), name.clone()));
                                 more.steps.push(step);
                             }
@@ -1081,11 +1126,12 @@ impl Ferro {
             ways.remove(&name);
             going.retain(|gone| *gone != name);
         }
-        // Brought for one that does not come after all.
-        todo.more.retain(|(_, by)| ways.contains_key(by));
-        more.steps
-            .retain(|step| todo.more.iter().any(|(name, _)| *name == step.formula.name));
         for (name, by) in &todo.more {
+            let step = more.steps.iter().find(|step| step.formula.name == *name);
+            let version = step.map_or("", |step| &step.formula.version);
+            back.warnings.push(format!(
+                "{by} needs {name}, which is not here: {version} comes with it"
+            ));
             if let Some(id) = todo.undoes.packages.get(by).and_then(|ids| ids.last()) {
                 todo.undoes.parts.insert(name.clone(), *id);
             }
@@ -1886,8 +1932,17 @@ impl Ferro {
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
-        // What stopped it is what there is to know.
-        changed.and(held).map(|()| did)
+        // What stopped it is what there is to know, and what was done by then.
+        changed.and(held).map_err(|error| {
+            for (name, note) in &did.notes {
+                tracing::warn!("{name}: {note}");
+            }
+            match error {
+                Error::Stopped { .. } => error,
+                error => partly(std::mem::take(&mut did.went), "as before", error),
+            }
+        })?;
+        Ok(did)
     }
 
     /// Closes the operations whose packages were as before without any change.
@@ -1919,9 +1974,8 @@ impl Ferro {
     ) -> Result<(), Error> {
         let prefix = &place.prefix;
         let of = todo.switches.len() + todo.pours.steps.len();
-        let mut done: Vec<String> = Vec::new();
         for name in &todo.switches {
-            self.go_on(done.len(), of)?;
+            self.go_on(did.went.len(), of)?;
             let (Some(here), Some(Some(wanted))) =
                 (prefix.installed(name), todo.wanted.packages.get(name))
             else {
@@ -1940,7 +1994,7 @@ impl Ferro {
             if let Err(error) = switched {
                 let failed = TransactionStatus::Failed;
                 self.db.finish(id, failed, Some(&error.to_string()))?;
-                return Err(partly(done, "as before", error.into()));
+                return Err(error.into());
             }
             // Before the history says that it is undone. What another one has the place of
             // comes at the end.
@@ -1952,14 +2006,15 @@ impl Ferro {
             let from = format!("from {}", here.keg.version);
             self.brew_done(id, Some(&from), undone)?;
             self.brew_look_again(prefix, name);
-            done.push(format!("{name} {}", wanted.version));
+            did.went.push(format!("{name} {}", wanted.version));
         }
         let mut put = Vec::new();
         let staged = (staged, false);
         let result =
             self.brew_put_all(place, &todo.pours, staged, &todo.undoes, &mut put, progress);
         for package in put {
-            done.push(format!("{} {}", package.name, package.version));
+            did.went
+                .push(format!("{} {}", package.name, package.version));
             let notes = package.notes.into_iter();
             did.notes
                 .extend(notes.map(|note| (package.name.clone(), note)));
@@ -1979,8 +2034,7 @@ impl Ferro {
                 done: todo.switches.len() + put,
                 of,
             }),
-            Err(error) => Err(partly(done, "as before", error)),
-            Ok(()) => Ok(()),
+            result => result,
         }
     }
 
@@ -2003,10 +2057,10 @@ impl Ferro {
         }
         let after = todo.gone.iter().filter(|gone| !first.contains(gone));
         let after: Vec<String> = after.cloned().collect();
-        let mut done = Vec::new();
+        let how = (false, false);
         if !first.is_empty() {
-            let how = (false, false);
-            done = self.cask_uninstall_with(&first, how, &usual, &todo.undoes)?;
+            let gone = self.cask_uninstall_with(&first, how, &usual, &todo.undoes);
+            did.casks(gone, " (removed)")?;
         }
         for (step, file) in todo.applications.iter().zip(fetched) {
             let wanted = todo.wanted.applications.get(&step.cask.token);
@@ -2017,24 +2071,11 @@ impl Ferro {
             };
             let files = vec![file];
             let put = self.cask_install_with(&plan, &options, files, &todo.undoes, progress);
-            done.extend(put.map_err(|error| {
-                let before = done
-                    .iter()
-                    .map(|d: &CaskDone| format!("{} {}", d.name, d.version));
-                partly(before.collect(), "as before", error)
-            })?);
+            did.casks(put, "")?;
         }
         if !after.is_empty() {
-            let how = (false, false);
-            let gone = self.cask_uninstall_with(&after, how, &usual, &todo.undoes)?;
-            done.extend(gone);
-        }
-        for cask in done {
-            let left = cask.remaining.into_iter();
-            let left = left.map(|command| format!("to type yourself: {command}"));
-            let notes = cask.notes.into_iter().chain(left);
-            did.notes
-                .extend(notes.map(|note| (cask.name.clone(), note)));
+            let gone = self.cask_uninstall_with(&after, how, &usual, &todo.undoes);
+            did.casks(gone, " (removed)")?;
         }
         Ok(())
     }
@@ -2085,14 +2126,11 @@ impl Ferro {
             going.retain(|(gone, _)| *gone != name);
         }
         let index = self.brew_known().ok().flatten();
-        let mut done = Vec::new();
-        for (name, here) in &going {
-            self.go_on(done.len(), going.len())?;
-            let undoes = todo.undoes.packages.get(name);
-            if let Err(error) = self.brew_remove(place, here, index.as_ref(), undoes) {
-                return Err(partly(done, "removed", error));
-            }
-            done.push(format!("{name} {}", here.keg.version));
+        for (done, (name, here)) in going.iter().enumerate() {
+            self.go_on(done, going.len())?;
+            self.brew_remove(place, here, index.as_ref(), &todo.undoes)?;
+            did.went
+                .push(format!("{name} {} (removed)", here.keg.version));
         }
         Ok(())
     }
