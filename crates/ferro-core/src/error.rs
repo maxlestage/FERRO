@@ -337,6 +337,11 @@ pub enum Error {
         name: String,
         version: String,
     },
+    #[error(
+        "{name} needs {}, which is not installed any more: `ferro install {}` first",
+        .needs.join(", "), .needs.join(" ")
+    )]
+    NeedsGone { name: String, needs: Vec<String> },
     #[error("{name} changed since operation #{id} ({now}): undo the later operations first")]
     ChangedSince { id: i64, name: String, now: String },
     #[error(

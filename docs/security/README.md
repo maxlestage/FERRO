@@ -478,7 +478,8 @@ keys it tells is not recorded in `ferro history`.
   downloads, from the same server: it cannot verify a Sigstore signature in a shell.
   Once FERRO is installed, `ferro self update` verifies the signature of every next
   binary. The script itself is trusted as the HTTPS server it comes from.
-  Run again where FERRO is already, it keeps the one it replaces as `ferro.previous`, and puts no
+  Run again where FERRO is already, it keeps the one it replaces as `ferro.previous` (the same
+  version again leaves it as it is), and puts no
   older one in its place unless `FERRO_OLDER=1` says so.
 
 - **Watching.** `ferro watch` tells a change once it happened, it does not prevent

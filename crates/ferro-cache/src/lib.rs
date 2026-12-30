@@ -79,8 +79,14 @@ impl ArtifactCache {
         }
         // Copied under another name first: a cache entry is always a whole file.
         let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
-        fs::copy(file, &temporary).map_err(|e| error(&temporary, e))?;
-        fs::rename(&temporary, &path).map_err(|e| error(&path, e))?;
+        let copied = fs::copy(file, &temporary).map_err(|e| error(&temporary, e));
+        let copied =
+            copied.and_then(|_| fs::rename(&temporary, &path).map_err(|e| error(&path, e)));
+        if copied.is_err() {
+            // The disk may be full: what came of it only takes room.
+            let _ = fs::remove_file(&temporary);
+        }
+        copied?;
         touch(&path);
         Ok(path)
     }
@@ -220,6 +226,8 @@ fn last_use(path: &Path) -> std::time::SystemTime {
         .unwrap_or(std::time::UNIX_EPOCH)
 }
 
+#[cfg(test)]
+mod full;
 #[cfg(test)]
 mod tests {
     use ferro_testkit::{TempDir, sha256};

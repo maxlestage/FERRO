@@ -31,13 +31,21 @@ case "$(uname -m)" in
     arm64 | aarch64) arch=aarch64 ;;
     *) fail "FERRO runs on x86_64 and ARM64, not on $(uname -m)" ;;
 esac
+# A terminal that Rosetta translates says that this Mac has an Intel processor.
+if [ "$os" = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    arch=aarch64
+fi
 archive="ferro-$os-$arch.tar.gz"
 
 if command -v curl >/dev/null 2>&1; then
     # HTTPS only (file:// for a copy of the binaries on this machine).
     fetch() { curl -fsSL --proto '=https,file' --tlsv1.2 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then
-    fetch() { wget -q --https-only -O "$2" "$1"; }
+    # Nothing there leads elsewhere, and a redirection could leave HTTPS. BusyBox has no
+    # option for it.
+    stay=""
+    if wget --help 2>&1 | grep -q max-redirect; then stay="--max-redirect=0"; fi
+    fetch() { wget -q $stay -O "$2" "$1"; }
 else
     fail "curl or wget is needed to download FERRO"
 fi
@@ -50,7 +58,7 @@ else
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; rm -f "$home/bin/ferro.new" "$home/bin/ferro.kept"' EXIT
 
 say "Downloading FERRO for $os $arch..."
 # The archive and its SHA-256 from the same place: the first one that answers.
@@ -76,12 +84,17 @@ actual=$(digest "$work/$archive")
 [ -n "$expected" ] && [ "$expected" = "$actual" ] ||
     fail "the download does not have the expected SHA-256 (expected $expected, got $actual): nothing was installed"
 
-tar -xzf "$work/$archive" -C "$work"
+# -o: it belongs to who installs it, also to root, not to who made the archive.
+tar -xzof "$work/$archive" -C "$work"
 [ -f "$work/ferro" ] || fail "the archive does not hold the ferro binary"
 chmod 755 "$work/ferro"
-said=$("$work/ferro" version 2>/dev/null) || fail "the downloaded binary does not run on this machine"
+mkdir -p "$home/bin"
+# Tried where it goes: programs may be forbidden in the temporary directory.
+mv -f "$work/ferro" "$home/bin/ferro.new"
+said=$("$home/bin/ferro.new" version 2>/dev/null) || fail "the downloaded binary does not run on this machine"
 
 # A mirror can be late: an older FERRO may not read what a newer one recorded.
+here=""
 if [ -x "$home/bin/ferro" ] && here=$("$home/bin/ferro" version 2>/dev/null); then
     if [ "${FERRO_OLDER:-}" != 1 ] && printf '%s\n%s\n' "$here" "$said" | awk '
         { split($2, part, "."); for (i = 1; i <= 3; i++) of[NR, i] = part[i] + 0 }
@@ -93,14 +106,13 @@ if [ -x "$home/bin/ferro" ] && here=$("$home/bin/ferro" version 2>/dev/null); th
     fi
 fi
 
-mkdir -p "$home/bin"
-# Moved into place in one step: a running ferro is never half replaced.
-mv -f "$work/ferro" "$home/bin/ferro.new"
-if [ -f "$home/bin/ferro" ]; then
-    # As `ferro self update` does: the one before is one name away.
-    rm -f "$home/bin/ferro.previous"
-    cp -p "$home/bin/ferro" "$home/bin/ferro.previous"
+if [ -f "$home/bin/ferro" ] && [ "$here" != "$said" ]; then
+    # As `ferro self update` does: the one before is one name away. The same one again does
+    # not take its place.
+    cp -p "$home/bin/ferro" "$home/bin/ferro.kept"
+    mv -f "$home/bin/ferro.kept" "$home/bin/ferro.previous"
 fi
+# Moved into place in one step: a running ferro is never half replaced.
 mv -f "$home/bin/ferro.new" "$home/bin/ferro"
 if [ -f "$work/LICENSE" ]; then
     cp "$work/LICENSE" "$home/LICENSE"

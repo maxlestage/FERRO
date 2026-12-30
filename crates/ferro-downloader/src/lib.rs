@@ -20,6 +20,8 @@ use reqwest::header::{
     CONTENT_TYPE, ETAG, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, RANGE,
 };
 
+#[cfg(test)]
+mod forms;
 mod mirror;
 mod reason;
 mod small;
@@ -575,7 +577,8 @@ impl Downloader {
     }
 
     /// Downloads `url` to `destination`. `progress` is called with the bytes received
-    /// so far and the total size when the server tells it.
+    /// so far and the total size when the server tells it. It continues what it receives when it
+    /// is cut, and not what another run left: see [`known`](Self::known).
     pub fn download(
         &self,
         url: &str,
@@ -626,9 +629,9 @@ impl Downloader {
     ) -> Result<Answer, DownloadError> {
         check_url(url)?;
         let part = part_path(destination);
-        if *ask != Ask::default() && !ask.resume {
+        if !ask.resume {
             // What was received of another document, or of another form of this one,
-            // cannot be continued.
+            // cannot be continued: nothing would tell.
             let _ = fs::remove_file(&part);
         }
         if let Some(parent) = destination.parent() {
@@ -767,15 +770,30 @@ impl Downloader {
             from: response.url().to_string(),
             disposition: header(CONTENT_DISPOSITION),
         };
-        // A weak one says that two forms are alike, not that they are the same bytes.
-        form.set(said.etag.clone().filter(|etag| !etag.starts_with("W/")));
-        let starts = header(CONTENT_RANGE).and_then(|range| {
-            let range = range.strip_prefix("bytes ")?.split('-').next()?;
-            range.trim().parse::<u64>().ok()
+        // A weak one says that two forms are alike, not that they are the same bytes. What a
+        // server in trouble answers is not the file.
+        let here = said.etag.clone().filter(|etag| !etag.starts_with("W/"));
+        let known = form.take();
+        let other = status == StatusCode::PARTIAL_CONTENT
+            && known.is_some()
+            && here.is_some()
+            && known != here;
+        form.set(match status {
+            _ if other => None,
+            StatusCode::OK => here,
+            StatusCode::PARTIAL_CONTENT => here.or(known),
+            _ => known,
         });
+        // `bytes 5-9/20`.
+        let range = header(CONTENT_RANGE);
+        let range = range
+            .as_deref()
+            .and_then(|range| range.strip_prefix("bytes "));
+        let starts = range.and_then(|range| range.split('-').next()?.trim().parse::<u64>().ok());
+        let whole = range.and_then(|range| range.split('/').nth(1)?.trim().parse::<u64>().ok());
         let (mut received, mut file) = match status {
-            // Another part than the one that is missing.
-            StatusCode::PARTIAL_CONTENT if starts.is_some_and(|start| start != have) => {
+            // Another part than the one that is missing, or that of another form of the file.
+            StatusCode::PARTIAL_CONTENT if other || starts.is_some_and(|start| start != have) => {
                 let _ = fs::remove_file(part);
                 return Err(Failure::Retry(DownloadError::Status {
                     url: url.to_owned(),
@@ -809,6 +827,11 @@ impl Downloader {
             _ => return Err(refused(url, status)),
         };
         let total = response.content_length().map(|length| received + length);
+        // It can be one part of what is missing.
+        let total = match status {
+            StatusCode::PARTIAL_CONTENT => whole.or(total),
+            _ => total,
+        };
         let within = |bytes: u64| match ask.limit {
             Some(limit) if bytes > limit as u64 => Err(Failure::Fatal(DownloadError::TooLarge {
                 url: url.to_owned(),
@@ -1162,11 +1185,13 @@ mod tests {
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(server.ranges("/big"), ["bytes=300000-"]);
 
-        // A later run continues a `.part` file left by an earlier one.
+        // A later run continues a `.part` file left by an earlier one, when what is to come
+        // is known.
         let later = dir.path().join("later");
         fs::write(part_path(&later), &body()[..1000]).unwrap();
+        let digest = Sha256Hex::parse(&sha256(&body())).unwrap();
         let done = downloader(0)
-            .download(&url, &later, &mut |_, _| {})
+            .known(&url, &digest, &later, &mut |_, _| {})
             .unwrap();
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(
@@ -1207,8 +1232,9 @@ mod tests {
         assert_eq!(fs::read(&part).unwrap(), body()[..300_000]);
         // The next one asks for the rest only.
         server.release("/tool.tar.gz");
+        let digest = Sha256Hex::parse(&sha256(&body())).unwrap();
         let done = downloader(0)
-            .download(&url, &destination, &mut |_, _| {})
+            .known(&url, &digest, &destination, &mut |_, _| {})
             .unwrap();
         assert_eq!(done.sha256.as_str(), sha256(&body()));
         assert_eq!(server.ranges("/tool.tar.gz"), ["bytes=300000-"]);

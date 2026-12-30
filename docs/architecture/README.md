@@ -297,7 +297,7 @@ a network, a lock on a disk of the machine), and refused otherwise.
 │                         says which one is used
 ├── packages/<name>/<version>/
 ├── cache/                verified artifacts, by SHA-256
-├── downloads/            downloads in progress (*.part resume)
+├── downloads/            downloads in progress (a *.part resumes when its SHA-256 is known)
 ├── db/ferro.sqlite       the local state
 ├── snapshots/<name>.toml what `ferro snapshot create` wrote down (Homebrew's packages at the end, in
 │                         lines that begin with `#|`: comments for a FERRO that does not know them)

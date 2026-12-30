@@ -1697,7 +1697,7 @@ downloaded again from its address, and is verified as always. When a policy or
 install again are verified before anything is undone; otherwise, only those that were fetched
 before are, so that a rollback works without a network. It is refused, with the reason, when
 the package changed since the operation (undo the later operations
-first), when the package is pinned at another version, when another package needs
+first), when what the package needs is not installed any more (it says what to install first), when the package is pinned at another version, when another package needs
 the one it would remove, and for operations recorded by FERRO 0.3 or older, which
 did not keep what they changed. Only what FERRO manages is restored.
 
@@ -2193,6 +2193,8 @@ show the packages in quarantine. It is a guard, not a prison: a copy of the prog
 run by its full path, or given its permission back by the user, still runs.
 `restore` puts the commands and permissions back and says if the files still differ;
 installing the package again replaces its files and ends the quarantine.
+`ferro doctor` and `ferro verify` say when one can still be run all the same, stopped halfway or given
+back by hand: `ferro quarantine tool` again ends what was begun.
 
 ## `ferro watch [package]... [--interval 5] [--once] [--quarantine]`
 

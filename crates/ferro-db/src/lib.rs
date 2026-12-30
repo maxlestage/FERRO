@@ -456,7 +456,7 @@ impl Database {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
         // macOS: the disk itself is asked, not only the system. Here only, it is slow: the
         // rest is history and settings.
-        run(self, "PRAGMA fullfsync = 1; SAVEPOINT together")?;
+        run(self, "PRAGMA fullfsync = 1")?;
         let result = self.within(work);
         run(self, "PRAGMA fullfsync = 0")?;
         result
@@ -467,10 +467,22 @@ impl Database {
         work: impl FnOnce(&mut Database) -> Result<T, E>,
     ) -> Result<T, E> {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
+        // Another ferro may be writing: one that reads first and writes next would be refused
+        // at once, instead of waiting.
+        let alone = self.connection.is_autocommit();
+        run(
+            self,
+            match alone {
+                true => "BEGIN IMMEDIATE",
+                false => "SAVEPOINT together",
+            },
+        )?;
         let result = work(self);
-        let end = match &result {
-            Ok(_) => "RELEASE together",
-            Err(_) => "ROLLBACK TO together; RELEASE together",
+        let end = match (&result, alone) {
+            (Ok(_), true) => "COMMIT",
+            (Err(_), true) => "ROLLBACK",
+            (Ok(_), false) => "RELEASE together",
+            (Err(_), false) => "ROLLBACK TO together; RELEASE together",
         };
         if let Err(error) = run(self, end) {
             let _ = run(self, "ROLLBACK");
@@ -1099,7 +1111,6 @@ impl Database {
         before: &str,
     ) -> Result<i64, DbError> {
         let run = |db: &Database, sql| db.connection.execute_batch(sql).map_err(DbError::from);
-        run(self, "SAVEPOINT together")?;
         self.within(|db| {
             run(db, BEFORE)?;
             let id = db.begin(action, package, version)?;
@@ -1404,6 +1415,8 @@ impl Database {
     }
 }
 
+#[cfg(test)]
+mod turns;
 #[cfg(test)]
 mod tests {
     use super::*;

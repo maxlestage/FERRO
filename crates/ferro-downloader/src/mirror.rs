@@ -217,7 +217,11 @@ impl Downloader {
         destination: &Path,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Downloaded, DownloadError> {
-        self.ask_known(url, digest, &Ask::default(), destination, progress)?
+        let ask = Ask {
+            resume: true,
+            ..Ask::default()
+        };
+        self.ask_known(url, digest, &ask, destination, progress)?
             .file(url)
     }
 

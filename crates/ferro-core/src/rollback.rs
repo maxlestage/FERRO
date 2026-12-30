@@ -13,6 +13,8 @@
 //! The artifacts come from the cache when they are still there, from their address
 //! otherwise, and are verified as always. Only what FERRO manages is restored.
 
+use std::collections::BTreeSet;
+
 use ferro_cache::ArtifactCache;
 use ferro_config::Attestations;
 use ferro_installer::{Installer, Request};
@@ -303,8 +305,11 @@ impl Ferro {
     ) -> Result<Vec<Option<InstalledPackage>>, Error> {
         let plans = self.plan_rollback_batch(of)?;
         // All of them before anything changes, as for an installation.
+        let mut back = BTreeSet::new();
         for rollback in &plans {
             self.attest_again(rollback)?;
+            self.has_its_needs(rollback, &back)?;
+            back.insert(rollback.target.package.as_str());
         }
         let mut done = Vec::new();
         for planned in &plans {
@@ -315,6 +320,29 @@ impl Ferro {
             done.push(self.rollback(&rollback, progress)?);
         }
         Ok(done)
+    }
+
+    /// Refuses to put back a package without what it needs, which went since: `back` comes back
+    /// before it.
+    fn has_its_needs(&self, rollback: &Rollback, back: &BTreeSet<&str>) -> Result<(), Error> {
+        let RollbackAction::Restore { formula, .. } = &rollback.action else {
+            return Ok(());
+        };
+        let mut needs = Vec::new();
+        for need in &formula.dependencies.packages {
+            let name = ferro_model::Dependency::parse(need)
+                .map_or_else(|_| need.clone(), |need| need.name.as_str().to_owned());
+            if !back.contains(name.as_str()) && self.db.installed(&name)?.is_none() {
+                needs.push(name);
+            }
+        }
+        match needs.is_empty() {
+            true => Ok(()),
+            false => Err(Error::NeedsGone {
+                name: rollback.target.package.clone(),
+                needs,
+            }),
+        }
     }
 
     /// The verified build attestation of what a rollback installs, if it installs something:
@@ -344,6 +372,7 @@ impl Ferro {
         if self.plan_rollback(Some(id))?.action != rollback.action {
             return Err(Error::Outdated(rollback.target.package.clone()));
         }
+        self.has_its_needs(rollback, &BTreeSet::new())?;
         let attestation = self.attest_again(rollback)?;
         match &rollback.action {
             RollbackAction::Remove { name, .. } => {

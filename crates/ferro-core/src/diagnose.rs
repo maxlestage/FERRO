@@ -166,19 +166,29 @@ impl Ferro {
                 let package = self.db.installed(&q.name).ok().flatten();
                 package.is_none_or(|package| self.withdrawal_of(&package).is_none())
             });
+            let (mut held, mut loose) = (Vec::new(), Vec::new());
+            for q in &quarantined {
+                let (links, files) = self.still_runs(q);
+                match links.is_empty() && files.is_empty() {
+                    true => held.push(format!("{} ({})", q.name, q.reason)),
+                    false => loose.push(format!(
+                        "{} ({}; `ferro quarantine {}` ends what was begun)",
+                        q.name, q.reason, q.name
+                    )),
+                }
+            }
+            let mut said = Vec::new();
+            if !loose.is_empty() {
+                said.push(format!(
+                    "in quarantine, and can still be run: {}",
+                    loose.join(", ")
+                ));
+            }
+            if !held.is_empty() {
+                said.push(format!("kept from running: {}", held.join(", ")));
+            }
             checks.push(
-                Check::new(
-                    "quarantine",
-                    Status::Warning,
-                    format!(
-                        "kept from running: {}",
-                        quarantined
-                            .iter()
-                            .map(|q| format!("{} ({})", q.name, q.reason))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                )
+                Check::new("quarantine", Status::Warning, said.join("; "))
                 // One that was withdrawn is not installed again.
                 .advising(match again {
                     true => "`ferro quarantine inspect <package>`, then `ferro install --force <package>` or `ferro quarantine restore <package>`",

@@ -921,12 +921,17 @@ impl<'a> Installer<'a> {
         // Read once more from the disk: what is installed is what was verified.
         verify_file(&file, digest)?;
         if let Some(cache) = &self.cache {
-            let path = cache.store(&file, digest)?;
-            let _ = fs::remove_file(&file);
-            return Ok(Artifact {
-                path,
-                temporary: false,
-            });
+            match cache.store(&file, digest) {
+                Ok(path) => {
+                    let _ = fs::remove_file(&file);
+                    return Ok(Artifact {
+                        path,
+                        temporary: false,
+                    });
+                }
+                // It is there, and verified: it is only not kept for the next time.
+                Err(error) => tracing::warn!("{name} is not kept in the cache: {error}"),
+            }
         }
         Ok(Artifact {
             path: file,

@@ -453,7 +453,10 @@ pub fn replace_executable(new: &Path, target: &Path) -> Result<Option<PathBuf>, 
         .unwrap_or_else(|| "ferro".to_owned());
     // Copied next to the target first: a rename does not cross file systems.
     let staged = directory.join(format!(".{name}.new"));
-    std::fs::copy(new, &staged).map_err(|e| io("write", &staged, e))?;
+    std::fs::copy(new, &staged).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        io("write", &staged, e)
+    })?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
