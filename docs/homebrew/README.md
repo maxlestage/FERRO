@@ -224,8 +224,12 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
   administrator moved something, the next command cannot put it back alone: it says what is
   left, and the command to type.
 - **Not installed**, with the reason: what only instructions in Ruby could install, what
-  needs a form to be filled in, what writes elsewhere (`/etc`, `/tmp`), and a step that FERRO
-  does not know.
+  needs a form to be filled in, what writes elsewhere (`/etc`), and a step that FERRO does not
+  know. In `/tmp`, only the empty file by which a cask tells its installer to ask nothing is made.
+- **How many that is.** On 30 December 2026, on macOS 26 with Apple silicon, 7,108 of the 7,986
+  applications of Homebrew can be installed. It disabled 849 of the others itself, 26 are for
+  another system, and the vendors of 3 want a form filled in. No package is refused that Homebrew
+  would install there.
 - **Refused with what it brings.** When everything is upgraded, an application that is
   refused does not keep the others back, and the packages and applications that only it
   needs are not installed.

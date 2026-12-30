@@ -12,6 +12,7 @@ use super::artifact::{Attempt, Phase, Site, texts};
 use super::foresight::Foreseen;
 use super::run::{Call, find, system_path, word};
 use super::{Context, Rooted, Work};
+use crate::cask::is_in_tmp;
 use crate::fs::{copy_all, failed, is_real_dir, present, writable};
 use crate::steps::{self, Runner};
 use crate::{BrewError, Keg, glob};
@@ -221,7 +222,12 @@ pub(super) fn check(
             let own = [home, context.prefix.root(), appdir, &temporary, real];
             let path = runner.path(location).map_err(problem)?;
             let inside = |dir: &Path| path != dir && path.starts_with(dir);
-            if !own.iter().any(|dir| inside(dir)) {
+            let told = kind(&step) == "touch" && path.to_str().is_some_and(is_in_tmp);
+            // Everybody writes there: what another put in its place is left alone.
+            if told && path.symlink_metadata().is_ok_and(|there| !there.is_file()) {
+                return Err(problem(format!("{} is not a file", path.display())));
+            }
+            if !told && !own.iter().any(|dir| inside(dir)) {
                 return Err(problem(format!(
                     "it changes {}, which is not a place for casks",
                     path.display()

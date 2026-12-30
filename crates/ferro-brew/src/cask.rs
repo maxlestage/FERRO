@@ -1032,6 +1032,14 @@ fn is_reachable(target: &str, link: bool, system: &CaskSystem<'_>) -> bool {
         && (roots.iter().any(inside) || (names_one(target) && !target.starts_with(['/', '~', '$'])))
 }
 
+/// Whether `path` is a file right in `/tmp`, by which a cask tells its installer to ask
+/// nothing.
+pub(crate) fn is_in_tmp(path: &str) -> bool {
+    let name = below(path, "/tmp").or_else(|| below(path, "/private/tmp"));
+    let name = name.and_then(|name| name.strip_prefix('/'));
+    name.is_some_and(|name| names_one(name) && !name.contains('/')) && !climbs(path)
+}
+
 /// Whether an installation does a step on this system, as far as it is known before.
 fn applies(step: &Value, system: &CaskSystem<'_>) -> bool {
     let guards = step.get("guards").and_then(Value::as_array);
@@ -1328,7 +1336,9 @@ fn changes(
             match root {
                 Some((root, rest)) => (true, root, rest),
                 None if path.starts_with('/') => (
-                    uninstall || is_reachable(path, kind == "symlink", system),
+                    uninstall
+                        || is_reachable(path, kind == "symlink", system)
+                        || (kind == "touch" && is_in_tmp(path)),
                     "/",
                     path,
                 ),
@@ -2209,6 +2219,14 @@ mod tests {
             (
                 step(json!({":type": "touch", ":path": {":path": "/etc/x"}})),
                 "it writes in /etc/x",
+            ),
+            (
+                step(json!({":type": "touch", ":path": {":path": "/tmp/x/y"}})),
+                "it writes in /tmp/x/y",
+            ),
+            (
+                step(json!({":type": "mkdir_p", ":path": {":path": "/tmp/x"}})),
+                "it writes in /tmp/x",
             ),
             (
                 step(json!({":type": "touch", ":path": {":path": "x"}})),

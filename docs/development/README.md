@@ -128,6 +128,20 @@ image has `gh`, `node` or `git` already. The table is in the summary of the run;
 or no room for is in it too, as not tried. Left out, with the reason: what has a kernel extension, a
 driver, a VPN or a firewall, as it could cut the machine off.
 
+## What is refused of the whole catalog
+
+A test left out by default reads the whole catalogs that Homebrew publishes for macOS 26 and for Linux, and
+counts what a new machine would be refused, by reason. It installs nothing:
+
+```sh
+for system in arm64_tahoe x86_64_linux; do
+  curl -fsSO "https://formulae.brew.sh/api/internal/packages.$system.jws.json"
+done
+FERRO_BREW_CATALOGS=$PWD cargo test -p ferro-brew --test whole -- --ignored --nocapture
+```
+
+A reason that is neither the choice of Homebrew nor the system it is for is a gap to close.
+
 ## Who signs the packages of Homebrew
 
 FERRO refuses a package of Homebrew that the right workflow did not sign, so it has to know which one that

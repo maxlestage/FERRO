@@ -1435,6 +1435,31 @@ fn what_is_not_understood_or_allowed_is_refused_before() {
     assert!(stage(&world.context(), &bad, Path::new("/none")).is_err());
 }
 
+/// By a file in `/tmp`, some installers are told to ask nothing. Anybody can write there.
+#[test]
+fn a_file_in_tmp_is_made_and_nothing_else_there() {
+    let world = World::new(false);
+    let name = format!("/tmp/.ferro-test-silent-{}", std::process::id());
+    let file = Path::new(&name);
+    let step = json!({"type": "touch", "path": {"path": name}});
+    let artifacts = [
+        json!({"stage_only": true}),
+        json!({"preflight_steps": [{"steps": [step]}]}),
+    ];
+    let order = order("x", "1", &artifacts);
+    fs::create_dir(file).unwrap();
+    let refused = check(&world.context(), &order).unwrap_err().to_string();
+    fs::remove_dir(file).unwrap();
+    assert!(refused.contains("is not a file"), "{refused}");
+    std::os::unix::fs::symlink("/none", file).unwrap();
+    let refused = check(&world.context(), &order);
+    fs::remove_file(file).unwrap();
+    assert!(refused.is_err());
+    let done = world.install(&order, &bundle("1", "com.x"));
+    let made = fs::remove_file(file);
+    assert!(done.is_ok() && made.is_ok(), "{done:?}");
+}
+
 #[test]
 fn steps_are_done_with_the_paths_of_the_cask() {
     let world = World::new(false);
