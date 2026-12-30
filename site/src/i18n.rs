@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 111],
+    pub history_list: [(&'static str, &'static str); 112],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.114 · ",
+        "Version 0.115 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.114: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.115: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1435,11 +1435,15 @@ pub const EN: Texts = Texts {
             "0.114",
             "What you have is safer. Cleaning no longer removes a version compiled here from the newest sources, nor one that something else still needs. Restoring a snapshot no longer removes an application that has another name since. ferro brew link --force and --overwrite are two options, as in Homebrew: the first links what is not linked by default, the second replaces what is in the way. A file or an application that gives its place is never lost: it is moved aside, and FERRO says where. An application held at its version can be removed with --force.",
         ),
+        (
+            "0.115",
+            "ferro brew bundle does all that a Brewfile says. A package that is not linked is linked, and ferro brew bundle check says when one is not. pin: true holds the version that is there instead of upgrading it first. link: false installs a package beside those it conflicts with. What cannot be done no longer stops the rest of the file. The cleanup keeps what something else says it still needs. A link you made into an application is never replaced without being asked, and the service of a package that is gone can be stopped.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.114.",
+        lead: "Short answers, true to FERRO 0.115.",
     },
     faq_list: [
         (
@@ -1577,7 +1581,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.114 · ",
+        "Version 0.115 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2516,7 +2520,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.114 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.115 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3147,11 +3151,15 @@ pub const FR: Texts = Texts {
             "0.114",
             "Ce que vous avez est mieux protégé. Le nettoyage ne supprime plus une version compilée ici depuis les dernières sources, ni une version dont autre chose a encore besoin. Restaurer un instantané ne retire plus une application qui a changé de nom depuis. ferro brew link --force et --overwrite sont deux options, comme dans Homebrew : la première lie ce qui ne l'est pas d'office, la seconde remplace ce qui gêne. Un fichier ou une application qui cède sa place n'est jamais perdu : il est mis de côté, et FERRO dit où. Une application épinglée à sa version peut être retirée avec --force.",
         ),
+        (
+            "0.115",
+            "ferro brew bundle fait tout ce que dit un Brewfile. Un paquet qui n'est pas lié le devient, et ferro brew bundle check dit quand il ne l'est pas. pin: true garde la version présente au lieu de la mettre d'abord à jour. link: false installe un paquet à côté de ceux avec lesquels il est en conflit. Ce qui ne peut pas être fait n'arrête plus le reste du fichier. Le nettoyage garde ce dont autre chose dit avoir encore besoin. Un lien que vous avez fait vers une application n'est jamais remplacé sans que vous le demandiez, et le service d'un paquet disparu peut être arrêté.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.114.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.115.",
     },
     faq_list: [
         (
@@ -3297,7 +3305,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.114 · ",
+        "Versión 0.115 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4224,7 +4232,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.114: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.115: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4852,11 +4860,15 @@ pub const ES: Texts = Texts {
             "0.114",
             "Lo que usted tiene está mejor protegido. La limpieza ya no elimina una versión compilada aquí desde las últimas fuentes, ni una que otra cosa aún necesita. Restaurar una instantánea ya no retira una aplicación que ha cambiado de nombre desde entonces. ferro brew link --force y --overwrite son dos opciones, como en Homebrew: la primera enlaza lo que no se enlaza por defecto, la segunda reemplaza lo que estorba. Un archivo o una aplicación que cede su lugar nunca se pierde: se aparta, y FERRO dice dónde. Una aplicación fijada en su versión se puede retirar con --force.",
         ),
+        (
+            "0.115",
+            "ferro brew bundle hace todo lo que dice un Brewfile. Un paquete que no está enlazado se enlaza, y ferro brew bundle check dice cuándo no lo está. pin: true conserva la versión presente en lugar de actualizarla primero. link: false instala un paquete junto a aquellos con los que está en conflicto. Lo que no se puede hacer ya no detiene el resto del archivo. La limpieza conserva lo que otra cosa dice que aún necesita. Un enlace que usted hizo hacia una aplicación nunca se reemplaza sin que lo pida, y el servicio de un paquete desaparecido se puede detener.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.114.",
+        lead: "Respuestas breves, fieles a FERRO 0.115.",
     },
     faq_list: [
         (
