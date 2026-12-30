@@ -109,6 +109,8 @@ instead of installing a program that would not start. They are many: on a Mac wi
 silicon, 3,785 of the 8,806 packages work only in `/opt/homebrew`, or need one that does (27
 December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in its own registry too
 (`node`, `python`, `tmux`…); `git`, `wget` and `ffmpeg` are among the others.
+Homebrew is preparing packages built under a longer path, which leaves more room; FERRO puts the
+path of your prefix in these too.
 `ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
 moves the packages there, each from its own source, with the commands and the records of the
