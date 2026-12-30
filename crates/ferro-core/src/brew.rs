@@ -2828,7 +2828,11 @@ impl Bottles<'_> {
                 .join()
                 .unwrap_or_else(|_| Found::Unreached("it stopped".to_owned()));
             let archive = archive?;
-            match self.proofs.settle(&bottle, &found, usual) {
+            let settled = self.proofs.settle(&bottle, &found, usual).and_then(|()| {
+                let proofs = &self.proofs;
+                proofs.settle_with_its_tap(&bottle, &found, self.downloader)
+            });
+            match settled {
                 Ok(()) => Ok(archive),
                 Err(error) => {
                     if archive.downloaded {

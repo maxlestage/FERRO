@@ -157,6 +157,45 @@ fn proofs(dir: &TempDir, mode: Attestations) -> Proofs {
         tmp: dir.path().join("tmp"),
         trust: TrustRoot::sigstore(),
         each: true,
+        taps: String::new(),
+    }
+}
+
+/// One that says so signs them all: without, someone took it away.
+#[test]
+fn a_tap_can_want_one_of_each_of_its_packages() {
+    let (dir, server) = (TempDir::new("wanted"), TestServer::start());
+    let options = Options {
+        retries: 0,
+        ..Options::default()
+    };
+    let downloader = Downloader::new(options).unwrap();
+    let check = Proofs {
+        taps: server.url("/raw"),
+        ..proofs(&dir, Attestations::Check)
+    };
+    let theirs = Bottle {
+        tap: Some("acme/homebrew-tools"),
+        ..bottle("tree")
+    };
+    let settle =
+        |bottle: &Bottle<'_>, found: &Found| check.settle_with_its_tap(bottle, found, &downloader);
+    settle(&theirs, &Found::Nothing).unwrap();
+    for (said, wanted) in [
+        ("{\"required\": true}", true),
+        ("{\"required\": false}", false),
+        ("[]", false),
+        ("true", false),
+        ("{", false),
+    ] {
+        let path = "/raw/acme/homebrew-tools/HEAD/attestations.json";
+        server.serve(path, said.as_bytes().to_vec());
+        for found in [Found::Nothing, Found::Unreached("no network".to_owned())] {
+            let refused = settle(&theirs, &found).map_err(|error| error.to_string());
+            assert_eq!(refused.is_err(), wanted, "{said}: {refused:?}");
+        }
+        settle(&theirs, &Found::NotAsked).unwrap();
+        settle(&bottle("tree"), &Found::Nothing).unwrap();
     }
 }
 

@@ -761,7 +761,7 @@ last one that is there, says its date, and [goes on with the rest](../commands/R
   installation before anything changes. So does a missing one on Linux and on a Mac with Apple Silicon since
   macOS 15, when the package comes straight from Homebrew's registry; from a [mirror](#what-homebrew-was-told), on
   another Mac, or for the package of another tap, which only has to be signed by its own repository, it is installed
-  without, and so is an older version that is brought back: before December 2026, they had none. `security.attestations` says otherwise: `required` wants one from everywhere, applications
+  without (unless the tap says, in its `attestations.json`, that each of its packages has one), and so is an older version that is brought back: before December 2026, they had none. `security.attestations` says otherwise: `required` wants one from everywhere, applications
   aside, which have none, and `off` looks at none, as `HOMEBREW_NO_VERIFY_ATTESTATIONS` does.
   `ferro info` and `ferro verify --json` say who made a package that is installed, and `ferro brew verify`
   asks it of any other. The attestation stays in the cache: a

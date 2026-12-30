@@ -8,12 +8,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use ferro_attest::{AttestError, Attestation, Digests, TrustRoot};
 use ferro_brew::elsewhere::{Source, Theirs};
 use ferro_brew::{BrewFormula, Tag};
 use ferro_config::{Attestations, HomebrewSettings};
-use ferro_downloader::{Ask, DownloadError, Downloader, Mirror};
+use ferro_downloader::{Ask, DownloadError, Downloader, Mirror, Small};
 use serde_json::Value;
 
 use crate::mirror::NONE;
@@ -284,6 +285,8 @@ pub(crate) struct Proofs {
     trust: TrustRoot,
     /// Homebrew publishes one for each package it compiles for this system.
     each: bool,
+    /// Where the files of the taps are read.
+    taps: String,
 }
 
 impl Proofs {
@@ -386,6 +389,37 @@ impl Proofs {
             name: name.to_owned(),
             reason: "it is not a package that a tap compiled".to_owned(),
             required_by: self.required_by.clone(),
+        }
+    }
+
+    /// Refuses a package without one when its tap says that each of its own has one: its
+    /// `attestations.json` does, as `brew tap-new` writes it.
+    pub fn settle_with_its_tap(
+        &self,
+        bottle: &Bottle<'_>,
+        found: &Found,
+        downloader: &Downloader,
+    ) -> Result<(), Error> {
+        let Some(tap) = bottle.tap else {
+            return Ok(());
+        };
+        if matches!(found, Found::By(_) | Found::NotAsked) {
+            return Ok(());
+        }
+        let address = format!("{}/{tap}/HEAD/attestations.json", self.taps);
+        let time = Duration::from_secs(10);
+        let mut answers = downloader.first_of(vec![vec![address]], 1, 1 << 16, time);
+        let Some(Small::Found { content, .. }) = answers.pop() else {
+            return Ok(());
+        };
+        let said: Value = serde_json::from_slice(&content).unwrap_or_default();
+        match said.get("required") {
+            Some(Value::Bool(true)) => Err(Error::NotAttested {
+                name: bottle.name.to_owned(),
+                reason: found.to_string(),
+                required_by: format!("{tap} says that each of its packages has one"),
+            }),
+            _ => Ok(()),
         }
     }
 
@@ -516,6 +550,7 @@ impl Ferro {
             kept: self.paths.cache().join("attestations"),
             tmp: self.paths.tmp(),
             trust: TrustRoot::sigstore(),
+            taps: self.config.homebrew.taps.clone(),
             each: tag.is_linux()
                 || (tag.as_str().starts_with("arm64_") && tag.macos() >= Some(COMPILED_FOR)),
         }
