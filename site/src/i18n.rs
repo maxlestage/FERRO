@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 114],
+    pub history_list: [(&'static str, &'static str); 115],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.117 · ",
+        "Version 0.118 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.117: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.118: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1447,11 +1447,15 @@ pub const EN: Texts = Texts {
             "0.117",
             "A package that Homebrew renamed without a new version no longer holds the other upgrades back, and it is still found by all the names it had. Before it uninstalls a package, FERRO asks the catalog what the others need when their receipt is too old to say it. autoremove keeps what a package compiled here was compiled with. ferro brew services info says that a service at rest is loaded when it is.",
         ),
+        (
+            "0.118",
+            "A download that is cut while the file changes on its server is taken again from the start: two versions of a file are never joined. The installation script gives an Apple silicon Mac its own FERRO also from a terminal that Rosetta translates, works where the temporary directory runs no program, and what root installs belongs to root. ferro quarantine ends a quarantine that was stopped halfway, and ferro doctor says when a package can still be run. ferro rollback says what is missing instead of putting back a package without what it needs.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.117.",
+        lead: "Short answers, true to FERRO 0.118.",
     },
     faq_list: [
         (
@@ -1589,7 +1593,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.117 · ",
+        "Version 0.118 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2528,7 +2532,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.117 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.118 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3171,11 +3175,15 @@ pub const FR: Texts = Texts {
             "0.117",
             "Un paquet que Homebrew a renommé sans nouvelle version ne retient plus les autres mises à jour, et on le trouve encore par tous les noms qu'il a eus. Avant de désinstaller un paquet, FERRO demande au catalogue ce dont les autres ont besoin quand leur reçu est trop ancien pour le dire. autoremove garde ce qui a servi à compiler un paquet sur la machine. ferro brew services info dit qu'un service au repos est chargé quand il l'est.",
         ),
+        (
+            "0.118",
+            "Un téléchargement coupé pendant que le fichier change sur son serveur est repris depuis le début : deux versions d'un fichier ne sont jamais recollées. Le script d'installation donne à un Mac Apple silicon son propre FERRO même depuis un terminal traduit par Rosetta, fonctionne là où le dossier temporaire n'exécute aucun programme, et ce que root installe appartient à root. ferro quarantine termine une quarantaine arrêtée à mi-chemin, et ferro doctor dit quand un paquet peut encore être lancé. ferro rollback dit ce qui manque au lieu de remettre un paquet sans ce dont il a besoin.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.117.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.118.",
     },
     faq_list: [
         (
@@ -3321,7 +3329,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.117 · ",
+        "Versión 0.118 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4248,7 +4256,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.117: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.118: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4888,11 +4896,15 @@ pub const ES: Texts = Texts {
             "0.117",
             "Un paquete que Homebrew ha renombrado sin una versión nueva ya no retiene las otras actualizaciones, y todavía se encuentra por todos los nombres que tuvo. Antes de desinstalar un paquete, FERRO pregunta al catálogo qué necesitan los otros cuando su recibo es demasiado antiguo para decirlo. autoremove conserva lo que sirvió para compilar un paquete en la máquina. ferro brew services info dice que un servicio en reposo está cargado cuando lo está.",
         ),
+        (
+            "0.118",
+            "Una descarga que se corta mientras el archivo cambia en su servidor se retoma desde el principio: dos versiones de un archivo nunca se juntan. El script de instalación da a un Mac con Apple silicon su propio FERRO también desde un terminal traducido por Rosetta, funciona donde el directorio temporal no ejecuta programas, y lo que instala root pertenece a root. ferro quarantine termina una cuarentena detenida a medias, y ferro doctor dice cuándo un paquete todavía se puede ejecutar. ferro rollback dice lo que falta en lugar de devolver un paquete sin lo que necesita.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.117.",
+        lead: "Respuestas breves, fieles a FERRO 0.118.",
     },
     faq_list: [
         (
