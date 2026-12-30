@@ -1437,7 +1437,7 @@ pub const EN: Texts = Texts {
         ),
         (
             "0.115",
-            "ferro brew bundle does all that a Brewfile says. A package that is not linked is linked, and ferro brew bundle check says when one is not. pin: true holds the version that is there instead of upgrading it first. link: false installs a package beside those it conflicts with. What cannot be done no longer stops the rest of the file. The cleanup keeps what something else says it still needs. A link you made into an application is never replaced without being asked, and the service of a package that is gone can be stopped.",
+            "ferro brew bundle does all that a Brewfile says. A package that is not linked is linked, and ferro brew bundle check says when one is not. pin: true holds the version that is there instead of upgrading it first. link: false installs a package beside those it conflicts with. What cannot be done no longer stops the rest of the file. The cleanup keeps what something else says it still needs. Applications follow their line too: pin, require_sha, no_binaries; one that is there already is taken over, and one that fails does not stop the others. A link you made into an application is never replaced without being asked, and the service of a package that is gone can be stopped.",
         ),
     ],
     faq: Head {
@@ -3153,7 +3153,7 @@ pub const FR: Texts = Texts {
         ),
         (
             "0.115",
-            "ferro brew bundle fait tout ce que dit un Brewfile. Un paquet qui n'est pas lié le devient, et ferro brew bundle check dit quand il ne l'est pas. pin: true garde la version présente au lieu de la mettre d'abord à jour. link: false installe un paquet à côté de ceux avec lesquels il est en conflit. Ce qui ne peut pas être fait n'arrête plus le reste du fichier. Le nettoyage garde ce dont autre chose dit avoir encore besoin. Un lien que vous avez fait vers une application n'est jamais remplacé sans que vous le demandiez, et le service d'un paquet disparu peut être arrêté.",
+            "ferro brew bundle fait tout ce que dit un Brewfile. Un paquet qui n'est pas lié le devient, et ferro brew bundle check dit quand il ne l'est pas. pin: true garde la version présente au lieu de la mettre d'abord à jour. link: false installe un paquet à côté de ceux avec lesquels il est en conflit. Ce qui ne peut pas être fait n'arrête plus le reste du fichier. Le nettoyage garde ce dont autre chose dit avoir encore besoin. Les applications suivent aussi leur ligne : pin, require_sha, no_binaries ; celle qui est déjà là est reprise, et celle qui échoue n'arrête pas les autres. Un lien que vous avez fait vers une application n'est jamais remplacé sans que vous le demandiez, et le service d'un paquet disparu peut être arrêté.",
         ),
     ],
     faq: Head {
@@ -4862,7 +4862,7 @@ pub const ES: Texts = Texts {
         ),
         (
             "0.115",
-            "ferro brew bundle hace todo lo que dice un Brewfile. Un paquete que no está enlazado se enlaza, y ferro brew bundle check dice cuándo no lo está. pin: true conserva la versión presente en lugar de actualizarla primero. link: false instala un paquete junto a aquellos con los que está en conflicto. Lo que no se puede hacer ya no detiene el resto del archivo. La limpieza conserva lo que otra cosa dice que aún necesita. Un enlace que usted hizo hacia una aplicación nunca se reemplaza sin que lo pida, y el servicio de un paquete desaparecido se puede detener.",
+            "ferro brew bundle hace todo lo que dice un Brewfile. Un paquete que no está enlazado se enlaza, y ferro brew bundle check dice cuándo no lo está. pin: true conserva la versión presente en lugar de actualizarla primero. link: false instala un paquete junto a aquellos con los que está en conflicto. Lo que no se puede hacer ya no detiene el resto del archivo. La limpieza conserva lo que otra cosa dice que aún necesita. Las aplicaciones también siguen su línea: pin, require_sha, no_binaries; la que ya está se adopta, y la que falla no detiene a las demás. Un enlace que usted hizo hacia una aplicación nunca se reemplaza sin que lo pida, y el servicio de un paquete desaparecido se puede detener.",
         ),
     ],
     faq: Head {
