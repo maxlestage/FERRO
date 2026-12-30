@@ -280,6 +280,9 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   `pin: true` holds the version that is there, and does not upgrade it first. With `link: false`, a
   package is installed beside those it conflicts with. What cannot be done is said, does not keep
   the rest back, and the exit code is 1.
+- **An application takes its `args:` too**: its places, `language`, `require_sha: true` (not without
+  a digest), `no_binaries: true` and `force: true`. One that is there already, and the same, is
+  taken over, as with `--adopt`. `postinstall:` is only run for what was just installed or upgraded.
 - **`add` and `remove` leave the rest of the file as you wrote it.** A package or an application
   that Homebrew does not have is not added. An entry that shares its line with something else is
   left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,

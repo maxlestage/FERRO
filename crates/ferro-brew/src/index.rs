@@ -488,6 +488,10 @@ impl Index {
             return Ok(Lookup::Unknown);
         };
         if kind == "moved" {
+            // Another source has it, and it is no application.
+            if target != "homebrew/cask" && !target.starts_with("homebrew/cask/") {
+                return Ok(Lookup::Unknown);
+            }
             // `homebrew/cask` (same name) or `homebrew/cask/<name>`.
             let token = target.split('/').nth(2).unwrap_or(name);
             return Ok(Lookup::Cask(token.to_owned()));

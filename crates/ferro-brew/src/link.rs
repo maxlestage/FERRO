@@ -400,9 +400,9 @@ fn is_cask_link(prefix: &Prefix, path: &Path) -> bool {
         let token = room.file_name().and_then(|token| token.to_str());
         let cask = token.and_then(|token| caskroom::installed(prefix, token));
         cask.is_some_and(|cask| {
-            caskroom::links(&cask.artifacts)
-                .iter()
-                .any(|link| link == name)
+            // An older Homebrew did not write what it made.
+            let links = caskroom::links(&cask.artifacts);
+            cask.artifacts.is_empty() || links.iter().any(|link| link == name)
         })
     };
     fn leads(directory: &Path, to: &Path, depth: u32) -> bool {

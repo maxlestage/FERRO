@@ -260,7 +260,7 @@ pub fn is_out_of_place(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> boo
     !prefix.is_default(tag)
         && (formula.pour_only_if.as_deref() == Some("default_prefix")
             || matches!(
-                Recipe::new(formula, prefix, tag),
+                Recipe::new(formula, &[], prefix, tag),
                 Err(BrewError::PrefixTooLong { .. })
             ))
 }
@@ -314,7 +314,7 @@ pub fn unfit(formula: &BrewFormula, system: &System<'_>) -> Option<BrewError> {
             "Homebrew finishes it with instructions in Ruby, which FERRO does not run".to_owned(),
         );
     }
-    Recipe::new(formula, system.prefix, system.tag).err()
+    Recipe::new(formula, &[], system.prefix, system.tag).err()
 }
 
 /// Why what needs Xcode, at least at the version `least`, cannot work with the one that is `here`.

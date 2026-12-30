@@ -197,7 +197,7 @@ fn prepare(
     let path = unpacked.join(&formula.name).join(&formula.version);
     let relocation = relocate::relocate(
         &path,
-        &Recipe::new(formula, prefix, tag)?,
+        &Recipe::new(formula, &origin.dependencies, prefix, tag)?,
         &mut twins.below(""),
     )?;
     if let Some(theirs) = origin.theirs {

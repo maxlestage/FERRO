@@ -29,13 +29,28 @@ pub struct BundleGap {
     pub possible: bool,
 }
 
+/// An application of a Brewfile to install, or to upgrade, as its line asks.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct BundleCask {
+    pub line: usize,
+    pub name: String,
+    /// Where it goes (`appdir`, `fontdir`…), and its languages.
+    pub places: Vec<(String, String)>,
+    /// `require_sha: true`: not without a digest to check it by.
+    pub require_digest: bool,
+    /// `no_binaries: true`: without the commands it has for the terminal.
+    pub no_commands: bool,
+    /// `force: true`: what has its place is put aside.
+    pub replace: bool,
+}
+
 /// What a Brewfile asks for that is not there, or not so.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct BundleNeeds {
     /// To install, or to upgrade.
     pub packages: Vec<String>,
-    /// The same for the applications, each with its own places.
-    pub casks: Vec<(String, Vec<(String, String)>)>,
+    /// The same for the applications.
+    pub casks: Vec<BundleCask>,
     pub gaps: Vec<BundleGap>,
     /// What is only for another system.
     pub skipped: Vec<BundleGap>,
@@ -261,6 +276,7 @@ impl Ferro {
             newer.find(|one| one.kind == kind && one.name == name && !one.pinned)
         };
         for entry in &file.formulas {
+            let before = needs.packages.len();
             let core = core_name(&entry.name);
             let name = core.unwrap_or(&entry.name);
             // One left halfway is installed again, as if it was not there.
@@ -353,7 +369,7 @@ impl Ferro {
                 }
             }
             if let Some(command) = &entry.postinstall
-                && (installed.is_none() || old.is_some() || theirs.is_some())
+                && needs.packages.len() > before
             {
                 needs
                     .commands
@@ -374,7 +390,15 @@ impl Ferro {
                 let place = key.ends_with("dir").then(|| value.as_str()).flatten()?;
                 Some((key.clone(), place.to_owned()))
             });
-            let places: Vec<(String, String)> = places.collect();
+            let is = |key: &str, value: bool| cask.args.get(key) == Some(&value.into());
+            let wanted = |name: String| BundleCask {
+                line: cask.line,
+                name,
+                places: places.clone().collect(),
+                require_digest: is("require_sha", true),
+                no_commands: is("no_binaries", true) || is("binaries", false),
+                replace: is("force", true),
+            };
             match &installed {
                 None => {
                     let refusal = match self.cask_has(token)? {
@@ -405,29 +429,32 @@ impl Ferro {
                         continue;
                     }
                     gap(cask.line, format!("{token} is not installed"), true);
-                    needs.casks.push((token.clone(), places));
+                    needs.casks.push(wanted(token.clone()));
                 }
                 Some(installed) if installed.other_tap().is_some() => {
-                    if let Some(newer) = newer_of(Kind::Cask, &installed.token) {
+                    let newer = newer_of(Kind::Cask, &installed.token);
+                    if let Some(newer) = newer.filter(|_| !cask.pin) {
                         let what =
                             format!("{token} {} can be {}", newer.installed, newer.available);
                         gap(cask.line, what, true);
-                        needs.casks.push((newer.full_name(), places));
+                        needs.casks.push(wanted(newer.full_name()));
                     }
                 }
-                Some(installed) if upgrade(token) && installed.pinned.is_none() => {
+                Some(installed) if upgrade(token) && installed.pinned.is_none() && !cask.pin => {
                     let outdated = self.cask_outdated(cask.greedy)?;
-                    let Some(old) = outdated.iter().find(|o| o.name == installed.token) else {
-                        continue;
-                    };
-                    let what = format!("{token} {} can be {}", old.installed, old.available);
-                    gap(cask.line, what, true);
-                    needs.casks.push((token.clone(), places));
+                    if let Some(old) = outdated.iter().find(|o| o.name == installed.token) {
+                        let what = format!("{token} {} can be {}", old.installed, old.available);
+                        gap(cask.line, what, true);
+                        needs.casks.push(wanted(token.clone()));
+                    }
                 }
                 Some(_) => {}
             }
+            if cask.pin && installed.is_some_and(|here| here.pinned.is_none()) {
+                gap(cask.line, format!("{token} is not pinned"), true);
+            }
             if let Some(command) = &cask.postinstall
-                && needs.casks.iter().any(|(name, _)| name == token)
+                && needs.casks.iter().any(|wanted| wanted.line == cask.line)
             {
                 let command = (cask.line, token.clone(), command.clone());
                 needs.commands.push(command);
@@ -654,24 +681,27 @@ impl Ferro {
         plan
     }
 
-    /// What installing the applications of a bundle that go to the same places comes to.
-    pub fn brew_bundle_casks(
+    /// What installing an application of a bundle comes to, and with what. One that is there
+    /// already, and the same, is taken over, as Homebrew does.
+    pub fn brew_bundle_cask(
         &self,
-        casks: &[(String, Vec<(String, String)>)],
+        cask: &BundleCask,
         options: &CaskOptions,
-    ) -> Result<Vec<(CaskPlan, CaskOptions)>, Error> {
-        let mut plans = Vec::new();
-        for (token, places) in casks {
-            let mut options = options.clone();
-            options.places.clone_from(places);
-            let mode = match self.cask_installed(token)? {
-                Some(_) => Mode::Upgrade,
-                None => Mode::Install,
-            };
-            let plan = self.cask_plan(std::slice::from_ref(token), mode, &options)?;
-            plans.push((plan, options));
-        }
-        Ok(plans)
+    ) -> Result<(CaskPlan, CaskOptions), Error> {
+        let mode = match self.cask_installed(&cask.name)? {
+            Some(_) => Mode::Upgrade,
+            None => Mode::Install,
+        };
+        let options = CaskOptions {
+            places: cask.places.clone(),
+            require_digest: options.require_digest || cask.require_digest,
+            no_commands: options.no_commands || cask.no_commands,
+            adopt: mode == Mode::Install && !cask.replace,
+            replace: cask.replace,
+            ..options.clone()
+        };
+        let plan = self.cask_plan(std::slice::from_ref(&cask.name), mode, &options)?;
+        Ok((plan, options))
     }
 
     /// Once the packages of a bundle are there: links, pins, services, version files.
@@ -727,7 +757,7 @@ impl Ferro {
             }
             if let Some(version_file) = &entry.version_file {
                 // Where the command runs, wherever the Brewfile is.
-                let version = installed.keg.version.split('_').next().unwrap_or_default();
+                let (version, _) = ferro_brew::version::split(&installed.keg.version);
                 if let Err(error) = std::fs::write(version_file, format!("{version}\n")) {
                     left.push(BundleGap {
                         line: entry.line,
@@ -735,6 +765,21 @@ impl Ferro {
                         possible: false,
                     });
                 }
+            }
+        }
+        for cask in file.casks.iter().filter(|cask| cask.pin) {
+            let name = cask.full_name();
+            let here = self.cask_installed(&name)?.filter(|here| !here.halfway);
+            if here.is_none_or(|here| here.pinned.is_some()) {
+                continue;
+            }
+            match self.cask_pin(&name, true) {
+                Ok(here) => said.push(format!("{} pinned", here.token)),
+                Err(error) => left.push(BundleGap {
+                    line: cask.line,
+                    what: format!("{name} is not pinned: {error}"),
+                    possible: false,
+                }),
             }
         }
         Ok((said, left))
@@ -1007,6 +1052,7 @@ impl Ferro {
             services: if about.services { &running } else { &[] },
             describe: &describe,
             trusted: &trusted,
+            home: &home(),
         };
         Ok(brewfile::dump(&survey, &dumped))
     }

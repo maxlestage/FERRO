@@ -127,7 +127,7 @@ pub fn refusal(formula: &BrewFormula, source: &Source, system: &System<'_>) -> O
         return refused(error.to_string());
     }
     match source {
-        Source::Bottle { .. } => Recipe::new(formula, system.prefix, system.tag).err(),
+        Source::Bottle { .. } => Recipe::new(formula, &[], system.prefix, system.tag).err(),
         Source::Archive { .. } => None,
     }
 }

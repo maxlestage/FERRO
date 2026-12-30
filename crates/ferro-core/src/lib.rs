@@ -90,7 +90,7 @@ pub use brewaccess::BrewAccess;
 pub use brewback::{
     BackBy, BackLeft, BackStep, BrewBack, BrewBackDone, BrewState, BrewUndo, Further,
 };
-pub use brewbundle::{BundleDump, BundleGap, BundleNeeds};
+pub use brewbundle::{BundleCask, BundleDump, BundleGap, BundleNeeds};
 pub use brewcask::{
     CaskDone, CaskInfo, CaskOptions, CaskOutdated, CaskPlan, CaskStep, user_languages,
 };

@@ -428,13 +428,17 @@ fn files_are_touched_and_their_permissions_set() {
         (0o444, "u+w,go-r", Some(0o600)),
         (0o777, "go=rx", Some(0o755)),
         (0o644, "a+x", Some(0o755)),
-        (0o644, "+x", None),
+        (0o644, "+x", Some(0o755)),
+        (0o444, "+w", Some(0o644)),
+        (0o644, "a+rX", Some(0o644)),
+        (0o700, "go+rX", Some(0o755)),
         (0o644, "u+s", None),
         (0o644, "0999", None),
         (0o644, "", None),
     ] {
-        assert_eq!(new_mode(from, change), to, "{change}");
+        assert_eq!(new_mode(from, false, change), to, "{change}");
     }
+    assert_eq!(new_mode(0o600, true, "a+rX"), Some(0o755));
 }
 
 #[test]

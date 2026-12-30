@@ -678,6 +678,7 @@ impl<'a> Runner<'a> {
     /// text in a configuration.
     fn token(&self, token: &str) -> Attempt<Option<String>> {
         Ok(Some(match token {
+            "HOMEBREW_BREW_FILE" => text(&self.root().join("bin/brew"))?,
             "HOMEBREW_PREFIX" => text(self.root())?,
             "HOMEBREW_CELLAR" => text(self.context.prefix.cellar())?,
             "formula_name" | "name" => self.name().to_owned(),
@@ -1361,8 +1362,12 @@ fn link_dir(source: &Path, target: &Path) -> Attempt {
 
 fn set_permissions(path: &Path, permissions: &str, recursive: bool) -> Attempt {
     let current = fs::metadata(path).map_err(because("read", path))?;
-    let mode = new_mode(current.permissions().mode() & 0o7777, permissions)
-        .ok_or_else(|| format!("this version of FERRO does not know the mode `{permissions}`"))?;
+    let mode = new_mode(
+        current.permissions().mode() & 0o7777,
+        current.is_dir(),
+        permissions,
+    )
+    .ok_or_else(|| format!("this version of FERRO does not know the mode `{permissions}`"))?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
         .map_err(because("change the permissions of", path))?;
     if recursive && current.is_dir() {
@@ -1375,9 +1380,9 @@ fn set_permissions(path: &Path, permissions: &str, recursive: bool) -> Attempt {
     Ok(())
 }
 
-/// `mode` changed as `chmod` does: `0755`, `u+w`, `go-w,u=rwx`. Who it is for must be
-/// said: without it, `chmod` looks at the umask.
-fn new_mode(mode: u32, change: &str) -> Option<u32> {
+/// `mode` changed as `chmod` does: `0755`, `u+w`, `go-w,u=rwX`. Where who it is for is not
+/// said, it is for all, but that others cannot write (the umask of nearly everyone).
+fn new_mode(mode: u32, is_directory: bool, change: &str) -> Option<u32> {
     if !change.is_empty() && change.bytes().all(|b| b.is_ascii_digit()) {
         return u32::from_str_radix(change, 8).ok().filter(|m| *m <= 0o7777);
     }
@@ -1394,18 +1399,20 @@ fn new_mode(mode: u32, change: &str) -> Option<u32> {
                 },
             )
         })?;
+        let who = if at == 0 { 0o755 } else { who };
         let what = clause[at + 1..].chars().try_fold(0, |bits, c| {
             Some(
                 bits | match c {
                     'r' => 0o444,
                     'w' => 0o222,
                     'x' => 0o111,
+                    'X' if is_directory || mode & 0o111 != 0 => 0o111,
+                    'X' => 0,
                     _ => return None,
                 },
             )
         })?;
         match clause.as_bytes()[at] {
-            _ if who == 0 => None,
             b'+' => Some(mode | who & what),
             b'-' => Some(mode & !(who & what)),
             _ => Some(mode & !who | who & what),

@@ -665,6 +665,7 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     assert!(lines.is_sorted(), "{out}");
 
     // Options: only those that compile, and of what is not there yet.
+    world.brew("link app lib");
     let lines = "brew \"app\", args: [\"HEAD\"]\nbrew \"lib\", args: [\"force\"]\n";
     std::fs::write(&file, lines).unwrap();
     world.said(&args, 0);
@@ -972,8 +973,12 @@ fn a_command_runs_with_what_a_brewfile_lists() {
     let [_, err] = world.said(&of("exec nothing-of-this-name"), 1);
     assert!(err.contains("no such command"), "{err}");
 
+    // `--check` counts one whose commands are not linked as missing.
     std::fs::write(&file, "brew \"app\"\nbrew \"other\"\n").unwrap();
     world.brew(&of("exec tool"));
+    let [_, err] = world.said(&of("exec --check tool"), 1);
+    assert!(err.contains("line 1: app is not linked"), "{err}");
+    world.brew("link app");
     let [_, err] = world.said(&of("exec --check tool"), 1);
     assert!(err.contains("line 2: other is not installed"), "{err}");
 }

@@ -979,6 +979,8 @@ pub struct Dumped<'a> {
     /// What says, above it, what a `brew` or a `cask` is.
     pub describe: &'a dyn Fn(&str, &str) -> Option<String>,
     pub trusted: &'a Trusted,
+    /// The home directory, which has another name on another machine: written `~`.
+    pub home: &'a std::path::Path,
 }
 
 /// What the user lets run among the sources that are not Homebrew's own (`brew trust`): FERRO
@@ -1139,7 +1141,14 @@ pub fn dump(survey: &Survey, dumped: &Dumped<'_>) -> String {
                 let key = if key == "languages" { "language" } else { key };
                 let word = key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
                 let key = if word { key.to_owned() } else { quoted(key) };
-                format!("{key}: {}", quoted(value))
+                let below = std::path::Path::new(value).strip_prefix(dumped.home).ok();
+                let below = below.and_then(|below| below.to_str());
+                let value = match below.filter(|_| key.ends_with("dir")) {
+                    Some("") => "~".to_owned(),
+                    Some(below) => format!("~/{below}"),
+                    None => value.clone(),
+                };
+                format!("{key}: {}", quoted(&value))
             })
             .collect();
         if !args.is_empty() {
@@ -1449,6 +1458,7 @@ mas "Xcode", id: 497_799_835
             services: &["zlib".to_owned()],
             describe: &|_, _| None,
             trusted: &nothing,
+            home: std::path::Path::new("/Users/me"),
         };
         let text = dump(&survey, &dumped);
         assert_eq!(

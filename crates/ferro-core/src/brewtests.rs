@@ -1103,8 +1103,11 @@ fn a_brewfile_is_followed() {
     world.publish("other", "1.0", &[]);
     let mut ferro = world.ferro();
     let path = world.dir.path().join("Brewfile");
-    let text =
-        "brew \"app\", pin: true, version_file: \".app-version\"\nbrew \"other\"\nbrew \"a/b/c\"\n";
+    let version_file = world.dir.path().join(".app-version");
+    let text = format!(
+        "brew \"app\", pin: true, version_file: \"{}\"\nbrew \"other\"\nbrew \"a/b/c\"\n",
+        version_file.display()
+    );
     std::fs::write(&path, text).unwrap();
     let file = ferro.brewfile(&path).unwrap();
     let needs = ferro.brew_bundle_needs(&file, |_| true).unwrap();
@@ -1114,7 +1117,7 @@ fn a_brewfile_is_followed() {
     let done = ferro.brew_install(&plan, false, &mut Silent).unwrap();
     let changed: Vec<String> = done.into_iter().map(|d| d.name).collect();
     ferro.brew_bundle_settle(&file, &changed).unwrap();
-    let version = std::fs::read_to_string(world.dir.path().join(".app-version")).unwrap();
+    let version = std::fs::read_to_string(version_file).unwrap();
     assert_eq!(version, "1.0\n");
     assert_eq!(
         ferro.brew_bundle_dump(&EVERYTHING).unwrap(),
@@ -1159,6 +1162,7 @@ const EVERYTHING: crate::BundleDump = crate::BundleDump {
 };
 
 mod among;
+mod asbrew;
 mod back;
 mod backagain;
 mod bundled;

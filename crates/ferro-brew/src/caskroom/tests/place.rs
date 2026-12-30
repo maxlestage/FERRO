@@ -28,6 +28,10 @@ fn takes(target: impl Fn(&Path) -> PathBuf) -> bool {
     let version = root.join("Caskroom/tool-app/1");
     fs::create_dir_all(&version).unwrap();
     fs::write(version.join("tool"), "in the Caskroom").unwrap();
+    let records = root.join("Caskroom/tool-app/.metadata");
+    fs::create_dir_all(&records).unwrap();
+    let receipt = r#"{"uninstall_artifacts":[{"binary":["Tool.app/Contents/MacOS/tool"]}]}"#;
+    fs::write(records.join("INSTALL_RECEIPT.json"), receipt).unwrap();
     // As Homebrew leaves it: the application moved, and a link in its place.
     symlink(
         dir.path().join("Applications/Tool.app"),

@@ -25,7 +25,7 @@ use ferro_platform::Twins;
 use regex::bytes::{Captures, Regex};
 
 use crate::fs::{failed, relative};
-use crate::{BrewError, BrewFormula, Prefix, Tag};
+use crate::{BrewError, BrewFormula, Need, Prefix, Tag};
 
 /// What the paths of a bottle become.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -61,8 +61,13 @@ fn system_perl(macos: u32) -> &'static str {
 
 impl Recipe {
     /// The recipe of the bottle of `formula` for `prefix`. Refuses a prefix it cannot
-    /// work in.
-    pub fn new(formula: &BrewFormula, prefix: &Prefix, tag: &Tag) -> Result<Recipe, BrewError> {
+    /// work in. `needed`: all that it needs, what it does not name itself too.
+    pub fn new(
+        formula: &BrewFormula,
+        needed: &[Need],
+        prefix: &Prefix,
+        tag: &Tag,
+    ) -> Result<Recipe, BrewError> {
         let refused = |problem: String| BrewError::Relocation {
             name: formula.name.clone(),
             problem,
@@ -105,14 +110,15 @@ impl Recipe {
             });
         }
         // The Perl of the system, unless it asks for the other.
-        let own_perl = formula.dependencies.iter().any(|d| d == "perl");
+        let mut perls = formula.dependencies.iter().chain([&formula.name]);
+        let own_perl = perls.any(|name| name == "perl");
         let perl = match tag.macos() {
             Some(macos) if !own_perl => system_perl(macos).to_owned(),
             _ => format!("{root}/opt/perl/bin/perl"),
         };
-        let java = formula
-            .dependencies
-            .iter()
+        let needed = needed.iter().map(|need| &need.name);
+        let mut needed = formula.dependencies.iter().chain(needed);
+        let java = needed
             .find(|name| {
                 name.strip_prefix("openjdk").is_some_and(|rest| {
                     rest.is_empty()
@@ -428,6 +434,8 @@ mod bytes {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    mod perl;
 
     pub fn recipe(prefix: &str, built: &str, hard_coded: bool) -> Recipe {
         Recipe {

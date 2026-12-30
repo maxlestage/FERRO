@@ -1804,6 +1804,8 @@ pub struct Agreed {
     pub refused: Vec<String>,
     /// Those whose commands were refused together, each time.
     pub kept_out: Vec<Vec<String>>,
+    /// Those of a Brewfile that could not be installed, and why.
+    pub failed: Vec<BundleGap>,
 }
 
 /// Has accepted, before anything is done, all that has to be: of `packages`, and of the
@@ -3512,17 +3514,20 @@ pub fn bundle_install(
         .commands
         .iter()
         .map(|(line, package, command)| {
-            yes || out.can_ask() && !agreed.refused.contains(package) && {
-                out.line(&format!(
-                    "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
-                ));
-                out.ask("Run it?")
-            }
+            yes || out.can_ask()
+                && !agreed.refused.contains(package)
+                && !agreed.has_failed(package)
+                && {
+                    out.line(&format!(
+                        "Line {line} asks to run, once {package} is there:\n\n  {command}\n"
+                    ));
+                    out.ask("Run it?")
+                }
         })
         .collect();
     let plan = ferro.brew_bundle_plan(file, &needs)?;
     show_plan(ferro, &plan, None, out)?;
-    out.then(needs.casks.iter().map(|(name, _)| name.clone()).collect());
+    out.then(needs.casks.iter().map(|cask| cask.name.clone()).collect());
     out.last(after_a_bundle(file, &needs));
     let done = out.stoppable(step_names(&plan), |out| {
         ferro.brew_install(&plan, false, out)
@@ -3551,9 +3556,10 @@ pub fn bundle_install(
                 .any(|name| gap.what.starts_with(&format!("{name} ")))
     });
     left.extend(unsettled);
+    left.extend(agreed.failed.iter().cloned());
     for ((line, package, command), run) in needs.commands.iter().zip(run) {
         out.line(&format!("For {package}: {command}"));
-        if !run || agreed.refused.contains(package) {
+        if !run || agreed.refused.contains(package) || agreed.has_failed(package) {
             out.line("It was not run.");
             left.push(BundleGap {
                 line: *line,
