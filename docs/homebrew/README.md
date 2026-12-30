@@ -427,6 +427,11 @@ ferro brew command-not-found-init                   # the line that has your she
   Python, Node.js and Ruby that are installed, with the links that Homebrew makes.
 - `ferro brew tab --installed-on-request jq` (or `--no-installed-on-request`) says whether a
   package is there for itself: `autoremove` never takes one that is.
+- **A package that has another name now** takes it as soon as something that is installed or upgraded
+  needs it, and is still found by all the names it had.
+- **Before it uninstalls**, FERRO looks at what the others need. When the receipt of one is too old to
+  say it, the catalog does.
+- **What was compiled here by Homebrew** keeps what it was compiled with: `autoremove` leaves it.
 
 ### The libraries that programs load
 

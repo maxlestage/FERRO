@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 113],
+    pub history_list: [(&'static str, &'static str); 114],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.116 · ",
+        "Version 0.117 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.116: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.117: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1443,11 +1443,15 @@ pub const EN: Texts = Texts {
             "0.116",
             "FERRO follows the recipe of every application of Homebrew that macOS 26 can have on Apple silicon, but for three that their authors keep behind a form, and knows how to remove them all. A service whose package chooses its own name can be stopped, and goes on under its new name after an upgrade. What comes from other sources is read as Homebrew reads it in more cases: the parts of a version, lists that grow, hidden files, patterns that find nothing. ferro brew services knows the other names of its commands, as unload or reload, and stop --all leaves the services started by root.",
         ),
+        (
+            "0.117",
+            "A package that Homebrew renamed without a new version no longer holds the other upgrades back, and it is still found by all the names it had. Before it uninstalls a package, FERRO asks the catalog what the others need when their receipt is too old to say it. autoremove keeps what a package compiled here was compiled with. ferro brew services info says that a service at rest is loaded when it is.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.116.",
+        lead: "Short answers, true to FERRO 0.117.",
     },
     faq_list: [
         (
@@ -1585,7 +1589,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.116 · ",
+        "Version 0.117 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2524,7 +2528,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.116 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.117 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3163,11 +3167,15 @@ pub const FR: Texts = Texts {
             "0.116",
             "FERRO suit la recette de toutes les applications de Homebrew que macOS 26 peut avoir sur Apple silicon, sauf trois que leurs auteurs gardent derrière un formulaire, et sait toutes les retirer. Un service dont le paquet choisit lui-même le nom peut être arrêté, et continue sous son nouveau nom après une mise à jour. Ce qui vient d'autres sources est lu comme le lit Homebrew dans davantage de cas : les parties d'une version, les listes qui s'allongent, les fichiers cachés, les motifs qui ne trouvent rien. ferro brew services connaît les autres noms de ses commandes, comme unload ou reload, et stop --all laisse les services lancés par root.",
         ),
+        (
+            "0.117",
+            "Un paquet que Homebrew a renommé sans nouvelle version ne retient plus les autres mises à jour, et on le trouve encore par tous les noms qu'il a eus. Avant de désinstaller un paquet, FERRO demande au catalogue ce dont les autres ont besoin quand leur reçu est trop ancien pour le dire. autoremove garde ce qui a servi à compiler un paquet sur la machine. ferro brew services info dit qu'un service au repos est chargé quand il l'est.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.116.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.117.",
     },
     faq_list: [
         (
@@ -3313,7 +3321,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.116 · ",
+        "Versión 0.117 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4240,7 +4248,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.116: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.117: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4876,11 +4884,15 @@ pub const ES: Texts = Texts {
             "0.116",
             "FERRO sigue la receta de todas las aplicaciones de Homebrew que macOS 26 puede tener en Apple silicon, salvo tres que sus autores guardan detrás de un formulario, y sabe quitarlas todas. Un servicio cuyo paquete elige su propio nombre se puede detener, y sigue con su nuevo nombre después de una actualización. Lo que viene de otras fuentes se lee como lo lee Homebrew en más casos: las partes de una versión, las listas que crecen, los archivos ocultos, los patrones que no encuentran nada. ferro brew services conoce los otros nombres de sus comandos, como unload o reload, y stop --all deja los servicios iniciados por root.",
         ),
+        (
+            "0.117",
+            "Un paquete que Homebrew ha renombrado sin una versión nueva ya no retiene las otras actualizaciones, y todavía se encuentra por todos los nombres que tuvo. Antes de desinstalar un paquete, FERRO pregunta al catálogo qué necesitan los otros cuando su recibo es demasiado antiguo para decirlo. autoremove conserva lo que sirvió para compilar un paquete en la máquina. ferro brew services info dice que un servicio en reposo está cargado cuando lo está.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.116.",
+        lead: "Respuestas breves, fieles a FERRO 0.117.",
     },
     faq_list: [
         (
