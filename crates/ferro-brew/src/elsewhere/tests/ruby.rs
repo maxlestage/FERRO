@@ -196,3 +196,18 @@ fn whether_a_pattern_finds_something_is_known_when_it_is_unpacked() {
         files_in(&keg)
     );
 }
+
+#[test]
+fn the_names_of_a_block_are_its_own() {
+    let install = "    tool = \"small\"\n    \
+                   %w[a.txt b.txt].each { |tool| doc.install tool }\n    \
+                   bin.install tool";
+    let dir = TempDir::new("tap-block");
+    let entries = [
+        Entry::bin("small", "#!/bin/sh\n"),
+        Entry::file("a.txt", "x"),
+        Entry::file("b.txt", "x"),
+    ];
+    let keg = made(&dir, "", install, &entries).unwrap();
+    assert!(keg.join("bin/small").exists(), "{:?}", files_in(&keg));
+}

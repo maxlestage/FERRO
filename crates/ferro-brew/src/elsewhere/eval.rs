@@ -807,10 +807,18 @@ impl<'s> Run<'s> {
         block: &Block,
         values: Vec<Value>,
     ) -> Answer<Value> {
+        // Those of the block hide those of the same name around it, and only in there.
+        let hidden = self.names.last().cloned().unwrap_or_default();
         for (name, value) in block.params.iter().zip(values) {
             self.set(name, value);
         }
-        self.block(code, words, block.inside)
+        let done = self.block(code, words, block.inside);
+        for name in &block.params {
+            if let Some(value) = hidden.get(name) {
+                self.set(name, value.clone());
+            }
+        }
+        done
     }
 
     /// The methods that texts, versions, lists and paths have.
