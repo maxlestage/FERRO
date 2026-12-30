@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 struct World {
     dir: TempDir,
+    /// Without the programs of this machine: one can have `go`, and another not.
+    alone: bool,
 }
 
 impl World {
@@ -23,6 +25,7 @@ impl World {
     fn new() -> World {
         let world = World {
             dir: TempDir::new("cli-brewask"),
+            alone: false,
         };
         std::fs::create_dir_all(world.home()).unwrap();
         let server = TestServer::start();
@@ -221,7 +224,11 @@ impl World {
             // Not the programs of who runs these tests.
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.path().join("tools").display()),
+                format!(
+                    "{}{}",
+                    self.dir.path().join("tools").display(),
+                    if self.alone { "" } else { ":/usr/bin:/bin" }
+                ),
             )
             .env_remove("CPPFLAGS")
             .env_remove("FERRO_HOMEBREW")
@@ -629,7 +636,10 @@ fn a_brewfile_is_changed_where_it_has_to_be() {
 /// What is left out of a Brewfile is told with what can be done about it.
 #[test]
 fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
-    let world = World::new();
+    let world = World {
+        alone: true,
+        ..World::new()
+    };
     let file = world.dir.path().join("Brewfile");
     let lines = "brew \"oo\"\nbrew \"base\"\ncask \"viewr\"\n\
                  vscode \"rust-lang.rust-analyzer\"\ngo \"example.com/tool\"\n\
