@@ -146,8 +146,12 @@ pub fn is_outdated(installed: &Installed, formula: &BrewFormula) -> bool {
     is_published(installed) && is_behind(installed, &formula.version, formula.version_scheme)
 }
 
-/// Whether `version`, of the source it comes from, is newer than the one installed.
+/// Whether `version`, of the source it comes from, is newer than the one installed. The same
+/// one never is, whatever the way they are compared became.
 pub fn is_behind(installed: &Installed, version: &str, scheme: u32) -> bool {
+    if installed.keg.version == version {
+        return false;
+    }
     match installed.receipt.version_scheme().cmp(&scheme) {
         std::cmp::Ordering::Equal => version::compare(&installed.keg.version, version).is_lt(),
         order => order.is_lt(),
@@ -797,14 +801,23 @@ impl<'a> Planner<'a> {
                 let implicit: Vec<&str> = implicit.filter(|name| !own.contains(*name)).collect();
                 plan.warnings
                     .extend(runtime::announcement(&system.needs, &implicit));
+                // What they need is looked for under its name of today.
+                let mut used = HashSet::new();
+                if !self.renamed.is_empty() {
+                    let names: Vec<String> = chosen.iter().map(|f| f.name.clone()).collect();
+                    let other = |formula: &BrewFormula| {
+                        let here = installed.get(&formula.name);
+                        here.is_some_and(|here| !is_published(here))
+                    };
+                    let all = self.index.closure_but(&names, other)?;
+                    used.extend(all.into_iter().map(|formula| formula.name));
+                }
                 for formula in chosen {
                     let step = self.step(&asked, mode, formula, &mut plan)?;
                     plan.steps.push(step);
                 }
                 let mut renames: Vec<_> = self.renamed.iter().collect();
-                renames.retain(|(_, now)| {
-                    asked.contains(now) || plan.steps.iter().any(|s| s.formula.name == **now)
-                });
+                renames.retain(|(_, now)| asked.contains(now) || used.contains(*now));
                 renames.sort();
                 for (former, now) in renames {
                     let warning = format!("{former} is now called {now}");
@@ -2033,5 +2046,25 @@ mod tests {
         assert_eq!(plan.warnings, [said]);
         let error = machine.plan(&["before"], Mode::Install).unwrap_err();
         assert!(error.to_string().contains("disabled it on 2026-08-01"));
+    }
+
+    /// Homebrew raised `version_scheme` before the next version: `outdated_kegs` of its
+    /// formula.rb wants another version too.
+    #[test]
+    fn the_same_version_with_a_higher_scheme_is_not_behind() {
+        let newer = |version: &str| BrewFormula {
+            version_scheme: 1,
+            ..formula("tool", version, &[])
+        };
+        // Control: another version, even lower, is an upgrade.
+        let machine = Machine::new(vec![newer("1.0")]);
+        machine.has(&formula("tool", "2026.01", &[]), true);
+        let plan = machine.plan(&["tool"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), ["tool 2026.01>1.0"]);
+
+        let machine = Machine::new(vec![newer("1.0")]);
+        machine.has(&formula("tool", "1.0", &[]), true);
+        let plan = machine.plan(&["tool"], Mode::Upgrade).unwrap();
+        assert_eq!(steps(&plan), [""; 0]);
     }
 }

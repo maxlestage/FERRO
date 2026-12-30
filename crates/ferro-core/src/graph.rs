@@ -824,7 +824,7 @@ impl<'a> Names<'a> {
     }
 
     /// What the catalog says a package of Homebrew's own needs.
-    fn published(&self, package: &Installed) -> Result<Needs, Error> {
+    pub fn published(&self, package: &Installed) -> Result<Needs, Error> {
         let name = package.keg.name.as_str();
         let Some(index) = self.index.filter(|_| plan::is_published(package)) else {
             return Ok(Vec::new());

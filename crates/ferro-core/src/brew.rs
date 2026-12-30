@@ -1155,7 +1155,13 @@ impl Ferro {
             names.extend([former.clone(), now.clone()]);
         }
         let locks = survey::locked(prefix, &names)?;
-        if let Some(gone) = needed.iter().find(|n| prefix.installed(n).is_none()) {
+        // Under its former name, until it is given the new one below.
+        let is_here = |name: &str| {
+            let former = plan.renames.iter().find(|(_, now)| now == name);
+            let former = former.and_then(|(former, _)| prefix.installed(former));
+            former.is_some() || prefix.installed(name).is_some()
+        };
+        if let Some(gone) = needed.iter().find(|name| !is_here(name)) {
             let what = format!("{gone}, which is needed, has just been removed: try again");
             return Err(BrewError::Refused(what).into());
         }
@@ -2158,15 +2164,41 @@ impl Ferro {
         let going: HashSet<&str> = packages.iter().map(|p| p.keg.name.as_str()).collect();
         // What each of those that stay needs, read once for all.
         let mut needed: HashMap<String, Vec<String>> = HashMap::new();
-        for other in prefix.all() {
+        let (all, casks) = (prefix.all(), self.cask_list()?);
+        let index = self.brew_known()?;
+        // What an old receipt does not say, the catalog does.
+        let unsaid = all.iter().any(|p| p.receipt.needed().is_none())
+            || casks.iter().any(|c| c.needed.is_none());
+        let names = match unsaid {
+            true => Some(Names::new(&prefix, index.as_ref(), &all, &casks)?),
+            false => None,
+        };
+        let mut published = |needs: Vec<(String, bool)>, by: &str| {
+            for (id, _) in needs {
+                if let Some(name) = id.strip_prefix("homebrew/") {
+                    let all = needed.entry(name.to_owned()).or_default();
+                    all.push(by.to_owned());
+                }
+            }
+        };
+        if let Some(names) = &names {
+            let stay = all.iter().filter(|p| !going.contains(p.keg.name.as_str()));
+            for other in stay.filter(|p| p.receipt.needed().is_none()) {
+                published(names.published(other)?, &other.keg.name);
+            }
+            for cask in casks.iter().filter(|cask| cask.needed.is_none()) {
+                published(names.cask_published(cask)?, &cask.token);
+            }
+        }
+        for other in &all {
             if !going.contains(other.keg.name.as_str()) {
-                for name in prefix.dependencies(&other) {
+                for name in prefix.dependencies(other) {
                     let by = needed.entry(name).or_default();
                     by.push(other.keg.name.clone());
                 }
             }
         }
-        for cask in self.cask_list()? {
+        for cask in &casks {
             for name in &cask.dependencies {
                 needed
                     .entry(prefix.called_here(name))
@@ -2194,7 +2226,9 @@ impl Ferro {
         }
         for package in &packages {
             let name = package.keg.name.as_str();
-            if let Some(needed_by) = needed.remove(name) {
+            if let Some(mut needed_by) = needed.remove(name) {
+                needed_by.sort();
+                needed_by.dedup();
                 return Err(Error::BrewNeeded {
                     name: name.to_owned(),
                     needed_by,
@@ -2272,6 +2306,10 @@ impl Ferro {
                 || left.contains(&package.keg.name)
             {
                 waiting.push(package.keg.name.clone());
+            }
+            // Its next version may have to be compiled too.
+            if !package.receipt.poured_from_bottle() {
+                waiting.extend(compiled_with(&package.keg));
             }
         }
         if place.tag.is_linux() && self.brew_lacks().any() {
@@ -2767,15 +2805,29 @@ pub(crate) fn partly(done: Vec<String>, what: &'static str, error: Error) -> Err
 
 /// Whether cleaning a package at the version `now` leaves its version `other`, as Homebrew
 /// does: one that was compiled here from the newest sources, which nothing brings back; or,
-/// beside such a one, the last of `others` that was published.
+/// beside such a one, the last of `others` that was published: they are in their order.
 pub(crate) fn is_left(now: &str, others: &[&str], other: &str) -> bool {
     let head = |version: &str| version == "HEAD" || version.starts_with("HEAD-");
-    let published = others.iter().filter(|version| !head(version));
-    let last = published.max_by(|a, b| ferro_brew::version::compare(a, b));
+    let last = others.iter().rfind(|version| !head(version));
     match head(now) {
         true => last == Some(&other),
         false => head(other),
     }
+}
+
+/// What a package that was compiled here was compiled with, as its definition says, which
+/// is in it: `depends_on "cmake" => [:build, :test]`.
+fn compiled_with(keg: &Keg) -> Vec<String> {
+    let definition = keg.path.join(".brew").join(format!("{}.rb", keg.name));
+    let text = std::fs::read_to_string(definition).unwrap_or_default();
+    let needs = text.lines().filter_map(|line| {
+        let need = line.trim_start().strip_prefix("depends_on")?.trim_start();
+        let quote = need.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (name, tags) = need[1..].split_once(quote)?;
+        let is_build = tags.contains(":build");
+        is_build.then(|| name.rsplit('/').next().unwrap_or(name).to_owned())
+    });
+    needs.collect()
 }
 
 /// What still needs a version, as its `.keepme` says: paths that are there.

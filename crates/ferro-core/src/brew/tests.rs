@@ -11,6 +11,7 @@ use super::*;
 use crate::ServiceAction;
 
 mod finishing;
+mod former;
 mod graph;
 mod kept;
 mod leaving;

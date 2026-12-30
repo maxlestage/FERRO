@@ -414,6 +414,15 @@ pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<Keg, BrewErro
             "{former} is now called {name}, which is installed already"
         )));
     }
+    // All the names it is found by: programs were made with the first ones too.
+    let opt = prefix.root().join("opt");
+    let entries = fs::read_dir(&opt).into_iter().flatten().flatten();
+    let known: Vec<(PathBuf, String)> = entries
+        .map(|entry| entry.path())
+        .filter_map(|link| Some((prefix.owner(&link)?, link)))
+        .filter(|(keg, _)| keg.name == former)
+        .map(|(keg, link)| (link, keg.version))
+        .collect();
     in_a_journal(prefix, name, |journal| {
         link::unlink(prefix, &active, journal)?;
         for keg in prefix.kegs(former) {
@@ -438,12 +447,12 @@ pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<Keg, BrewErro
         } else {
             link::optlink(prefix, &keg, journal)?;
         }
-        let opt = prefix.root().join("opt");
         let links = [
             Some((opt.join(former), &active.version)),
             pinned.as_ref().map(|v| (prefix.pin_record(name), v)),
         ];
-        for (link, version) in links.into_iter().flatten() {
+        let known = known.iter().map(|(link, version)| (link.clone(), version));
+        for (link, version) in known.chain(links.into_iter().flatten()) {
             if !present(&link) {
                 let directory = link.parent().unwrap_or(prefix.root());
                 let target = relative(directory, &prefix.keg(name, version).path);
@@ -1631,5 +1640,20 @@ mod tests {
         assert!(Path::new(kept).join("0/bin/tool").exists(), "{recovered:?}");
         fs::remove_dir_all(prefix.root().join("var/homebrew/ferro-replaced")).unwrap();
         assert_eq!(picture(prefix.root()), after);
+    }
+
+    /// Homebrew leaves `opt/first`, which leads there by `Cellar/tool`: programs made when
+    /// the package had its first name load its libraries from it.
+    #[test]
+    fn a_package_renamed_twice_is_found_by_its_first_name() {
+        let dir = TempDir::new("brew-pour-twice");
+        let prefix = Prefix::new(&dir.path().join("prefix"));
+        put_in(dir.path(), &prefix, "tool", "1.0", false);
+        rename(&prefix, "tool", "second").unwrap();
+        // Control: after one, it is.
+        assert!(prefix.opt("tool").join("bin/tool").is_file());
+        rename(&prefix, "second", "third").unwrap();
+        assert!(prefix.opt("second").join("bin/tool").is_file());
+        assert!(prefix.opt("tool").join("bin/tool").is_file());
     }
 }
