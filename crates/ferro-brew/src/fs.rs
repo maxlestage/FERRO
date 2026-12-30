@@ -547,12 +547,17 @@ impl Journal {
     pub fn open(directory: &Path, name: &str) -> Result<Journal, BrewError> {
         fs::create_dir_all(directory).map_err(failed("create", directory))?;
         let path = directory.join(JOURNAL);
+        // At its end, wherever that is: what was cut short is taken back.
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .create_new(true)
+            .open(&path);
         let place = directory.symlink_metadata();
         let boot = ferro_platform::boot().map_or_else(String::new, |boot| boot.id.clone());
         let mut journal = Journal {
             name: name.to_owned(),
             origin: place.ok().map(|meta| (number(&meta), boot)),
-            file: Some(fs::File::create_new(&path).map_err(failed("write", &path))?),
+            file: Some(file.map_err(failed("write", &path))?),
             ..Journal::new(directory.join("aside"))
         };
         let header = journal.header();
@@ -1719,6 +1724,22 @@ mod tests {
         assert_eq!(told(&dir.path().join("new"), &dir.path().join("x")), None);
         let done = Undo::RemoveDir(at);
         assert_eq!(journal.by_hand(&done), None);
+    }
+
+    /// The disk was full for a while: what is written next follows what is whole.
+    #[test]
+    fn a_line_cut_short_leaves_no_hole() {
+        use std::io::Write;
+        let dir = TempDir::new("brew-fs-hole");
+        let operation = dir.path().join("op");
+        let mut journal = Journal::open(&operation, "x").unwrap();
+        let read = || fs::read(operation.join(JOURNAL)).unwrap();
+        let whole = read();
+        let mut file = journal.file.as_ref().unwrap();
+        file.write_all(b"half").unwrap();
+        file.set_len(journal.length).unwrap();
+        journal.note(b"next").unwrap();
+        assert_eq!(read(), [&whole[..], b"next"].concat());
     }
 
     #[test]
