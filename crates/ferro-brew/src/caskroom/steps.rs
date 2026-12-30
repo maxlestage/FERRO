@@ -213,11 +213,15 @@ pub(super) fn check(
         // What a program prints is written by FERRO, whoever ran it.
         let own = |_: &&Value| !flag(&step, "sudo") || kind(&step) == "run";
         if let Some(location) = written(&step).filter(own) {
-            let own = [context.home, context.prefix.root(), context.appdir()];
             let temporary = std::env::temp_dir();
+            // On macOS, `/var` is a link.
+            let real = temporary.canonicalize();
+            let real = real.as_deref().unwrap_or(&temporary);
+            let (home, appdir) = (context.home, context.appdir());
+            let own = [home, context.prefix.root(), appdir, &temporary, real];
             let path = runner.path(location).map_err(problem)?;
             let inside = |dir: &Path| path != dir && path.starts_with(dir);
-            if !own.iter().any(|dir| inside(dir)) && !inside(&temporary) {
+            if !own.iter().any(|dir| inside(dir)) {
                 return Err(problem(format!(
                     "it changes {}, which is not a place for casks",
                     path.display()
