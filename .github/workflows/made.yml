@@ -46,6 +46,7 @@ jobs:
         run: |
           export FERRO="$PWD/target/release/ferro" FERRO_HOME="$RUNNER_TEMP/ferro"
           mkdir plan
+          cp -r registry/official plan/before
           scripts/made.sh plan registry/official plan/list
           cp -r registry/official plan/registry
           machines=$(cut -d ' ' -f 3,4 plan/list | sort -u | jq -R . | jq -cs '
@@ -164,6 +165,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref master -f made_id="$GITHUB_RUN_ID"
       - name: They are there
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           at="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/dl/made"
           for i in $(seq 1 80); do
@@ -174,6 +177,10 @@ jobs:
             done
             if [ -z "$missing" ]; then exit 0; fi
             echo "$missing is not there yet"
+            # GitHub keeps one deployment waiting: another one may have taken its place.
+            if [ $((i % 30)) = 0 ]; then
+              gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref master -f made_id="$GITHUB_RUN_ID"
+            fi
             sleep 30
           done
           echo "::error::$missing was not published"; exit 1
@@ -181,11 +188,10 @@ jobs:
         id: write
         run: |
           export FERRO="$PWD/target/release/ferro" FERRO_HOME="$RUNNER_TEMP/ferro"
-          # The formulas that were compiled, at the version that was.
-          cut -d ' ' -f 1 plan/list | sort -u | while read -r name; do
-            cp "plan/registry/formulas/$name/$name.toml" "registry/official/formulas/$name/$name.toml"
-          done
-          scripts/made.sh write registry/official plan/list made
+          # The formulas that were compiled, at the version that was: those that nobody changed
+          # on dev in these hours.
+          scripts/made.sh take registry/official plan > written
+          scripts/made.sh write registry/official written made
           # As those who install them: downloaded, their SHA-256, their signature.
           changed=$(git diff --name-only -- registry)
           [ -z "$changed" ] || "$FERRO" formula check --deep $changed
@@ -197,7 +203,7 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name "Maxime Lestage"
           git config user.email "maxlestage@icloud.com"
-          git commit -q -m "Catalogue : paquets compilés par FERRO" -m "$(cut -d ' ' -f 1,2 plan/list | sort -u)"
+          git commit -q -m "Catalogue : paquets compilés par FERRO" -m "$(cut -d ' ' -f 1,2 written | sort -u)"
           gh auth setup-git
           # Someone may have written to dev meanwhile.
           git push origin HEAD:dev || { git pull --rebase origin dev && git push origin HEAD:dev; }
