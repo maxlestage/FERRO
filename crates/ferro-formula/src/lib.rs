@@ -47,7 +47,15 @@ pub fn parse(text: &str, origin: &str) -> Result<Formula, FormulaError> {
             None => e.message().to_owned(),
         },
     })?;
-    let problems = problems(&formula);
+    let mut problems = problems(&formula);
+    // Only a text written in one of these ways can hold one.
+    if text.contains(['\\'])
+        || text.contains("\"\"\"")
+        || text.contains("'''")
+        || text.contains(turns)
+    {
+        problems.extend(unshowable(text));
+    }
     if problems.is_empty() {
         Ok(formula)
     } else {
@@ -56,6 +64,48 @@ pub fn parse(text: &str, origin: &str) -> Result<Formula, FormulaError> {
             problems,
         })
     }
+}
+
+/// What moves the cursor of a terminal or turns the text around: what is shown before somebody
+/// agrees would not be what is there.
+fn turns(c: char) -> bool {
+    c.is_control() && !matches!(c, '\n' | '\r' | '\t')
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The texts of a formula that cannot be shown as they are. Commands can have several lines;
+/// what a file of the package holds is its own matter.
+fn unshowable(text: &str) -> Vec<String> {
+    fn look(key: &str, value: &toml::Value, found: &mut Vec<String>) {
+        match value {
+            toml::Value::String(text) => {
+                let several = matches!(key.rsplit('.').next(), Some("command" | "commands"));
+                let refused = |c| turns(c) || c == '\r' || !several && matches!(c, '\n' | '\t');
+                if text.contains(refused) {
+                    found.push(format!(
+                        "{key}: it holds a character that a terminal obeys instead of showing it"
+                    ));
+                }
+            }
+            toml::Value::Array(values) => values.iter().for_each(|value| look(key, value, found)),
+            toml::Value::Table(table) => {
+                for (name, value) in table.iter().filter(|(name, _)| *name != "text") {
+                    let name = name.escape_debug();
+                    let key = match key {
+                        "" => name.to_string(),
+                        key => format!("{key}.{name}"),
+                    };
+                    look(&key, value, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(table) = text.parse::<toml::Table>() {
+        look("", &toml::Value::Table(table), &mut found);
+    }
+    found
 }
 
 fn line_of(text: &str, offset: usize) -> usize {
@@ -521,6 +571,29 @@ commands = ["rg --version"]
         match formula(change) {
             Err(error) => error.to_string(),
             Ok(_) => panic!("the formula should be refused"),
+        }
+    }
+
+    /// What is shown before a build is what runs.
+    #[test]
+    fn a_text_that_moves_the_cursor_is_refused() {
+        let built = |description: &str, command: &str| {
+            let zeros = "0".repeat(64);
+            format!(
+                "schema = 1\n[package]\nname = \"tool\"\nversion = \"1.0.0\"\ndescription = \"{description}\"\n[platform]\nos = [\"linux\"]\narch = [\"x86_64\"]\n[source]\ntype = \"archive\"\nurl = \"https://example.org/t.tar.gz\"\nsha256 = \"{zeros}\"\n[build]\nsystem = \"custom\"\ncommand = \"{command}\"\n[install]\nartifacts = [\"tool\"]\nbin = [\"tool\"]\n"
+            )
+        };
+        parse(&built("A tool ❤️ é", "make\\n\\tinstall"), "test").unwrap();
+        for (description, command, key) in [
+            ("a", "evil #\\r    $ make\\u001b[K", "build.command"),
+            ("a\\u001b[2J", "make", "package.description"),
+            ("a\\nSignature: valid", "make", "package.description"),
+            ("a\\u202Eb", "make", "package.description"),
+            ("a\u{202e}b", "make", "package.description"),
+        ] {
+            let error = parse(&built(description, command), "test").unwrap_err();
+            let said = format!("  - {key}: it holds a character that a terminal obeys");
+            assert!(error.to_string().contains(&said), "{error}");
         }
     }
 

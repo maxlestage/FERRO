@@ -152,6 +152,31 @@ pub fn hash_file(path: &Path) -> Result<Sha256Hex, SecurityError> {
     hash_reader(File::open(path).map_err(io)?).map_err(io)
 }
 
+/// The digest of a file of a package, if it is one: `None` for a pipe, a socket or a device,
+/// which are never waited for.
+pub fn hash_plain_file(path: &Path) -> Result<Option<Sha256Hex>, SecurityError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let io = |source| SecurityError::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    // Looked at before, as opening a device may do something, and after: it may have changed.
+    if !std::fs::metadata(path).map_err(io)?.is_file() {
+        return Ok(None);
+    }
+    let without_waiting = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
+    let mut options = File::options();
+    let file = options.read(true).custom_flags(without_waiting).open(path);
+    let file = file.map_err(io)?;
+    match file.metadata().map_err(io)?.is_file() {
+        true => hash_reader(file).map(Some).map_err(io),
+        false => Ok(None),
+    }
+}
+
+/// What is recorded, in place of a digest, of what is neither a file nor a link.
+pub const NOT_A_FILE: &str = "not a file";
+
 /// Its SHA-512, in hexadecimal: for the vendors who publish no other.
 pub fn sha512_of(path: &Path) -> io::Result<String> {
     let mut hasher = sha2::Sha512::new();
@@ -182,8 +207,8 @@ pub fn verify_file(path: &Path, expected: &Sha256Hex) -> Result<(), SecurityErro
 }
 
 /// A file of a directory and what it holds: `path` uses `/`, relative to the
-/// directory; `digest` is the SHA-256 of a file, or `link:<target>` for a symbolic
-/// link (never followed).
+/// directory; `digest` is the SHA-256 of a file, `link:<target>` for a symbolic
+/// link (never followed), or [`NOT_A_FILE`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TreeEntry {
     pub path: String,
@@ -229,7 +254,10 @@ pub fn digest_tree(directory: &Path) -> Result<Vec<TreeEntry>, SecurityError> {
         }
     }
     for (index, digest) in hash_files(&files)? {
-        entries[index].digest = digest.to_string();
+        entries[index].digest = match digest {
+            Some(digest) => digest.to_string(),
+            None => NOT_A_FILE.to_owned(),
+        };
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
@@ -239,7 +267,7 @@ pub fn digest_tree(directory: &Path) -> Result<Vec<TreeEntry>, SecurityError> {
 /// threads when there are enough of them to be worth it.
 fn hash_files(
     files: &[(usize, std::path::PathBuf)],
-) -> Result<Vec<(usize, Sha256Hex)>, SecurityError> {
+) -> Result<Vec<(usize, Option<Sha256Hex>)>, SecurityError> {
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(8)
@@ -248,7 +276,7 @@ fn hash_files(
     if threads == 1 {
         return files
             .iter()
-            .map(|(index, path)| Ok((*index, hash_file(path)?)))
+            .map(|(index, path)| Ok((*index, hash_plain_file(path)?)))
             .collect();
     }
     // Each thread takes the next file: a few large ones do not hold one thread back
@@ -264,7 +292,7 @@ fn hash_files(
                         let Some((index, path)) = files.get(at) else {
                             return Ok(digests);
                         };
-                        digests.push((*index, hash_file(path)?));
+                        digests.push((*index, hash_plain_file(path)?));
                     }
                 })
             })
@@ -305,7 +333,11 @@ pub fn url_host(url: &str) -> Option<String> {
 /// middle: a registry being developed, or a test.
 pub fn check_url(url: &str) -> Result<(), UrlError> {
     let malformed = || UrlError::Malformed(url.to_owned());
-    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    // A backslash is read as `/` by some: the host would not be the one that is seen.
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
         return Err(malformed());
     }
     let (scheme, rest) = url.split_once("://").ok_or_else(malformed)?;
@@ -335,6 +367,26 @@ pub fn check_url(url: &str) -> Result<(), UrlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nobody writes in the pipe: opening it would never return.
+    #[test]
+    fn a_pipe_in_a_package_is_not_waited_for() {
+        let root = std::env::temp_dir().join(format!("ferro-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let pipe = root.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let (tree, digest) = (digest_tree(&root).unwrap(), hash_plain_file(&pipe).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((tree.len(), &*tree[0].digest), (1, NOT_A_FILE));
+        assert_eq!(digest, None);
+    }
+
+    /// Some read `\\` as `/`: the host is not the one that is seen.
+    #[test]
+    fn an_address_has_no_backslash() {
+        assert!(check_url("https://example.org\\.github.com/x").is_err());
+    }
 
     #[test]
     fn only_https_and_this_machine_are_accepted() {

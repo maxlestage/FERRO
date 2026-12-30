@@ -232,36 +232,56 @@ const LONGEST: u64 = 4 * 1024 * 1024;
 /// ours can be looked at, and a small archive can hold one of many gigabytes.
 struct Metered<R> {
     inner: R,
-    left: Rc<Cell<u64>>,
+    meter: Rc<Meter>,
+}
+
+/// What can still be read before the next entry is known, and what the last one holds.
+struct Meter {
+    left: Cell<u64>,
+    held: Cell<u64>,
 }
 
 impl<R: Read> Metered<R> {
-    fn new(inner: R) -> (Metered<R>, Rc<Cell<u64>>) {
-        let left = Rc::new(Cell::new(LONGEST));
-        let shared = Rc::clone(&left);
-        (Metered { inner, left }, shared)
+    fn new(inner: R) -> (Metered<R>, Rc<Meter>) {
+        let meter = Rc::new(Meter {
+            left: Cell::new(LONGEST),
+            held: Cell::new(0),
+        });
+        let shared = Rc::clone(&meter);
+        (Metered { inner, meter }, shared)
     }
 }
 
 impl<R: Read> Read for Metered<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let read = self.inner.read(buffer)?;
-        match self.left.get().checked_sub(read as u64) {
-            Some(left) => self.left.set(left),
+        match self.meter.left.get().checked_sub(read as u64) {
+            Some(left) => self.meter.left.set(left),
             None => return Err(io::Error::other("the name of an entry is too long")),
         }
         Ok(read)
     }
 }
 
-/// The next entry, whose names are not too long. What is left of the one before was read.
+/// The next entry, whose names are not too long. What was not read of the one before is passed
+/// over first: it is not a name.
 fn next_entry<'a, R: Read>(
     entries: &mut tar::Entries<'a, Metered<R>>,
-    left: &Cell<u64>,
+    meter: &Meter,
 ) -> Option<io::Result<tar::Entry<'a, Metered<R>>>> {
-    left.set(LONGEST);
+    let read = u64::MAX - meter.left.get();
+    let unread = meter.held.get().saturating_sub(read);
+    meter.left.set(LONGEST.saturating_add(unread));
     let entry = entries.next();
-    left.set(u64::MAX);
+    meter.left.set(u64::MAX);
+    if let Some(Ok(entry)) = &entry {
+        // Of a file with holes, `size` counts the holes too.
+        let held = match entry.header().entry_type().is_gnu_sparse() {
+            true => entry.header().entry_size().unwrap_or(0),
+            false => entry.size(),
+        };
+        meter.held.set(held);
+    }
     entry
 }
 
@@ -477,13 +497,18 @@ impl<'a> Extractor<'a> {
     /// Counts an entry and returns where it goes, relative to the destination; `None`
     /// when the stripped components are all it had.
     fn place(&mut self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
-        self.entries += 1;
-        if self.entries > self.options.limits.max_entries {
-            return Err(ArchiveError::TooManyEntries(
-                self.options.limits.max_entries,
-            ));
-        }
+        self.count()?;
         self.locate(raw)
+    }
+
+    /// One more thing on the disk, or one more entry.
+    fn count(&mut self) -> Result<(), ArchiveError> {
+        self.entries += 1;
+        let most = self.options.limits.max_entries;
+        match self.entries > most {
+            true => Err(ArchiveError::TooManyEntries(most)),
+            false => Ok(()),
+        }
     }
 
     fn locate(&self, raw: &Path) -> Result<Option<PathBuf>, ArchiveError> {
@@ -538,6 +563,8 @@ impl<'a> Extractor<'a> {
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     if !last {
+                        // Nothing else counts one that is only in the name of a file.
+                        self.count()?;
                         fs::create_dir(&current).map_err(|e| io_error("create", &current, e))?;
                         self.directories.insert(walked.clone());
                     }
@@ -888,6 +915,8 @@ fn zip_date<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<u64> {
     Some(u64::try_from(ferro_model::parse_date(&day)?).ok()? + time)
 }
 
+#[cfg(test)]
+mod sizes;
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

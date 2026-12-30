@@ -145,7 +145,10 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
 - **Rotations announced by the registry.** A registry announces new keys in
   `rotations/<n>.toml`, signed by the keys it replaces and by the new ones (`ferro tap
   rotate`); FERRO follows the chain from the keys it trusts and records the new ones,
-  as TUF's root metadata works. A rotation the trusted keys did not sign is ignored.
+  as TUF's root metadata works. A rotation the trusted keys did not sign is ignored, and so are
+  those already followed: a key that was taken away does not come back when the last ones are
+  hidden. FERRO records that since 0.120, when it first reads the registry: whoever adds a
+  registry for the first time gets the rotations that are shown.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are
   refused before anything is downloaded. The key of a signed registry is rotated
@@ -215,7 +218,8 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   (`package.repository`); FERRO tells whether each artifact comes from it, from the
   package registry the project publishes to, or from elsewhere (`formula check`,
   `info`, `audit`), and a registry can be made to refuse the last kind (`ferro tap
-  policy --provenance declared`). This compares addresses: it says where an artifact
+  policy --provenance declared`). An address that climbs out of the repository (`..`) is from
+  elsewhere. This compares addresses: it says where an artifact
   is downloaded from; build attestations, below, say how it was built. A text that a formula
   [adds itself](../formulas/README.md#installfile) comes from no repository: it is shown, with its
   path, wherever the package is, and `declared` refuses the formulas that have one.

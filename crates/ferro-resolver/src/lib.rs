@@ -5,10 +5,11 @@
 //! it which versions of a package exist (newest first is not required) and what is
 //! installed. It explores choices depth first, newest versions first (an installed
 //! version first when it is good enough), and backtracks when a choice leads to a
-//! dead end. The result lists the decisions in an order that can be installed:
+//! dead end: at once to the last choice that has a part in it. The result lists the decisions in an order that can be installed:
 //! dependencies before the packages that need them.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use ferro_model::{Dependency, Version, VersionReq, VersionSpec, written_version};
@@ -167,7 +168,12 @@ pub enum Failure<E> {
     },
     /// The packages depend on each other in a circle (the first one repeated last).
     Cycle(Vec<String>),
+    /// Nothing was found among the first [`MOST_STEPS`] choices, nor that there is nothing.
+    TooLong,
 }
+
+/// How many choices are looked at: a thousand packages take a thousand when all goes well.
+pub const MOST_STEPS: u32 = 50_000;
 
 impl<E: fmt::Display> fmt::Display for Failure<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -197,6 +203,10 @@ impl<E: fmt::Display> fmt::Display for Failure<E> {
                 f,
                 "these packages depend on each other in a circle: {}",
                 chain.join(" → ")
+            ),
+            Failure::TooLong => write!(
+                f,
+                "no set of versions was found in {MOST_STEPS} attempts: what these packages need of each other leaves too many to look at. Ask for one of them at a time, or at a version (`name@version`)"
             ),
         }
     }
@@ -253,6 +263,24 @@ struct Resolver<'a, P: Provider> {
     provider: &'a P,
     requests: &'a [Request],
     follow_dependencies: bool,
+    /// How many choices are left to look at.
+    left: Cell<u32>,
+}
+
+/// Why nothing works from here, and the packages whose choice has a part in it: another
+/// choice for any of the others would not help.
+struct DeadEnd<E> {
+    failure: Box<Failure<E>>,
+    because: BTreeSet<String>,
+}
+
+impl<E> From<Failure<E>> for DeadEnd<E> {
+    fn from(failure: Failure<E>) -> Self {
+        DeadEnd {
+            failure: Box::new(failure),
+            because: BTreeSet::new(),
+        }
+    }
 }
 
 /// Decides what to install for `requests`. With `follow_dependencies` false, only the
@@ -298,8 +326,10 @@ pub fn resolve<P: Provider>(
         provider,
         requests,
         follow_dependencies,
+        left: Cell::new(MOST_STEPS),
     };
-    let state = resolver.solve(state, pending)?;
+    let solved = resolver.solve(state, pending);
+    let state = solved.map_err(|dead_end| *dead_end.failure)?;
     resolver.order(&state)
 }
 
@@ -372,16 +402,51 @@ impl<P: Provider> Resolver<'_, P> {
         })
     }
 
+    /// The next package to decide: the first one, but after those that are installed, need it
+    /// as they are and are to be decided too. What they need goes with the version that they
+    /// leave.
+    fn next(&self, state: &State, pending: &mut VecDeque<String>) -> Option<String> {
+        pending.retain(|name| !state.chosen.contains_key(name));
+        let mut at = 0;
+        let mut seen = BTreeSet::new();
+        while seen.insert(at) {
+            let name = pending.get(at)?;
+            let holds = |other: &String| {
+                let mut constraints = state.constraints.iter();
+                other != name
+                    && constraints.any(|c| {
+                        c.installed && c.package == *name && c.owner.as_ref() == Some(other)
+                    })
+            };
+            let first = pending.iter().enumerate();
+            let mut first = first.filter(|(index, other)| !seen.contains(index) && holds(other));
+            let Some((before, _)) = first.next() else {
+                break;
+            };
+            at = before;
+        }
+        pending.remove(at)
+    }
+
     fn solve(
         &self,
         state: State,
         mut pending: VecDeque<String>,
-    ) -> Result<State, Failure<P::Error>> {
-        let Some(name) = pending.pop_front() else {
+    ) -> Result<State, DeadEnd<P::Error>> {
+        let Some(name) = self.next(&state, &mut pending) else {
             return Ok(state);
         };
-        if state.chosen.contains_key(&name) {
-            return self.solve(state, pending);
+        // Those that need it, as they were chosen.
+        let mut because = BTreeSet::new();
+        for constraint in state.constraints.iter().filter(|c| c.package == name) {
+            match &constraint.owner {
+                Some(owner) if state.chosen.contains_key(owner) => {
+                    because.insert(owner.clone());
+                }
+                // Another choice could have led to replace it.
+                Some(owner) if *owner != name => because.extend(state.chosen.keys().cloned()),
+                _ => {}
+            }
         }
         let options = self.options(&name)?;
         let available: Vec<Version> = options
@@ -398,6 +463,10 @@ impl<P: Provider> Resolver<'_, P> {
         for option in options {
             if !state.accepts(&name, &option.version) {
                 continue;
+            }
+            match self.left.get().checked_sub(1) {
+                Some(left) => self.left.set(left),
+                None => return Err(Failure::TooLong.into()),
             }
             let mut next = state.clone();
             let label = format!("{name} {}", written_version(&option.version));
@@ -427,6 +496,7 @@ impl<P: Provider> Resolver<'_, P> {
                         && !dependency.accepts(&chosen.version)
                     {
                         broken = true;
+                        because.insert(package.clone());
                     }
                     if self.follow_dependencies && !queue.contains(&package) {
                         queue.push_back(package);
@@ -435,29 +505,40 @@ impl<P: Provider> Resolver<'_, P> {
             }
             // Dropping the installed version's requirements may not break a choice,
             // but the choices made so far must still hold.
-            if broken
-                || next
-                    .chosen
-                    .iter()
-                    .any(|(package, choice)| !next.accepts(package, &choice.version))
-            {
+            let refused = next
+                .chosen
+                .iter()
+                .find(|(package, choice)| !next.accepts(package, &choice.version));
+            if let Some((package, _)) = refused {
+                because.insert(package.clone());
+                continue;
+            }
+            if broken {
                 continue;
             }
             next.chosen.insert(name.clone(), option);
             match self.solve(next, queue) {
                 Ok(solved) => return Ok(solved),
-                Err(failure @ Failure::Provider(_)) => return Err(failure),
-                Err(failure) => {
-                    first_failure.get_or_insert(failure);
+                Err(dead_end) => {
+                    let ends = matches!(*dead_end.failure, Failure::Provider(_) | Failure::TooLong);
+                    if ends || !dead_end.because.contains(&name) {
+                        return Err(dead_end);
+                    }
+                    because.extend(dead_end.because);
+                    first_failure.get_or_insert(dead_end.failure);
                 }
             }
         }
-        Err(first_failure.unwrap_or(Failure::Conflict {
-            requirements: state.requirements(&name),
-            package: name,
-            available,
-            pinned,
-        }))
+        because.remove(&name);
+        let failure = first_failure.unwrap_or_else(|| {
+            Box::new(Failure::Conflict {
+                requirements: state.requirements(&name),
+                package: name,
+                available,
+                pinned,
+            })
+        });
+        Err(DeadEnd { failure, because })
     }
 
     /// The decisions in an order that can be installed, and the cycles refused.
@@ -530,5 +611,7 @@ impl<P: Provider> Resolver<'_, P> {
     }
 }
 
+#[cfg(test)]
+mod order;
 #[cfg(test)]
 mod tests;

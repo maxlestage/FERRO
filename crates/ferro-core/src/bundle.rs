@@ -670,8 +670,8 @@ impl Ferro {
             return false;
         };
         let here = self.paths.registries().join(&tap.name);
-        ferro_registry::manifest::follow_rotations(&here, &keys)
-            .is_ok_and(|(led_to, _)| led_to.to_string() == *now)
+        ferro_registry::manifest::follow_rotations(&here, &keys, 0)
+            .is_ok_and(|(led_to, ..)| led_to.to_string() == *now)
     }
 
     /// Whether the registry `wanted` is to be added; an error when another has its name.

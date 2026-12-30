@@ -50,10 +50,8 @@ impl Paths {
             });
         }
         // The same: a name that is misspelt must not be the default environment.
-        if let Some(name) = std::env::var("FERRO_PROFILE")
-            .ok()
-            .filter(|name| !name.is_empty())
-        {
+        if let Some(name) = std::env::var_os("FERRO_PROFILE").filter(|name| !name.is_empty()) {
+            let name = name.into_string().map_err(|_| PlatformError::ProfileName)?;
             return Paths::resolve_in(Some(&name));
         }
         Ok(match Paths::remembered(&base) {

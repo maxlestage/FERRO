@@ -643,7 +643,8 @@ impl Output {
         for (name, version, steps) in builds {
             complain!("  {name} {version}:");
             for step in steps {
-                complain!("    $ {step}");
+                let step = ferro_security::printable_lines(step);
+                complain!("    $ {}", step.replace('\n', "\n      "));
             }
         }
     }

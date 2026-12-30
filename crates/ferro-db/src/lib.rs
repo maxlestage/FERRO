@@ -217,6 +217,16 @@ const SEEN_WITHDRAWALS: &str = "
         PRIMARY KEY (registry, withdrawal)
     )";
 
+/// The last rotation of keys that was followed in each signed registry, and the keys it led to:
+/// it says nothing once the registry is trusted with others. Not a step of the schema either:
+/// an older FERRO goes on without it.
+const ROTATIONS: &str = "
+    CREATE TABLE IF NOT EXISTS tap_rotations (
+        tap    TEXT PRIMARY KEY,
+        keys   TEXT NOT NULL,
+        number INTEGER NOT NULL
+    )";
+
 /// What an operation on a package of Homebrew found before it, to undo it: these packages
 /// have no line of their own here, the prefix says what is installed. Not a step of the schema
 /// either: the operations of an older FERRO only have no line in it.
@@ -924,6 +934,32 @@ impl Database {
         Ok(())
     }
 
+    /// The last rotation that led registry `tap` to `keys`, if it is known.
+    pub fn tap_rotation(&self, tap: &str, keys: &str) -> Result<u64, DbError> {
+        if !self.has_table("tap_rotations")? {
+            return Ok(0);
+        }
+        let mut statement = self
+            .connection
+            .prepare("SELECT number FROM tap_rotations WHERE tap = ?1 AND keys = ?2")?;
+        let mut rows = statement.query_map([tap, keys], |row| row.get::<_, i64>(0))?;
+        Ok(rows.next().transpose()?.unwrap_or(0).max(0) as u64)
+    }
+
+    /// Records the last rotation that led registry `tap` to `keys`.
+    pub fn saw_tap_rotation(&self, tap: &str, keys: &str, number: u64) -> Result<(), DbError> {
+        self.connection.execute(ROTATIONS, [])?;
+        self.connection.execute(
+            "INSERT INTO tap_rotations (tap, keys, number) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tap) DO UPDATE SET
+                 number = CASE keys WHEN excluded.keys THEN MAX(number, excluded.number)
+                                    ELSE excluded.number END,
+                 keys = excluded.keys",
+            params![tap, keys, stored(number)],
+        )?;
+        Ok(())
+    }
+
     /// The highest version seen of each delegated manifest of registry `tap`.
     pub fn delegation_versions(
         &self,
@@ -962,6 +998,10 @@ impl Database {
     pub fn remove_tap(&self, name: &str) -> Result<bool, DbError> {
         self.connection
             .execute("DELETE FROM tap_delegations WHERE tap = ?1", [name])?;
+        if self.has_table("tap_rotations")? {
+            self.connection
+                .execute("DELETE FROM tap_rotations WHERE tap = ?1", [name])?;
+        }
         Ok(self
             .connection
             .execute("DELETE FROM taps WHERE name = ?1", [name])?
@@ -1613,6 +1653,15 @@ mod tests {
         assert_eq!((seen["team"], seen["other"], seen.len()), (3, 2, 2));
         assert!(db.delegation_versions("mine").unwrap().is_empty());
         // The version seen only goes up.
+        // The rotation that led to some keys says nothing of others.
+        assert_eq!(db.tap_rotation("community", "a").unwrap(), 0);
+        for number in [2, 1] {
+            db.saw_tap_rotation("community", "a", number).unwrap();
+            assert_eq!(db.tap_rotation("community", "a").unwrap(), 2);
+        }
+        assert_eq!(db.tap_rotation("community", "b").unwrap(), 0);
+        db.saw_tap_rotation("community", "b", 1).unwrap();
+        assert_eq!(db.tap_rotation("community", "b").unwrap(), 1);
         db.saw_tap_version("community", 2).unwrap();
         assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 3);
         db.saw_tap_version("community", 5).unwrap();

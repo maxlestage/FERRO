@@ -374,6 +374,9 @@ fn failure(planner: &Planner<'_>, failure: Failure<Error>) -> Error {
         }
         Failure::Provider(error) => error,
         Failure::Cycle(chain) => Error::Cycle { chain },
+        Failure::TooLong => Error::Conflict {
+            message: failure.to_string(),
+        },
         Failure::Conflict {
             ref package,
             ref available,

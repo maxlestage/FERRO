@@ -313,9 +313,8 @@ fn load_registries_with(
     for tap in db.taps()? {
         if let Some(key) = &tap.key {
             let keys = taps::key_set(key)?;
-            let delegations = db.delegation_versions(&tap.name)?;
-            trust.delegations.insert(tap.name.clone(), delegations);
-            trust.keys.insert(tap.name, (keys, tap.signed_version));
+            let seen = taps::seen(db, &tap, &keys)?;
+            trust.keys.insert(tap.name, (keys, seen));
         }
     }
     let mut registries = RegistrySet::load_trusted(&paths.registries(), &trust);
@@ -330,6 +329,9 @@ fn load_registries_with(
                 db.saw_tap_version(name, verified.version)?;
             }
             // The keys announced by the registry's rotations, from now on.
+            if verified.rotation > db.tap_rotation(name, &verified.trusted)? {
+                db.saw_tap_rotation(name, &verified.trusted, verified.rotation)?;
+            }
             if known.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
                 db.set_tap_key(name, Some(&verified.trusted))?;
             }

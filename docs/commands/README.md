@@ -1136,7 +1136,10 @@ the rotations in order: one is followed when enough of the keys it trusts at tha
 point and enough of the keys it announces signed it, as TUF's root metadata is; then
 the manifest must be signed by the new keys, and FERRO records them in place of the
 old ones. A rotation that the trusted keys did not sign is not followed, and a gap in
-the numbers is refused. `ferro tap key` still lets you choose the keys yourself.
+the numbers is refused. It also records the number of the last rotation it followed, and
+never applies that one nor those before it again: whoever holds a key that was taken away
+could otherwise serve the registry without the rotation that took it away, and be trusted
+again by one that comes before. `ferro tap key` still lets you choose the keys yourself.
 
 ### Trust policies
 

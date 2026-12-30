@@ -2365,4 +2365,11 @@ fn a_profile_that_is_not_there_is_refused_however_it_is_named() {
             "{said}"
         );
     }
+    // One that is not a text is not passed over either.
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    let output = ferro_testkit::output_of(world.command(&["list"]).env("FERRO_PROFILE", name));
+    let said = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("FERRO_PROFILE"), "{said}");
 }

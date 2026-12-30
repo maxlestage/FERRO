@@ -6,14 +6,14 @@
 //! registry can go, change hands or expire, the rules stay. Whoever owns the file can remove
 //! it, so that nothing is signed there and nothing is verified when it is read.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use ferro_config::Paths;
 use ferro_model::{PackageName, Tap, TapKind, format_date, parse_date};
-use ferro_registry::{RESERVED, TrustError, Verified, carried, manifest};
+use ferro_registry::{RESERVED, Seen, TrustError, Verified, carried, manifest};
 use serde::{Deserialize, Serialize};
 
 use super::machine::{InForce, belongs_to_another, is_absent, put};
@@ -44,6 +44,9 @@ pub struct Followed {
     /// Those that rotations replaced since it is followed: what they signed before is older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     former: Vec<String>,
+    /// The last rotation that led to `keys` (0: none that is known).
+    #[serde(default, skip_serializing_if = "none_is_known")]
+    rotation: u64,
     /// The version of the registry that these rules are of.
     pub version: u64,
     pub signed_at: String,
@@ -52,6 +55,10 @@ pub struct Followed {
     pub looked_at: i64,
     #[serde(rename = "policy")]
     text: String,
+}
+
+fn none_is_known(rotation: &u64) -> bool {
+    *rotation == 0
 }
 
 /// What `ferro policy follow` would put in force, shown before it is.
@@ -194,6 +201,7 @@ impl Followed {
             source: source.to_owned(),
             keys: verified.trusted.clone(),
             former: Vec::new(),
+            rotation: verified.rotation,
             version: verified.version,
             signed_at: verified.signed_at.clone(),
             expires: verified.expires.clone(),
@@ -215,6 +223,15 @@ impl Followed {
             }),
             Err(Error::PolicyFile { problem, .. }) => Err(problem),
             Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// What was seen of its registry, `version` being the oldest one that is taken.
+    fn seen(&self, version: u64) -> Seen {
+        Seen {
+            version,
+            rotation: self.rotation,
+            ..Seen::default()
         }
     }
 
@@ -486,8 +503,8 @@ impl Ferro {
         // Its rotations may lead from the keys that were accepted to its own.
         if let Some(here) = before
             && let Ok(keys) = key_set(&here.keys)
-            && let seen = BTreeMap::new()
-            && let Ok(after) = manifest::verify_with(&directory, &keys, 0, &seen, ferro_db::now())
+            && let seen = here.seen(0)
+            && let Ok(after) = manifest::verify_with(&directory, &keys, &seen, ferro_db::now())
             && after.trusted == followed.keys
         {
             followed.comes_after(here, &after.retired);
@@ -744,8 +761,8 @@ impl Ferro {
         };
         let keys = key_set(&now.keys).map_err(|e| e.to_string())?;
         let today = ferro_db::now();
-        let seen = BTreeMap::new();
-        let verified = match manifest::verify_with(directory, &keys, now.version, &seen, today) {
+        let seen = now.seen(now.version);
+        let verified = match manifest::verify_with(directory, &keys, &seen, today) {
             Ok(verified) => verified,
             Err(TrustError::Rollback { .. }) if now.version > here.version => {
                 return Ok(Some(now));

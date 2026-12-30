@@ -116,3 +116,43 @@ fn a_profile_that_cannot_be_read_does_not_hide_the_others() {
         listed.err().unwrap()
     );
 }
+
+/// Whoever holds a key that was taken away serves the registry without the rotation that took
+/// it away: the one before it, that the key still trusted signed too, does not bring it back.
+#[test]
+fn a_key_that_was_taken_away_is_not_trusted_again() {
+    let world = World::new();
+    let (first, second) = (
+        world.dir.path().join("1.key"),
+        world.dir.path().join("2.key"),
+    );
+    let first_public = generate_key(&first).unwrap().to_string();
+    let second_public = generate_key(&second).unwrap().to_string();
+    let directory = world.dir.path().join("mine");
+    let publish = |version: &str| {
+        let (server, root) = (&world.server, world.dir.path());
+        ferro_testkit::publish_tool(server, root, "mine", "tool", version, &[]);
+    };
+    publish("1.0.0");
+    let either = format!("1 of {first_public}, {second_public}");
+    crate::rotate_registry(&directory, &first, &either).unwrap();
+    crate::cosign_rotation(&directory, &second).unwrap();
+    crate::rotate_registry(&directory, &second, &second_public).unwrap();
+    sign_registry(&directory, &second, 30).unwrap();
+    let mut ferro = world.ferro();
+    let source = directory.to_str().unwrap();
+    ferro.tap_add("mine", source, Some(&first_public)).unwrap();
+    let key = |ferro: &Ferro| ferro.db.tap("mine").unwrap().unwrap().key;
+    assert_eq!(key(&ferro).as_ref(), Some(&second_public));
+
+    for file in ["2.toml", "2.sig"] {
+        std::fs::remove_file(directory.join("rotations").join(file)).unwrap();
+    }
+    publish("2.0.0");
+    sign_registry(&directory, &first, 30).unwrap();
+    drop(ferro);
+    let ferro = world.ferro();
+    assert!(ferro.tap_verify("mine").is_err());
+    assert_eq!(key(&ferro).as_ref(), Some(&second_public));
+    assert_eq!(package_names(&ferro, "mine"), [""; 0]);
+}

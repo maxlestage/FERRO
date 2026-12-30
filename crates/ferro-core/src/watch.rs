@@ -83,7 +83,8 @@ fn digest_of(path: &Path) -> Option<String> {
         let target = std::fs::read_link(path).ok()?;
         return Some(format!("link:{}", target.display()));
     }
-    ferro_security::hash_file(path).ok().map(|d| d.to_string())
+    let digest = ferro_security::hash_plain_file(path).ok()?;
+    Some(digest.map_or(ferro_security::NOT_A_FILE.to_owned(), |d| d.to_string()))
 }
 
 /// Every regular file under `directory`, relative to it.

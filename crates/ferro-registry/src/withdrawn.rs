@@ -544,7 +544,7 @@ pub fn withdraw(directory: &Path, what: &Request<'_>, now: i64) -> Result<Withdr
     let path = directory.join(&file);
     let folder = directory.join("formulas").join(name);
     fs::create_dir_all(&folder).map_err(|e| io("create", &folder, e))?;
-    fs::write(&path, format!("{WRITTEN_BY}{}", text(&written)?))
+    ferro_platform::replace_flushed(&path, format!("{WRITTEN_BY}{}", text(&written)?))
         .map_err(|e| io("write", &path, e))?;
     let went: Vec<String> = gone
         .iter()
@@ -596,7 +596,8 @@ fn advise(
             None => table.remove("instead"),
         };
         let text = toml::to_string(&table).map_err(|e| refused(e.to_string()))?;
-        fs::write(&path, format!("{WRITTEN_BY}{text}")).map_err(|e| io("write", &path, e))?;
+        ferro_platform::replace_flushed(&path, format!("{WRITTEN_BY}{text}"))
+            .map_err(|e| io("write", &path, e))?;
         adjusted.push(file);
     }
     Ok(adjusted)
@@ -1123,7 +1124,11 @@ mod tests {
         delegate(&path, &root, "team", &to, packages, None, 30, NOW).unwrap();
         assert!(delegates(&path));
         let trust = Trust {
-            keys: [("acme".to_owned(), (KeySet::from(root.public()), 0))].into(),
+            keys: [(
+                "acme".to_owned(),
+                (KeySet::from(root.public()), Default::default()),
+            )]
+            .into(),
             now: NOW,
             ..Trust::default()
         };
@@ -1176,7 +1181,11 @@ mod tests {
         sign(&acme.path(), &key, 30, NOW).unwrap();
         let load = |key: &SecretKey, now| {
             acme.load(&Trust {
-                keys: [("acme".to_owned(), (KeySet::from(key.public()), 0))].into(),
+                keys: [(
+                    "acme".to_owned(),
+                    (KeySet::from(key.public()), Default::default()),
+                )]
+                .into(),
                 now,
                 ..Trust::default()
             })

@@ -58,6 +58,10 @@ commands = ["rg --version"]
 | `install.bin` | yes | The executables to put on the `PATH` |
 | `[[install.file]]` | no | A small text to add to the package (see below) |
 | `test.commands` | no | Commands that check the installation |
+
+A text that a terminal would obey instead of showing it (a control character, or one that
+turns the direction of the text around) makes the formula refused: what is shown before you
+agree to a build is what runs. Only commands can have several lines.
 | `[service]` | no | How the package runs in the background (see below) |
 
 A formula needs at least one `[[binary]]` or a `[source]` with a `[build]`. FERRO

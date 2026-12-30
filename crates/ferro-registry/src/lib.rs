@@ -21,7 +21,8 @@ pub mod withdrawn;
 
 pub use catalog::{Catalog, CatalogError, Unreadable};
 pub use manifest::{
-    DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, TrustError, Verified, VerifiedDelegation,
+    DELEGATIONS, Delegation, KeySet, MANIFEST, SIGNATURE, Seen, TrustError, Verified,
+    VerifiedDelegation,
 };
 pub use projects::{Project, Projects};
 pub use withdrawn::{Severity, Withdrawal, Withdrew};
@@ -130,10 +131,8 @@ struct Registry {
 /// Which registries must be signed, and with which keys.
 #[derive(Clone, Debug, Default)]
 pub struct Trust {
-    /// The keys of each signed registry, and the highest manifest version seen.
-    pub keys: HashMap<String, (KeySet, u64)>,
-    /// The highest version seen of each delegated manifest, by registry.
-    pub delegations: HashMap<String, BTreeMap<String, u64>>,
+    /// The keys of each signed registry, and what was seen of it.
+    pub keys: HashMap<String, (KeySet, Seen)>,
     /// The official catalog downloaded, once verified, in place of the one embedded.
     pub catalog: Option<Catalog>,
     /// Leave out the registries that are not signed.
@@ -303,9 +302,7 @@ impl RegistrySet {
             let mut delegates = false;
             match trust.keys.get(&name) {
                 Some((key, seen)) => {
-                    let none = Default::default();
-                    let others = trust.delegations.get(&name).unwrap_or(&none);
-                    let verify = |now| manifest::verify_with(&path, key, *seen, others, now);
+                    let verify = |now| manifest::verify_with(&path, key, seen, now);
                     match verify(trust.now) {
                         Ok(verified) => {
                             delegates = verified.delegates();
@@ -922,6 +919,8 @@ pub fn distance(a: &str, b: &str) -> usize {
 }
 
 #[cfg(test)]
+mod taken;
+#[cfg(test)]
 mod tests {
     use ferro_testkit::TempDir;
 
@@ -1378,7 +1377,7 @@ bin = ["{name}"]
             now,
             ..Trust::default()
         };
-        let keys = (KeySet::from(root.public()), 0);
+        let keys = (KeySet::from(root.public()), Default::default());
         trust.keys.insert("signed".to_owned(), keys);
         let set = RegistrySet::load_trusted(dir.path(), &trust);
         let of = |registry: &str, formula: &Formula| {
@@ -1534,9 +1533,10 @@ bin = ["{name}"]
             now,
             ..Trust::default()
         };
-        trust
-            .keys
-            .insert("signed".to_owned(), (KeySet::from(key.public()), 0));
+        trust.keys.insert(
+            "signed".to_owned(),
+            (KeySet::from(key.public()), Default::default()),
+        );
 
         let set = RegistrySet::load_trusted(dir.path(), &trust);
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());

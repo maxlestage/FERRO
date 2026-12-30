@@ -23,3 +23,6 @@ pub use record::{
 };
 pub use retired::{ReplacementState, RetiredState, Retirement};
 pub use semver::{Version, VersionReq};
+
+#[cfg(test)]
+mod climbing;
