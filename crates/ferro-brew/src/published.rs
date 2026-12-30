@@ -111,6 +111,13 @@ impl Published {
         Published(kept.collect())
     }
 
+    /// The commit of Homebrew's list of packages that this was made from.
+    pub(crate) fn at(&mut self, commit: Option<&str>) {
+        if let Some(commit) = commit {
+            self.0.insert("tap_git_head".to_owned(), commit.into());
+        }
+    }
+
     /// As the index has it: compressed, most commands never read it.
     pub(crate) fn packed(&self) -> io::Result<Vec<u8>> {
         let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
@@ -365,7 +372,7 @@ impl Published {
             "service",
             formula.service.as_ref().map_or(Value::Null, service),
         );
-        add("tap_git_head", Value::Null);
+        add("tap_git_head", json!(self.said("tap_git_head")));
         let shelf = match formula.name.starts_with("lib") {
             true => "lib",
             false => formula.name.get(..1).unwrap_or_default(),
@@ -477,7 +484,8 @@ mod tests {
 
     #[test]
     fn it_is_said_with_the_fields_of_homebrew() {
-        let published = Published::of(&raw());
+        let mut published = Published::of(&raw());
+        published.at(Some("c0ffee"));
         let kept = Published::unpacked(&published.packed().unwrap()).unwrap();
         assert_eq!(kept, published);
         assert_eq!(Published::unpacked(b"nothing"), None);
@@ -524,6 +532,7 @@ mod tests {
             ("/disable_replacement_formula", json!(null)),
             ("/disable_args/replacement_formula", json!("b")),
             ("/ruby_source_path", json!("Formula/lib/libone.rb")),
+            ("/tap_git_head", json!("c0ffee")),
             ("/ruby_source_checksum/sha256", json!("f00d")),
             ("/service", json!(null)),
         ] {

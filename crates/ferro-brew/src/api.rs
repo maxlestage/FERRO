@@ -242,6 +242,7 @@ struct Raw {
     formula_aliases: BTreeMap<String, String>,
     #[serde(default)]
     formula_renames: BTreeMap<String, String>,
+    formula_tap_git_head: Option<String>,
     #[serde(default)]
     formula_tap_migrations: BTreeMap<String, String>,
     #[serde(default)]
@@ -635,7 +636,8 @@ impl Catalog {
             };
             match read {
                 Ok(formula) => {
-                    let published = Published::of(value);
+                    let mut published = Published::of(value);
+                    published.at(raw.formula_tap_git_head.as_deref());
                     catalog.published.insert(name.clone(), published);
                     catalog.formulas.push(formula);
                 }
@@ -747,6 +749,14 @@ mod tests {
                 .to_string()
                 .contains("x86_64_linux")
         );
+
+        // Where it was made from is said with each.
+        let made = LINUX.replacen('{', r#"{"formula_tap_git_head": "c0ffee","#, 1);
+        let made = Catalog::read(&made, &linux).unwrap();
+        let mut wanted = catalog.published["curl"].clone();
+        assert_ne!(made.published["curl"], wanted);
+        wanted.at(Some("c0ffee"));
+        assert_eq!(made.published["curl"], wanted);
 
         // What macOS provides is a dependency on Linux only; what is needed to build
         // or to test never is.
