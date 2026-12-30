@@ -420,7 +420,8 @@ The settings you, or the administrator of the machine, gave to Homebrew go on co
 variables of the shell, then `/etc/homebrew/brew.env`, `<prefix>/etc/homebrew/brew.env` and
 `~/.homebrew/brew.env` (or `$XDG_CONFIG_HOME/homebrew/brew.env`), each before the ones that come
 earlier. With `HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY`, the first file has the last word. `ferro brew
-config` shows what they say, and what is `for Homebrew only`.
+config` shows what they say, and what is `for Homebrew only`. As for Homebrew, `0`, `false`, `no` and
+`off` are a no for those that are read so (`HOMEBREW_UPGRADE_GREEDY=0`); any word sets the others.
 
 | Variable | What FERRO does |
 | --- | --- |
@@ -442,7 +443,8 @@ config` shows what they say, and what is `for Homebrew only`.
 | `HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS` | Leaves the applications that update themselves to do it, also when they are late |
 | `HOMEBREW_NO_INSTALL_UPGRADE` | Leaves what is installed at its version when `install` names it again: it is said how to upgrade it |
 | `HOMEBREW_NO_PATH_SHADOW_CHECK` | Does not look for the commands that others come before on the `PATH` |
-| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove` |
+| `HOMEBREW_NO_CLEANUP_FORMULAE` | Leaves them alone in `cleanup` and `autoremove`, by any of their names, and keeps all their versions |
+| `HOMEBREW_NO_INSTALL_CLEANUP` | Keeps, after an upgrade, the versions older than the one before it too |
 | `HOMEBREW_CLEANUP_MAX_AGE_DAYS` | Removes in `cleanup` the downloads of Homebrew after that many days, 120 otherwise |
 | `HOMEBREW_NO_AUTOREMOVE` | Under the name of `brew`: `uninstall` leaves what came with a package, even when nothing needs it any more |
 | `HOMEBREW_BUNDLE_…`, `HOMEBREW_EDITOR` | See above |

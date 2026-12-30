@@ -765,7 +765,8 @@ A snapshot is the whole software environment of the machine, written down in
 asked for or is a dependency, pinned, built from source; the registries they come
 from with their source and keys; the SHA-256 of each formula; the services that were
 running; the machine (`linux x86_64`) and the FERRO that took it. `restore` makes the
-environment what it says, exactly like `ferro bundle sync --prune` (registries added,
+environment what it says (what was built from source is built again; a registry whose key was
+[rotated](#rotations) since is still the same one), exactly like `ferro bundle sync --prune` (registries added,
 packages installed at their versions or removed, pins set, the same formula or
 nothing), then starts its services again, and says so when it was taken on another
 machine. A snapshot is a bundle with these extras: `ferro bundle import` reads it
@@ -1103,7 +1104,8 @@ formulas of the delegated packages, with their SHA-256) and its signature: the t
 signs again after each change, without the registry's keys. Those who added the
 registry need nothing more: the delegation is checked through the registry's keys.
 `ferro tap verify` and `ferro tap info` show each delegation and the version of its
-manifest; an older delegated manifest than one already seen is refused. A package
+manifest; an older delegated manifest than one already seen is refused. Two delegations of a
+registry do not share a package: `tap delegate` refuses one whose names meet those of another. A package
 from a delegation records, as its provenance, the delegated key and the registry's
 keys that delegated it.
 
@@ -1636,7 +1638,8 @@ a package that two profiles have take their room once. The default environment i
 `~/.ferro` itself. The profile in use is remembered; `~/.ferro/active` points at it, so that `~/.ferro/active/bin` on the
 `PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
 and `ferro doctor` accepts either. The profile in use and the default environment
-cannot be deleted. `FERRO_PROFILE` does what `--profile` does.
+cannot be deleted. The name of a profile is made as that of a package is: small letters, digits, `-`…,
+and no path. `FERRO_PROFILE` does what `--profile` does.
 
 ## `ferro profile` (saved environments)
 
@@ -1676,7 +1679,7 @@ command (an installation of several packages, an upgrade, a sync: the operations
 one command share a batch in the history), most recent first, each one planned again
 just before it is undone; with `--transaction <id>`, that operation (its number in
 `ferro history`), and with `--all` too, every operation of the command that did it. `--dry-run` shows what would happen. A version that was built from source is built again, after the same
-confirmation as `install` (`--yes`).
+confirmation as `install` (`--yes`), and also when the registry has published a binary of it since.
 
 | Undone operation | What the rollback does |
 |---|---|
