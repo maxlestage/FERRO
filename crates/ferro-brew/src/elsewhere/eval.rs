@@ -210,12 +210,14 @@ impl<'s> Run<'s> {
     /// Adds what was made to the rest.
     fn weigh(&mut self, value: &Value) -> Answer<()> {
         fn weight(value: &Value) -> usize {
-            match value {
-                Value::Text(text) | Value::Path(text) | Value::Version(text) => text.len() + 1,
-                Value::List(items) => items.iter().map(weight).sum::<usize>() + 1,
-                Value::Map(items) => items.iter().map(|(k, v)| weight(k) + weight(v)).sum(),
-                _ => 1,
-            }
+            // A small one takes room too: a list of numbers is not light.
+            size_of::<Value>()
+                + match value {
+                    Value::Text(text) | Value::Path(text) | Value::Version(text) => text.len(),
+                    Value::List(items) => items.iter().map(weight).sum(),
+                    Value::Map(items) => items.iter().map(|(k, v)| weight(k) + weight(v)).sum(),
+                    _ => 0,
+                }
         }
         self.made += weight(value);
         match self.made > HEAVIEST {

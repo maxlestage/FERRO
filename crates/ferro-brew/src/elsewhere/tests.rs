@@ -679,6 +679,10 @@ fn a_text_that_never_ends_is_refused() {
         let _ = said("", &format!("{install}\n    bin.install \"small\""));
         assert!(start.elapsed().as_secs() < 20, "{}", &install[..40]);
     }
+    // Long before it takes gigabytes: a list of numbers weighs what it takes.
+    let pushed = format!("    s = [1]\n{}", "    s = s + s\n".repeat(22));
+    let read = said("", &format!("{pushed}    bin.install \"small\""));
+    assert!(read.contains("without end"), "{read}");
 }
 
 #[test]
