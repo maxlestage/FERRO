@@ -586,7 +586,7 @@ fn names(files: &[InstalledFile]) -> HashSet<&str> {
 
 /// The formula kept with a package when it was installed.
 fn kept_formula(package: &InstalledPackage) -> Option<Formula> {
-    ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()
+    ferro_formula::parse_kept(package.formula.as_deref()?, &package.name).ok()
 }
 
 /// The files of a package, compared with a list of them.

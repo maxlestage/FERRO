@@ -217,14 +217,14 @@ const SEEN_WITHDRAWALS: &str = "
         PRIMARY KEY (registry, withdrawal)
     )";
 
-/// The last rotation of keys that was followed in each signed registry, and the keys it led to:
-/// it says nothing once the registry is trusted with others. Not a step of the schema either:
+/// The rotations of keys that were followed in each signed registry (their SHA-256, one after
+/// the other), and the keys they led to: they say nothing once the registry is trusted with others. Not a step of the schema either:
 /// an older FERRO goes on without it.
 const ROTATIONS: &str = "
     CREATE TABLE IF NOT EXISTS tap_rotations (
         tap    TEXT PRIMARY KEY,
         keys   TEXT NOT NULL,
-        number INTEGER NOT NULL
+        followed TEXT NOT NULL
     )";
 
 /// What an operation on a package of Homebrew found before it, to undo it: these packages
@@ -769,7 +769,8 @@ impl Database {
                 Ok(InstalledPackage {
                     name: row.get(0)?,
                     version: row.get(1)?,
-                    description: row.get(2)?,
+                    // One line, even kept from a formula that had several.
+                    description: one_line(&row.get::<_, String>(2)?),
                     license: row.get(3)?,
                     homepage: row.get(4)?,
                     registry: row.get(5)?,
@@ -934,28 +935,34 @@ impl Database {
         Ok(())
     }
 
-    /// The last rotation that led registry `tap` to `keys`, if it is known.
-    pub fn tap_rotation(&self, tap: &str, keys: &str) -> Result<u64, DbError> {
+    /// The rotations that led registry `tap` to `keys`, those that are known.
+    pub fn tap_rotations(&self, tap: &str, keys: &str) -> Result<BTreeSet<String>, DbError> {
         if !self.has_table("tap_rotations")? {
-            return Ok(0);
+            return Ok(BTreeSet::new());
         }
         let mut statement = self
             .connection
-            .prepare("SELECT number FROM tap_rotations WHERE tap = ?1 AND keys = ?2")?;
-        let mut rows = statement.query_map([tap, keys], |row| row.get::<_, i64>(0))?;
-        Ok(rows.next().transpose()?.unwrap_or(0).max(0) as u64)
+            .prepare("SELECT followed FROM tap_rotations WHERE tap = ?1 AND keys = ?2")?;
+        let mut rows = statement.query_map([tap, keys], |row| row.get::<_, String>(0))?;
+        let followed = rows.next().transpose()?.unwrap_or_default();
+        Ok(followed.split_whitespace().map(str::to_owned).collect())
     }
 
-    /// Records the last rotation that led registry `tap` to `keys`.
-    pub fn saw_tap_rotation(&self, tap: &str, keys: &str, number: u64) -> Result<(), DbError> {
+    /// Records the rotations that led registry `tap` to `keys`, with those that are known to.
+    pub fn saw_tap_rotations(
+        &self,
+        tap: &str,
+        keys: &str,
+        rotations: &BTreeSet<String>,
+    ) -> Result<(), DbError> {
+        let mut followed = self.tap_rotations(tap, keys)?;
+        followed.extend(rotations.iter().cloned());
+        let followed: Vec<String> = followed.into_iter().collect();
         self.connection.execute(ROTATIONS, [])?;
         self.connection.execute(
-            "INSERT INTO tap_rotations (tap, keys, number) VALUES (?1, ?2, ?3)
-             ON CONFLICT (tap) DO UPDATE SET
-                 number = CASE keys WHEN excluded.keys THEN MAX(number, excluded.number)
-                                    ELSE excluded.number END,
-                 keys = excluded.keys",
-            params![tap, keys, stored(number)],
+            "INSERT INTO tap_rotations (tap, keys, followed) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tap) DO UPDATE SET keys = excluded.keys, followed = excluded.followed",
+            params![tap, keys, followed.join(" ")],
         )?;
         Ok(())
     }
@@ -1457,6 +1464,16 @@ impl Database {
 
 #[cfg(test)]
 mod turns;
+/// `text` without what would start another line, or move the cursor of a terminal.
+fn one_line(text: &str) -> String {
+    if !text.contains(char::is_control) {
+        return text.to_owned();
+    }
+    let words = text.split(|c: char| c.is_control() || c == ' ');
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1653,15 +1670,21 @@ mod tests {
         assert_eq!((seen["team"], seen["other"], seen.len()), (3, 2, 2));
         assert!(db.delegation_versions("mine").unwrap().is_empty());
         // The version seen only goes up.
-        // The rotation that led to some keys says nothing of others.
-        assert_eq!(db.tap_rotation("community", "a").unwrap(), 0);
-        for number in [2, 1] {
-            db.saw_tap_rotation("community", "a", number).unwrap();
-            assert_eq!(db.tap_rotation("community", "a").unwrap(), 2);
-        }
-        assert_eq!(db.tap_rotation("community", "b").unwrap(), 0);
-        db.saw_tap_rotation("community", "b", 1).unwrap();
-        assert_eq!(db.tap_rotation("community", "b").unwrap(), 1);
+        // The rotations that led to some keys say nothing of others.
+        let some = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let known = |db: &Database, keys| db.tap_rotations("community", keys).unwrap();
+        assert!(known(&db, "a").is_empty());
+        db.saw_tap_rotations("community", "a", &some(&["1", "2"]))
+            .unwrap();
+        db.saw_tap_rotations("community", "a", &some(&["3"]))
+            .unwrap();
+        assert_eq!(known(&db, "a"), some(&["1", "2", "3"]));
+        assert!(known(&db, "b").is_empty());
+        db.saw_tap_rotations("community", "b", &some(&["4"]))
+            .unwrap();
+        assert_eq!(known(&db, "b"), some(&["4"]));
         db.saw_tap_version("community", 2).unwrap();
         assert_eq!(db.tap("community").unwrap().unwrap().signed_version, 3);
         db.saw_tap_version("community", 5).unwrap();

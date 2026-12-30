@@ -593,6 +593,19 @@ fn a_plan_is_read_before_it_is_agreed_to() {
     press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.asks, [Ask::Go { plan: 8 }]);
+
+    // Nor the whole of it and Enter: `h` and `l` move the choice elsewhere.
+    for name in ["sqlite", "hello", "jq"] {
+        let mut app = at_work(1);
+        app.view = View::Find;
+        text(&mut app, "/");
+        app.asks.clear();
+        let card = plan(2);
+        app.hear(Tell::Plan { number: 8, card });
+        text(&mut app, name);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.asks.is_empty(), "{name}: {:?}", app.asks);
+    }
 }
 
 #[test]

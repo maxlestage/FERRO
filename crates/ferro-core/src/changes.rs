@@ -172,7 +172,7 @@ pub(crate) fn between(
             let same = || parse_version(&package.version).ok() == parse_version(version).ok();
             if (package.registry.as_str(), package.name.as_str()) == (registry, name) && same() {
                 let formula = package.formula.as_deref();
-                let formula = formula.and_then(|t| ferro_formula::parse(t, name).ok());
+                let formula = formula.and_then(|t| ferro_formula::parse_kept(t, name).ok());
                 match formula {
                     Some(formula) => all.extend(artifacts(&formula)),
                     None => all.push(package.sha256.clone()),

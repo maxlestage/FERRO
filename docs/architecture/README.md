@@ -482,5 +482,5 @@ copy in memory is, and is only read: the commands that only read work, `ferro cl
 | `pins` | Packages held at a version (schema 2) |
 | `files` | What each file of an installed package held at installation: SHA-256, or the target of a link (`ferro audit`, schema 6) |
 | `cloned` | How many files, and bytes, the installation of each version cloned (no schema of its own) |
-| `tap_rotations` | The last rotation of keys followed in each signed registry, and the keys it led to: it is never applied again (no schema of its own) |
+| `tap_rotations` | The rotations of keys followed in each signed registry, by their SHA-256, and the keys they led to: they are never applied again (no schema of its own) |
 | `taps` | Registries added with `ferro tap add`: kind, source, dates (schema 3); the public key of a signed one and the highest manifest version seen (schema 5); its trust policy, builds allowed and hosts (schema 7) |

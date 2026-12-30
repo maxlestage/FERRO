@@ -2352,6 +2352,7 @@ fn a_profile_that_is_not_there_is_refused_however_it_is_named() {
     for (args, variable) in [
         (&["--profile", "prodution", "list"][..], None),
         (&["list"][..], Some("prodution")),
+        (&["profile", "current"][..], Some("prodution")),
     ] {
         let mut command = world.command(args);
         if let Some(name) = variable {
@@ -2365,6 +2366,21 @@ fn a_profile_that_is_not_there_is_refused_however_it_is_named() {
             "{said}"
         );
     }
+    // It can be created, and looked for, all the same.
+    let named = |args: &[&str]| {
+        let mut command = world.command(args);
+        let output = ferro_testkit::output_of(command.env("FERRO_PROFILE", "ci"));
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+        text(&output.stdout)
+    };
+    named(&["profile", "list"]);
+    named(&["profile", "create", "ci"]);
+    assert!(named(&["profile", "list"]).contains("ci"));
+    named(&["list"]);
     // One that is not a text is not passed over either.
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::OsStr::from_bytes(b"caf\xe9");

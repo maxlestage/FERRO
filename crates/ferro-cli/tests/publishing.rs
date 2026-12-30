@@ -279,11 +279,7 @@ fn a_site_that_has_nothing_yet_can_be_without_binaries() {
     let world = World::new("publish-first");
     let output = world.publish("");
     assert!(output.status.success(), "{}", said(&output));
-    assert!(
-        said(&output).contains("::warning::"),
-        "{}",
-        said(&output)
-    );
+    assert!(said(&output).contains("::warning::"), "{}", said(&output));
 }
 
 #[test]

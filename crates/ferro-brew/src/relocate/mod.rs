@@ -164,6 +164,9 @@ impl Recipe {
         Some(Recipe {
             built: self.padded.clone()?,
             padded: None,
+            // Nobody else has this prefix: even where the bottle can be anywhere, what still
+            // says it is to be changed.
+            hard_coded: true,
             ..self.clone()
         })
     }
@@ -278,7 +281,18 @@ pub fn relocate(keg: &Path, recipe: &Recipe, twins: &mut Twins) -> Result<Reloca
                     }
                     _ => recipe,
                 };
-                file(&path, name, old, recipe, twins)?
+                let of_padded = is_padded(&old);
+                let changed = file(&path, name, old, recipe, twins)?;
+                if of_padded && is_padded(&fs::read(&path).map_err(failed("read", &path))?) {
+                    return Err(BrewError::Relocation {
+                        name: recipe.name.clone(),
+                        problem: format!(
+                            "{}: a path of the machine that built it could not be changed",
+                            name.display()
+                        ),
+                    });
+                }
+                changed
             } else {
                 false
             };
@@ -526,7 +540,8 @@ pub(crate) mod tests {
     fn a_bottle_of_the_longer_prefix_gets_the_one_of_the_machine() {
         let usual = "/home/linuxbrew/.linuxbrew";
         let built = Tag::parse("x86_64_linux").unwrap().padded_prefix().unwrap();
-        for prefix in [usual, "/p"] {
+        // Also where the bottle says that it can be anywhere.
+        for (prefix, anywhere) in [(usual, false), ("/p", false), (usual, true), ("/p", true)] {
             let dir = ferro_testkit::TempDir::new("relocate-longer");
             let keg = dir.path().join("tool/1.0");
             fs::create_dir_all(&keg).unwrap();
@@ -539,7 +554,7 @@ pub(crate) mod tests {
             let program = keg.join("program");
             fs::write(&program, strings::tests::copying(&format!("{built}/"))).unwrap();
 
-            let recipe = recipe(prefix, usual, true);
+            let recipe = recipe(prefix, usual, !anywhere);
             let done = relocate(&keg, &recipe, &mut Twins::none()).unwrap();
             let names = ["data", "link", "placeholder", "program", "text"];
             assert_eq!(done.files, names.map(PathBuf::from));

@@ -357,7 +357,7 @@ impl Ferro {
             .formula
             .as_deref()
             .filter(|_| answers(&package.version));
-        let kept = kept.and_then(|text| ferro_formula::parse(text, name).ok());
+        let kept = kept.and_then(|text| ferro_formula::parse_kept(text, name).ok());
         let kept = kept.map(|formula| (package.registry.clone(), formula));
         if package.registry == "file" {
             return Ok(kept);

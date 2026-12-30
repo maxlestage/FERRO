@@ -614,7 +614,7 @@ fn read(wanted: &[String]) -> Vec<(String, Dependency)> {
 /// What the formula of an installed package asks for, as it is written and as it is
 /// read; `None` when FERRO did not keep the formula.
 pub(crate) fn written(package: &InstalledPackage) -> Option<Vec<(String, Dependency)>> {
-    let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+    let formula = ferro_formula::parse_kept(package.formula.as_deref()?, &package.name).ok()?;
     Some(read(&formula.dependencies.packages))
 }
 

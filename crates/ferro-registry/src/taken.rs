@@ -52,10 +52,10 @@ fn a_key_that_was_taken_away_does_not_come_back() {
     sign(&at, &first, 30, NOW).unwrap();
     let known = Seen {
         version: seen.version,
-        rotation: seen.rotation,
+        rotations: seen.rotations.clone(),
         ..Seen::default()
     };
-    assert_eq!(seen.rotation, 2);
+    assert_eq!(seen.rotations.len(), 2);
     let result = verify_with(&at, &alone, &known, NOW);
     assert!(
         result.is_err(),
@@ -77,15 +77,52 @@ fn the_rotations_of_others_are_not_counted() {
     let (first_only, second_only) = (KeySet::from(first.public()), KeySet::from(second.public()));
     sign(&at, &first, 30, NOW).unwrap();
     rotate(&at, &other, &KeySet::from(other.public()), NOW).unwrap();
-    assert_eq!(verify(&at, &first_only, 0, NOW).unwrap().rotation, 0);
+    let followed = |keys: &KeySet| verify(&at, keys, 0, NOW).unwrap().rotations.len();
+    assert_eq!(followed(&first_only), 0);
 
     fs::remove_dir_all(at.join("rotations")).unwrap();
     rotate(&at, &first, &second_only, NOW).unwrap();
     cosign_rotation(&at, &second).unwrap();
     sign(&at, &second, 30, NOW).unwrap();
-    assert_eq!(verify(&at, &first_only, 0, NOW).unwrap().rotation, 1);
+    assert_eq!(followed(&first_only), 1);
     // Added with the new key: this one led to it.
-    assert_eq!(verify(&at, &second_only, 0, NOW).unwrap().rotation, 1);
+    assert_eq!(followed(&second_only), 1);
+}
+
+/// A registry that puts its old rotations away and starts again at 1: those who followed the
+/// first one follow the new one too, and the key that was taken away stays away.
+#[test]
+fn a_registry_can_number_its_rotations_from_one_again() {
+    let (_dir, at) = registry("from-one-again");
+    let (first, second, third) = (key(), key(), key());
+    let (second_only, third_only) = (KeySet::from(second.public()), KeySet::from(third.public()));
+    rotate(&at, &first, &second_only, NOW).unwrap();
+    cosign_rotation(&at, &second).unwrap();
+    sign(&at, &second, 30, NOW).unwrap();
+    let here = verify(&at, &KeySet::from(first.public()), 0, NOW).unwrap();
+    let old = at.parent().unwrap().join("old");
+    fs::rename(at.join("rotations"), &old).unwrap();
+    assert_eq!(rotate(&at, &second, &third_only, NOW).unwrap(), 1);
+    cosign_rotation(&at, &third).unwrap();
+    sign(&at, &third, 30, NOW).unwrap();
+    let seen = Seen {
+        version: here.version,
+        rotations: here.rotations,
+        ..Seen::default()
+    };
+    let now = verify_with(&at, &second_only, &seen, NOW).unwrap();
+    assert_eq!(now.trusted, third_only.to_string());
+    assert_eq!(now.rotations.len(), 2);
+    // What was put away is known all the same.
+    fs::remove_dir_all(at.join("rotations")).unwrap();
+    fs::rename(&old, at.join("rotations")).unwrap();
+    let seen = Seen {
+        version: now.version,
+        rotations: now.rotations,
+        ..Seen::default()
+    };
+    sign(&at, &second, 30, NOW).unwrap();
+    assert!(verify_with(&at, &third_only, &seen, NOW).is_err());
 }
 
 /// The same without any rotation left out of the registry: a control.

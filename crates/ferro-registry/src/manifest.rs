@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferro_model::{format_date, parse_date, parse_version};
-use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file};
+use ferro_security::{PublicKey, SecretKey, Signature, SignatureError, hash_file, hash_reader};
 use serde::{Deserialize, Serialize};
 
 use crate::Withdrawal;
@@ -339,9 +339,9 @@ pub struct Verified {
     /// The keys that the rotations it announces replaced, from those it was checked with.
     #[serde(skip)]
     pub retired: Vec<String>,
-    /// The last rotation that led to `trusted`, for [`Seen::rotation`].
+    /// The rotations that led to `trusted`, for [`Seen::rotations`].
     #[serde(skip)]
-    pub rotation: u64,
+    pub rotations: BTreeSet<String>,
 }
 
 /// What was seen of a registry before: an older manifest is a rollback.
@@ -351,10 +351,10 @@ pub struct Seen {
     pub version: u64,
     /// The highest version of each delegated manifest.
     pub delegations: BTreeMap<String, u64>,
-    /// The last rotation that led to the keys it is trusted with (0: none is known). Those up to
-    /// it are never applied again: a key that was taken away could come back by one of them, if
-    /// the next ones are hidden.
-    pub rotation: u64,
+    /// The SHA-256 of the rotations that led to the keys it is trusted with, and of those before
+    /// them. They are never applied again: a key that was taken away could come back by one of
+    /// them, if the next ones are hidden. Not their numbers: a registry can start again at 1.
+    pub rotations: BTreeSet<String>,
 }
 
 /// A delegation of a registry whose signature holds.
@@ -771,25 +771,29 @@ fn rotation_numbers(directory: &Path) -> Result<Vec<u64>, TrustError> {
 /// followed: a rotation is applied when enough of the keys trusted at that point
 /// and enough of the keys it announces signed it. One already applied (its keys
 /// are those trusted) is passed; one signed by neither is refused. With them, those that
-/// were replaced, `trusted` first, and the last rotation that led to them. Those up to `seen`
-/// are passed.
+/// were replaced, `trusted` first, and the digests of the rotations that led to them. Those of
+/// `seen` are passed.
 pub fn follow_rotations(
     directory: &Path,
     trusted: &KeySet,
-    seen: u64,
-) -> Result<(KeySet, Vec<String>, u64), TrustError> {
+    seen: &BTreeSet<String>,
+) -> Result<(KeySet, Vec<String>, BTreeSet<String>), TrustError> {
     let mut keys = trusted.clone();
     let mut retired = Vec::new();
-    let mut last = seen;
+    let mut followed = seen.clone();
+    let mut before = Vec::new();
     for number in rotation_numbers(directory)? {
-        if number <= seen {
-            continue;
-        }
         let (manifest_file, signature_file) = rotation_files(number);
         let in_rotation =
             |error: TrustError| TrustError::Invalid(format!("rotation {number}: {error}"));
         let (text, signatures) =
             read_signed(directory, &manifest_file, &signature_file).map_err(in_rotation)?;
+        let digest = hash_reader(text.as_slice())
+            .map_err(|error| io("read", &directory.join(&manifest_file), error))?;
+        if seen.contains(digest.as_str()) {
+            continue;
+        }
+        before.push(digest.to_string());
         let body = std::str::from_utf8(&text)
             .map_err(|_| in_rotation(TrustError::Invalid("not UTF-8".to_owned())))?;
         let rotation: Rotation = toml::from_str(body)
@@ -812,17 +816,17 @@ pub fn follow_rotations(
         let by_trusted = signers_of(&keys, ROTATION_CONTEXT, &text, &signatures)
             .0
             .len();
-        if next == keys {
-            last = number;
-        } else if by_trusted >= keys.threshold() {
-            retired.push(keys.to_string());
-            keys = next;
-            last = number;
+        let known = next == keys;
+        if !known && by_trusted >= keys.threshold() {
+            retired.push(std::mem::replace(&mut keys, next).to_string());
+        } else if !known {
+            // A rotation of keys this client never trusted: the next ones may still lead to
+            // the keys it trusts, or the manifest's check fails.
+            continue;
         }
-        // Otherwise a rotation of keys this client never trusted: the next ones may
-        // still lead to the keys it trusts, or the manifest's check fails.
+        followed.extend(before.drain(..));
     }
-    Ok((keys, retired, last))
+    Ok((keys, retired, followed))
 }
 
 /// The root manifest as it is, unverified (to sign the next one).
@@ -1182,7 +1186,7 @@ pub fn verify_with(
         return Err(TrustError::NotARegistry(directory.display().to_string()));
     }
     // The keys announced by the registry's rotations, from those trusted.
-    let (keys, retired, rotation) = follow_rotations(directory, keys, seen.rotation)?;
+    let (keys, retired, rotations) = follow_rotations(directory, keys, &seen.rotations)?;
     let (text, signatures) = read_signed(directory, MANIFEST, SIGNATURE)?;
     // Nothing of the manifest is believed before its signatures hold: each key
     // counts once, whatever the number of its signatures.
@@ -1204,7 +1208,7 @@ pub fn verify_with(
     verified.delegations = delegations;
     verified.trusted = keys.to_string();
     verified.retired = retired;
-    verified.rotation = rotation;
+    verified.rotations = rotations;
     let mut root = manifest.files.iter();
     let policy = root.find(|file| file.path == crate::carried::PLACE);
     verified.policy = policy.map(|file| file.sha256.clone());
@@ -1463,7 +1467,7 @@ fn verified(signers: &[PublicKey], manifest: &Manifest) -> Verified {
         trusted: key.clone(),
         policy: None,
         retired: Vec::new(),
-        rotation: 0,
+        rotations: BTreeSet::new(),
         key,
         version: manifest.version,
         signed_at: manifest.signed_at.clone(),

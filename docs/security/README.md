@@ -147,7 +147,7 @@ What FERRO guarantees today, and what it does not yet. To report a vulnerability
   rotate`); FERRO follows the chain from the keys it trusts and records the new ones,
   as TUF's root metadata works. A rotation the trusted keys did not sign is ignored, and so are
   those already followed: a key that was taken away does not come back when the last ones are
-  hidden. FERRO records that since 0.120, when it first reads the registry: whoever adds a
+  hidden. FERRO records them since 0.121, when it first reads the registry: whoever adds a
   registry for the first time gets the rotations that are shown.
 - **Trust policies.** Each registry can be denied builds from source and limited to
   the hosts its artifacts may come from (`ferro tap policy`); refused packages are

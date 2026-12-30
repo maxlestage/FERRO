@@ -319,9 +319,9 @@ impl Ferro {
     fn saw(&self, name: &str, verified: &Verified) -> Result<(), Error> {
         self.db.saw_tap_version(name, verified.version)?;
         // The keys announced by the registry's rotations, from now on.
-        if verified.rotation > 0 {
+        if !verified.rotations.is_empty() {
             self.db
-                .saw_tap_rotation(name, &verified.trusted, verified.rotation)?;
+                .saw_tap_rotations(name, &verified.trusted, &verified.rotations)?;
         }
         if self.db.tap(name)?.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
             self.db.set_tap_key(name, Some(&verified.trusted))?;
@@ -767,7 +767,7 @@ pub(crate) fn seen(db: &Database, tap: &Tap, keys: &KeySet) -> Result<Seen, Erro
     Ok(Seen {
         version: tap.signed_version,
         delegations: db.delegation_versions(&tap.name)?,
-        rotation: db.tap_rotation(&tap.name, &keys.to_string())?,
+        rotations: db.tap_rotations(&tap.name, &keys.to_string())?,
     })
 }
 

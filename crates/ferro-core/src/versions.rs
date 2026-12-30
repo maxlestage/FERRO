@@ -252,7 +252,7 @@ impl Ferro {
         package: &InstalledPackage,
     ) -> Result<Option<String>, Error> {
         let formula = package.formula.as_deref();
-        let formula = formula.and_then(|text| ferro_formula::parse(text, &package.name).ok());
+        let formula = formula.and_then(|text| ferro_formula::parse_kept(text, &package.name).ok());
         let refused = match formula {
             Some(formula) => {
                 let needed = !package.explicit;

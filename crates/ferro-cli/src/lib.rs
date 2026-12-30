@@ -273,13 +273,26 @@ fn answer(
     if let Some(name) = &cli.profile {
         ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
     }
-    let paths = Paths::resolve_in(cli.profile.as_deref())?.with_machine_policy(machine_policy);
+    let mut paths = Paths::resolve_in(cli.profile.as_deref())?;
+    // What lists, creates and chooses profiles can be asked from one that is not there yet.
+    let about_profiles = matches!(
+        &cli.command,
+        Command::Profile {
+            command: ProfileCommand::List
+                | ProfileCommand::Create { .. }
+                | ProfileCommand::Switch { .. }
+        }
+    );
+    if about_profiles && !paths.root.is_dir() {
+        paths = Paths::at(paths.base);
+    }
+    let paths = paths.with_machine_policy(machine_policy);
     // Also the one that `FERRO_PROFILE` names; the one that was switched to is there.
-    if let Some(name) = &paths.profile
-        && !paths.root.is_dir()
-    {
+    if let Some(name) = &paths.profile {
         ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
-        return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
+        if !paths.root.is_dir() {
+            return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
+        }
     }
     // The versions of the directory are read from files and links alone.
     if let Some(code) = here::without_installation(&cli.command, &paths, out)? {

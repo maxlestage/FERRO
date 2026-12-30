@@ -556,7 +556,7 @@ impl Ferro {
         let repository = package
             .formula
             .as_deref()
-            .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+            .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
             .and_then(|formula| formula.package.repository)
             .unwrap_or_default();
         let addresses = [repository.as_str(), &package.source_url];

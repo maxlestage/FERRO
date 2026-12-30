@@ -44,9 +44,9 @@ pub struct Followed {
     /// Those that rotations replaced since it is followed: what they signed before is older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     former: Vec<String>,
-    /// The last rotation that led to `keys` (0: none that is known).
-    #[serde(default, skip_serializing_if = "none_is_known")]
-    rotation: u64,
+    /// The SHA-256 of the rotations that led to `keys`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rotations: BTreeSet<String>,
     /// The version of the registry that these rules are of.
     pub version: u64,
     pub signed_at: String,
@@ -55,10 +55,6 @@ pub struct Followed {
     pub looked_at: i64,
     #[serde(rename = "policy")]
     text: String,
-}
-
-fn none_is_known(rotation: &u64) -> bool {
-    *rotation == 0
 }
 
 /// What `ferro policy follow` would put in force, shown before it is.
@@ -201,7 +197,7 @@ impl Followed {
             source: source.to_owned(),
             keys: verified.trusted.clone(),
             former: Vec::new(),
-            rotation: verified.rotation,
+            rotations: verified.rotations.clone(),
             version: verified.version,
             signed_at: verified.signed_at.clone(),
             expires: verified.expires.clone(),
@@ -230,7 +226,7 @@ impl Followed {
     fn seen(&self, version: u64) -> Seen {
         Seen {
             version,
-            rotation: self.rotation,
+            rotations: self.rotations.clone(),
             ..Seen::default()
         }
     }

@@ -74,7 +74,7 @@ impl Ferro {
                     package.name
                 ))
             })?;
-            let formula = ferro_formula::parse(&text, &package.name)?;
+            let formula = ferro_formula::parse_kept(&text, &package.name)?;
             if all_platforms {
                 for binary in &formula.binaries {
                     artifacts.insert(binary.sha256.to_ascii_lowercase(), binary.url.clone());

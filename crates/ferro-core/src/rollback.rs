@@ -133,7 +133,8 @@ impl Ferro {
                             name: target.package.clone(),
                             version: previous.version.clone(),
                         })?;
-                        let formula = ferro_formula::parse(&text, &format!("operation #{id}"))?;
+                        let formula =
+                            ferro_formula::parse_kept(&text, &format!("operation #{id}"))?;
                         if let Some(pinned) = self.db.pinned(&target.package)? {
                             return Err(Error::Pinned {
                                 name: target.package.clone(),
@@ -163,7 +164,10 @@ impl Ferro {
                     version: target.version.clone(),
                 })?;
                 RollbackAction::Restore {
-                    formula: Box::new(ferro_formula::parse(&text, &format!("operation #{id}"))?),
+                    formula: Box::new(ferro_formula::parse_kept(
+                        &text,
+                        &format!("operation #{id}"),
+                    )?),
                     registry: snapshot.package.registry,
                     explicit: snapshot.package.explicit,
                     signed_by: snapshot.package.signed_by,

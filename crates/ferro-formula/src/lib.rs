@@ -40,6 +40,17 @@ fn bullet_list(problems: &[String]) -> String {
 
 /// Reads a formula from its text and checks it. `origin` names it in messages.
 pub fn parse(text: &str, origin: &str) -> Result<Formula, FormulaError> {
+    read(text, origin, true)
+}
+
+/// Reads the formula of what is installed already, or was. It was agreed to, maybe by a FERRO
+/// that did not refuse the texts a terminal obeys: refused now, its package could not be
+/// changed any more.
+pub fn parse_kept(text: &str, origin: &str) -> Result<Formula, FormulaError> {
+    read(text, origin, false)
+}
+
+fn read(text: &str, origin: &str, new: bool) -> Result<Formula, FormulaError> {
     let formula: Formula = toml::from_str(text).map_err(|e| FormulaError::Parse {
         origin: origin.to_owned(),
         message: match e.span() {
@@ -49,11 +60,11 @@ pub fn parse(text: &str, origin: &str) -> Result<Formula, FormulaError> {
     })?;
     let mut problems = problems(&formula);
     // Only a text written in one of these ways can hold one.
-    if text.contains(['\\'])
+    let odd = text.contains('\\')
         || text.contains("\"\"\"")
         || text.contains("'''")
-        || text.contains(turns)
-    {
+        || text.contains(turns);
+    if new && odd {
         problems.extend(unshowable(text));
     }
     if problems.is_empty() {
@@ -80,7 +91,7 @@ fn unshowable(text: &str) -> Vec<String> {
         match value {
             toml::Value::String(text) => {
                 let several = matches!(key.rsplit('.').next(), Some("command" | "commands"));
-                let refused = |c| turns(c) || c == '\r' || !several && matches!(c, '\n' | '\t');
+                let refused = |c| turns(c) || c == '\r' || !several && c == '\n';
                 if text.contains(refused) {
                     found.push(format!(
                         "{key}: it holds a character that a terminal obeys instead of showing it"
@@ -584,6 +595,8 @@ commands = ["rg --version"]
             )
         };
         parse(&built("A tool ❤️ é", "make\\n\\tinstall"), "test").unwrap();
+        // A tab moves nothing back.
+        parse(&built("A\\ttool", "make"), "test").unwrap();
         for (description, command, key) in [
             ("a", "evil #\\r    $ make\\u001b[K", "build.command"),
             ("a\\u001b[2J", "make", "package.description"),
@@ -591,6 +604,8 @@ commands = ["rg --version"]
             ("a\\u202Eb", "make", "package.description"),
             ("a\u{202e}b", "make", "package.description"),
         ] {
+            // What is installed already is read all the same.
+            parse_kept(&built(description, command), "test").unwrap();
             let error = parse(&built(description, command), "test").unwrap_err();
             let said = format!("  - {key}: it holds a character that a terminal obeys");
             assert!(error.to_string().contains(&said), "{error}");

@@ -189,7 +189,7 @@ impl Ferro {
                 && let Some(formula) = package
                     .formula
                     .as_deref()
-                    .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                    .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
             {
                 match self.attest(&formula, false, downloader) {
                     Ok(Some(text)) => {

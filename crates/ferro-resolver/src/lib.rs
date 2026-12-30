@@ -235,6 +235,9 @@ struct Choice {
 struct State {
     chosen: BTreeMap<String, Choice>,
     constraints: Vec<Constraint>,
+    /// The packages that no version of would do as things are, each with the installed ones that
+    /// keep it so: it is decided once another version of one of them is.
+    waiting: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl State {
@@ -263,6 +266,9 @@ struct Resolver<'a, P: Provider> {
     provider: &'a P,
     requests: &'a [Request],
     follow_dependencies: bool,
+    /// Whether a package may wait for those that hold it to be decided. Only when nothing was
+    /// found otherwise: what is found first, and what is said when nothing is, stay the same.
+    waits: bool,
     /// How many choices are left to look at.
     left: Cell<u32>,
 }
@@ -322,14 +328,22 @@ pub fn resolve<P: Provider>(
             pending.push_back(request.name.clone());
         }
     }
-    let resolver = Resolver {
+    let mut resolver = Resolver {
         provider,
         requests,
         follow_dependencies,
+        waits: false,
         left: Cell::new(MOST_STEPS),
     };
-    let solved = resolver.solve(state, pending);
-    let state = solved.map_err(|dead_end| *dead_end.failure)?;
+    let solved = resolver.solve(state.clone(), pending.clone());
+    let state = match solved.map_err(|dead_end| *dead_end.failure) {
+        Err(failure @ Failure::Conflict { .. }) => {
+            resolver.waits = true;
+            resolver.left.set(MOST_STEPS);
+            resolver.solve(state, pending).map_err(|_| failure)?
+        }
+        solved => solved?,
+    };
     resolver.order(&state)
 }
 
@@ -407,7 +421,11 @@ impl<P: Provider> Resolver<'_, P> {
     /// leave.
     fn next(&self, state: &State, pending: &mut VecDeque<String>) -> Option<String> {
         pending.retain(|name| !state.chosen.contains_key(name));
-        let mut at = 0;
+        let waits = |name: &String| {
+            let holders = state.waiting.get(name);
+            holders.is_some_and(|all| !all.iter().any(|holder| state.chosen.contains_key(holder)))
+        };
+        let mut at = pending.iter().position(|name| !waits(name))?;
         let mut seen = BTreeSet::new();
         while seen.insert(at) {
             let name = pending.get(at)?;
@@ -419,7 +437,8 @@ impl<P: Provider> Resolver<'_, P> {
                     })
             };
             let first = pending.iter().enumerate();
-            let mut first = first.filter(|(index, other)| !seen.contains(index) && holds(other));
+            let mut first = first
+                .filter(|(index, other)| !seen.contains(index) && holds(other) && !waits(other));
             let Some((before, _)) = first.next() else {
                 break;
             };
@@ -428,13 +447,51 @@ impl<P: Provider> Resolver<'_, P> {
         pending.remove(at)
     }
 
+    /// The installed packages without which a version of `name` would do, as far as what they
+    /// need goes: not decided yet, and free to be replaced.
+    fn holders(&self, state: &State, name: &str) -> Result<BTreeSet<String>, Failure<P::Error>> {
+        let mut holders = BTreeSet::new();
+        for option in self.options(name)? {
+            let refused = |c: &&Constraint| {
+                let req = c.requirement.req.as_ref();
+                c.package == name && req.is_some_and(|req| !req.matches(&option.version))
+            };
+            let mut found = Vec::new();
+            for constraint in state.constraints.iter().filter(refused) {
+                let owner = constraint.owner.as_ref().filter(|owner| {
+                    constraint.installed
+                        && *owner != name
+                        && !state.chosen.contains_key(*owner)
+                        && !(self.provider.installed(owner)).is_some_and(|i| i.pinned)
+                });
+                found.push(owner.cloned());
+            }
+            if let Some(all) = found.into_iter().collect::<Option<Vec<String>>>() {
+                holders.extend(all);
+            }
+        }
+        Ok(holders)
+    }
+
     fn solve(
         &self,
         state: State,
         mut pending: VecDeque<String>,
     ) -> Result<State, DeadEnd<P::Error>> {
         let Some(name) = self.next(&state, &mut pending) else {
-            return Ok(state);
+            // Nothing needs those that the first one waits for: they stay as they are.
+            let Some(name) = pending.pop_front() else {
+                return Ok(state);
+            };
+            return Err(DeadEnd {
+                failure: Box::new(Failure::Conflict {
+                    requirements: state.requirements(&name),
+                    package: name,
+                    available: Vec::new(),
+                    pinned: None,
+                }),
+                because: state.chosen.keys().cloned().collect(),
+            });
         };
         // Those that need it, as they were chosen.
         let mut because = BTreeSet::new();
@@ -529,6 +586,23 @@ impl<P: Provider> Resolver<'_, P> {
                 }
             }
         }
+        if self.waits {
+            let holders = self.holders(&state, &name)?;
+            if !holders.is_empty() {
+                let mut next = state.clone();
+                next.waiting.insert(name.clone(), holders);
+                pending.push_back(name.clone());
+                match self.solve(next, pending) {
+                    Ok(solved) => return Ok(solved),
+                    Err(dead_end) => {
+                        if matches!(*dead_end.failure, Failure::Provider(_) | Failure::TooLong) {
+                            return Err(dead_end);
+                        }
+                        because.extend(dead_end.because);
+                    }
+                }
+            }
+        }
         because.remove(&name);
         let failure = first_failure.unwrap_or_else(|| {
             Box::new(Failure::Conflict {
@@ -611,6 +685,8 @@ impl<P: Provider> Resolver<'_, P> {
     }
 }
 
+#[cfg(test)]
+mod exhaustive;
 #[cfg(test)]
 mod order;
 #[cfg(test)]

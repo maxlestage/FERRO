@@ -460,7 +460,7 @@ impl Ferro {
             };
             let Some(formula) = state
                 .and_then(|state| state.formula)
-                .and_then(|text| ferro_formula::parse(&text, &record.package).ok())
+                .and_then(|text| ferro_formula::parse_kept(&text, &record.package).ok())
             else {
                 continue;
             };

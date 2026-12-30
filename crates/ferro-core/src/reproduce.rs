@@ -114,7 +114,7 @@ impl Ferro {
         };
         let kept = named.as_ref().and_then(|package| {
             let text = package.formula.as_deref()?;
-            let formula = ferro_formula::parse(text, &package.name).ok()?;
+            let formula = ferro_formula::parse_kept(text, &package.name).ok()?;
             Some((formula, package.registry.clone()))
         });
         let (formula, registry) = match kept {
@@ -170,7 +170,7 @@ impl Ferro {
             let source = subject.formula.source.as_ref();
             let digest = source.and_then(|s| s.sha256.as_deref()).unwrap_or("");
             let kept = package.formula.as_deref();
-            let kept = kept.and_then(|text| ferro_formula::parse(text, &name).ok());
+            let kept = kept.and_then(|text| ferro_formula::parse_kept(text, &name).ok());
             if !package.built {
                 subject.apart = Some(format!(
                     "the installed {name} {} is the one its project compiled: it is not compared with a build made here",

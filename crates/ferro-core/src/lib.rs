@@ -329,8 +329,9 @@ fn load_registries_with(
                 db.saw_tap_version(name, verified.version)?;
             }
             // The keys announced by the registry's rotations, from now on.
-            if verified.rotation > db.tap_rotation(name, &verified.trusted)? {
-                db.saw_tap_rotation(name, &verified.trusted, verified.rotation)?;
+            let followed = db.tap_rotations(name, &verified.trusted)?;
+            if !verified.rotations.is_subset(&followed) {
+                db.saw_tap_rotations(name, &verified.trusted, &verified.rotations)?;
             }
             if known.and_then(|tap| tap.key).as_deref() != Some(&verified.trusted) {
                 db.set_tap_key(name, Some(&verified.trusted))?;
@@ -965,7 +966,7 @@ impl Ferro {
         if !withdrawn && (from.is_some() || self.unfollowed_one(&package).ok()?.is_none()) {
             return None;
         }
-        let formula = ferro_formula::parse(package.formula.as_deref()?, &package.name).ok()?;
+        let formula = ferro_formula::parse_kept(package.formula.as_deref()?, &package.name).ok()?;
         Some((formula, package.registry))
     }
 

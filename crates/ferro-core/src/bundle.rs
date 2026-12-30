@@ -218,7 +218,7 @@ impl Ferro {
             let formula = package
                 .formula
                 .as_deref()
-                .and_then(|text| ferro_formula::parse(text, &package.name).ok())
+                .and_then(|text| ferro_formula::parse_kept(text, &package.name).ok())
                 .ok_or_else(|| Error::Bundle {
                     origin: package.name.clone(),
                     problem: "installed by FERRO 0.3 or older, its formula was not kept: install it again first".to_owned(),
@@ -309,7 +309,7 @@ impl Ferro {
         let text = package
             .formula
             .filter(|_| from && package.version == wanted.version);
-        let formula = text.and_then(|text| ferro_formula::parse(&text, &wanted.name).ok());
+        let formula = text.and_then(|text| ferro_formula::parse_kept(&text, &wanted.name).ok());
         let same = formula.filter(|formula| formula_digest(formula) == wanted.formula_sha256);
         Ok(same.map(|formula| (package.registry, formula)))
     }
@@ -349,7 +349,7 @@ impl Ferro {
                 && credited(state.signed_by.as_deref())
                 && state
                     .formula
-                    .and_then(|text| ferro_formula::parse(&text, name).ok())
+                    .and_then(|text| ferro_formula::parse_kept(&text, name).ok())
                     .is_some_and(|known| formula_digest(&known) == digest)
         }))
     }
@@ -670,7 +670,7 @@ impl Ferro {
             return false;
         };
         let here = self.paths.registries().join(&tap.name);
-        ferro_registry::manifest::follow_rotations(&here, &keys, 0)
+        ferro_registry::manifest::follow_rotations(&here, &keys, &Default::default())
             .is_ok_and(|(led_to, ..)| led_to.to_string() == *now)
     }
 
