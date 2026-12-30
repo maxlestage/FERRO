@@ -43,6 +43,8 @@ pub enum Only {
     Last,
     /// Those that can be run.
     Programs,
+    /// All that is in this directory (`cp_r "x/.", y`).
+    Inside,
 }
 
 /// One file, or those a pattern finds.
@@ -154,6 +156,7 @@ pub fn make(name: &str, actions: &[Action], build: &Path, keg: &Path) -> Result<
         problem,
     };
     let maker = Maker {
+        name: name.to_owned(),
         build: only_directory(build),
         keg: keg.to_path_buf(),
     };
@@ -173,7 +176,10 @@ pub fn make(name: &str, actions: &[Action], build: &Path, keg: &Path) -> Result<
 
 /// As Homebrew: an archive with one directory alone is taken from inside it.
 fn only_directory(build: &Path) -> PathBuf {
-    let mut entries = fs::read_dir(build).into_iter().flatten().flatten();
+    // A Mac leaves hidden files in the archives it makes.
+    let hidden = |entry: &fs::DirEntry| entry.file_name().as_encoded_bytes().starts_with(b".");
+    let entries = fs::read_dir(build).into_iter().flatten().flatten();
+    let mut entries = entries.filter(|entry| !hidden(entry));
     match (entries.next(), entries.next()) {
         (Some(only), None) if only.file_type().is_ok_and(|t| t.is_dir()) => only.path(),
         _ => build.to_path_buf(),
@@ -181,6 +187,7 @@ fn only_directory(build: &Path) -> PathBuf {
 }
 
 struct Maker {
+    name: String,
     build: PathBuf,
     keg: PathBuf,
 }
@@ -223,6 +230,12 @@ impl Maker {
         let (Spot::Build(path) | Spot::Keg(path)) = &files.spot;
         if !files.pattern {
             let found = self.safe(&files.spot)?;
+            if files.only == Some(Only::Inside) {
+                let entries = fs::read_dir(&found).map_err(because("read", &found))?;
+                let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                return Ok(entries);
+            }
             return match present(&found) {
                 true => Ok(vec![found]),
                 false => Err(format!(
@@ -246,7 +259,7 @@ impl Maker {
                 let kind = fs::metadata(path);
                 kind.is_ok_and(|kind| kind.is_file() && kind.permissions().mode() & 0o111 != 0)
             }),
-            None => {}
+            Some(Only::Inside) | None => {}
         }
         match found.is_empty() {
             true => Err(format!(
@@ -269,7 +282,15 @@ impl Maker {
             Action::Install { from, to, name } => {
                 let to = self.directory(to)?;
                 for files in from {
-                    for file in self.find(files)? {
+                    let found = match self.find(files) {
+                        // As with Homebrew, which says it too.
+                        Err(why) if files.pattern && files.only.is_none() => {
+                            tracing::warn!("{}: {why}", self.name);
+                            Vec::new()
+                        }
+                        found => found?,
+                    };
+                    for file in found {
                         let own = file
                             .file_name()
                             .ok_or("it installs a file without a name")?;

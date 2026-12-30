@@ -487,6 +487,10 @@ fn templates(text: &str) -> String {
 }
 
 impl Words for Reader<'_> {
+    fn is_cask(&self) -> bool {
+        true
+    }
+
     fn word(&mut self, run: &mut Run<'_>, call: &Called<'_>) -> Answer<Option<Value>> {
         match self.place {
             Place::Cask => self.cask_word(run, call),
@@ -531,7 +535,11 @@ impl Words for Reader<'_> {
                 _ => Ok(Some(Value::Nil)),
             },
             (Value::Constant(dir), "home", []) if dir == "Dir" => {
-                Ok(Some(Value::Path("~".to_owned())))
+                // A command is given it whole: no shell reads what it is given.
+                Ok(Some(Value::Path(match self.place {
+                    Place::Flight => "{{user_home}}".to_owned(),
+                    _ => "~".to_owned(),
+                })))
             }
             (Value::Path(path), "join", [more]) => {
                 Ok(Some(Value::Path(joined(path, &more.text()?))))

@@ -322,6 +322,11 @@ impl Reader<'_> {
                 pattern: true,
                 only: *only,
             },
+            Value::Text(path) | Value::Path(path) if path.ends_with("/.") => {
+                return Err(Refusal::said(
+                    "it takes what is in a directory, by its name",
+                ));
+            }
             value => Files {
                 spot: self.spot(value)?,
                 pattern: false,
@@ -667,6 +672,11 @@ impl Reader<'_> {
                 ));
             }
             "ohai" | "opoo" | "puts" | "private" | "public" => {}
+            // What can be left out is there when nothing is asked.
+            "option" if let Some(Value::Text(name)) = call.args.first() => {
+                let name = name.strip_prefix("without-");
+                self.recommended.extend(name.map(str::to_owned));
+            }
             word if ASIDE.contains(&word) => {}
             _ => return Ok(None),
         }
@@ -726,7 +736,8 @@ impl Reader<'_> {
                             // On Linux, it is a macOS that is old enough.
                             (None, _) => true,
                             (Some(here), Some(Value::Symbol(least))) => {
-                                tag::macos_major(least).is_none_or(|least| here >= least)
+                                let least = tag::macos_major(least);
+                                here >= least.ok_or_else(|| Refusal::word("depends_on macos:"))?
                             }
                             _ => return Err(Refusal::word("depends_on macos:")),
                         },
@@ -847,6 +858,11 @@ impl Reader<'_> {
                     return Ok(None);
                 }
                 let value = match given {
+                    [Value::Text(socket)]
+                        if word == "sockets" && !crate::service::is_socket(socket) =>
+                    {
+                        return Err(Refusal::said("its service has a socket that is not one"));
+                    }
                     [value] => published(value)?,
                     [] => all(options)?,
                     _ => return Err(Refusal::word(word)),
@@ -915,8 +931,22 @@ impl Reader<'_> {
                 }
             }
             ("mv" | "cp" | "cp_r", [from, to]) => {
+                // `cp_r "x/.", y`: what is in it.
+                let inside = match from {
+                    Value::Text(path) | Value::Path(path) if call.name == "cp_r" => path
+                        .strip_suffix("/.")
+                        .map(|path| Value::Text(path.to_owned())),
+                    _ => None,
+                };
+                let from = match &inside {
+                    Some(directory) => Files {
+                        only: Some(Only::Inside),
+                        ..self.files(directory)?
+                    },
+                    None => self.files(from)?,
+                };
                 let action = Action::Move {
-                    from: self.files(from)?,
+                    from,
                     to: one(to)?,
                     keep: call.name != "mv",
                 };
@@ -1328,6 +1358,10 @@ impl Words for Reader<'_> {
             Some(value) => Ok(Some(value)),
             None => self.common(call),
         }
+    }
+
+    fn there(&self, files: &Value) -> Answer<Value> {
+        self.exists(files)
     }
 
     fn fork(&mut self, part: Fork<'_>) -> Answer<()> {

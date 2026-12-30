@@ -948,7 +948,7 @@ fn parts(text: &str, computes: bool, quote: Option<u8>) -> Option<Vec<Part>> {
                 let escaped = rest.chars().next()?;
                 rest = &rest[escaped.len_utf8()..];
                 match (computes, escaped) {
-                    (false, '\\') => plain.push('\\'),
+                    (false, '\\') if quote.is_some() => plain.push('\\'),
                     (false, c) if quote.is_some_and(|q| char::from(q) == c) => plain.push(c),
                     // In a document without quotes, each is itself.
                     (false, c) => plain.extend(['\\', c]),

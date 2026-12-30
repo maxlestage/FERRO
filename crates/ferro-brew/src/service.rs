@@ -139,6 +139,11 @@ impl Socket {
     }
 }
 
+/// Whether `text` is an address that a service can wait on.
+pub(crate) fn is_socket(text: &str) -> bool {
+    Socket::parse(text).is_some()
+}
+
 /// How a package runs as a service, on this system.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Service {

@@ -57,6 +57,7 @@ fn numbers(version: &str) -> (String, String) {
 /// A step with the paths of a formula.
 fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Value> {
     let appdir = context.appdir().display().to_string();
+    let home = context.home.display().to_string();
     let room = format!("Caskroom/{}", site.token);
     let (major, minor) = numbers(site.version);
     let words = [
@@ -66,6 +67,7 @@ fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Va
             format!("{{{{HOMEBREW_PREFIX}}}}/{room}"),
         ),
         ("{{appdir}}", appdir.clone()),
+        ("{{user_home}}", home.clone()),
         ("{{token}}", site.token.to_owned()),
         ("{{version}}", site.version.to_owned()),
         ("{{version.major}}", major),
@@ -103,6 +105,9 @@ fn translated(context: &Context<'_>, site: Site<'_>, step: &Value) -> Attempt<Va
     let text = step.to_string();
     if glob::is_pattern(&appdir) && text.contains("appdir") {
         return Err(format!("the name of {appdir} has characters it cannot use"));
+    }
+    if glob::is_pattern(&home) && text.contains("{{user_home}}") {
+        return Err(format!("the name of {home} has characters it cannot use"));
     }
     let step = walk(step, &words, &room, &appdir);
     if !text.contains("{{arch}}") {

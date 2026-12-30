@@ -2227,15 +2227,18 @@ pub enum BrewBundleCommand {
 #[derive(Debug, Subcommand)]
 pub enum BrewServicesCommand {
     /// The packages that run in the background, and what they are doing
+    #[command(aliases = ["ls"])]
     List,
     /// All that is known of some services
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["i"])]
     Info {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Start at once, and at each login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["launch", "load", "s", "l"])]
     Start {
         #[command(flatten)]
         which: BrewServicesNamed,
@@ -2248,6 +2251,7 @@ pub enum BrewServicesCommand {
     },
     /// Stop, and no longer start at login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["unload", "terminate", "term", "t", "u"])]
     Stop {
         #[command(flatten)]
         which: BrewServicesNamed,
@@ -2257,17 +2261,20 @@ pub enum BrewServicesCommand {
     },
     /// Stop, and start again at the next login
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["k"])]
     Kill {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Stop and start again
     #[command(arg_required_else_help = true)]
+    #[command(aliases = ["relaunch", "reload", "r"])]
     Restart {
         #[command(flatten)]
         which: BrewServicesNamed,
     },
     /// Take away the services of packages that are gone
+    #[command(aliases = ["clean", "cl", "rm"])]
     Cleanup,
 }
 

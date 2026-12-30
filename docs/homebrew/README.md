@@ -839,6 +839,11 @@ that it does not follow. Nothing is guessed.
   a third one is to be installed first, by its full name: you are told which.
 - **It is installed as Homebrew does it**, with the same files, links, modes and receipt:
   Homebrew lists it, upgrades it and removes it like its own.
+- **Its service can have a name that its formula chooses** (`com.acme.agent`). `ferro brew services`
+  starts it, stops it and shows it under this name, also after an upgrade that changed it.
+- **What Ruby would make of its words is what FERRO makes of them**: the parts of a version, a list
+  that grows, what is asked by default. A file that is there or not decides once the archive is
+  open.
 - **Its completions for the shell** are there when its archive has them. When its formula runs the
   program to make them, FERRO does not run it, and says so.
 - **What its formula does after** (`post_install`, `post_install_steps`) changes only what is its

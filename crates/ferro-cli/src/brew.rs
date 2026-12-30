@@ -3879,4 +3879,23 @@ mod tests {
         assert_eq!(read("ferro install --prefix"), "ferro install --prefix");
         assert_eq!(read("ferro brew"), "ferro brew");
     }
+
+    #[test]
+    fn the_other_names_of_the_subcommands_of_services_are_known() {
+        use clap::Parser;
+        // The aliases of services/subcommand/*.rb.
+        let words =
+            "launch load s l relaunch reload r unload terminate term t u k i clean cl rm ls";
+        let refused: Vec<&str> = words
+            .split(' ')
+            .filter(|word| {
+                let bare = matches!(*word, "clean" | "cl" | "rm" | "ls");
+                let mut line = vec!["ferro", "brew", "services", word];
+                line.extend((!bare).then_some("jq"));
+                let words = as_ferro(line.into_iter().map(Into::into));
+                crate::args::Cli::try_parse_from(words).is_err()
+            })
+            .collect();
+        assert_eq!(refused, [""; 0]);
+    }
 }

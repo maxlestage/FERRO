@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use super::keg::{Files, Only};
 use super::syntax::{Block, Branch, Call, Code, Expr, Part, Span};
 use super::{Refusal, System};
+use crate::glob;
 use crate::{tag, version};
 
 /// Far more than any file needs: a method that calls itself ends.
@@ -72,6 +73,20 @@ pub(super) trait Words {
 
     /// What is done in this case cannot be followed.
     fn stop(&mut self, _: &Refusal) {}
+
+    /// Whether there will be such a file.
+    fn there(&self, _: &Value) -> Answer<Value> {
+        Err(depends())
+    }
+
+    /// Whether it reads an application, whose version is cut in another way.
+    fn is_cask(&self) -> bool {
+        false
+    }
+}
+
+fn depends() -> Refusal {
+    Refusal::said("it looks at the files that are there to decide")
 }
 
 /// The parts of what depends on a file that is not there yet.
@@ -136,13 +151,6 @@ impl Value {
             other => vec![other],
         }
     }
-}
-
-/// The parts of a version: `1.2.3`.
-fn numbers(version: &str, most: usize) -> String {
-    let mut parts = version.split(['.', '-', '_', '+']);
-    let parts: Vec<&str> = parts.by_ref().take(most).collect();
-    parts.join(".")
 }
 
 impl<'s> Run<'s> {
@@ -234,7 +242,8 @@ impl<'s> Run<'s> {
 
     fn condition(&mut self, code: &Code<'_>, words: &mut dyn Words, of: Span) -> Answer<Value> {
         let condition = code.expression(of)?;
-        self.value(code, words, &condition)
+        let value = self.value(code, words, &condition)?;
+        decided(words, value)
     }
 
     /// The first branch whose condition holds. `wanted`: the first one is an `if`.
@@ -414,6 +423,7 @@ impl<'s> Run<'s> {
                     let value = match (sign, before) {
                         ("+=", Some(before)) => self.binary("+", before, value)?,
                         ("+=", None) => return Err(Refusal::word(name)),
+                        ("||=", Some(before)) if is_one_found(&before) => one_or(before, value)?,
                         ("||=", Some(before)) if before.is_true() => before,
                         _ => value,
                     };
@@ -537,13 +547,13 @@ impl<'s> Run<'s> {
                     .collect::<Answer<_>>()?,
             ),
             Expr::All(list) => self.value(code, words, list)?,
-            Expr::Not(value) => match self.value(code, words, value)? {
+            Expr::Not(value) => match self.decision(code, words, value)? {
                 Value::There(files, there) => Value::There(files, !there),
                 value => Value::Bool(!value.is_true()),
             },
             Expr::Either(three) => {
                 let [first, second, third] = &**three;
-                let first = self.value(code, words, first)?;
+                let first = self.decision(code, words, first)?;
                 if matches!(first, Value::There(..)) {
                     return Err(Refusal::said(
                         "it looks at the files that are there to decide",
@@ -555,8 +565,16 @@ impl<'s> Run<'s> {
                 }
             }
             Expr::Binary(operator, left, right) => {
-                let left = self.value(code, words, left)?;
+                let variable = (*operator == "<<").then(|| added_to(left)).flatten();
+                let mut left = self.value(code, words, left)?;
+                if matches!(*operator, "&&" | "and") {
+                    left = decided(words, left)?;
+                }
                 match *operator {
+                    "||" | "or" if is_one_found(&left) => {
+                        let right = self.value(code, words, right)?;
+                        one_or(left, right)?
+                    }
                     // `file.exist? && …`: the file decides, if nothing else does.
                     "&&" | "and" | "||" | "or" if matches!(left, Value::There(..)) => {
                         let right = self.value(code, words, right)?;
@@ -576,12 +594,27 @@ impl<'s> Run<'s> {
                     "&&" | "and" | "||" | "or" => self.value(code, words, right)?,
                     operator => {
                         let right = self.value(code, words, right)?;
-                        self.binary(operator, left, right)?
+                        let value = self.binary(operator, left, right)?;
+                        // It is the variable itself that grows.
+                        match variable {
+                            Some(To::Name(name)) if self.name(name).is_some() => {
+                                self.set(name, value.clone());
+                            }
+                            Some(_) => return Err(Refusal::word("<<")),
+                            None => {}
+                        }
+                        value
                     }
                 }
             }
             Expr::Call(call) => self.call(code, words, call)?,
         })
+    }
+
+    /// The value of what is to be true or not.
+    fn decision(&mut self, code: &Code<'_>, words: &mut dyn Words, of: &Expr) -> Answer<Value> {
+        let value = self.value(code, words, of)?;
+        decided(words, value)
     }
 
     /// What is computed in a text.
@@ -617,6 +650,13 @@ impl<'s> Run<'s> {
             ))
         };
         // Whether they are the same is not known here.
+        let unknown = |value: &Value| {
+            use Value::{Constant, Files, There, Thing};
+            matches!(value, Constant(_) | Files { .. } | There(..) | Thing(..))
+        };
+        if matches!(operator, "==" | "!=") && (unknown(&left) || unknown(&right)) {
+            return Err(odd());
+        }
         if matches!((operator, &left), ("==" | "!=", Macos(_)))
             && right != Value::Nil
             && self.compare(&left, &right).is_none()
@@ -791,6 +831,9 @@ impl<'s> Run<'s> {
             }
         };
         Ok(match (&on, call.name, given) {
+            (Value::Files { .. }, "any?" | "present?", []) => words.there(&on)?,
+            (Value::Files { .. }, "empty?" | "none?" | "blank?", []) => opposite(words.there(&on)?),
+            (on, "nil?", []) if is_one_found(on) => opposite(words.there(on)?),
             (_, "nil?", []) => Value::Bool(on == Value::Nil),
             (_, "present?", []) => Value::Bool(match &on {
                 Text(text) => !text.trim().is_empty(),
@@ -800,7 +843,9 @@ impl<'s> Run<'s> {
             (_, "freeze" | "dup", []) => on,
             (Constant(name), method, given) => self.constant(name, method, given)?,
             (Macos(_), "to_s" | "major", []) => on,
-            (Version(version), method, []) if let Some(value) = of_version(version, method) => {
+            (Version(version), method, [])
+                if let Some(value) = of_version(version, method, words.is_cask()) =>
+            {
                 value
             }
             (Text(text) | Version(text) | Value::Symbol(text), "to_s" | "to_str", []) => {
@@ -1048,21 +1093,91 @@ pub(super) fn replacement(text: &str) -> String {
     out
 }
 
-/// What Homebrew makes of a version.
-fn of_version(version: &str, method: &str) -> Option<Value> {
-    let part = |at: usize| {
-        version
-            .split(['.', '-', '_', '+'])
-            .nth(at)
-            .unwrap_or_default()
+/// What `<<` adds to.
+enum To<'e> {
+    Name(&'e str),
+    Other,
+}
+
+/// `None` for a text that nothing else has.
+fn added_to(left: &Expr) -> Option<To<'_>> {
+    match left {
+        Expr::Text(_) | Expr::List(_) => None,
+        Expr::Binary("<<", left, _) => added_to(left),
+        Expr::Call(call) if call.on.is_none() && call.args.is_empty() && call.block.is_none() => {
+            Some(To::Name(&call.name))
+        }
+        _ => Some(To::Other),
+    }
+}
+
+/// Whether it is the first file, or the last, that a pattern finds: there may be none.
+fn is_one_found(value: &Value) -> bool {
+    let only = match value {
+        Value::Files { only, .. } => *only,
+        _ => None,
     };
+    matches!(only, Some(Only::First | Only::Last))
+}
+
+/// `value` where it is to be true or not.
+fn decided(words: &dyn Words, value: Value) -> Answer<Value> {
+    match is_one_found(&value) {
+        true => words.there(&value),
+        false => Ok(value),
+    }
+}
+
+fn opposite(value: Value) -> Value {
+    match value {
+        Value::There(files, there) => Value::There(files, !there),
+        value => Value::Bool(!value.is_true()),
+    }
+}
+
+/// `Dir["a-*"].first || "a"`: the first of `{a-*,a}`.
+fn one_or(first: Value, other: Value) -> Answer<Value> {
+    let own = |path: &str| !path.starts_with('/');
+    let other = match other {
+        Value::Text(path) if own(&path) => glob::escape(&path),
+        Value::Files {
+            pattern,
+            only: Some(Only::First),
+        } if own(&pattern) => pattern,
+        _ => return Err(depends()),
+    };
+    match first {
+        Value::Files {
+            pattern,
+            only: Some(Only::First),
+        } if own(&pattern) => Ok(Value::Files {
+            pattern: format!("{{{pattern},{other}}}"),
+            only: Some(Only::First),
+        }),
+        _ => Err(depends()),
+    }
+}
+
+/// What Homebrew makes of a version.
+fn of_version(version: &str, method: &str, is_cask: bool) -> Option<Value> {
+    let parts: Vec<String> = match is_cask {
+        true => version
+            .split(['.', ',', ':'])
+            .take_while(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        false => version::parts(version),
+    };
+    let part = |at: usize| parts.get(at).map_or("", String::as_str);
+    let numbers = |most: usize| parts[..most.min(parts.len())].join(".");
     let (before, after) = version.split_once(',').unwrap_or((version, ""));
     let made = match method {
         "major" => part(0).to_owned(),
         "minor" => part(1).to_owned(),
         "patch" => part(2).to_owned(),
-        "major_minor" => numbers(version, 2),
-        "major_minor_patch" => numbers(version, 3),
+        "major_minor" => numbers(2),
+        "major_minor_patch" => numbers(3),
+        "minor_patch" if is_cask => [part(1), part(2)].join(".").trim_matches('.').to_owned(),
         "before_comma" => before.to_owned(),
         "after_comma" => after.to_owned(),
         "no_dots" => version.replace('.', ""),

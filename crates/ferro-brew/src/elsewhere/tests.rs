@@ -870,3 +870,5 @@ fn what_a_cask_does_for_each_file_is_not_passed_over() {
         Item::Package(package) => panic!("{package:?}"),
     }
 }
+
+mod ruby;

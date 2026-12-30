@@ -817,6 +817,7 @@ impl Manager {
         let on_disk = registered.iter().filter(|r| !r.root);
         for label in known
             .into_iter()
+            .chain(self.own_label(name))
             .chain(usual)
             .chain(on_disk.map(|r| r.label.clone()))
         {
@@ -833,11 +834,40 @@ impl Manager {
         all
     }
 
+    /// The name that the installed package gives to its service, when it is one of its own:
+    /// the formula of another source can choose any.
+    fn own_label(&self, formula: &str) -> Option<String> {
+        let extension = if self.linux { "service" } else { "plist" };
+        let keg = self.prefix.opt(formula);
+        // The usual one, whatever else it comes with.
+        if keg.join(format!("sh.brew.{formula}.{extension}")).is_file() {
+            return None;
+        }
+        let files = fs::read_dir(keg).ok()?;
+        let mut labels: Vec<String> = files
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == extension) && path.is_file())
+            .filter(|path| self.is_ours(path, formula))
+            .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+            .filter(|label| usual(label).is_none() && named(label, self.linux).is_none())
+            .collect();
+        labels.sort();
+        labels.into_iter().next()
+    }
+
+    /// The name of the service of `formula` now.
+    fn current(&self, formula: &str) -> String {
+        special(formula, self.linux)
+            .map(str::to_owned)
+            .or_else(|| self.own_label(formula))
+            .unwrap_or_else(|| format!("sh.brew.{formula}"))
+    }
+
     /// The file that describes the service of `formula` in its package.
     pub fn file_in(&self, prefix: &Prefix, formula: &str) -> Option<PathBuf> {
         let extension = if self.linux { "service" } else { "plist" };
-        let label = special(formula, self.linux)
-            .map_or_else(|| format!("sh.brew.{formula}"), str::to_owned);
+        let label = self.current(formula);
         let file = prefix.opt(formula).join(format!("{label}.{extension}"));
         file.is_file().then_some(file)
     }
@@ -856,10 +886,8 @@ impl Manager {
                 // name is not to be deleted, even with the same name inside.
                 let formula = self.formula(&stem, &file)?;
                 let label = self.plist_label_of(&file).unwrap_or(stem);
-                let current = special(&formula, self.linux)
-                    .map_or_else(|| format!("sh.brew.{formula}"), str::to_owned);
                 Some(Registered {
-                    legacy: label != current,
+                    legacy: label != self.current(&formula),
                     formula,
                     label,
                     file,
@@ -875,11 +903,42 @@ impl Manager {
             // These names are not Homebrew's: `netatalk` may be the distribution's.
             return self.is_ours(file, formula).then(|| formula.to_owned());
         }
-        ["homebrew.mxcl.", "sh.brew.", "homebrew."]
-            .iter()
-            .find_map(|prefix| label.strip_prefix(prefix))
-            .filter(|name| valid_name(name))
-            .map(str::to_owned)
+        match usual(label) {
+            Some(name) => valid_name(name).then(|| name.to_owned()),
+            None => self.owner(label, file),
+        }
+    }
+
+    /// Whether a version of `formula` that is here has this file: an upgrade can change the
+    /// name of a service that runs.
+    fn came_with(&self, formula: &str, name: &str) -> bool {
+        let versions = fs::read_dir(self.prefix.rack(formula));
+        let mut versions = versions.into_iter().flatten().flatten();
+        versions.any(|version| version.path().join(name).is_file())
+    }
+
+    /// The installed package whose service has a name of its own, `label`: the one the file
+    /// speaks of, if it came with a file of this name.
+    fn owner(&self, label: &str, file: &Path) -> Option<String> {
+        let content = fs::read(file).ok()?;
+        let name = file_name(label, self.linux);
+        let opt = format!("{}/", self.prefix.root().join("opt").display());
+        let cellar = format!("{}/", self.prefix.cellar().display());
+        [opt, cellar].iter().find_map(|root| {
+            let after = |at: usize| {
+                let rest = &content[at + root.len()..];
+                let end = rest.iter().position(|b| *b == b'/')?;
+                std::str::from_utf8(&rest[..end]).ok()
+            };
+            let mut found = content
+                .windows(root.len())
+                .enumerate()
+                .filter(|(_, part)| *part == root.as_bytes())
+                .filter_map(|(at, _)| after(at));
+            found
+                .find(|formula| valid_name(formula) && self.came_with(formula, &name))
+                .map(str::to_owned)
+        })
     }
 
     /// The file of another program that has a special name: MacPorts has the same one
@@ -1185,6 +1244,13 @@ fn plist_with_environment(text: &str, variables: &[(String, String)]) -> String 
         new.trim_end(),
         &text[place.end..]
     )
+}
+
+/// The package of a service that has one of the usual names of Homebrew.
+fn usual(label: &str) -> Option<&str> {
+    ["homebrew.mxcl.", "sh.brew.", "homebrew."]
+        .iter()
+        .find_map(|prefix| label.strip_prefix(prefix))
 }
 
 #[cfg(test)]
@@ -2029,4 +2095,6 @@ mod tests {
         assert_eq!(shell(Path::new("/a/b@1+2_c.d-e")), "/a/b@1+2_c.d-e");
         assert_eq!(shell(Path::new("/a b/it's")), "'/a b/it'\\''s'");
     }
+
+    mod names;
 }

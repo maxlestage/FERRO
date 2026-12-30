@@ -177,7 +177,9 @@ impl Ferro {
             let prefix = self
                 .brew_place()
                 .map(|place| place.prefix.root().to_owned());
-            let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+            let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+            let config = set("XDG_CONFIG_HOME").or_else(|| set("HOMEBREW_XDG_CONFIG_HOME"));
+            let config = config.map(PathBuf::from);
             Settings::read(&Sources {
                 system: Path::new(SYSTEM),
                 prefix: &prefix.unwrap_or_else(|_| self.paths.root.clone()),
