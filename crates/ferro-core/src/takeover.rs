@@ -53,6 +53,8 @@ pub struct BrewService {
     pub name: String,
     pub version: String,
     pub state: State,
+    /// Whether the system has it now, be it at rest.
+    pub loaded: bool,
     /// Started at login.
     pub registered: Option<Registered>,
     /// The file that describes it in the package, when it has one.
@@ -643,8 +645,10 @@ impl Ferro {
             if service.is_none() && known.is_none() {
                 continue;
             }
+            let (state, loaded) = manager.state_and_loaded(&name);
             services.push(BrewService {
-                state: manager.state(&name),
+                state,
+                loaded,
                 version: package.keg.version,
                 registered: known.cloned(),
                 file: manager.file_in(&place.prefix, &name),

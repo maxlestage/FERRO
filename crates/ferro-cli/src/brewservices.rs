@@ -296,7 +296,7 @@ pub fn json_of(service: &BrewService) -> Value {
         "running": matches!(service.state, State::Running { .. }),
         "schedulable": service.timed,
         "service_name": registered.map(|r| r.label.as_str()).or(own_name),
-        "loaded": !matches!(service.state, State::NotRegistered | State::Stopped),
+        "loaded": service.loaded,
         "registered": service.registered.is_some(),
         "pid": match service.state {
             State::Running { pid } => Some(pid),

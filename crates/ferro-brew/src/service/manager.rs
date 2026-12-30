@@ -210,13 +210,22 @@ impl Manager {
     /// What the service of the package `name` is doing, whatever its name and whoever
     /// started it.
     pub fn state(&self, name: &str) -> State {
+        self.state_and_loaded(name).0
+    }
+
+    /// Also whether the manager has it now, be it at rest.
+    pub fn state_and_loaded(&self, name: &str) -> (State, bool) {
         let registered = self.registered_as(name);
-        let mut states = Vec::new();
+        let (mut states, mut loaded) = (Vec::new(), false);
+        let mut add = |states: &mut Vec<State>, probe: Probe| {
+            loaded |= !probe.loaded.is_empty();
+            states.push(probe.state);
+        };
         if registered.iter().any(|r| !r.root) {
             states.push(State::Stopped);
         }
         match self.probe_all(&self.labels(name, &registered)) {
-            Ok(probes) => states.extend(probes.into_iter().map(|probe| probe.state)),
+            Ok(probes) => probes.into_iter().for_each(|p| add(&mut states, p)),
             // No manager to ask, and nothing it should have started.
             Err(error) if states.is_empty() => tracing::debug!("{error}"),
             Err(error) => states.push(State::Unknown(error.to_string())),
@@ -224,10 +233,10 @@ impl Manager {
         for service in registered.iter().filter(|r| r.root) {
             states.push(State::Stopped);
             if let Ok(probe) = self.probe(&service.label, true) {
-                states.push(probe.state);
+                add(&mut states, probe);
             }
         }
-        states
+        let state = states
             .into_iter()
             .min_by_key(|state| match state {
                 State::Running { .. } => 0,
@@ -237,7 +246,8 @@ impl Manager {
                 State::Stopped => 4,
                 State::NotRegistered => 5,
             })
-            .unwrap_or(State::NotRegistered)
+            .unwrap_or(State::NotRegistered);
+        (state, loaded)
     }
 
     /// Starts a service, now and at every login. Whatever name it was running under,
@@ -1710,6 +1720,16 @@ mod tests {
             State::Failed { code: 78 }
         );
         assert_eq!(state("x = {\n\tlast exit code = 0\n}"), State::Stopped);
+        // At rest, but there; and one that is only to be started at login is not.
+        assert_eq!(
+            machine.manager.state_and_loaded("x"),
+            (State::Stopped, true)
+        );
+        machine.register("sh.brew.y.plist", "");
+        assert_eq!(
+            machine.manager.state_and_loaded("y"),
+            (State::Stopped, false)
+        );
         let file = machine.register("sh.brew.x.plist", "<key>StartInterval</key>");
         assert_eq!(
             state(&format!(
