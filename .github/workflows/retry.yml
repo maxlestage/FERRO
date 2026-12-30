@@ -12,6 +12,7 @@ on:
 permissions:
   actions: write
   checks: read
+  contents: read
 
 jobs:
   restart:
@@ -20,9 +21,14 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.event.workflow_run.id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
       - run: |
           set -euo pipefail
+          # What was pushed since takes its place: finishing after it, it would publish what is older.
+          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)
+          if [ "$now" != "$COMMIT" ]; then echo "$BRANCH is at $now now: left as it is."; exit 0; fi
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100"
           failed=$(gh api "$jobs" --jq '[.jobs[] | select(.conclusion == "failure")] | length')
           if [ "$failed" != 0 ]; then echo "$failed job(s) really failed."; exit 0; fi
