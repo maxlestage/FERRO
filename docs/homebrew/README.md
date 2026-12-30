@@ -518,13 +518,14 @@ finished. What was there first and can no longer go back is kept in
 working on that package, FERRO leaves it as it is, for the next command, as it does with
 a change that cannot be undone; the other packages can still be changed.
 
-After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
-back to it, `ferro brew cleanup` removes it. As in Homebrew, that leaves a version compiled here
-from the newest sources (`HEAD`), and one that something still needs, as its `.keepme` says. Without the name of a package, it also removes the
-links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
-does (`--prune-prefix`: only these; `-n` shows them), and what a Homebrew that was stopped left
-halfway: what it had opened, once an hour has passed and unless a Homebrew is at work, and the
-version it had put aside to install it again, when that version is there.
+After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes back to
+it, `ferro brew cleanup` removes it. As in Homebrew, that leaves a version compiled here from
+the newest sources (`HEAD`), and one that something still needs, as its `.keepme` says. Without
+the name of a package, it also removes the links of the prefix that lead nowhere and its empty
+directories, whoever made them, as Homebrew does (`--prune-prefix`: only these; `-n` shows
+them), and what a Homebrew that was stopped left halfway: what it had opened, once an hour has
+passed and unless a Homebrew is at work, and the version it had put aside to install it again,
+when that version is there.
 
 It also looks at what Homebrew downloaded (`~/Library/Caches/Homebrew`, `~/.cache/Homebrew`, or
 `HOMEBREW_CACHE`), which nobody else removes once FERRO works in its place. The rules are its

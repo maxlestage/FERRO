@@ -231,7 +231,7 @@ pub struct Texts {
     pub platform_list: [(&'static str, &'static str, &'static str); 3],
     pub history: Head,
     /// Version, what it brought.
-    pub history_list: [(&'static str, &'static str); 110],
+    pub history_list: [(&'static str, &'static str); 111],
     pub faq: Head,
     /// Question, answer.
     pub faq_list: [(&'static str, &'static str); 8],
@@ -297,7 +297,7 @@ pub const EN: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Version 0.113 · ",
+        "Version 0.114 · ",
         env!("CATALOG_COUNT"),
         " packages, and Homebrew's"
     ),
@@ -813,7 +813,7 @@ pub const EN: Texts = Texts {
         label: "Status",
         title: "FERRO takes over from Homebrew, recovers, proves what it installed, watches over it, works offline and updates itself, signed.",
         lead: concat!(
-            "Version 0.113: the whole specification is implemented, from the installer to the interface in the terminal, with ",
+            "Version 0.114: the whole specification is implemented, from the installer to the interface in the terminal, with ",
             env!("CATALOG_COUNT"),
             " official packages kept up to date by the CI, binaries of FERRO signed by its CI and ferro self update, watching, conflicts explained and bundles that install offline, this site, measured performance work, two further security phases, profiles, versions chosen per directory, and an installation without Cargo. What FERRO still cannot guarantee is said below."
         ),
@@ -1431,11 +1431,15 @@ pub const EN: Texts = Texts {
             "0.113",
             "Going back, and upgrades of applications, are more careful. When FERRO undoes a command, a package never comes back without what it needs, and if something fails on the way, it says all that had already come back. An upgrade that also gave an application its new name can be undone like any other. An upgrade never puts in the trash, nor asks you to delete, a file that the new version has just written. An application that another one needs is no longer removed without a word, wherever that other one is from. After an interruption, or a disk that was full, FERRO knows all that is left to do.",
         ),
+        (
+            "0.114",
+            "What you have is safer. Cleaning no longer removes a version compiled here from the newest sources, nor one that something else still needs. Restoring a snapshot no longer removes an application that has another name since. ferro brew link --force and --overwrite are two options, as in Homebrew: the first links what is not linked by default, the second replaces what is in the way. A file or an application that gives its place is never lost: it is moved aside, and FERRO says where. An application held at its version can be removed with --force.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Questions people ask.",
-        lead: "Short answers, true to FERRO 0.113.",
+        lead: "Short answers, true to FERRO 0.114.",
     },
     faq_list: [
         (
@@ -1573,7 +1577,7 @@ pub const FR: Texts = Texts {
     ],
     nav_demo: "Démo",
     status: concat!(
-        "Version 0.113 · ",
+        "Version 0.114 · ",
         env!("CATALOG_COUNT"),
         " paquets, et ceux de Homebrew"
     ),
@@ -2512,7 +2516,7 @@ pub const FR: Texts = Texts {
         label: "Où en est FERRO",
         title: "FERRO prend la suite de Homebrew, se rétablit, prouve ce qu'il a installé, le surveille, marche hors ligne et se met à jour, signé.",
         lead: concat!(
-            "Version 0.113 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
+            "Version 0.114 : tout le cahier des charges est réalisé, de l'installateur à l'interface dans le terminal, avec ",
             env!("CATALOG_COUNT"),
             " paquets officiels tenus à jour par la CI, des binaires de FERRO signés par sa CI et ferro self update, la surveillance, les conflits expliqués et des bundles qui s'installent hors ligne, ce site, un travail de performances mesuré, deux phases de sécurité supplémentaires, des profils, des versions choisies par dossier et une installation sans Cargo. Ce que FERRO ne peut toujours pas garantir est indiqué plus bas."
         ),
@@ -3139,11 +3143,15 @@ pub const FR: Texts = Texts {
             "0.113",
             "Les retours en arrière et les mises à jour d'applications sont plus prudents. Quand FERRO annule une commande, un paquet ne revient jamais sans ce dont il a besoin, et si quelque chose échoue en route, il dit tout ce qui était déjà revenu. Une mise à jour qui a aussi donné son nouveau nom à une application s'annule comme les autres. Une mise à jour ne met jamais à la corbeille, et ne vous demande jamais de supprimer, un fichier que la nouvelle version vient d'écrire. Une application dont une autre a besoin n'est plus retirée sans un mot, d'où que vienne cette autre. Après une interruption, ou un disque plein, FERRO sait tout ce qu'il reste à faire.",
         ),
+        (
+            "0.114",
+            "Ce que vous avez est mieux protégé. Le nettoyage ne supprime plus une version compilée ici depuis les dernières sources, ni une version dont autre chose a encore besoin. Restaurer un instantané ne retire plus une application qui a changé de nom depuis. ferro brew link --force et --overwrite sont deux options, comme dans Homebrew : la première lie ce qui ne l'est pas d'office, la seconde remplace ce qui gêne. Un fichier ou une application qui cède sa place n'est jamais perdu : il est mis de côté, et FERRO dit où. Une application épinglée à sa version peut être retirée avec --force.",
+        ),
     ],
     faq: Head {
         label: "FAQ",
         title: "Les questions qu'on se pose.",
-        lead: "Des réponses courtes, fidèles à FERRO 0.113.",
+        lead: "Des réponses courtes, fidèles à FERRO 0.114.",
     },
     faq_list: [
         (
@@ -3289,7 +3297,7 @@ pub const ES: Texts = Texts {
     ],
     nav_demo: "Demo",
     status: concat!(
-        "Versión 0.113 · ",
+        "Versión 0.114 · ",
         env!("CATALOG_COUNT"),
         " paquetes, y los de Homebrew"
     ),
@@ -4216,7 +4224,7 @@ pub const ES: Texts = Texts {
         label: "Estado",
         title: "FERRO toma el relevo de Homebrew, se recupera, demuestra lo que instaló, lo vigila, funciona sin conexión y se actualiza, firmado.",
         lead: concat!(
-            "Versión 0.113: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
+            "Versión 0.114: toda la especificación está realizada, del instalador a la interfaz en la terminal, con ",
             env!("CATALOG_COUNT"),
             " paquetes oficiales mantenidos al día por la CI, binarios de FERRO firmados por su CI y ferro self update, la vigilancia, los conflictos explicados y bundles que se instalan sin conexión, este sitio, un trabajo de rendimiento medido, dos fases de seguridad adicionales, perfiles, versiones elegidas por directorio y una instalación sin Cargo. Lo que FERRO aún no puede garantizar se dice más abajo."
         ),
@@ -4840,11 +4848,15 @@ pub const ES: Texts = Texts {
             "0.113",
             "Las vueltas atrás y las actualizaciones de aplicaciones son más prudentes. Cuando FERRO deshace una orden, un paquete nunca vuelve sin lo que necesita, y si algo falla por el camino, dice todo lo que ya había vuelto. Una actualización que también dio su nuevo nombre a una aplicación se deshace como las demás. Una actualización nunca pone en la papelera, ni le pide que borre, un archivo que la nueva versión acaba de escribir. Una aplicación que otra necesita ya no se retira sin avisar, venga de donde venga esa otra. Tras una interrupción, o un disco lleno, FERRO sabe todo lo que queda por hacer.",
         ),
+        (
+            "0.114",
+            "Lo que usted tiene está mejor protegido. La limpieza ya no elimina una versión compilada aquí desde las últimas fuentes, ni una que otra cosa aún necesita. Restaurar una instantánea ya no retira una aplicación que ha cambiado de nombre desde entonces. ferro brew link --force y --overwrite son dos opciones, como en Homebrew: la primera enlaza lo que no se enlaza por defecto, la segunda reemplaza lo que estorba. Un archivo o una aplicación que cede su lugar nunca se pierde: se aparta, y FERRO dice dónde. Una aplicación fijada en su versión se puede retirar con --force.",
+        ),
     ],
     faq: Head {
         label: "Preguntas",
         title: "Lo que la gente pregunta.",
-        lead: "Respuestas breves, fieles a FERRO 0.113.",
+        lead: "Respuestas breves, fieles a FERRO 0.114.",
     },
     faq_list: [
         (
