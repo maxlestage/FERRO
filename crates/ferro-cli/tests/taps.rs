@@ -1148,6 +1148,13 @@ fn a_tap_that_is_added_is_looked_in() {
     assert_eq!(world.there(), ["made", "only", "small"]);
     let said = world.ferro("brew untap acme/tools");
     assert!(said.err.contains("only came from it"), "{said:?}");
+    assert_eq!(world.there(), ["made", "only", "small"]);
+    ok("brew untap --force acme/tools");
+    assert_eq!(world.there(), ["made", "small"]);
+    assert_eq!(ok("brew tap").out, "");
+    assert_eq!(world.ferro("brew untap --force acme/tools").code, Some(1));
+    ok("brew tap acme/tools");
+    ok("install only --yes");
 
     // As a Brewfile asks for them.
     let brewfile = world.dir.path().join("Brewfile");

@@ -480,6 +480,16 @@ impl Ferro {
         Ok(repository)
     }
 
+    /// The packages and the applications that came from `tap`.
+    pub fn brew_tap_installed(&self, tap: &str) -> Result<Vec<String>, Error> {
+        let packages = self.brew_list()?.into_iter();
+        let packages = packages.filter(|p| plan::other_tap(p).as_deref() == Some(tap));
+        let casks = self.cask_list()?.into_iter();
+        let casks = casks.filter(|cask| cask.other_tap() == Some(tap));
+        let names = packages.map(|package| package.keg.name);
+        Ok(names.chain(casks.map(|cask| cask.token)).collect())
+    }
+
     /// Takes `tap` away from those FERRO knows, unless something of it is installed.
     pub fn brew_tap_drop(&mut self, tap: &str) -> Result<(), Error> {
         self.lock()?;
@@ -488,15 +498,7 @@ impl Ferro {
         if sources.remove(tap).is_none() {
             return Err(refused("FERRO has no source of this name".to_owned()));
         }
-        let packages = self.brew_list()?.into_iter();
-        let packages = packages.filter(|p| plan::other_tap(p).as_deref() == Some(tap));
-        let mut names: Vec<String> = packages.map(|p| p.keg.name).collect();
-        let casks = self.cask_list()?.into_iter();
-        names.extend(
-            casks
-                .filter(|c| c.other_tap() == Some(tap))
-                .map(|c| c.token),
-        );
+        let names = self.brew_tap_installed(tap)?;
         if !names.is_empty() {
             return Err(refused(format!(
                 "{} came from it: `ferro uninstall {}` first",

@@ -831,7 +831,8 @@ $ ferro install app
 From then on, a name that neither FERRO's registries nor Homebrew's catalog have is looked for
 there too. An address on GitHub can follow the name, when the repository has another one. Nothing
 is copied on the machine. `ferro brew tap` lists the sources, `ferro brew untap acme/tools` takes
-one away; what was installed from it stays.
+one away, once nothing that came from it is installed: it says what is. With `--force`, it uninstalls
+it first.
 
 ### Never mixed up
 

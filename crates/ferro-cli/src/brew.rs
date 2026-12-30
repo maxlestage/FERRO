@@ -1476,7 +1476,7 @@ pub fn run(
             address,
         } => brewtaps::tap(ferro, name, address.as_deref(), out)?,
         BrewCommand::Tap { .. } => names(&ferro.brew_taps()?, out),
-        BrewCommand::Untap { names } => brewtaps::untap(ferro, names, out)?,
+        BrewCommand::Untap { names, force } => brewtaps::untap(ferro, names, *force, out)?,
         BrewCommand::TapInfo { names, .. } => brewtaps::info(ferro, names, out)?,
         BrewCommand::Trust { names, kind } => brewtaps::trust(*kind, names, out)?,
         BrewCommand::Untrust { names, kind } => brewtaps::untrust(ferro, *kind, names, out)?,

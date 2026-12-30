@@ -1657,7 +1657,12 @@ pub enum BrewCommand {
     },
     /// Take away a source that was added
     #[command(arg_required_else_help = true)]
-    Untap { names: Vec<String> },
+    Untap {
+        names: Vec<String>,
+        /// Uninstall what came from it first
+        #[arg(short, long)]
+        force: bool,
+    },
     /// What is known of these sources, or of some
     TapInfo {
         names: Vec<String>,
