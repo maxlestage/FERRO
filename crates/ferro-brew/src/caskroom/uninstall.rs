@@ -891,10 +891,13 @@ impl Work<'_> {
     /// commands left for the user to type.
     pub(super) fn finish(&mut self) -> Vec<String> {
         let mut left = std::mem::take(&mut self.untold);
-        while !self.later.is_empty() {
+        loop {
             // What is not done yet is in it: an interruption is told what is left.
             if let Err(error) = self.write_left() {
                 tracing::warn!("{error}");
+            }
+            if self.later.is_empty() {
+                break;
             }
             let (call, quiet) = self.later.remove(0);
             if !self.context.administrator {

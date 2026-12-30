@@ -1435,6 +1435,28 @@ fn programs_that_call_brew_have_the_answers_they_wait_for() {
     assert!(err.starts_with("Error: "), "{err}");
 }
 
+/// One that cannot be removed is told, once those that could be are shown; and it is an error.
+#[test]
+fn an_application_that_stays_does_not_hide_those_that_went() {
+    let world = World::new();
+    for token in ["alpha", "beta"] {
+        world.cask(token, &[]);
+    }
+    let receipt = world
+        .prefix()
+        .join("Caskroom/alpha/.metadata/INSTALL_RECEIPT.json");
+    let mut said: Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+    said["uninstall_artifacts"] =
+        json!([{ "uninstall": [{ "script": { "executable": "/usr/bin/false" } }] }]);
+    std::fs::write(&receipt, said.to_string()).unwrap();
+    let [out, error] = world.said("uninstall --yes alpha beta", 1);
+    assert!(out.contains("beta") && !out.contains("alpha 3"), "{out}");
+    assert!(error.contains("alpha was not removed: "), "{error}");
+    assert!(error.contains("removed all the same: beta"), "{error}");
+    let there = |token: &str| world.prefix().join("Caskroom").join(token).exists();
+    assert!(there("alpha") && !there("beta"));
+}
+
 #[test]
 fn an_application_is_held_at_its_version() {
     let world = World::new();
