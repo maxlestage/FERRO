@@ -284,13 +284,13 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   that Homebrew does not have is not added. An entry that shares its line with something else is
   left to you. `remove` takes the entries of all kinds with this name, unless `--formula`,
   `--cask`, `--tap`… says which, and those for another system too.
-- **`cleanup` keeps what the file lists and all that needs**, and what a `.keepme` in a package
-  says is needed: the packages of an application, and
-  Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It shows what would go and asks;
-  without a terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is
-  given. What an application runs when it is removed is accepted apart, or with `--yes`. The
-  sources, and what other programs installed (App Store, extensions, npm…), are never touched.
-  What the file lists counts as asked for from then on: `autoremove` does not take it.
+- **`cleanup` keeps what the file lists and all that needs**: the packages of an application,
+  and Go, Rust or Node when it lists `go`, `cargo` or `npm` entries. It also keeps a package
+  whose `.keepme` says that something needs it. It shows what would go and asks; without a
+  terminal it removes nothing and the exit code is 1, unless `--force` or `--yes` is given. What
+  an application runs when it is removed is accepted apart, or with `--yes`. The sources, and
+  what other programs installed (App Store, extensions, npm…), are never touched. What the file
+  lists counts as asked for from then on: `autoremove` does not take it.
 - **`exec`, `sh` and `env`** put the commands of the packages listed first on the `PATH`, and
   give compilers the headers and the libraries of those that are not linked (`CPPFLAGS`,
   `LDFLAGS`, `PKG_CONFIG_PATH`, `CMAKE_PREFIX_PATH`). `--check` runs nothing unless all that is
