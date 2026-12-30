@@ -37,6 +37,8 @@ pub struct BundleNeeds {
     /// The same for the applications, each with its own places.
     pub casks: Vec<(String, Vec<(String, String)>)>,
     pub gaps: Vec<BundleGap>,
+    /// What is only for another system.
+    pub skipped: Vec<BundleGap>,
     /// Commands of the shell its author wants run: line, package, command.
     pub commands: Vec<(usize, String, String)>,
 }
@@ -368,6 +370,16 @@ impl Ferro {
                         true => self.cask_info(token)?.refusal,
                     };
                     if let Some(refusal) = refusal {
+                        let info = self.cask_info(token).ok().filter(|_| place.tag.is_linux());
+                        if info.is_some_and(|info| ferro_brew::cask::is_only_for_macos(&info.cask))
+                        {
+                            needs.skipped.push(BundleGap {
+                                line: cask.line,
+                                what: format!("{token} is only for macOS"),
+                                possible: false,
+                            });
+                            continue;
+                        }
                         gap(cask.line, refused(token, &refusal), false);
                         continue;
                     }
@@ -401,8 +413,7 @@ impl Ferro {
             }
         }
         // Those of other programs, and the packages that have these programs.
-        let (missing, _) = self.brew_others(file, false)?;
-        for (entry, step) in missing {
+        for (entry, step) in self.brew_others(file, false)? {
             let what = format!("{} {}", entry.kind, entry.name);
             let left = match step {
                 Ok(_) => None,
@@ -438,54 +449,66 @@ impl Ferro {
     }
 
     /// The entries of `file` that other programs install, and that are not here: each with what
-    /// installs it. `newer`: those that are here too, to be brought up to date. Then what could
-    /// not be known.
-    fn brew_others<'a>(
-        &self,
-        file: &'a Brewfile,
-        newer: bool,
-    ) -> Result<(Vec<Other<'a>>, Vec<String>), Error> {
+    /// installs it. `newer`: those that are here too, to be brought up to date.
+    fn brew_others<'a>(&self, file: &'a Brewfile, newer: bool) -> Result<Vec<Other<'a>>, Error> {
         let path = self.brew_other_path()?;
         let modules = self.brew_place()?.prefix.root().join("lib/node_modules");
-        let mut known: HashMap<&str, (Option<PathBuf>, Vec<Here>)> = HashMap::new();
-        let (mut all, mut said) = (Vec::new(), Vec::new());
+        let mut known: HashMap<&str, Known> = HashMap::new();
+        let mut sources = None;
+        let mut all = Vec::new();
         for entry in &file.others {
             let kind = entry.kind.as_str();
             let (program, here) = known.entry(kind).or_insert_with(|| {
                 let program = brewothers::program(kind, &path);
                 let here = program.as_deref().map(|p| brewothers::installed(kind, p));
-                let mut here = match here {
-                    None => Vec::new(),
-                    Some(Ok(here)) => here,
-                    Some(Err(why)) => {
-                        said.push(format!("what {kind} has here is not known: {why}"));
-                        Vec::new()
-                    }
-                };
-                if kind == "npm" {
+                let mut here = here.unwrap_or_else(|| Ok(Vec::new()));
+                if let ("npm", Ok(here)) = (kind, &mut here) {
                     // Where the Node.js of Homebrew puts them.
                     here.extend(brewothers::modules(&modules));
                 }
                 (program, here)
             });
+            let here = match here {
+                Ok(here) => here,
+                Err(why) => {
+                    let why = format!("what {kind} has here is not known: {why}");
+                    all.push((entry, Err(Lacks::Why(why))));
+                    continue;
+                }
+            };
             let there = brewothers::is_there(entry, here);
             if there && !newer {
                 continue;
             }
-            let step = match (brewothers::ways(entry, there), program) {
+            let program = program.as_deref();
+            let ways = brewothers::ways(entry, there).and_then(|ways| {
+                let first = match program {
+                    // Where it comes from is known already, or has to be.
+                    Some(program) if kind == "flatpak" && !there => {
+                        let sources = sources.get_or_insert_with(|| brewothers::sources(program));
+                        brewothers::remote(entry, sources)?
+                    }
+                    _ => None,
+                };
+                let first = first.map(|way| vec![way]);
+                Ok(first.into_iter().chain([ways]))
+            });
+            let steps = match (ways, program) {
                 (Err(why), _) => Err(Lacks::Why(why)),
                 (_, None) => Err(Lacks::Program),
-                (Ok(ways), Some(program)) => Ok(OtherStep {
-                    line: entry.line,
-                    kind: kind.to_owned(),
-                    name: entry.name.clone(),
-                    program: program.clone(),
-                    ways,
-                }),
+                (Ok(all), Some(program)) => Ok(all
+                    .map(|ways| OtherStep {
+                        line: entry.line,
+                        kind: kind.to_owned(),
+                        name: entry.name.clone(),
+                        program: program.to_owned(),
+                        ways,
+                    })
+                    .collect()),
             };
-            all.push((entry, step));
+            all.push((entry, steps));
         }
-        Ok((all, said))
+        Ok(all)
     }
 
     /// Has the program that installs `entry` installed with the packages of `file`; `Some`: why
@@ -525,25 +548,15 @@ impl Ferro {
         file: &Brewfile,
         newer: bool,
     ) -> Result<(Vec<OtherStep>, Vec<BundleGap>), Error> {
-        let (others, unknown) = self.brew_others(file, newer)?;
-        for why in unknown {
-            tracing::warn!("{why}");
-        }
         let (mut steps, mut gaps): (Vec<OtherStep>, _) = (Vec::new(), Vec::new());
-        for (entry, step) in others {
-            let why = match (step, brewothers::remote(entry)) {
-                (Ok(step), Ok(first)) => {
-                    if let Some(first) = first {
-                        steps.push(OtherStep {
-                            ways: vec![first],
-                            ..step.clone()
-                        });
-                    }
-                    steps.push(step);
+        for (entry, step) in self.brew_others(file, newer)? {
+            let why = match step {
+                Ok(all) => {
+                    steps.extend(all);
                     continue;
                 }
-                (Err(Lacks::Why(why)), _) | (Ok(_), Err(why)) => why,
-                (Err(Lacks::Program), _) => brewothers::no_program(&entry.kind),
+                Err(Lacks::Why(why)) => why,
+                Err(Lacks::Program) => brewothers::no_program(&entry.kind),
             };
             gaps.push(BundleGap {
                 line: entry.line,
@@ -554,29 +567,34 @@ impl Ferro {
         Ok((steps, gaps))
     }
 
-    /// The lines of a Brewfile for what other programs installed here, of these kinds. Then what
-    /// could not be known.
-    pub fn brew_bundle_dump_others(
-        &self,
-        kinds: impl Fn(&str) -> bool,
-    ) -> Result<(String, Vec<String>), Error> {
+    /// The lines of a Brewfile for what other programs installed here, of these kinds. Refused
+    /// when one does not say it: a list without them would look whole.
+    pub fn brew_bundle_dump_others(&self, kinds: impl Fn(&str) -> bool) -> Result<String, Error> {
         let path = self.brew_other_path()?;
-        let (mut text, mut said) = (String::new(), Vec::new());
+        let mut text = String::new();
         for kind in brewothers::KINDS.into_iter().filter(|kind| kinds(kind)) {
             let Some(program) = brewothers::program(kind, &path) else {
                 continue;
             };
             match brewothers::installed(kind, &program) {
                 Ok(here) => {
-                    for here in here {
+                    // It comes with some Node.js.
+                    let own = |here: &Here| kind != "npm" || here.name != "corepack";
+                    for here in here.into_iter().filter(own) {
                         text.push_str(&brewothers::line(kind, &here, brewfile::quoted));
                         text.push('\n');
                     }
                 }
-                Err(why) => said.push(format!("what {kind} has here is not known: {why}")),
+                Err(why) => {
+                    return Err(BrewError::Refused(format!(
+                        "what {kind} has here is not known, and nothing is written ({why}): \
+                         `--no-{kind}` leaves it out"
+                    ))
+                    .into());
+                }
             }
         }
-        Ok((text, said))
+        Ok(text)
     }
 
     /// Before a bundle is installed: what would be, and the packages to unlink because
@@ -928,8 +946,11 @@ enum Lacks {
     Why(String),
 }
 
+/// Another program, if it is here, and what it has here or why it does not say it.
+type Known = (Option<PathBuf>, Result<Vec<Here>, String>);
+
 /// An entry of another program, and what installs it.
-type Other<'a> = (&'a OtherEntry, Result<OtherStep, Lacks>);
+type Other<'a> = (&'a OtherEntry, Result<Vec<OtherStep>, Lacks>);
 
 /// Why an entry is left out, its name being said once.
 fn refused(name: &str, refusal: &str) -> String {

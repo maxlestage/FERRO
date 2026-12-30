@@ -316,7 +316,16 @@ fn additions(words: &str) -> Vec<String> {
             Some(last) if word.starts_with(['<', '>', '=', '!', '~']) => {
                 last.push_str(&format!(", {word}"));
             }
-            _ => all.push(word.to_owned()),
+            // It lists `name address` or `namefile:///…`, and is given `name @ address`.
+            _ => all.push(match word.split_once(' ') {
+                Some((name, address)) if address.contains("://") && !address.starts_with('@') => {
+                    format!("{name} @ {address}")
+                }
+                None if word.find("file://").is_some_and(|at| at > 0) => {
+                    word.replacen("file://", " @ file://", 1)
+                }
+                _ => word.to_owned(),
+            }),
         }
     }
     all.sort();
@@ -342,7 +351,7 @@ pub fn modules(root: &Path) -> Vec<Here> {
         }
     }
     // It comes with Node.js.
-    names.retain(|name| name != "npm" && name != "corepack");
+    names.retain(|name| name != "npm");
     names.retain(|name| root.join(name).join("package.json").is_file());
     let named = |name| Here {
         name,
@@ -398,6 +407,10 @@ pub fn line(kind: &str, here: &Here, quoted: impl Fn(&str) -> String) -> String 
     match &here.source {
         None => {}
         Some(source) if kind == "flatpak" => match source.split_once(' ') {
+            // Made for this application alone, by what installed it.
+            Some((name, address)) if name.ends_with("-origin") => {
+                line.push_str(&format!(", remote: {}", quoted(address)));
+            }
             Some((name, address)) => line.push_str(&format!(
                 ", remote: {}, url: {}",
                 quoted(name),
@@ -441,7 +454,8 @@ pub fn is_there(entry: &OtherEntry, here: &[Here]) -> bool {
             let version = name.get(1..).and_then(|rest| rest.find('@'));
             here.name == version.map_or(name, |at| &name[..=at])
         }
-        "krew" => here.name == name.rsplit('/').next().unwrap_or(name),
+        // Of the usual index, it says the name alone.
+        "krew" => here.name == name.strip_prefix("default/").unwrap_or(name),
         "cargo" => here.name == name && text(entry, "source").and_then(repository) == here.source,
         "uv" => {
             let source = text(entry, "source").map(str::trim);
@@ -568,16 +582,25 @@ pub fn ways(entry: &OtherEntry, there: bool) -> Result<Vec<Vec<String>>, String>
     }])
 }
 
+/// The names of the sources that Flatpak has here.
+pub fn sources(program: &Path) -> Vec<String> {
+    let said = answer(program, &["remote-list", "--columns=name"]).unwrap_or_default();
+    said.lines().map(|line| line.trim().to_owned()).collect()
+}
+
 /// The source that an application of Flatpak needs to be added first, if any: its name and its
-/// address.
-pub fn remote(entry: &OtherEntry) -> Result<Option<Vec<String>>, String> {
-    let (Some(url), "flatpak") = (text(entry, "url"), &*entry.kind) else {
+/// address. `here`: those that are.
+pub fn remote(entry: &OtherEntry, here: &[String]) -> Result<Option<Vec<String>>, String> {
+    let name = text(entry, "remote").unwrap_or("flathub");
+    let Some(url) = text(entry, "url").filter(|_| !here.iter().any(|one| one == name)) else {
         return Ok(None);
     };
     if !url.starts_with("https://") || !url.ends_with(".flatpakrepo") {
-        return Err("its source does not say who signs it".to_owned());
+        return Err(format!(
+            "its source, {name}, is not here, and {url} does not say who signs it: add it with \
+             `flatpak remote-add`"
+        ));
     }
-    let name = text(entry, "remote").unwrap_or("flathub");
     let words = ["remote-add", "--if-not-exists", "--system", name, url];
     Ok(Some(words.map(str::to_owned).to_vec()))
 }
@@ -587,7 +610,7 @@ mod tests {
     use super::*;
 
     fn entry(line: &str) -> OtherEntry {
-        let file = ferro_brew::brewfile::parse(line, false, true).unwrap();
+        let file = ferro_brew::brewfile::parse(line, line.starts_with("flatpak"), true).unwrap();
         file.others[0].clone()
     }
 
@@ -756,13 +779,11 @@ mod tests {
             "flatpak \"a.b.C\", remote: \"https://a.b/repo\"",
             "flatpak \"a.b.C\", remote: \"--user\"",
             "mas \"x\", id: 0",
-            "winget \"x\"",
         ] {
             ways(&entry(line), false).unwrap_err();
         }
-        remote(&entry(
-            "flatpak \"a.b.C\", remote: \"x\", url: \"https://a.b/repo\"",
-        ))
-        .unwrap_err();
+        let entry = entry("flatpak \"a.b.C\", remote: \"x\", url: \"https://a.b/repo\"");
+        remote(&entry, &["y".to_owned()]).unwrap_err();
+        assert_eq!(remote(&entry, &["x".to_owned()]), Ok(None));
     }
 }

@@ -112,7 +112,9 @@ moves the packages there, each from its own source, with the commands and the re
 applications. The services stop (`ferro brew services start` starts them again from there), and what the packages keep (a database in `var`, the settings that
 you changed in `etc`) stays in FERRO's directory: it names them before it does anything, and asks.
 Stopped before the end, it loses nothing: until all is there, FERRO goes on with what it has, and
-`ferro brew setup` again does what is left. An installation that needs it proposes it, in a terminal, and goes on
+`ferro brew setup` again does what is left. What was linked stays linked, and what was not stays
+so; a pinned package keeps its version, and when it cannot, FERRO says so and stops there.
+An installation that needs it proposes it, in a terminal, and goes on
 once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
 `Brewfile` leaves out what cannot be installed yet, and says it. Packages that are in another
 prefix that you chose do not move: `setup` refuses, rather than leave them there without a word.
@@ -285,10 +287,12 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   missing, its package is installed too; an editor or `flatpak` that is missing is left to you.
   What is there already is left as it is, unless with `upgrade` or `--upgrade`. As with Homebrew,
   a package of `npm` is at least one day old and runs no script of its own. A command that fails
-  is told at the end, the others go on, and the exit code is 1. `winget` is for Windows: it is
-  not read.
+  is told at the end, the others go on, and the exit code is 1.
+- **One file for several machines**: what is only for another system (`mas` and most applications
+  on Linux, `flatpak` on macOS, `winget` on both) is left out, and is not missing.
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
-  does, then what other programs installed. `--no-describe`, `--no-restart`, `--formula`,
+  does, then what other programs installed. When one of these does not say what it has, nothing is
+  written: `--no-cargo`, for instance, leaves it out. `--no-describe`, `--no-restart`, `--formula`,
   `--cask`, `--tap`, `--npm`… and `--no-…` say what it writes.
 - The variables of Homebrew count: `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL`,
   `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`, `NPM`…),

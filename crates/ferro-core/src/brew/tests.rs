@@ -522,3 +522,87 @@ fn what_is_pinned_and_arrived_does_not_keep_the_move_from_ending() {
     assert!(asked_for(&own).is_empty());
     assert_eq!(Prefix::new(&there).pinned("b").as_deref(), Some("1"));
 }
+
+fn linked_of(place: &Path) -> Vec<(String, bool)> {
+    let all = Prefix::new(place).all().into_iter();
+    all.map(|p| (p.keg.name.clone(), p.linked)).collect()
+}
+
+/// Its owner chose which commands are on the `PATH`: a move changes none, stopped or not.
+#[test]
+fn what_is_linked_stays_so_when_it_moves() {
+    let Some(world) = World::new() else { return };
+    let conflicting = |name: &str, other: &str| BrewFormula {
+        conflicts: vec![(other.to_owned(), "both have it".to_owned())],
+        ..world.formula(name, "1", &[])
+    };
+    let another = BrewFormula {
+        keg_only: Some("it is an alternate version of another formula".to_owned()),
+        ..world.formula("node@22", "22", &[])
+    };
+    let formulas = vec![
+        conflicting("a", "b"),
+        conflicting("b", "a"),
+        world.formula("c", "1", &[]),
+        world.formula("node", "24", &[]),
+        another,
+    ];
+    let asked = ["a", "c", "node", "node@22"];
+    let (mut ferro, own, there) = to_move(&world, formulas, &asked);
+    for name in ["a", "c", "node"] {
+        ferro.brew_link(name, false, false).unwrap();
+    }
+    ferro.brew_link("node@22", true, true).unwrap();
+    install(&mut ferro, &["b"], Mode::Install).unwrap();
+    let linked = linked_of(&own);
+    let on = linked.iter().filter(|(_, linked)| *linked);
+    let on: Vec<&str> = on.map(|(name, _)| name.as_str()).collect();
+    assert_eq!(on, ["b", "node@22"]);
+
+    // Stopped between the two that are in conflict.
+    fs::create_dir_all(there.join("Cellar")).unwrap();
+    fs::write(there.join("Cellar/b"), "theirs").unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap_err();
+    assert_eq!(linked_of(&own), linked);
+    fs::remove_file(there.join("Cellar/b")).unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap();
+    assert_eq!(linked_of(&there), linked);
+}
+
+#[test]
+fn a_move_changes_no_version_that_is_pinned_and_asks_for_nothing_under_a_new_name() {
+    let Some(world) = World::new() else { return };
+    let formulas = vec![
+        world.formula("a", "1", &["old"]),
+        world.formula("old", "1", &[]),
+        world.formula("p", "1", &[]),
+    ];
+    let (mut ferro, own, there) = to_move(&world, formulas, &["a", "p"]);
+    ferro.brew_pin("p", true).unwrap();
+    let formulas = vec![
+        world.formula("a", "1", &["new"]),
+        world.formula("new", "1", &[]),
+        world.formula("p", "2", &[]),
+    ];
+    publish(&ferro, formulas, &[("old", "new")]);
+    ferro
+        .set_config("homebrew.prefix", &there.display().to_string())
+        .unwrap();
+    install(&mut ferro, &["p"], Mode::Install).unwrap();
+    let error = ferro.brew_move(&there, &mut Silent).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("p is pinned at 1, and"), "{error}");
+    assert_eq!(asked_for(&own).len(), 3);
+
+    ferro.brew_uninstall(&["p".to_owned()], true).unwrap();
+    ferro
+        .set_config("homebrew.prefix", &own.display().to_string())
+        .unwrap();
+    ferro.brew_pin("p", false).unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap();
+    let is = [("a", true), ("new", false), ("p", true)];
+    assert_eq!(
+        asked_for(&there),
+        is.map(|(name, asked)| (name.to_owned(), asked))
+    );
+}

@@ -728,6 +728,11 @@ pub fn refusal(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError> {
         })
 }
 
+/// Whether nothing of it is for Linux, where it is left out of a list that both read.
+pub fn is_only_for_macos(cask: &CaskEntry) -> bool {
+    cask.depends_on.macos || cask.stanzas().any(|(stanza, _)| is_macos_only(stanza))
+}
+
 fn unavailable(cask: &CaskEntry, reason: String) -> BrewError {
     BrewError::Unavailable {
         name: cask.token.clone(),

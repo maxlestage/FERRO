@@ -30,6 +30,9 @@ pub struct System<'a> {
     /// Installed packages that must stay as they are, and why: a database the new
     /// version could not read, a program compiled with options.
     pub held: HashMap<String, String>,
+    /// Packages that come from another place, and whether they are linked there: they are here
+    /// too.
+    pub moving: HashMap<String, bool>,
 }
 
 /// What is asked for.
@@ -1012,7 +1015,9 @@ impl<'a> Planner<'a> {
             None if formula.keg_only.is_none() => Linking::Full,
             None => Linking::OptOnly,
         };
-        if linking == Linking::Full || (here.is_none() && on_request) {
+        let moving = &self.system.moving;
+        let as_there = moving.get(&formula.name).filter(|_| here.is_none());
+        if linking == Linking::Full || as_there == Some(&true) || (here.is_none() && on_request) {
             family = family_of(index, &formula.name, names);
         }
         if here.is_none()
@@ -1029,6 +1034,11 @@ impl<'a> Planner<'a> {
         if self.unlinked && asked.contains(&formula.name) {
             linking = Linking::OptOnly;
         }
+        match as_there {
+            Some(true) => linking = Linking::Full,
+            Some(false) => linking = Linking::OptOnly,
+            None => {}
+        }
         // As they are once what comes before in the plan is in place.
         let is_linked = |name: &str| match plan.steps.iter().rev().find_map(|s| s.links(name)) {
             Some(linked) => linked,
@@ -1038,7 +1048,9 @@ impl<'a> Planner<'a> {
         if linking == Linking::Full {
             unlink = giving_way(index, &formula, family, &is_linked)?;
             for (other, why) in &formula.conflicts {
-                if !is_linked(other) || unlink.contains(other) {
+                // Where both come from, they were there together.
+                let was_there = as_there.is_some() && moving.contains_key(other);
+                if !is_linked(other) || unlink.contains(other) || was_there {
                     continue;
                 }
                 let comes_too = plan.brings(other).is_some();
@@ -1206,6 +1218,7 @@ mod tests {
                 command_line_tools: true,
                 xcode: Some("16.2".to_owned()),
                 held: self.held.clone(),
+                moving: HashMap::new(),
             };
             let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
             plan(&self.index, &system, &names, mode)
@@ -1228,6 +1241,7 @@ mod tests {
                 command_line_tools: true,
                 xcode: here.map(str::to_owned),
                 held: HashMap::new(),
+                moving: HashMap::new(),
             };
             unfit(&of(least), &system).map(|error| error.to_string())
         };
@@ -1267,6 +1281,7 @@ mod tests {
                 command_line_tools: true,
                 xcode: Some("16.2".to_owned()),
                 held: HashMap::new(),
+                moving: HashMap::new(),
             };
             plan(&machine.index, &system, &[name.to_owned()], Mode::Install).unwrap()
         };

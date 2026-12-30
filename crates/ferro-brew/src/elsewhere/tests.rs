@@ -769,6 +769,7 @@ fn what_it_runs_is_said_and_what_it_cannot_do_is_known_before() {
             today: "2026-12-29",
             command_line_tools: true,
             xcode: None,
+            moving: std::collections::HashMap::new(),
             held: std::collections::HashMap::new(),
             needs: crate::runtime::Needs::default(),
         };

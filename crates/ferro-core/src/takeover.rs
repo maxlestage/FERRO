@@ -944,25 +944,48 @@ impl Ferro {
         // Each from its own source, those that were not asked for too: an application may need
         // them.
         let there = self.brew_place()?.prefix;
+        // By the name the catalog has for it now.
+        let index = self.brew_index()?;
+        let now = |package: &Installed| {
+            let name = &package.keg.name;
+            match index.resolve(name) {
+                Ok(Lookup::Renamed { formula, .. }) if !plan::is_another(package) => formula.name,
+                _ => name.clone(),
+            }
+        };
         let mut names: Vec<String> = Vec::new();
         for package in packages {
-            let here = there.installed(&package.keg.name);
-            let arrived = here.is_some_and(|h| h.keg.version == package.keg.version);
-            if arrived && package.pinned.is_some() {
-                // Not brought up to date.
-                self.brew_pin(&package.keg.name, true)?;
-            } else {
-                names.push(package.full_name());
+            let (name, version) = (&package.keg.name, &package.keg.version);
+            let here = there.installed(name);
+            match here.filter(|here| package.pinned.is_some() && !here.halfway) {
+                None => names.push(package.full_name()),
+                // It has arrived, and is not brought up to date.
+                Some(here) if here.keg.version == *version => {
+                    self.brew_pin(name, true)?;
+                }
+                Some(here) => {
+                    return Err(BrewError::Refused(format!(
+                        "{name} is pinned at {version}, and {} has {name} {}: remove the one that \
+                         you do not want first",
+                        there.root().display(),
+                        here.keg.version
+                    ))
+                    .into());
+                }
             }
         }
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let mut plan = self.brew_plan(&names, Mode::Install)?;
+        let whole = packages.iter().filter(|package| !package.halfway);
+        self.brew_moving = whole.map(|p| (now(p), p.linked)).collect();
+        let plan = self.brew_plan(&names, Mode::Install);
+        self.brew_moving.clear();
+        let mut plan = plan?;
         for package in packages.iter().filter(|p| p.pinned.is_some()) {
-            let (name, version) = (&package.keg.name, &package.keg.version);
+            let (name, version) = (now(package), &package.keg.version);
             let mut steps = plan.steps.iter().map(|step| &step.formula);
-            if steps.any(|formula| formula.name == *name && formula.version != *version) {
+            if steps.any(|formula| formula.name == name && formula.version != *version) {
                 return Err(BrewError::Refused(format!(
                     "{name} is pinned at {version}, which is no longer published: \
                      `ferro unpin {name}` lets its current version take its place there"
@@ -972,16 +995,14 @@ impl Ferro {
         }
         // They are named, and are there for others all the same: in the plan, so that an
         // installation that stops does not leave them otherwise.
-        let asked = |name: &str| {
-            let mut own = packages.iter().filter(|p| p.keg.name == name);
-            own.all(|package| package.receipt.on_request())
-        };
+        let asked = packages.iter().filter(|p| p.receipt.on_request());
+        let asked: HashSet<String> = asked.map(now).collect();
         for step in &mut plan.steps {
             let name = &step.formula.name;
             let here = there.installed(name);
-            step.on_request &= asked(name) || here.is_some_and(|h| h.receipt.on_request());
+            step.on_request &= asked.contains(name) || here.is_some_and(|h| h.receipt.on_request());
         }
-        plan.to_keep.retain(|name| asked(name));
+        plan.to_keep.retain(|name| asked.contains(name));
         self.brew_install(&plan, false, progress)
     }
 

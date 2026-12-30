@@ -239,14 +239,11 @@ fn dump(
         services: !no_restart,
         describe: !no_describe && !ferro.brew_settings().is_true("BUNDLE_NO_DESCRIBE"),
     })?;
-    let (others, unknown) = ferro.brew_bundle_dump_others(|kind| {
+    let others = ferro.brew_bundle_dump_others(|kind| {
         asked.means(kind, true)
             && !is_set(ferro, &format!("BUNDLE_DUMP_NO_{}", kind.to_uppercase()))
     })?;
     text.push_str(&others);
-    for why in unknown {
-        out.warning(&why);
-    }
     if out.json {
         out.json(&json!({ "brewfile": text }));
         return Ok(ExitCode::SUCCESS);

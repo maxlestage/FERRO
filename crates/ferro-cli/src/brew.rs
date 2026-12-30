@@ -3449,8 +3449,13 @@ pub fn bundle_check(
 ) -> Result<ExitCode, Error> {
     let needs = ferro.brew_bundle_needs(file, upgrade)?;
     if out.json && said {
-        out.json(&json!({ "satisfied": needs.gaps.is_empty(), "missing": needs.gaps }));
+        out.json(&json!({
+            "satisfied": needs.gaps.is_empty(),
+            "missing": needs.gaps,
+            "skipped": needs.skipped,
+        }));
     } else if said {
+        show_skipped(&needs.skipped, out);
         show_gaps(&needs.gaps, out);
         if needs.gaps.is_empty() {
             out.line("Everything the Brewfile lists is there.");
@@ -3513,6 +3518,7 @@ pub fn bundle_install(
     for line in &said {
         out.note(&format!("  {line}"));
     }
+    show_skipped(&needs.skipped, out);
     let mut left = needs.gaps;
     // Looked at again, now that what installs them may be here.
     left.retain(|gap| !file.others.iter().any(|other| other.line == gap.line));
@@ -3552,6 +3558,7 @@ pub fn bundle_install(
     if out.json {
         out.json(&json!({
             "installed": done, "casks": casks, "settled": said, "others": others, "left": left,
+            "skipped": needs.skipped,
         }));
     } else {
         show_gaps(&left, out);
@@ -3636,6 +3643,12 @@ fn bundle_in_its_place(
         let _ = setup(ferro, false, out)?;
     }
     Ok(())
+}
+
+fn show_skipped(skipped: &[BundleGap], out: &Output) {
+    for one in skipped {
+        out.line(&format!("  line {}: {}: left out", one.line, one.what));
+    }
 }
 
 fn show_gaps(gaps: &[BundleGap], out: &Output) {

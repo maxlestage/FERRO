@@ -377,6 +377,7 @@ impl Ferro {
         });
         Ok(System {
             held: held.collect(),
+            moving: self.brew_moving.clone(),
             prefix: &place.prefix,
             tag: &place.tag,
             needs: self.brew_lacks(),

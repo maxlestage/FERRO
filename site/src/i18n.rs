@@ -126,7 +126,7 @@ pub struct Guide {
     pub lead: &'static str,
     pub contents: &'static str,
     /// Title and explanation of each section, in the order of `data::GUIDE`.
-    pub sections: [(&'static str, &'static str); 24],
+    pub sections: [(&'static str, &'static str); 25],
     pub more: &'static str,
 }
 
@@ -562,7 +562,11 @@ pub const EN: Texts = Texts {
             ),
             (
                 "The packages of Homebrew",
-                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. On a machine that has Homebrew, ferro brew status shows its packages and nothing has to be installed again: ferro upgrade upgrades them with the others. ferro brew retire then puts Homebrew aside, and the brew command calls FERRO; ferro brew restore puts it back. ferro brew bundle reads a Brewfile. ferro brew install --cask installs applications and fonts, where Homebrew puts them; a vendor's own installer runs only if you accept it.",
+                "A name FERRO's registries do not have is looked for in the catalog of Homebrew: ferro install wget installs it with all it needs, without Homebrew or Ruby. The catalog is used only if Homebrew's signature on it is genuine, and each package only if its SHA-256 is the one published. ferro brew install --cask installs applications and fonts, where Homebrew puts them; a vendor's own installer runs only if you accept it.",
+            ),
+            (
+                "Take over from Homebrew",
+                "On a machine that has Homebrew, nothing has to be installed again. ferro brew status shows its packages and what FERRO does with each one; ferro upgrade upgrades them with the others, and ferro brew services lists those that run in the background. ferro brew bundle dump writes all you have in a Brewfile, with the extensions of VS Code and the tools of npm, Cargo, Go or uv; ferro brew bundle installs what such a file lists, on another machine for instance. ferro brew tap adds a source other than Homebrew's own. When you are ready, ferro brew retire puts Homebrew aside, without deleting anything, and the brew command calls FERRO: your scripts go on working. ferro brew restore puts it back.",
             ),
             (
                 "Remove",
@@ -642,7 +646,7 @@ pub const EN: Texts = Texts {
             ),
             (
                 "Clean up",
-                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs anymore (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. To update FERRO itself, run its installation script again.",
+                "ferro cleanup removes what interrupted operations left and the cached artifacts nothing needs anymore (neither an installed package nor a recent rollback); --dry-run shows what would go and the space freed. ferro cache info tells the size of the cache. ferro self update updates FERRO itself, once its signature is checked.",
             ),
         ],
         more: "Every command, every option and every format, in detail: ferro help, and ferro help <command>.",
@@ -2246,7 +2250,11 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Les paquets de Homebrew",
-                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. Sur une machine qui a Homebrew, ferro brew status montre ses paquets et rien n'est à réinstaller : ferro upgrade les met à niveau avec les autres. ferro brew retire met ensuite Homebrew de côté, et la commande brew appelle FERRO ; ferro brew restore le remet. ferro brew bundle lit un Brewfile. ferro brew install --cask installe les applications et les polices, là où Homebrew les met ; l'installateur d'un éditeur ne se lance que si vous l'acceptez.",
+                "Un nom que les registres de FERRO n'ont pas est cherché dans le catalogue de Homebrew : ferro install wget l'installe avec tout ce qu'il lui faut, sans Homebrew ni Ruby. Le catalogue ne sert que si la signature de Homebrew est authentique, et chaque paquet que si son SHA-256 est celui publié. ferro brew install --cask installe les applications et les polices, là où Homebrew les met ; l'installateur d'un éditeur ne se lance que si vous l'acceptez.",
+            ),
+            (
+                "Prendre la suite de Homebrew",
+                "Sur une machine qui a Homebrew, rien n'est à réinstaller. ferro brew status montre ses paquets et ce que FERRO fait de chacun ; ferro upgrade les met à niveau avec les autres, et ferro brew services liste ceux qui tournent en arrière-plan. ferro brew bundle dump écrit tout ce que vous avez dans un Brewfile, avec les extensions de VS Code et les outils de npm, Cargo, Go ou uv ; ferro brew bundle installe ce que liste un tel fichier, sur une autre machine par exemple. ferro brew tap ajoute une autre source que celles de Homebrew. Quand vous êtes prêt, ferro brew retire met Homebrew de côté, sans rien supprimer, et la commande brew appelle FERRO : vos scripts continuent de marcher. ferro brew restore le remet.",
             ),
             (
                 "Supprimer",
@@ -2326,7 +2334,7 @@ pub const FR: Texts = Texts {
             ),
             (
                 "Faire le ménage",
-                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour en arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. Pour mettre FERRO lui-même à jour, relancez son script d'installation.",
+                "ferro cleanup retire ce que des opérations interrompues ont laissé et les artefacts en cache dont plus rien n'a besoin (ni un paquet installé, ni un retour en arrière récent) ; --dry-run montre ce qui partirait et la place libérée. ferro cache info donne la taille du cache. ferro self update met FERRO lui-même à jour, une fois sa signature vérifiée.",
             ),
         ],
         more: "Chaque commande, chaque option et chaque format, en détail : ferro help, et ferro help <commande>.",
@@ -3941,7 +3949,11 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Los paquetes de Homebrew",
-                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. En una máquina que tiene Homebrew, ferro brew status muestra sus paquetes y no hay que reinstalar nada: ferro upgrade los actualiza con los demás. ferro brew retire aparta después Homebrew, y el comando brew llama a FERRO; ferro brew restore lo devuelve. ferro brew bundle lee un Brewfile. ferro brew install --cask instala aplicaciones y fuentes, donde Homebrew las pone; el instalador de un fabricante solo se ejecuta si lo aceptas.",
+                "Un nombre que los registros de FERRO no tienen se busca en el catálogo de Homebrew: ferro install wget lo instala con todo lo que necesita, sin Homebrew ni Ruby. El catálogo solo se usa si la firma de Homebrew es auténtica, y cada paquete solo si su SHA-256 es el publicado. ferro brew install --cask instala aplicaciones y fuentes, donde Homebrew las pone; el instalador de un fabricante solo se ejecuta si lo aceptas.",
+            ),
+            (
+                "Tomar el relevo de Homebrew",
+                "En una máquina que tiene Homebrew, no hay que reinstalar nada. ferro brew status muestra sus paquetes y lo que FERRO hace con cada uno; ferro upgrade los actualiza con los demás, y ferro brew services lista los que funcionan en segundo plano. ferro brew bundle dump escribe todo lo que tienes en un Brewfile, con las extensiones de VS Code y las herramientas de npm, Cargo, Go o uv; ferro brew bundle instala lo que lista un archivo así, por ejemplo en otra máquina. ferro brew tap añade una fuente distinta de las de Homebrew. Cuando quieras, ferro brew retire aparta Homebrew, sin borrar nada, y el comando brew llama a FERRO: tus scripts siguen funcionando. ferro brew restore lo devuelve.",
             ),
             (
                 "Eliminar",
@@ -4021,7 +4033,7 @@ pub const ES: Texts = Texts {
             ),
             (
                 "Limpiar",
-                "ferro cleanup quita lo que dejaron operaciones interrumpidas y los artefactos en caché que ya nada necesita (ni un paquete instalado ni un deshacer reciente); --dry-run muestra lo que se iría y el espacio liberado. ferro cache info da el tamaño de la caché. Para actualizar FERRO mismo, vuelve a ejecutar su script de instalación.",
+                "ferro cleanup quita lo que dejaron operaciones interrumpidas y los artefactos en caché que ya nada necesita (ni un paquete instalado ni un deshacer reciente); --dry-run muestra lo que se iría y el espacio liberado. ferro cache info da el tamaño de la caché. ferro self update actualiza el propio FERRO, una vez comprobada su firma.",
             ),
         ],
         more: "Cada comando, cada opción y cada formato, en detalle: ferro help, y ferro help <comando>.",

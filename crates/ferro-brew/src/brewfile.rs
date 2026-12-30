@@ -724,9 +724,14 @@ fn read(parser: &mut Parser) -> Result<Brewfile, BrewfileError> {
                     brewfile.taps.append(&mut read.taps);
                     brewfile.formulas.append(&mut read.formulas);
                     brewfile.casks.append(&mut read.casks);
-                    // The App Store is on macOS only: as Homebrew, not even said.
-                    read.others
-                        .retain(|other| !(parser.linux && other.kind == "mas"));
+                    // Those that this system never has: as Homebrew, not even said.
+                    let linux = parser.linux;
+                    read.others.retain(|other| match &*other.kind {
+                        "mas" => !linux,
+                        "flatpak" => linux,
+                        "winget" => false,
+                        _ => true,
+                    });
                     brewfile.others.append(&mut read.others);
                 }
             }

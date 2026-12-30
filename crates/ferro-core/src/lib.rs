@@ -281,6 +281,8 @@ pub struct Ferro {
     brew_told: std::cell::OnceCell<ferro_brew::settings::Settings>,
     /// What this system lacks to run the packages of Homebrew; `None`: it is looked at.
     brew_runtime: Option<ferro_brew::runtime::Needs>,
+    /// The packages of Homebrew that are being moved, and whether they are linked.
+    brew_moving: std::collections::HashMap<String, bool>,
 }
 
 /// Reads the registries, checking the signed ones with the keys recorded for them,
@@ -437,6 +439,7 @@ impl Ferro {
             brew_key: None,
             brew_told: std::cell::OnceCell::new(),
             brew_runtime: None,
+            brew_moving: std::collections::HashMap::new(),
         }
     }
 

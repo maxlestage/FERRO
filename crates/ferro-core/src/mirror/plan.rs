@@ -999,6 +999,7 @@ impl Ferro {
             command_line_tools: true,
             xcode: Some(String::new()),
             held: std::collections::HashMap::new(),
+            moving: std::collections::HashMap::new(),
         };
         for name in &names.formulas {
             let asked = format!("homebrew/{name}");
