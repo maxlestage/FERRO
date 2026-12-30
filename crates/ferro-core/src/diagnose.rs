@@ -687,8 +687,12 @@ impl Ferro {
             }
             Fix::Permissions(paths) => {
                 use std::os::unix::fs::PermissionsExt;
+                self.lock()?;
                 for path in paths {
-                    let meta = std::fs::symlink_metadata(path).map_err(|e| io("read", path, e))?;
+                    let meta = match std::fs::symlink_metadata(path) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        meta => meta.map_err(|e| io("read", path, e))?,
+                    };
                     let mode = meta.permissions().mode() & !0o022 & !0o6000;
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
                         .map_err(|e| io("change the permissions of", path, e))?;
@@ -696,6 +700,9 @@ impl Ferro {
                 Ok(format!("{} file(s) corrected", paths.len()))
             }
             Fix::Remove(paths) => {
+                // What another FERRO is installing is not in the database yet: once it is done,
+                // it is.
+                self.lock()?;
                 for path in paths {
                     // Only what FERRO owns: its packages, its service files.
                     let ours = path.starts_with(self.paths.packages())
@@ -712,7 +719,10 @@ impl Ferro {
                     } else {
                         std::fs::remove_file(path)
                     };
-                    removed.map_err(|e| io("remove", path, e))?;
+                    match removed {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        removed => removed.map_err(|e| io("remove", path, e))?,
+                    }
                     // The directory of the package, once it holds no version.
                     if let Some(parent) = path.parent()
                         && parent != self.paths.packages()

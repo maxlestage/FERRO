@@ -1289,7 +1289,7 @@ installed from.
 `diff` lists what is missing (`+`), at another version (`~`), not in the bundle
 (`-`), and pinned differently. `sync` is `import` that also changes versions to those
 of the bundle (a newer installed version goes back to the exported one) and, with
-`--prune`, removes the packages the bundle does not have.
+`--prune`, removes the packages the bundle does not have, with the versions kept beside them.
 
 ### Where a formula of a bundle comes from
 
@@ -1554,7 +1554,8 @@ used, a [withdrawn](#withdrawn-versions) one only when no other answers: FERRO t
 (`ferro use company/go@1.26`) is the one it comes from: the same version installed from another
 is refused, with what to do. A `ferro.toml` holds for its
 directory and every directory under it; where several apply, the nearest one decides,
-package by package. The rest of the file is yours: `ferro use` changes one line.
+package by package. The rest of the file is yours: `ferro use` changes one line, and the
+version only on it; where `ferro.toml` is a link, the file it leads to.
 
 | Command | Effect |
 |---|---|
@@ -1565,7 +1566,7 @@ package by package. The rest of the file is yours: `ferro use` changes one line.
 | `ferro current` | The versions this directory uses, and the file that asks for each; exit code `1` when one is not installed |
 | `ferro which go` | The file `go` runs here |
 | `ferro exec -- go build` (`ferro x`) | Run a command with the versions of the directory |
-| `ferro exec go@1.25 -- go test ./...` | … or with the versions given, for this run only (installed if they are not) |
+| `ferro exec go@1.25 -- go test ./...` | … or with the versions given, for this run only (installed if they are not, which is told on standard error). They come before the commands of the system |
 | `ferro activate [bash\|zsh\|fish]` | Print the shell hook |
 
 The versions are installed like any other, verified the same way: the first version
@@ -1639,7 +1640,7 @@ a package that two profiles have take their room once. The default environment i
 `PATH` (instead of `~/.ferro/bin`) gives the commands of whichever profile is in use,
 and `ferro doctor` accepts either. The profile in use and the default environment
 cannot be deleted. The name of a profile is made as that of a package is: small letters, digits, `-`…,
-and no path. `FERRO_PROFILE` does what `--profile` does.
+and no path. `FERRO_PROFILE` does what `--profile` does: a profile that is not there is refused.
 
 ## `ferro profile` (saved environments)
 

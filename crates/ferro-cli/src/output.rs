@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,22 @@ const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
+/// Whether the standard output is that of another program, which runs next.
+static ASIDE: AtomicBool = AtomicBool::new(false);
+
+/// What is said from now on goes to standard error.
+pub fn aside() {
+    ASIDE.store(true, Ordering::Relaxed);
+}
+
+/// Whether what is said is read by a person, as it goes.
+fn on_a_terminal() -> bool {
+    match ASIDE.load(Ordering::Relaxed) {
+        true => std::io::stderr().is_terminal(),
+        false => std::io::stdout().is_terminal(),
+    }
+}
+
 /// Writes on the standard output, in the place of the line that is written again and again.
 pub fn say(text: &str) {
     let mut line = line();
@@ -38,8 +55,14 @@ pub fn say(text: &str) {
 /// Whoever reads the standard output may stop before the end (`| head`, `| grep -q`): the
 /// work goes on, and that is not an error.
 fn put(text: &str) {
-    let mut out = std::io::stdout().lock();
-    if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
+    let written = match ASIDE.load(Ordering::Relaxed) {
+        true => std::io::stderr().write_all(text.as_bytes()),
+        false => {
+            let mut out = std::io::stdout().lock();
+            out.write_all(text.as_bytes()).and_then(|()| out.flush())
+        }
+    };
+    if let Err(error) = written
         && error.kind() != std::io::ErrorKind::BrokenPipe
     {
         eprintln!("error: the result cannot be written: {error}");
@@ -304,7 +327,7 @@ impl Output {
     fn show_receiving(&mut self) {
         let silent = self.quiet || self.json || self.receiving.is_empty();
         // Once asked to stop, the line is the one that says so.
-        if silent || self.stop.asked() || !std::io::stdout().is_terminal() {
+        if silent || self.stop.asked() || !on_a_terminal() {
             return;
         }
         // One column less: some terminals go to the next line when the last is written.
@@ -2056,7 +2079,7 @@ impl Progress for Output {
 
     fn downloading(&mut self, package: &str, received: u64, total: Option<u64>) {
         // A progress line on a terminal only, updated every tenth of the file.
-        if self.quiet || self.json || !std::io::stdout().is_terminal() {
+        if self.quiet || self.json || !on_a_terminal() {
             return;
         }
         let Some(total) = total.filter(|t| *t > 0) else {

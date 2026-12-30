@@ -274,9 +274,11 @@ fn answer(
         ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
     }
     let paths = Paths::resolve_in(cli.profile.as_deref())?.with_machine_policy(machine_policy);
-    if let Some(name) = &cli.profile
+    // Also the one that `FERRO_PROFILE` names; the one that was switched to is there.
+    if let Some(name) = &paths.profile
         && !paths.root.is_dir()
     {
+        ferro_model::PackageName::new(name).map_err(ferro_core::Error::from)?;
         return Err(ferro_core::Error::UnknownEnvironment(name.clone()));
     }
     // The versions of the directory are read from files and links alone.
@@ -348,6 +350,7 @@ fn answer(
         yes,
     } = &cli.command
     {
+        output::aside();
         return here::exec_with(ferro, packages, command, *yes, out);
     }
     if matches!(cli.command, Command::Ui) {

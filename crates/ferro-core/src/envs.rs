@@ -143,7 +143,10 @@ impl Ferro {
         if name == DEFAULT_PROFILE {
             return Err(Error::ProfileInUse(name.to_owned()));
         }
-        if self.paths.profile.as_deref() == Some(name) {
+        // The one of this command, and the one that `switch` chose for the next ones.
+        if self.paths.profile.as_deref() == Some(name)
+            || Paths::remembered(&self.paths.base).as_deref() == Some(name)
+        {
             return Err(Error::ProfileInUse(name.to_owned()));
         }
         let paths = Paths::profile(&self.paths.base, name);

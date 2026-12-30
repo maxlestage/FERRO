@@ -146,6 +146,10 @@ pub fn hook_env(shell: Shell) {
     let (Ok(paths), Ok(here)) = (Paths::resolve(), std::env::current_dir()) else {
         return;
     };
+    // `FERRO_PROFILE` may name one that is not there: a command says so.
+    if paths.profile.is_some() && !paths.root.is_dir() {
+        return;
+    }
     let previous = std::env::var(STATE).unwrap_or_default();
     let hook = project::hook(&paths, &here, &current_path(), &previous);
     for note in &hook.notes {

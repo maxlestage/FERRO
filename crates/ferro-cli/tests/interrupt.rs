@@ -383,7 +383,8 @@ fn elsewhere_the_first_one_ends_it() {
     press(&child, true);
     let said = end(child);
     assert_eq!((said.code, said.signal), (None, Some(SIGINT)), "{said:?}");
-    assert_eq!(said.err, "");
+    // Its own words are there, apart from those of the command: nothing about the interruption.
+    assert!(said.err.ends_with("Downloading a...\n"), "{said:?}");
 }
 
 /// As a shell starts what a script leaves in the background.

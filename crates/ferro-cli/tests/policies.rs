@@ -1945,7 +1945,7 @@ fn the_program_reads_the_policy_in_etc() {
     let elsewhere = elsewhere.to_str().unwrap();
     for more in [
         &[][..],
-        &[("FERRO_PROFILE", "none")],
+        &[("FERRO_PROFILE", "default")],
         &[
             ("FERRO_TEST_MACHINE", "/nowhere"),
             ("FERRO_MACHINE_POLICY", "/nowhere"),
@@ -2343,4 +2343,26 @@ fn a_registry_can_hold_nothing_but_a_policy() {
     std::fs::remove_file(company.directory.join("formulas/rules.policy")).unwrap();
     let said = text_of(&world.ferro(&["formula", "check", directory]));
     assert!(said.contains("there is no formula in it"), "{said}");
+}
+
+/// A name that is misspelt is not the default environment.
+#[test]
+fn a_profile_that_is_not_there_is_refused_however_it_is_named() {
+    let world = World::new();
+    for (args, variable) in [
+        (&["--profile", "prodution", "list"][..], None),
+        (&["list"][..], Some("prodution")),
+    ] {
+        let mut command = world.command(args);
+        if let Some(name) = variable {
+            command.env("FERRO_PROFILE", name);
+        }
+        let output = ferro_testkit::output_of(&mut command);
+        let said = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {said}");
+        assert!(
+            said.contains("no isolated profile named `prodution`"),
+            "{said}"
+        );
+    }
 }

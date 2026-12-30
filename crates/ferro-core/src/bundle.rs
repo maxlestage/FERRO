@@ -822,6 +822,13 @@ impl Ferro {
                 let mut left = Vec::new();
                 for name in extra {
                     if self.db.dependents(&name)?.is_empty() {
+                        // With it go the versions kept beside it.
+                        self.lock()?;
+                        self.once_only(&name)?;
+                        for kept in self.db.kept_versions(&name)? {
+                            self.remove_kept(&name, &kept.version)?;
+                            synced.removed.push(format!("{name}@{}", kept.version));
+                        }
                         self.uninstall(&name, false)?;
                         synced.removed.push(name);
                     } else {
