@@ -95,6 +95,7 @@ pub fn run(ferro: &mut Ferro, cli: &Cli, out: &mut Output) -> Result<Option<Exit
             };
             let asked = Asked {
                 force: *force,
+                overwrite: *force,
                 dry_run: *dry_run || cli.explain,
                 yes: *yes,
                 last_intel: *last_intel,

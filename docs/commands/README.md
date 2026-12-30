@@ -2564,8 +2564,8 @@ ferro brew services run redis                # for now: not at the next login
 
 | Command | Options |
 |---|---|
-| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--skip-link`: their commands stay out of the prefix until `ferro brew link`; `--require-sha`: no application without a digest; `--force`, `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
-| `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite` |
+| `install` | `--only-dependencies`; `--as-dependency`: `autoremove` takes them away when nothing needs them; `--skip-link`: their commands stay out of the prefix until `ferro brew link`; `--require-sha`: no application without a digest; `--force`: an application whose place is taken, `--overwrite`: a package whose links are, and what was there is kept; `--dry-run`, `--adopt`, `--language`, `--appdir` and [the other places](../homebrew/README.md#applications-and-fonts) |
+| `link`, `unlink` | `--dry-run`: the links that would be made or removed, and what is in the way; `link --overwrite`: what is in the way is kept elsewhere; `link --force`: also what is not linked by default |
 | `info` | Without a name: how many packages there are, and their room; `--sizes`: the place that packages and applications take, those named or all of them |
 | `alias` | `--edit` |
 | `commands` | `--include-aliases` |

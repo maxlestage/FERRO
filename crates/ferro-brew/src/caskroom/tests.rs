@@ -3635,3 +3635,4 @@ fn a_cask_takes_its_new_name() {
 }
 
 mod older;
+mod place;

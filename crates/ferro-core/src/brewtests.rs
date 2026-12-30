@@ -1163,6 +1163,7 @@ mod back;
 mod backagain;
 mod lastintel;
 mod stopping;
+mod taken;
 
 /// What another one needs is brought up to date for it, and stays what its user asked for: they
 /// would lose it when nothing needs it any more.

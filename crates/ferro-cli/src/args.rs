@@ -1256,9 +1256,12 @@ pub enum BrewCommand {
     Install {
         #[arg(required = true)]
         packages: Vec<String>,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         /// Show what would be installed, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -1286,9 +1289,12 @@ pub enum BrewCommand {
     Reinstall {
         #[arg(required = true)]
         packages: Vec<String>,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         /// Also those that are the last ones Homebrew compiled for Intel Macs
         #[arg(long)]
         last_intel: bool,
@@ -1323,9 +1329,12 @@ pub enum BrewCommand {
         /// Show what would be upgraded, and change nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
-        /// Replace the files in the way of its links (they are kept aside)
-        #[arg(short, long, visible_alias = "overwrite")]
+        /// Also an application whose place is taken: what is there is moved aside, and kept
+        #[arg(short, long)]
         force: bool,
+        /// Replace the files in the way of its links (they are kept aside)
+        #[arg(long)]
+        overwrite: bool,
         #[command(flatten)]
         greedy: BrewGreedy,
         #[command(flatten)]
@@ -1595,8 +1604,10 @@ pub enum BrewCommand {
     Link {
         packages: Vec<String>,
         /// Replace the files in the way (they are kept aside)
-        // Scripts give both names at once.
-        #[arg(long, visible_alias = "overwrite", overrides_with = "force")]
+        #[arg(long)]
+        overwrite: bool,
+        /// Also those that are not linked by default
+        #[arg(long)]
         force: bool,
         /// Show what would be linked, and what is in the way, and change nothing
         #[arg(short = 'n', long)]

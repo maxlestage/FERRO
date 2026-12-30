@@ -77,7 +77,10 @@ Several versions of one tool may be installed together (`ferro brew install llvm
 commands are those of the one without a number, and `ferro brew link llvm@21` gives them to
 another, as `brew link` does. When files that are of no package keep the commands of one out of
 the prefix, FERRO leaves them and says so: `ferro brew link --overwrite <package>` replaces
-them.
+them. They are not lost: they go to `var/homebrew/ferro-replaced/` of the prefix, and FERRO says
+where. `--force` does something else, as in Homebrew: it links a package that is not linked by
+default. One that would hide what macOS has is not linked at all, in the place where Homebrew
+installs: FERRO says what to add to your `PATH`.
 
 The commands that Homebrew has for those who write it and its formulas (`create`, `edit`,
 `audit`, `bump`…) are not here.
@@ -140,6 +143,8 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 |---|---|
 | `--cask`, `--formula` | Only the applications, only the packages |
 | `install --adopt` | Take over an application already there, when it is the same |
+| `install --force`, and `reinstall`, `upgrade` | Install an application though its place is taken: what is there goes to `var/homebrew/ferro-replaced/` of the prefix, and FERRO says where. What only an administrator can change stays, and the application is refused |
+| `install --overwrite`, and `reinstall`, `upgrade` | Link a package though files of yours are in the way: they go to the same place |
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
@@ -514,7 +519,8 @@ working on that package, FERRO leaves it as it is, for the next command, as it d
 a change that cannot be undone; the other packages can still be changed.
 
 After an upgrade, the previous version is kept: `ferro switch <package> <version>` goes
-back to it, `ferro brew cleanup` removes it. Without the name of a package, it also removes the
+back to it, `ferro brew cleanup` removes it. As in Homebrew, that leaves a version compiled here
+from the newest sources (`HEAD`), and one that something still needs, as its `.keepme` says. Without the name of a package, it also removes the
 links of the prefix that lead nowhere and its empty directories, whoever made them, as Homebrew
 does (`--prune-prefix`: only these; `-n` shows them), and what a Homebrew that was stopped left
 halfway: what it had opened, once an hour has passed and unless a Homebrew is at work, and the

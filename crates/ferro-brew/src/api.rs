@@ -470,6 +470,31 @@ fn reason(published: &str) -> String {
 /// Why the other versions of a formula (`node@22`) are not linked.
 pub(crate) const VERSIONED: &str = "it is an alternate version of another formula";
 
+const OF_MACOS: [&str; 2] = [
+    "macOS provides it already",
+    "macOS provides similar software",
+];
+
+/// What kind of reason keeps a formula from being linked by default.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KegOnly {
+    /// Another version of a formula, that links when it is asked to.
+    Version,
+    /// macOS has it.
+    OfMacos,
+    Other,
+}
+
+/// That of a reason of [`BrewFormula::keg_only`].
+pub fn keg_only_kind(reason: &str) -> KegOnly {
+    let is = |known: &str| reason.starts_with(known);
+    match reason {
+        _ if is(VERSIONED) => KegOnly::Version,
+        _ if OF_MACOS.into_iter().any(is) => KegOnly::OfMacos,
+        _ => KegOnly::Other,
+    }
+}
+
 /// Why a formula is not linked on this system: some are only because macOS has
 /// them already.
 fn keg_only(value: Option<&Value>, tag: &Tag) -> Option<String> {
@@ -478,8 +503,8 @@ fn keg_only(value: Option<&Value>, tag: &Tag) -> Option<String> {
     let explanation = args.get(1).and_then(|v| text(v));
     let reason = match (symbol, reason) {
         (true, "provided_by_macos" | "shadowed_by_macos") if tag.is_linux() => return None,
-        (true, "provided_by_macos") => "macOS provides it already".to_owned(),
-        (true, "shadowed_by_macos") => "macOS provides similar software".to_owned(),
+        (true, "provided_by_macos") => OF_MACOS[0].to_owned(),
+        (true, "shadowed_by_macos") => OF_MACOS[1].to_owned(),
         (true, "versioned_formula") => VERSIONED.to_owned(),
         (true, other) => other.replace('_', " "),
         (false, text) => text.trim().to_owned(),

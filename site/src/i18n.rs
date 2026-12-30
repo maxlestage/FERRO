@@ -986,7 +986,7 @@ pub const EN: Texts = Texts {
         (
             "41 · Package health",
             "Done",
-            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.113, those whose project is archived or gone are told too, once it is sure.",
+            "What Homebrew deprecates or disables is told before an installation and after it, with its last day and what replaces it. ferro info gives the latest release of the project of a package, and its day; ferro list --released, the day of what is installed. Since 0.102, those whose project is archived or gone are told too, once it is sure.",
         ),
         (
             "42 · FERRO Desktop",
@@ -2685,7 +2685,7 @@ pub const FR: Texts = Texts {
         (
             "41 · Santé des paquets",
             "Fait",
-            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.113, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
+            "Ce que Homebrew déprécie ou désactive est dit avant l'installation et après, avec le dernier jour et ce qui le remplace. ferro info donne la dernière version publiée par le projet d'un paquet, et son jour ; ferro list --released, le jour de ce qui est installé. Depuis la 0.102, ceux dont le projet est archivé ou introuvable sont signalés aussi, une fois que c'est certain.",
         ),
         (
             "42 · FERRO Desktop",
@@ -4389,7 +4389,7 @@ pub const ES: Texts = Texts {
         (
             "41 · Salud de los paquetes",
             "Hecho",
-            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.113, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
+            "Lo que Homebrew declara obsoleto o desactiva se dice antes de instalar y después, con el último día y lo que lo sustituye. ferro info da la última versión publicada por el proyecto de un paquete, y su día; ferro list --released, el día de lo que está instalado. Desde la 0.102, también se señalan aquellos cuyo proyecto está archivado o ya no se encuentra, una vez que es seguro.",
         ),
         (
             "42 · FERRO Desktop",

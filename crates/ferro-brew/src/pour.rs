@@ -358,7 +358,7 @@ pub fn switch(prefix: &Prefix, name: &str, version: &str) -> Result<Keg, BrewErr
         if !linked {
             return link::optlink(prefix, &keg, journal);
         }
-        link_or_fail(prefix, &keg, false, journal)
+        link_or_fail(prefix, &keg, false, journal).map(drop)
     })?;
     Ok(keg)
 }
@@ -756,14 +756,15 @@ fn finish(
 }
 
 /// Links a package in the prefix, or leaves only `opt/<name>`.
-/// `unlink`: the other versions that give it their place.
+/// `unlink`: the other versions that give it their place. Returns the files that were in the
+/// way, and where they are kept.
 pub fn relink(
     prefix: &Prefix,
     keg: &Keg,
     linked: bool,
     unlink: &[String],
     overwrite: bool,
-) -> Result<(), BrewError> {
+) -> Result<Vec<(PathBuf, PathBuf)>, BrewError> {
     in_a_journal(prefix, &keg.name, |journal| {
         journal
             .linking(&keg.path)
@@ -773,7 +774,7 @@ pub fn relink(
         if linked {
             link_or_fail(prefix, keg, overwrite, journal)
         } else {
-            link::optlink(prefix, keg, journal)
+            link::optlink(prefix, keg, journal).map(|()| Vec::new())
         }
     })
 }
@@ -836,10 +837,10 @@ fn link_or_fail(
     keg: &Keg,
     overwrite: bool,
     journal: &mut Journal,
-) -> Result<(), BrewError> {
+) -> Result<Vec<(PathBuf, PathBuf)>, BrewError> {
     let options = link::Options { overwrite };
     match link::link(prefix, keg, None, &options, &replaced(prefix), journal)? {
-        Ok(_) => Ok(()),
+        Ok(links) => Ok(links.replaced),
         Err(conflict) => Err(BrewError::Occupied {
             name: keg.name.clone(),
             path: conflict.path.display().to_string(),
@@ -850,7 +851,7 @@ fn link_or_fail(
 
 /// Where the files that packages may replace are kept: elsewhere each time, the first
 /// ones are not lost.
-fn replaced(prefix: &Prefix) -> PathBuf {
+pub(crate) fn replaced(prefix: &Prefix) -> PathBuf {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_millis());
     let directory = prefix.root().join("var/homebrew/ferro-replaced");

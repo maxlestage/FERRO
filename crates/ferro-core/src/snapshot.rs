@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferro_brew::service::State;
-use ferro_brew::{BrewFormula, CaskEntry, valid_name, valid_version};
+use ferro_brew::{BrewFormula, CaskEntry, caskroom, valid_name, valid_version};
 use ferro_model::{PackageName, format_date};
 use serde::{Deserialize, Serialize};
 
@@ -77,11 +77,13 @@ impl BrewPart {
 
     /// What is wrong in it: names become names of files.
     pub(crate) fn problem(&self) -> Option<String> {
-        for states in [&self.packages, &self.applications] {
+        let valid: [fn(&str) -> bool; 2] = [valid_version, caskroom::valid_version];
+        let all = [&self.packages, &self.applications];
+        for (states, valid) in all.into_iter().zip(valid) {
             let mut seen = HashSet::new();
             for state in states {
                 let name = ferro_security::printable(&state.name, 64);
-                if !valid_name(&state.name) || !valid_version(&state.version) {
+                if !valid_name(&state.name) || !valid(&state.version) {
                     let version = ferro_security::printable(&state.version, 64);
                     return Some(format!("`{name} {version}` is not a package"));
                 }
@@ -285,6 +287,8 @@ impl Ferro {
         let mut elsewhere = Vec::new();
         for state in &part.applications {
             let mut state = state.clone();
+            // It may have another name since, too.
+            state.name = caskroom::current_name(&place.prefix, &state.name);
             if given {
                 // One that is not even a directory counts too.
                 let theirs = self.cask_elsewhere(&state.places);
@@ -413,7 +417,14 @@ impl Ferro {
             else {
                 continue;
             };
-            let bundle = Bundle::load(&path)?;
+            let bundle = match Bundle::load(&path) {
+                Ok(bundle) => bundle,
+                // The others are still of use.
+                Err(error) => {
+                    tracing::warn!("{} cannot be read: {error}", path.display());
+                    continue;
+                }
+            };
             let modified = entry
                 .metadata()
                 .and_then(|m| m.modified())

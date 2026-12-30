@@ -83,6 +83,8 @@ pub struct Order<'a> {
     pub formulas: &'a [(String, String, bool)],
     /// Take over an application that is there already, when it is the same.
     pub adopt: bool,
+    /// Put aside what is there already, that nobody installed here.
+    pub replace: bool,
 }
 
 /// Where and for whom casks are installed, and what they may do.
@@ -325,7 +327,7 @@ struct Rooted {
 }
 
 /// Whether `version` can be the name of a directory of the Caskroom.
-fn valid_version(version: &str) -> bool {
+pub fn valid_version(version: &str) -> bool {
     !version.is_empty()
         && version.len() <= 200
         && !version.starts_with('.')
@@ -681,7 +683,7 @@ pub fn check_without(
         replaced.extend(frees(context, &Old::of(context, cask)?)?);
     }
     for artifact in &artifacts {
-        artifact::check(&new, order.token, artifact, order.adopt, &replaced)?;
+        artifact::check(&new, order, artifact, &replaced)?;
     }
     Ok(())
 }
@@ -1224,7 +1226,7 @@ impl<'a> Work<'a> {
                     phase: phase @ (Phase::Preflight | Phase::Postflight),
                     steps,
                 } => self.steps(site, *phase, steps)?,
-                artifact => self.install(artifact, order.adopt, order.auto_updates, kept)?,
+                artifact => self.install(artifact, order, kept)?,
             }
         }
         // While the application says these, it did not update itself.

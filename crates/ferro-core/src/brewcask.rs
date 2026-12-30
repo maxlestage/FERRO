@@ -38,6 +38,8 @@ pub struct CaskOptions {
     pub vendor_programs: bool,
     /// Take over an application that is there already, when it is the same.
     pub adopt: bool,
+    /// Put aside one that is there already, that nobody installed here.
+    pub replace: bool,
     /// Also those that update themselves, or have no version.
     pub greedy: Greedy,
     /// Something needs them, and they go with it: nobody asks for them by name.
@@ -1470,6 +1472,7 @@ impl Ferro {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or(Duration::ZERO),
             adopt: ground.options.adopt,
+            replace: ground.options.replace,
             ..Order::default()
         }
     }

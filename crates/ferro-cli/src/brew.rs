@@ -607,6 +607,7 @@ pub fn run(
         BrewCommand::Install {
             packages,
             force,
+            overwrite,
             dry_run,
             last_intel,
             only_dependencies,
@@ -617,6 +618,7 @@ pub fn run(
         } => {
             let options = Asked {
                 force: *force,
+                overwrite: *overwrite,
                 dry_run: *dry_run,
                 only_dependencies: *only_dependencies,
                 as_dependency: *as_dependency,
@@ -631,11 +633,13 @@ pub fn run(
         BrewCommand::Reinstall {
             packages,
             force,
+            overwrite,
             last_intel,
             casks,
         } => {
             let options = Asked {
                 force: *force,
+                overwrite: *overwrite,
                 last_intel: *last_intel,
                 ..Asked::of(casks)
             };
@@ -648,6 +652,7 @@ pub fn run(
             packages,
             dry_run,
             force,
+            overwrite,
             greedy,
             only,
             no_quit,
@@ -657,6 +662,7 @@ pub fn run(
                 dry_run: *dry_run,
                 leave_open: *no_quit,
                 force: *force,
+                overwrite: *overwrite,
                 greedy: greedy.into(),
                 ..Asked::of(casks)
             };
@@ -956,6 +962,7 @@ pub fn run(
                 packages: renamed,
                 dry_run: *dry_run,
                 force: false,
+                overwrite: false,
                 greedy: BrewGreedy::default(),
                 only: BrewOnly::default(),
                 no_quit: false,
@@ -1343,26 +1350,37 @@ pub fn run(
         }
         BrewCommand::Link {
             packages,
-            force,
+            overwrite,
             dry_run: true,
-        } => brewask::linking(ferro, packages, Some(*force), out)?,
+            ..
+        } => brewask::linking(ferro, packages, Some(*overwrite), out)?,
         BrewCommand::Unlink {
             packages,
             dry_run: true,
         } => brewask::linking(ferro, packages, None, out)?,
         BrewCommand::Link {
-            packages, force, ..
+            packages,
+            overwrite,
+            force,
+            ..
         } => {
+            let mut linked = Vec::new();
+            for name in packages {
+                match ferro.brew_not_linked(name, *force)? {
+                    Some(why) => out.warning(&why),
+                    None => linked.push(name.clone()),
+                }
+            }
             let link = |name: &str| {
                 let others = ferro.brew_unlinked_for(name)?;
-                let linked = ferro.brew_link(name, true, *force);
+                let linked = ferro.brew_link(name, true, *overwrite);
                 if linked.is_ok() {
                     for other in &others {
                         out.done(other, "unlinked");
                     }
                 }
                 if let Err(Error::Homebrew(error)) = &linked
-                    && let (BrewError::Occupied { name, .. }, false) = (&**error, *force)
+                    && let (BrewError::Occupied { name, .. }, false) = (&**error, *overwrite)
                 {
                     out.advise(&format!(
                         "`ferro brew link --overwrite {name}` replaces what is in the way; \
@@ -1371,7 +1389,7 @@ pub fn run(
                 }
                 linked
             };
-            each(packages, link, "linked", out)?;
+            each(&linked, link, "linked", out)?;
         }
         BrewCommand::Unlink { packages, .. } => {
             let unlink = |name: &str| ferro.brew_link(name, false, false);
@@ -1729,7 +1747,10 @@ pub fn remove(
 /// What was asked with an installation.
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
+    /// An application whose place is taken comes all the same.
     pub force: bool,
+    /// The files in the way of the links of a package leave their place.
+    pub overwrite: bool,
     pub dry_run: bool,
     pub yes: bool,
     /// What Homebrew last compiled for Intel Macs too.
@@ -2078,7 +2099,7 @@ pub fn install(
             Vec::new()
         } else {
             out.stoppable(step_names(&plan), |out| {
-                ferro.brew_install(&plan, asked.force, out)
+                ferro.brew_install(&plan, asked.overwrite, out)
             })?
         };
         out.unfinished(done.iter().filter(|package| package.unfinished));

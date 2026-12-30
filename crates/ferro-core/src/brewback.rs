@@ -1989,7 +1989,7 @@ impl Ferro {
             if let Err(BrewError::Occupied { .. }) = switched {
                 // One that goes away further on may be in its place: it is linked at the end.
                 switched = pour::relink(prefix, &here.keg, false, &[], false)
-                    .and_then(|()| pour::switch(prefix, name, &wanted.version));
+                    .and_then(|_| pour::switch(prefix, name, &wanted.version));
             }
             if let Err(error) = switched {
                 let failed = TransactionStatus::Failed;

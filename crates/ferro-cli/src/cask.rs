@@ -413,6 +413,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
     let consent = asked.yes || asked.dry_run || out.can_ask();
     CaskOptions {
         adopt: asked.adopt,
+        replace: asked.force,
         greedy: asked.greedy,
         needed: asked.as_dependency,
         require_digest: asked.require_sha,

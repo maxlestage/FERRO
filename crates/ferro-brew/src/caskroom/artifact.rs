@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::foresight::{Foreseen, Leaving, is_closed, with, written};
 use super::run::{Answer, Call, find, quoted, system_path};
-use super::{Context, Work, approval, container, record, steps, uninstall};
+use super::{Context, Order, Work, approval, container, record, steps, uninstall};
 use crate::fs::{
     failed, is_executable, is_link, is_real_dir, normalize, present, resolved, takes_files,
     writable,
@@ -535,16 +535,34 @@ fn occupied(token: &str, target: &Path, owner: Option<String>) -> BrewError {
     }
 }
 
+/// Whether what is at `target`, which `token` did not put there, can be put aside for it.
+fn replaceable(context: &Context<'_>, token: &str, target: &Path) -> Result<(), BrewError> {
+    if let Some((owner, _)) = context.owner(target) {
+        return Err(occupied(token, target, Some(owner)));
+    }
+    let closed = !writable(target.parent().unwrap_or(target)) || is_held(target);
+    match closed || context.is_for_everyone(target) || context.protected(target) {
+        false => Ok(()),
+        true => Err(BrewError::Unavailable {
+            name: token.to_owned(),
+            reason: format!(
+                "{} is there already, and only an administrator can change it: remove it first",
+                target.display()
+            ),
+        }),
+    }
+}
+
 /// Whether the place of each thing is free, before anything is downloaded; the same is
 /// looked at again when it is installed. `replaced`: what an older version put there,
 /// which will leave.
 pub(super) fn check(
     context: &Context<'_>,
-    token: &str,
+    order: &Order<'_>,
     artifact: &Artifact<'_>,
-    adopt: bool,
     replaced: &[PathBuf],
 ) -> Result<(), BrewError> {
+    let token = order.token;
     let unavailable = |reason: String| BrewError::Unavailable {
         name: token.to_owned(),
         reason,
@@ -557,7 +575,11 @@ pub(super) fn check(
         } => {
             // The same place, to a disk that does not tell capitals apart.
             let is_here = |old: &PathBuf| old == target || same_place(old, target);
-            if !replaced.iter().any(is_here) && present(target) && !adopt {
+            if !replaced.iter().any(is_here) && present(target) && !order.adopt {
+                if order.replace {
+                    replaceable(context, token, target)?;
+                    return Ok(());
+                }
                 let owner = match found(context, token, source, target) {
                     Found::Other(owner) => owner,
                     Found::Formula(name) => Some(name),
@@ -790,8 +812,7 @@ impl Work<'_> {
     pub(super) fn install(
         &mut self,
         artifact: &Artifact<'_>,
-        adopt: bool,
-        updates_itself: bool,
+        order: &Order<'_>,
         kept: &[PathBuf],
     ) -> Result<(), BrewError> {
         match artifact {
@@ -827,10 +848,14 @@ impl Work<'_> {
                 if kind.stanza == "app_image" {
                     executable(source)?;
                 }
-                if kept.contains(target) && is_real_dir(target) {
+                let refilled = kept.contains(target) && is_real_dir(target);
+                if present(target) && !refilled && order.replace && !order.adopt {
+                    self.set_aside(target)?;
+                }
+                if refilled {
                     self.refill(source, target)?;
-                } else if present(target) {
-                    self.adopt(source, target, adopt, updates_itself)?;
+                } else if present(target) && (order.adopt || !order.replace) {
+                    self.adopt(source, target, order.adopt, order.auto_updates)?;
                 } else if self.context.is_for_everyone(target) {
                     self.make_parent_as_root(target)?;
                     self.move_as_root(source, target)?;
@@ -1000,6 +1025,24 @@ impl Work<'_> {
         self.journal
             .remove(source)
             .map_err(failed("remove", source))
+    }
+
+    /// Makes room for what is installed over what the user had: it is kept.
+    fn set_aside(&mut self, target: &Path) -> Result<(), BrewError> {
+        replaceable(self.context, self.token, target)?;
+        let directory = crate::pour::replaced(self.context.prefix);
+        let to = directory.join(target.file_name().unwrap_or_default());
+        self.journal
+            .create_dir_all(&directory)
+            .map_err(failed("create", &directory))?;
+        let moved = self.journal.rename(target, &to);
+        moved.map_err(|e| self.context.denied(target, "move", e))?;
+        self.notes.push(format!(
+            "{} was there already: it was moved to {}",
+            target.display(),
+            to.display()
+        ));
+        Ok(())
     }
 
     /// Takes over what the user had installed by hand, when it is the same.

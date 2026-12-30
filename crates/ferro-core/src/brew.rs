@@ -2013,12 +2013,16 @@ impl Ferro {
         let settings = self.brew_settings();
         let all = settings.is_set("NO_INSTALL_CLEANUP")
             || (self.brew_not_cleaned()).is_ok_and(|left| left.contains(&formula.name));
-        for keg in prefix.kegs(&formula.name) {
+        let kegs = prefix.kegs(&formula.name);
+        let versions: Vec<&str> = kegs.iter().map(|keg| keg.version.as_str()).collect();
+        for keg in &kegs {
             if !all
                 && keg.version != placed.keg.version
+                && !is_left(&placed.keg.version, &versions, &keg.version)
+                && needing(keg).is_empty()
                 && Some(keg.version.as_str()) != previous
                 && previous.is_some()
-                && let Err(error) = pour::remove_version(prefix, &keg)
+                && let Err(error) = pour::remove_version(prefix, keg)
             {
                 notes.push(format!("{} {} stays: {error}", keg.name, keg.version));
             }
@@ -2409,11 +2413,13 @@ impl Ferro {
         if !place.prefix.cellar().is_dir() {
             return Ok(Vec::new());
         }
-        let found = halfway::halfway(&place.prefix);
         if dry_run {
+            let found = halfway::halfway(&place.prefix);
             return Ok(found.into_iter().map(|one| one.path).collect());
         }
         let _alone = self.brew_settle(&place)?;
+        // What was interrupted is put right now: what is left halfway may not be the same.
+        let found = halfway::halfway(&place.prefix);
         let mut removed = Vec::new();
         for one in found {
             match halfway::remove(&place.prefix, &one) {
@@ -2466,6 +2472,7 @@ impl Ferro {
             {
                 continue;
             }
+            let versions: Vec<&str> = package.others.iter().map(String::as_str).collect();
             // Not the one its user holds, nor the one other packages are led to.
             let kept = [package.pinned, place.prefix.in_opt(&package.keg.name)];
             for version in package.others.iter() {
@@ -2475,6 +2482,16 @@ impl Ferro {
                 // Not one to go back to: `brew_clear` says what it is.
                 if names.is_empty() && halfway::is_aside(&place.prefix, &package.keg.name, version)
                 {
+                    continue;
+                }
+                let (name, now) = (&package.keg.name, &package.keg.version);
+                if is_left(now, &versions, version) {
+                    continue;
+                }
+                let needing = needing(&place.prefix.keg(name, version));
+                if !needing.is_empty() {
+                    let by = needing.join(", ");
+                    tracing::warn!("{name} {version} stays: it is needed by {by}");
                     continue;
                 }
                 if !dry_run {
@@ -2557,7 +2574,12 @@ impl Ferro {
     /// Links the commands and libraries of a package in the prefix, or takes them
     /// away (`opt/<name>` stays: other packages use it). Those that [`Self::brew_unlinked_for`]
     /// names give it their place.
-    pub fn brew_link(&mut self, name: &str, link: bool, force: bool) -> Result<Installed, Error> {
+    pub fn brew_link(
+        &mut self,
+        name: &str,
+        link: bool,
+        overwrite: bool,
+    ) -> Result<Installed, Error> {
         self.lock()?;
         let place = self.brew_place()?;
         let _alone = self.brew_settle_for(&place, [name])?;
@@ -2572,8 +2594,43 @@ impl Ferro {
         let mut names = unlink.clone();
         names.push(installed.keg.name.clone());
         let _locks = survey::locked(&place.prefix, &names)?;
-        pour::relink(&place.prefix, &installed.keg, link, &unlink, force)?;
+        let kept = pour::relink(&place.prefix, &installed.keg, link, &unlink, overwrite)?;
+        for (was, now) in kept {
+            tracing::warn!("{} was moved to {}", was.display(), now.display());
+        }
         self.brew_need(&installed.keg.name)
+    }
+
+    /// Why Homebrew does not link this one, that is not linked: macOS has it already, or it is
+    /// not linked by default, unless it is with `force`.
+    pub fn brew_not_linked(&self, name: &str, force: bool) -> Result<Option<String>, Error> {
+        let installed = self.brew_need(name)?;
+        let place = self.brew_place()?;
+        // Without a catalog, what there is to know of it is not known: it links all the same.
+        let known = self.brew_known().ok().flatten();
+        let Some(index) = known.filter(|_| !installed.linked && plan::is_published(&installed))
+        else {
+            return Ok(None);
+        };
+        let name = &installed.keg.name;
+        let Some(why) = index.get(name)?.and_then(|formula| formula.keg_only) else {
+            return Ok(None);
+        };
+        Ok(match ferro_brew::api::keg_only_kind(&why) {
+            ferro_brew::api::KegOnly::Version => None,
+            ferro_brew::api::KegOnly::OfMacos if place.prefix.is_default(&place.tag) => {
+                let opt = place.prefix.opt(name);
+                Some(format!(
+                    "{name} is not linked: {why}, and it would take its place. For your shell \
+                     alone: export PATH=\"{}:$PATH\"",
+                    opt.join("bin").display()
+                ))
+            }
+            _ if force => None,
+            _ => Some(format!(
+                "{name} is not linked by default: {why}. `ferro brew link --force {name}` links it"
+            )),
+        })
     }
 
     /// The other versions of an installed package whose links go when it is linked, as
@@ -2706,6 +2763,27 @@ pub(crate) fn partly(done: Vec<String>, what: &'static str, error: Error) -> Err
         what,
         source: Box::new(error),
     }
+}
+
+/// Whether cleaning a package at the version `now` leaves its version `other`, as Homebrew
+/// does: one that was compiled here from the newest sources, which nothing brings back; or,
+/// beside such a one, the last of `others` that was published.
+pub(crate) fn is_left(now: &str, others: &[&str], other: &str) -> bool {
+    let head = |version: &str| version == "HEAD" || version.starts_with("HEAD-");
+    let published = others.iter().filter(|version| !head(version));
+    let last = published.max_by(|a, b| ferro_brew::version::compare(a, b));
+    match head(now) {
+        true => last == Some(&other),
+        false => head(other),
+    }
+}
+
+/// What still needs a version, as its `.keepme` says: paths that are there.
+fn needing(keg: &Keg) -> Vec<String> {
+    let text = std::fs::read_to_string(keg.path.join(".keepme")).unwrap_or_default();
+    let paths = text.lines().map(str::trim).filter(|path| !path.is_empty());
+    let there = paths.filter(|path| Path::new(path).exists());
+    there.map(str::to_owned).collect()
 }
 
 /// A package put in place, and what is known of it to finish its installation.
