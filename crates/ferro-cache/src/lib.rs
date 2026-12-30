@@ -226,7 +226,7 @@ fn last_use(path: &Path) -> std::time::SystemTime {
         .unwrap_or(std::time::UNIX_EPOCH)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod full;
 #[cfg(test)]
 mod tests {

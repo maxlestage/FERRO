@@ -4,7 +4,6 @@ use super::*;
 
 /// `/proc/self/mem` opens, then cannot be read, once the copy was created: as a disk that is
 /// full, or an input error, in the middle.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_copy_that_fails_leaves_nothing() {
     let dir = ferro_testkit::TempDir::new("again-cache");
