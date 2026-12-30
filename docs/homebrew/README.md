@@ -143,10 +143,10 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 | `install --appdir <directory>` | Put applications there; kept from one version to the next (`HOMEBREW_CASK_OPTS` is read) |
 | `install --fontdir`, `--prefpanedir`, `--qlplugindir`, `--servicedir`… | The same for the rest of what an application brings: `ferro brew install --help` names them all |
 | `install --language <languages>` | The language of an application that its vendor publishes in several: `fr`, `pt-BR`, or `de,fr` for the first that it has. Kept from one version to the next; without it, that of your Mac |
-| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside |
+| `install --no-binaries`, and `reinstall`, `upgrade` | An application without the commands it has for the terminal. Said once for all with `HOMEBREW_CASK_OPTS=--no-binaries`, which `--binaries` sets aside; the last of them wins, and quotes are read as in a shell |
 | `install --skip-post-install` | Leaves what finishes the installation of these packages for later, in an image for instance: `ferro brew postinstall` does it |
 | `upgrade --greedy`, `outdated --greedy` | Also those that update themselves, unless they are at that version or a later one already, and those without a version. Without it, one that updates itself is upgraded when the one on your Mac is older for sure: it did not do it. `info` says which version it brought itself to |
-| `uninstall --zap` | Also put in the trash what the application wrote for you |
+| `uninstall --zap` | Also what the application left behind, as its catalog says: what it wrote for you goes to the trash, and its services, its packages of macOS and the files only an administrator removes go too. What that runs is shown and accepted with the rest |
 | `install --yes`, `upgrade` and `reinstall --yes`, `uninstall --yes` | Accept what the applications run, the programs of their vendors and what only an administrator can do: it is shown, and not asked |
 
 - **Checked.** What is downloaded must have the SHA-256 of the signed catalog. Many
@@ -195,6 +195,13 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **With several applications.** With several names, FERRO's own packages among them or not, it asks before it installs any:
   refused, nothing is installed. In an upgrade the applications stay as they are, and the
   packages are upgraded.
+- **One that fails keeps none of the others back.** In an upgrade, or when several are removed,
+  FERRO goes on with the others, then says which failed and why, and ends with an error. One
+  that needs another that failed is left as it is.
+- **Renamed by Homebrew.** An application that has another name now takes it at its next upgrade,
+  or with `ferro brew migrate`; the former name still leads to it.
+- **Stopped while an administrator's commands run**, once the application is gone: the next
+  command says which of them are still to be typed.
 - **What is there belongs to the administrator**: the application itself, what it put in
   `/Library`, or a directory that its older version has to delete, where the new one goes.
   FERRO sees it before it installs or removes anything: without a terminal nor `--yes`, it

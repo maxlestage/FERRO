@@ -1602,6 +1602,7 @@ mod tests {
             administrator: false,
             leave_open: false,
             no_commands: false,
+            zap: false,
             vendor_programs: false,
             host: None,
         };

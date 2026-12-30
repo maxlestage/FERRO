@@ -1306,7 +1306,7 @@ pub enum BrewCommand {
         /// Every version goes, as always here, and one that is not there is no error
         #[arg(short, long)]
         force: bool,
-        /// Also put in the trash what an application wrote for you
+        /// Also remove what an application left behind; what it wrote for you goes to the trash
         #[arg(long)]
         zap: bool,
         /// Show what would be removed, and what that runs, and change nothing

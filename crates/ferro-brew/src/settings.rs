@@ -270,6 +270,32 @@ fn is_forbidden(expression: &str, forbidden: &[String]) -> bool {
     })
 }
 
+/// The words of a text as a shell cuts it: quotes hold a space, and `\` what follows it.
+pub fn shell_words(text: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
+    let mut characters = text.chars();
+    while let Some(c) = characters.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some('"'), '\\') => {
+                let next = characters.next();
+                let held = next.is_some_and(|next| "$`\"\\\n".contains(next));
+                let word = word.get_or_insert_default();
+                word.extend((!held).then_some('\\').into_iter().chain(next));
+            }
+            (None, '\\') => word.get_or_insert_default().extend(characters.next()),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
 /// The parts of a text between `word`, out of any parenthesis.
 fn split<'a>(text: &'a str, word: &str) -> Vec<&'a str> {
     let (mut parts, mut start, mut depth) = (Vec::new(), 0, 0_usize);

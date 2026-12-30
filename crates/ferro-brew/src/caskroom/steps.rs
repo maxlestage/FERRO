@@ -521,7 +521,7 @@ fn links(context: &Context<'_>, site: Site<'_>, steps: &[&Value]) -> Vec<PathBuf
         }
         let one = |key: &str| runner.path(step.get(key)?).ok();
         let (source, target) = (one("source")?, one("target")?);
-        let same = fs::read_link(&target).is_ok_and(|found| found == source);
+        let same = fs::read_link(&target).is_ok_and(|found| context.current(&found) == source);
         same.then_some(target)
     };
     steps.iter().filter_map(link).collect()
@@ -758,10 +758,12 @@ impl Work<'_> {
                     self.in_the_way(place) || self.trash.iter().any(|old| old.starts_with(place))
                 }
                 // Nobody knows where a program writes.
-                None => kind(step) == "run" && !self.trash.is_empty(),
+                None => kind(step) == "run" && !(self.trash.is_empty() && self.later.is_empty()),
             };
-        // Without the administrator, what only it can remove is left for the user to type.
-        if !waits || (!self.context.administrator && !self.later.is_empty()) {
+        // Without the administrator, what only it can remove is left for the user to type:
+        // but not what would then take away what a program is about to put.
+        let typed = !self.context.administrator && !self.later.is_empty();
+        if !waits || (typed && place.is_some()) {
             return Ok(());
         }
         self.settle().map_err(|error| error.to_string())

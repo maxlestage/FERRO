@@ -37,12 +37,15 @@ pub use record::Places;
 pub(crate) use run::word;
 pub use run::{Answer, Call, Runner, System, plain};
 pub(crate) use uninstall::is_of_the_system;
+pub(crate) use uninstall::left;
 pub(crate) use uninstall::plist_string;
 
 /// A cask to install, as the catalog has it for this machine.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Order<'a> {
     pub token: &'a str,
+    /// The name it is still installed under, if it had another one.
+    pub former: Option<&'a str>,
     pub version: &'a str,
     /// As Homebrew publishes them (`{"app": ["X.app"]}`), in their order, their
     /// placeholders (`$APPDIR`) not replaced.
@@ -103,6 +106,9 @@ pub struct Context<'a> {
     pub leave_open: bool,
     /// The commands of an application are not linked in the prefix.
     pub no_commands: bool,
+    /// What a removal takes away is also what the application made for its user, that its
+    /// vendor says can go.
+    pub zap: bool,
     /// The application this runs in (`__CFBundleIdentifier`): never closed.
     pub host: Option<&'a str>,
 }
@@ -186,6 +192,19 @@ impl<'a> Context<'a> {
             && !writable(parent)
     }
 
+    /// Where a path in the `Caskroom` is now, if its cask had another name.
+    fn current(&self, path: &Path) -> PathBuf {
+        let caskroom = self.prefix.root().join("Caskroom");
+        let now = || {
+            let rest = path.strip_prefix(&caskroom).ok()?;
+            let former = rest.components().next()?.as_os_str().to_str()?;
+            let rest = rest.strip_prefix(former).ok()?;
+            let now = current_name(self.prefix, former);
+            Some(caskroom.join(now).join(rest))
+        };
+        now().unwrap_or_else(|| path.to_path_buf())
+    }
+
     fn protected(&self, path: &Path) -> bool {
         uninstall::is_protected(self, path)
     }
@@ -205,7 +224,11 @@ impl<'a> Context<'a> {
                     .strip_prefix(home)
                     .or_else(|_| path.strip_prefix(&real));
                 let name = rest.ok()?.components().next()?.as_os_str().to_str()?;
-                Some((name.to_owned(), *cask))
+                Some(match cask {
+                    // Linked when it had another name.
+                    true => (current_name(self.prefix, name), true),
+                    false => (name.to_owned(), false),
+                })
             })
         };
         if is_link(path) {
@@ -221,7 +244,7 @@ impl<'a> Context<'a> {
         }
         let rooms = std::fs::read_dir(&caskroom).into_iter().flatten().flatten();
         rooms
-            .filter(|room| leads(&room.path(), path, 4))
+            .filter(|room| is_real_dir(&room.path()) && leads(&room.path(), path, 4))
             .find_map(|room| Some((room.file_name().into_string().ok()?, true)))
     }
 
@@ -326,6 +349,45 @@ pub fn current_name(prefix: &Prefix, token: &str) -> String {
     token.to_owned()
 }
 
+/// Gives an installed cask the name Homebrew has for it now, as `brew` does: its directory
+/// has this name, and the former one leads there, for what was linked under it.
+pub fn rename(prefix: &Prefix, former: &str, name: &str) -> Result<(), BrewError> {
+    let missing = || BrewError::NotInstalled {
+        name: former.to_owned(),
+    };
+    let cask = installed(prefix, former).ok_or_else(missing)?;
+    let caskroom = prefix.root().join("Caskroom");
+    let (from, to) = (caskroom.join(former), caskroom.join(name));
+    if !valid_name(name) || cask.pinned.is_some() || installed(prefix, name).is_some() {
+        return Err(BrewError::Refused(format!(
+            "{former} is now called {name}, and cannot take this name here: it is pinned, or \
+             there is a {name} already"
+        )));
+    }
+    crate::pour::in_a_journal(prefix, name, |journal| {
+        if present(&to) {
+            // A link, or what an interruption left.
+            journal.remove(&to).map_err(failed("remove", &to))?;
+        }
+        journal.rename(&from, &to).map_err(failed("move", &from))?;
+        let mut links = crate::pour::links_to(&caskroom, &from);
+        links.push(from.clone());
+        for link in links {
+            journal
+                .remove(&link)
+                .and_then(|()| journal.symlink(Path::new(name), &link))
+                .map_err(failed("write", &link))?;
+        }
+        for (path, renamed, text) in survey::definitions(&to, former, name) {
+            journal.remove(&path).map_err(failed("remove", &path))?;
+            journal
+                .write(&renamed, &text)
+                .map_err(failed("write", &renamed))?;
+        }
+        Ok(())
+    })
+}
+
 /// Writes down that the user asked for an installed cask, or that it only came for others.
 pub fn ask_for(prefix: &Prefix, token: &str, asked: bool) -> Result<(), BrewError> {
     let records = prefix.root().join("Caskroom").join(token).join(".metadata");
@@ -356,7 +418,8 @@ pub fn complete(context: &Context<'_>, cask: &mut Cask, artifacts: &[Value]) {
 
 /// The cask that `order` replaces, with what there is to remove of it.
 fn replaced(context: &Context<'_>, order: &Order<'_>) -> Option<Cask> {
-    let mut cask = installed(context.prefix, order.token)?;
+    let former = || installed(context.prefix, order.former?);
+    let mut cask = installed(context.prefix, order.token).or_else(former)?;
     complete(context, &mut cask, order.artifacts);
     Some(cask)
 }
@@ -444,6 +507,9 @@ fn removable(
     for artifact in artifacts {
         match artifact {
             Artifact::Uninstall(value) => uninstall::check(context, site.token, &staged, value)?,
+            Artifact::Zap(value) if context.zap => {
+                uninstall::check(context, site.token, &staged, value)?;
+            }
             Artifact::Steps {
                 phase: phase @ (Phase::UninstallPreflight | Phase::UninstallPostflight),
                 steps,
@@ -811,8 +877,8 @@ pub fn can_be_removed(context: &Context<'_>, cask: &Cask) -> Result<(), BrewErro
     removable(&before, site, &artifacts)
 }
 
-/// Removes an installed cask, whoever installed it. The files of the user stay: see
-/// [`zap`].
+/// Removes an installed cask, whoever installed it. The files of the user stay, unless
+/// the context says [`zap`](Context::zap).
 pub fn uninstall(context: &Context<'_>, cask: &Cask) -> Result<Done, BrewError> {
     let old = Old::of(context, cask)?;
     let before = Context {
@@ -928,28 +994,6 @@ pub fn behind(context: &Context<'_>, cask: &Cask, version: &str) -> bool {
     )
 }
 
-/// What the applications of a cask wrote for the user, that its vendor says can go: what
-/// `--zap` puts in the trash. Only what is there, and never a place that is shared.
-pub fn zap(context: &Context<'_>, cask: &Cask) -> Vec<PathBuf> {
-    let places = context.places.installed(&cask.directories);
-    let context = Context {
-        places: &places,
-        ..*context
-    };
-    let stanzas = cask
-        .artifacts
-        .iter()
-        .filter_map(|artifact| artifact.get("zap"));
-    stanzas
-        .flat_map(|value| uninstall::zapped(&context, value))
-        .collect()
-}
-
-/// Puts in the trash of the user what [`zap`] found.
-pub fn discard(context: &Context<'_>, path: &Path) -> bool {
-    uninstall::trash(context, path)
-}
-
 /// Does `work` in the directory of an operation: whole, or not at all.
 fn journaled<'a>(
     context: &'a Context<'a>,
@@ -983,6 +1027,7 @@ fn journaled<'a>(
     };
     let result = work(&mut state, &staged.path)
         .and_then(|()| state.authorize())
+        .and_then(|()| state.write_left())
         .and_then(|()| crate::pour::finished(&mut state.journal, ()));
     let reopen = std::mem::take(&mut state.reopen);
     let reopened = || {
@@ -1102,8 +1147,10 @@ impl<'a> Work<'a> {
             }
         }
         for artifact in &artifacts {
-            if let Artifact::Uninstall(value) = artifact {
-                self.directives(value, &artifacts)?;
+            match artifact {
+                Artifact::Uninstall(value) => self.directives(value, &artifacts, false)?,
+                Artifact::Zap(value) if context.zap => self.directives(value, &artifacts, true)?,
+                _ => {}
             }
         }
         for artifact in &artifacts {

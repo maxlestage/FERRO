@@ -247,8 +247,26 @@ fn how(error: Error, consent: bool) -> Error {
             }
             other => other.into(),
         },
+        Error::CasksPartly { done, failed, what } => {
+            let failed = failed.into_iter();
+            Error::CasksPartly {
+                failed: failed
+                    .map(|(name, why)| (name, how(why, consent)))
+                    .collect(),
+                done,
+                what,
+            }
+        }
         other => other,
     }
+}
+
+/// Shows what was done all the same when only some of the applications failed.
+fn partly(error: Error, verb: &str, out: &Output) -> Error {
+    if let Error::CasksPartly { done, .. } = &error {
+        show_done(done, verb, out);
+    }
+    error
 }
 
 /// What it comes to. What it takes that nobody can allow is refused here, before anything.
@@ -378,9 +396,11 @@ pub fn bundle(
         }
         let options = only(options, plan, yes, out);
         out.coming(coming(plan));
-        let installed = out.stoppable(installs(plan), |out| {
-            ferro.cask_install(plan, &options, out)
-        })?;
+        let installed = out
+            .stoppable(installs(plan), |out| {
+                ferro.cask_install(plan, &options, out)
+            })
+            .map_err(|error| partly(error, "installed", out))?;
         show_done(&installed, "installed", out);
         done.extend(installed);
     }
@@ -404,6 +424,7 @@ pub fn options(asked: &Asked, out: &Output) -> CaskOptions {
         leave_open: asked.leave_open,
         no_commands: asked.no_binaries,
         commands: asked.binaries,
+        zap: false,
     }
 }
 
@@ -448,7 +469,7 @@ pub fn install(
             .stoppable(installs(&plan), |out| {
                 ferro.cask_install(&plan, &options, out)
             })
-            .map_err(|error| how(error, options.administrator))?;
+            .map_err(|error| partly(how(error, options.administrator), "installed", out))?;
         show_done(&done, "installed", out);
         if done.is_empty() && mode == Mode::Upgrade && plan.already.is_empty() {
             // What is over is told once, with the packages when they are upgraded too.
@@ -630,7 +651,7 @@ pub fn agree_removal(
         return Ok(Some(Accepted::new()));
     }
     let casks = ferro.cask_removal(names, removal.ignore_dependencies)?;
-    let runs = ferro.cask_removal_runs(&casks)?;
+    let runs = ferro.cask_removal_runs(&casks, removal.zap)?;
     let consents = runs.iter().map(|(name, consent)| (name.as_str(), consent));
     match removal.yes {
         true => show_consents(consents, true, |line| out.note(line)),
@@ -656,12 +677,13 @@ pub fn show_removal(
     let options = CaskOptions {
         administrator: true,
         vendor_programs: true,
+        zap: removal.zap,
         ..CaskOptions::default()
     };
     for cask in &casks {
         ferro.cask_can_go(&cask.token, &options)?;
     }
-    let runs = ferro.cask_removal_runs(&casks)?;
+    let runs = ferro.cask_removal_runs(&casks, removal.zap)?;
     for cask in &casks {
         let version = cask.version.as_deref().unwrap_or("of an unknown version");
         let mut line = format!("  {} {version} (homebrew cask)", cask.token);
@@ -699,7 +721,7 @@ pub fn uninstall(
     };
     let removed = ferro
         .cask_uninstall(names, removal.zap, removal.ignore_dependencies, &options)
-        .map_err(|error| how(error, consent))?;
+        .map_err(|error| partly(how(error, consent), "uninstalled", out))?;
     show_done(&removed, "uninstalled", out);
     Ok(removed)
 }

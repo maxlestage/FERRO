@@ -97,7 +97,8 @@ const WRAPPER: Kind = kind("command_wrapper", "command", "bin");
 /// Whether an artifact is to be installed: the user may do without the commands.
 pub(super) fn is_wanted(context: &Context<'_>, artifact: &Artifact<'_>) -> bool {
     !(context.no_commands
-        && matches!(artifact, Artifact::Linked { kind, .. } if kind.stanza == "binary"))
+        && matches!(artifact, Artifact::Linked { kind, .. }
+            if matches!(kind.stanza, "binary" | "command_wrapper")))
 }
 
 /// When the steps of a cask are done.
@@ -504,6 +505,11 @@ fn found(context: &Context<'_>, token: &str, source: &Path, target: &Path) -> Fo
         match owner {
             Some((name, true)) if name == token => return Found::Ours,
             Some((name, false)) if leads.exists() => return Found::Formula(name),
+            // What it led to is gone, and nobody installed here has it.
+            None | Some((_, false)) if !leads.exists() => return Found::Ours,
+            Some((name, true)) if !leads.exists() && !context.room(&name).exists() => {
+                return Found::Ours;
+            }
             _ => {}
         }
     }

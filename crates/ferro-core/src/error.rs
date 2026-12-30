@@ -29,6 +29,13 @@ pub enum Error {
         what: &'static str,
         source: Box<Error>,
     },
+    /// The same for applications, of which some failed, but not the others.
+    #[error("{}{}", failed.iter().map(|(name, why)| format!("{name} was not {what}: {why}")).collect::<Vec<_>>().join("\n"), others(done, what))]
+    CasksPartly {
+        done: Vec<crate::CaskDone>,
+        failed: Vec<(String, Error)>,
+        what: &'static str,
+    },
     /// Files that packages are to come back from: which packages, and why. `gone`: to try
     /// again would not help.
     #[error("nothing was changed: {}. {}", missing.iter().map(|(name, why)| format!("{name} cannot come back: {why}")).collect::<Vec<_>>().join("; "), without(missing))]
@@ -378,6 +385,15 @@ fn not_updated(failed: usize, policy: Option<&str>) -> String {
     });
     let said = registries.into_iter().chain(policy.map(str::to_owned));
     said.collect::<Vec<_>>().join("; ")
+}
+
+/// The applications that did not fail with the others.
+fn others(done: &[crate::CaskDone], what: &str) -> String {
+    let names: Vec<&str> = done.iter().map(|done| &*done.name).collect();
+    match names.is_empty() {
+        true => String::new(),
+        false => format!("\n{what} all the same: {}", names.join(", ")),
+    }
 }
 
 /// How to have the others all the same.

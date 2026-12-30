@@ -124,9 +124,9 @@ pub use envs::EnvironmentInfo;
 pub use error::Error;
 pub use explain::{ExplainedStep, Explanation};
 pub use ferro_attest::Attestation;
-/// The packages of Homebrew.
 pub use ferro_brew as homebrew;
 pub use ferro_brew::cask::is_language;
+/// The packages of Homebrew.
 pub use ferro_build::{Cause, Change as ToolChange, Difference, Isolation, Record};
 pub use ferro_cache::Usage;
 pub use ferro_downloader::{AGAIN, Stop};

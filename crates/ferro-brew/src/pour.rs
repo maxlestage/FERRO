@@ -389,7 +389,7 @@ pub fn remove(prefix: &Prefix, name: &str) -> Result<Vec<Keg>, BrewError> {
 }
 
 /// The links of a directory that lead to `target`.
-fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
+pub(crate) fn links_to(directory: &Path, target: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(directory).into_iter().flatten().flatten();
     entries
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_symlink()))
@@ -508,7 +508,7 @@ pub(crate) fn finished<T>(journal: &mut Journal, value: T) -> Result<T, BrewErro
     Ok(value)
 }
 
-fn in_a_journal<T>(
+pub(crate) fn in_a_journal<T>(
     prefix: &Prefix,
     name: &str,
     work: impl FnOnce(&mut Journal) -> Result<T, BrewError>,
@@ -620,6 +620,16 @@ fn recover_one(prefix: &Prefix, directory: &Path) -> Option<Recovered> {
                 notes: Vec::new(),
             });
         })?;
+        // Done, but for what comes after it, which nothing repeats.
+        if let Some((name, None)) = &resumed {
+            let notes = crate::caskroom::left(directory);
+            found = (!notes.is_empty()).then(|| Recovered {
+                name: name.clone(),
+                version: crate::caskroom::installed(prefix, name).and_then(|cask| cask.version),
+                problems: Vec::new(),
+                notes,
+            });
+        }
         if let Some((name, Some(journal))) = resumed {
             let found = found.insert(Recovered {
                 version: None,

@@ -1697,6 +1697,7 @@ impl Ferro {
                 ..entry
             },
             replaces: here.and_then(|here| here.version.clone()),
+            former: None,
             on_request: wanted.explicit,
             kept: Some(homebrew_version),
             file,

@@ -587,6 +587,40 @@ pub(crate) fn installed_version(room: &Path, token: &str) -> Option<(String, Pat
     (!version.is_empty()).then(|| (version.to_owned(), saved))
 }
 
+/// What Homebrew saved of a cask under its `former` name, with what each is under `name`:
+/// its path, and what it says.
+pub(crate) fn definitions(
+    room: &Path,
+    former: &str,
+    name: &str,
+) -> Vec<(PathBuf, PathBuf, Vec<u8>)> {
+    let saves = entries(&room.join(".metadata"));
+    let saves = saves.iter().flat_map(|version| entries(version));
+    let kinds = ["json", "internal.json", "rb"];
+    let all = saves.flat_map(|save| kinds.map(|kind| (save.join("Casks"), kind)));
+    all.filter_map(|(directory, kind)| {
+        let path = directory.join(format!("{former}.{kind}"));
+        let mut text = fs::read(&path).ok()?;
+        if kind == "rb" {
+            let said = String::from_utf8_lossy(&text).into_owned();
+            text = ["\"", "'"]
+                .iter()
+                .fold(said, |said, quote| {
+                    let header = |token: &str| format!("cask {quote}{token}{quote} do");
+                    said.replacen(&header(former), &header(name), 1)
+                })
+                .into_bytes();
+        } else if let Ok(mut said) = serde_json::from_slice::<Map<String, Value>>(&text)
+            && said.contains_key("token")
+        {
+            said.insert("token".to_owned(), name.into());
+            text = serde_json::to_vec(&said).ok()?;
+        }
+        Some((path, directory.join(format!("{name}.{kind}")), text))
+    })
+    .collect()
+}
+
 /// The cask installed in `Caskroom/<token>`.
 pub(crate) fn cask(prefix: &Prefix, room: &Path) -> Cask {
     let token = name_of(room).to_owned();

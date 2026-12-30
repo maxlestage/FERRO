@@ -14,6 +14,7 @@ use super::{Context, Order};
 use crate::BrewError;
 use crate::fs::{Journal, failed, normalize, present};
 use crate::receipt::FILE;
+use crate::settings::shell_words;
 use crate::version::compare;
 
 /// The names of the directories a cask can be told to use, in the order of Homebrew,
@@ -122,7 +123,7 @@ impl Places {
     /// `--language=fr`). The others are of no use here.
     #[must_use]
     pub fn options(mut self, options: &str) -> Places {
-        for option in options.split_whitespace() {
+        for option in &shell_words(options) {
             let Some((name, value)) = option.split_once('=') else {
                 continue;
             };

@@ -165,8 +165,12 @@ fn foresee_leaving(
         }
     }
     for artifact in &artifacts {
-        if let Artifact::Uninstall(value) = artifact {
-            uninstall::foresee(context, &staged, value, &artifacts, &mut seen);
+        match artifact {
+            Artifact::Zap(_) if !context.zap => {}
+            Artifact::Uninstall(value) | Artifact::Zap(value) => {
+                uninstall::foresee(context, &staged, value, &artifacts, &mut seen);
+            }
+            _ => {}
         }
     }
     for artifact in &artifacts {

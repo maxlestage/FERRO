@@ -27,7 +27,7 @@ use crate::brewkept::{has_now, put_back};
 use crate::graph::Kind;
 use crate::othertap::{cask_of_homebrew, full_name};
 use crate::{Error, Ferro, health};
-use ferro_brew::settings::Settings;
+use ferro_brew::settings::{Settings, shell_words};
 
 /// What the user accepts, and wants, for casks.
 #[derive(Clone, Debug, Default)]
@@ -50,6 +50,8 @@ pub struct CaskOptions {
     pub leave_open: bool,
     /// The commands of an application are not linked in the prefix.
     pub no_commands: bool,
+    /// What the applications made for the user goes with them, as their vendor says.
+    pub zap: bool,
     /// They are, whatever `HOMEBREW_CASK_OPTS` says.
     pub commands: bool,
     /// Directories to use (`appdir`, `fontdir`).
@@ -97,6 +99,8 @@ pub struct CaskStep {
     /// In the language of the user.
     pub cask: CaskEntry,
     pub replaces: Option<String>,
+    /// The name it is installed under, when Homebrew gave it another one since.
+    pub former: Option<String>,
     pub on_request: bool,
     /// The version of Homebrew that made the catalog it is from, when that is not the one
     /// there is now, but an older one: it was kept for the version that is installed.
@@ -232,6 +236,7 @@ impl Ground {
             administrator: self.options.administrator && !self.options.no_sudo,
             leave_open: self.options.leave_open,
             no_commands: self.options.no_commands,
+            zap: self.options.zap,
             vendor_programs: self.options.vendor_programs,
             host: self.host.as_deref(),
         }
@@ -310,6 +315,36 @@ pub(crate) fn wanted_languages(
     match here {
         Some(here) => places.keeping(&here.chosen).spoken(),
         None => places.spoken(),
+    }
+}
+
+/// The applications that an installed one needs.
+fn needed_by(index: Option<&Index>, cask: &Cask) -> Result<Vec<String>, Error> {
+    // The catalog says nothing of what another one of this name needs.
+    let index = index.filter(|_| cask.is_published());
+    let current = index.map(|index| index.cask(&cask.token)).transpose()?;
+    Ok(match (current.flatten(), &cask.needed) {
+        (Some(current), _) => current.depends_on.casks,
+        // What it needed when it was installed.
+        (None, Some([_, casks])) => casks.iter().map(|(name, _)| name.clone()).collect(),
+        (None, None) => Vec::new(),
+    })
+}
+
+/// What an operation on several applications comes to, of which some `failed` and kept none
+/// of the others from being `what`.
+fn ended(
+    done: Vec<CaskDone>,
+    mut failed: Vec<(String, Error)>,
+    what: &'static str,
+) -> Result<Vec<CaskDone>, Error> {
+    match failed.pop() {
+        None => Ok(done),
+        Some((_, error)) if done.is_empty() && failed.is_empty() => Err(error),
+        Some(last) => {
+            failed.push(last);
+            Err(Error::CasksPartly { done, failed, what })
+        }
     }
 }
 
@@ -469,10 +504,11 @@ impl Ferro {
         let settings = self.brew_settings();
         if let Some(set) = settings.get("CASK_OPTS") {
             places = places.options(set);
-            options.require_digest |= set.split_whitespace().any(|word| word == "--require-sha");
-            // The first one has the last word, as for Homebrew.
-            let mut words = set.split_whitespace();
-            let said = words.find(|word| matches!(*word, "--binaries" | "--no-binaries"));
+            let words = shell_words(set);
+            options.require_digest |= words.iter().any(|word| word == "--require-sha");
+            // The last one wins, as for Homebrew.
+            let mut said = words.iter().rev().map(String::as_str);
+            let said = said.find(|word| matches!(*word, "--binaries" | "--no-binaries"));
             options.no_commands |= !options.commands && said == Some("--no-binaries");
         }
         options.no_sudo |= settings.is_set("NO_SUDO");
@@ -1211,6 +1247,10 @@ impl Ferro {
                     (Some(cask), true) => cask.version.clone(),
                     _ => None,
                 },
+                former: present
+                    .as_ref()
+                    .filter(|here| asked && upgrade && here.token != cask.token)
+                    .map(|here| here.token.clone()),
                 on_request: asked && !ground.options.needed,
                 kept: kept.clone().filter(|_| asked),
                 file: from,
@@ -1358,6 +1398,7 @@ impl Ferro {
         let step = CaskStep {
             cask,
             replaces: None,
+            former: None,
             on_request: true,
             kept: None,
             file: None,
@@ -1383,6 +1424,7 @@ impl Ferro {
         let container = cask.container.as_ref();
         Order {
             token: &cask.token,
+            former: step.former.as_deref(),
             version: &cask.version,
             artifacts: &cask.artifacts,
             rename: &cask.rename,
@@ -1442,15 +1484,29 @@ impl Ferro {
             })?;
         }
         let ground = self.cask_ground(options.clone())?;
+        // Of an upgrade, one that fails keeps none of the others back.
+        let upgrades = plan.steps.iter().any(|step| step.replaces.is_some());
+        let goes_on = upgrades && !undoes.goes_back && !undoes.whole;
+        let mut failed: Vec<(String, Error)> = Vec::new();
+        let mut steps: Vec<&CaskStep> = plan.steps.iter().take(fetched.len()).collect();
         for step in &plan.steps[fetched.len()..] {
             self.go_on(first, of)?;
             let file = self.cask_fetch(&step.cask, step.file.as_ref(), progress);
-            fetched.push(file.map_err(|error| self.or_stopped(error, first, of))?);
+            match file.map_err(|error| self.or_stopped(error, first, of)) {
+                Ok(file) => {
+                    fetched.push(file);
+                    steps.push(step);
+                }
+                Err(error) if goes_on && !matches!(error, Error::Stopped { .. }) => {
+                    failed.push((step.cask.token.clone(), error));
+                }
+                Err(error) => return Err(error),
+            }
         }
         self.go_on(first, of)?;
         // Some archives need a program that this system does not have.
         let mut tools: Vec<String> = Vec::new();
-        for (step, file) in plan.steps.iter().zip(&fetched) {
+        for (step, file) in steps.iter().zip(&fetched) {
             let kind = step.cask.container.as_ref().and_then(|c| c.kind.as_deref());
             let context = ground.context();
             if let Some(formula) = caskroom::needs(&context, &file.path, kind)
@@ -1468,7 +1524,9 @@ impl Ferro {
         place.prefix.prepare()?;
         let _alone = pour::lock(&place.prefix)?;
         self.brew_recover(&place)?;
-        let tokens: Vec<String> = plan.steps.iter().map(|s| s.cask.token.clone()).collect();
+        let tokens = plan.steps.iter().map(|step| Some(step.cask.token.clone()));
+        let formers = plan.steps.iter().map(|step| step.former.clone());
+        let tokens: Vec<String> = tokens.chain(formers).flatten().collect();
         let _locks = survey::casks_locked(&place.prefix, &tokens)?;
         let index = match self.brew_known() {
             Ok(index) => index,
@@ -1478,17 +1536,39 @@ impl Ferro {
         self.cask_keep_steps(index.as_ref(), plan)?;
         let mut done: Vec<CaskDone> = Vec::new();
         let mut failure = None;
-        for (step, file) in plan.steps.iter().zip(fetched) {
+        for (step, file) in steps.into_iter().zip(fetched) {
             let before = first + done.len();
             if let Err(stopped) = self.go_on(before, of) {
                 failure = Some(stopped);
                 break;
             }
             let cask = &step.cask;
+            let needs = |(name, _): &&(String, Error)| cask.depends_on.casks.contains(name);
+            if let Some((needed, _)) = failed.iter().find(needs) {
+                let error = BrewError::Refused(format!("it needs {needed}"));
+                failed.push((cask.token.clone(), error.into()));
+                continue;
+            }
             let (action, title) = match step.replaces {
                 Some(_) if undoes.goes_back => ("brew-switch", "put back"),
                 Some(_) => ("brew-upgrade", "upgraded"),
                 None => ("brew-install", "installed"),
+            };
+            // Accepted as it was shown: under the name it has until then.
+            let ready = self.cask_accepted(step, &ground).and_then(|runs| {
+                self.cask_rename(&place, step)?;
+                Ok(runs)
+            });
+            let runs = match ready {
+                Ok(runs) => runs,
+                Err(error) if goes_on => {
+                    failed.push((cask.token.clone(), error));
+                    continue;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
             };
             let found = Before::of_application(&place.prefix, &cask.token);
             let undoing = undoes.applications.contains_key(&cask.token);
@@ -1497,7 +1577,7 @@ impl Ferro {
             let id = self.brew_begin(action, (&cask.token, &cask.version), &found)?;
             tracing::debug!("{}: about to be {title}", cask.token);
             match self.cask_put(&place, index.as_ref(), &ground, step, &file, progress) {
-                Ok((result, runs)) => {
+                Ok(result) => {
                     self.cask_remember(cask, file.digest.as_deref());
                     if undoes.pinned_applications.get(&cask.token) == Some(&cask.version)
                         && let Err(error) =
@@ -1525,13 +1605,19 @@ impl Ferro {
                     let detail = error.to_string();
                     let status = TransactionStatus::Failed;
                     self.db.finish(id, status, Some(&detail))?;
-                    failure = Some(self.or_stopped(error, before, of));
+                    let error = self.or_stopped(error, before, of);
+                    if goes_on && !matches!(error, Error::Stopped { .. }) {
+                        failed.push((cask.token.clone(), error));
+                        continue;
+                    }
+                    failure = Some(error);
                     break;
                 }
             }
         }
-        for step in plan.steps.iter().take(done.len()) {
-            if let Some(file) = &step.file {
+        for step in &plan.steps {
+            let is_done = done.iter().any(|done| done.name == step.cask.token);
+            if let Some(file) = step.file.as_ref().filter(|_| is_done) {
                 self.brew_tap_remember(file, &step.cask.token, &step.cask.version);
             }
         }
@@ -1541,15 +1627,18 @@ impl Ferro {
         if let Some(index) = &index {
             self.brew_keep_all(index);
         }
-        if failure.is_none() {
+        if failure.is_none() && failed.is_empty() {
             self.brew_sweep(&place);
         }
         if let Err(error) = self.trim_cache() {
             tracing::warn!("the cache could not be trimmed: {error}");
         }
         let Some(error) = failure else {
-            return Ok(done);
+            return ended(done, failed, "upgraded");
         };
+        for (name, error) in &failed {
+            tracing::warn!("{name}: {error}");
+        }
         // What is left to do by hand is not lost with those that did not come.
         for cask in &done {
             for note in &cask.notes {
@@ -1597,13 +1686,9 @@ impl Ferro {
         step: &CaskStep,
         file: &Fetched,
         progress: &mut dyn Progress,
-    ) -> Result<(Done, Vec<String>), Error> {
+    ) -> Result<Done, Error> {
         let cask = &step.cask;
         let context = ground.context();
-        // Things can have changed since the user was asked.
-        let consent = self.cask_consent(step, ground);
-        let runs = consent.as_ref().map(Consent::runs).unwrap_or_default();
-        ground.options.accepts(&cask.token, consent)?;
         // What it needs, as it is installed.
         let mut casks = Vec::new();
         for token in &cask.depends_on.casks {
@@ -1638,11 +1723,43 @@ impl Ferro {
         progress.step(&cask.token, Step::Extract);
         let staged = caskroom::stage(&context, &order, &file.path)?;
         progress.step(&cask.token, Step::Install);
-        let done = match self.cask_installed(&cask.token)? {
+        Ok(match self.cask_installed(&cask.token)? {
             Some(_) => caskroom::upgrade(&context, &order, staged)?,
             None => caskroom::install(&context, &order, staged)?,
+        })
+    }
+
+    /// What a step runs, if it is what the user accepted: things can have changed since they
+    /// were asked.
+    fn cask_accepted(&self, step: &CaskStep, ground: &Ground) -> Result<Vec<String>, Error> {
+        let consent = self.cask_consent(step, ground);
+        let runs = consent.as_ref().map(Consent::runs).unwrap_or_default();
+        ground.options.accepts(&step.cask.token, consent)?;
+        Ok(runs)
+    }
+
+    /// Gives an application its new name in Homebrew's catalog.
+    fn cask_rename(&mut self, place: &Place, step: &CaskStep) -> Result<(), Error> {
+        let (now, version) = (&step.cask.token, step.replaces.as_deref());
+        let former = step.former.as_ref();
+        // It may have it since the plan was made.
+        let former = former.filter(|former| caskroom::installed(&place.prefix, former).is_some());
+        let Some(former) = former else {
+            return Ok(());
         };
-        Ok((done, runs))
+        let id = self
+            .db
+            .begin("brew-rename", now, version.unwrap_or_default())?;
+        let renamed = caskroom::rename(&place.prefix, former, now);
+        let (status, detail) = match &renamed {
+            Ok(()) => (TransactionStatus::Committed, format!("from {former}")),
+            Err(error) => (TransactionStatus::Failed, error.to_string()),
+        };
+        self.db.finish(id, status, Some(&detail))?;
+        renamed?;
+        self.cask_forget(former);
+        self.brew_unkeep::<CaskEntry>(former);
+        Ok(())
     }
 
     /// All that the packages `direct` bring: as the catalog says, or as their receipts do
@@ -1865,15 +1982,7 @@ impl Ferro {
                 if !other.is_published() {
                     continue;
                 }
-                let current = index.as_ref().map(|i| i.cask(&other.token)).transpose()?;
-                let needs = match (current.flatten(), &other.needed) {
-                    (Some(current), _) => current.depends_on.casks,
-                    // What it needed when it was installed.
-                    (None, Some([_, casks])) => {
-                        casks.iter().map(|(name, _)| name.clone()).collect()
-                    }
-                    (None, None) => Vec::new(),
-                };
+                let needs = needed_by(index.as_ref(), &other)?;
                 let needed = casks.iter().find(|cask| needs.contains(&cask.token));
                 if let Some(cask) = needed.filter(|_| !going(&other.token)) {
                     return Err(Error::BrewNeeded {
@@ -1888,8 +1997,16 @@ impl Ferro {
 
     /// What removing these casks runs, for the user to accept: programs of their vendors,
     /// and what only an administrator can do.
-    pub fn cask_removal_runs(&self, casks: &[Cask]) -> Result<Vec<(String, Consent)>, Error> {
-        let ground = self.cask_ground(CaskOptions::default())?;
+    pub fn cask_removal_runs(
+        &self,
+        casks: &[Cask],
+        zap: bool,
+    ) -> Result<Vec<(String, Consent)>, Error> {
+        let options = CaskOptions {
+            zap,
+            ..CaskOptions::default()
+        };
+        let ground = self.cask_ground(options)?;
         let context = ground.context();
         let runs = casks.iter().filter_map(|cask| {
             let consent = cask::removal(&context, cask)?;
@@ -1933,6 +2050,13 @@ impl Ferro {
         let casks = self.cask_removal(names, force)?;
         let going: Vec<String> = casks.iter().map(|c| c.token.clone()).collect();
         let _locks = survey::casks_locked(&ground.prefix, &going)?;
+        let ground = Ground {
+            options: CaskOptions {
+                zap,
+                ..ground.options
+            },
+            ..ground
+        };
         let context = ground.context();
         // Things can have changed since the user was asked. When nobody was, what is not
         // allowed is refused, or left for the user to type.
@@ -1948,65 +2072,79 @@ impl Ferro {
             caskroom::can_be_removed(&context, cask)?;
             runs(cask)?;
         }
+        let goes_on = !undoes.goes_back && !undoes.whole;
         let mut done: Vec<CaskDone> = Vec::new();
+        let mut failed: Vec<(String, Error)> = Vec::new();
         for cask in &casks {
+            // It is still needed by one that is still there.
+            let of_failed = casks
+                .iter()
+                .filter(|c| failed.iter().any(|(f, _)| *f == c.token));
+            let mut keeping = None;
+            for other in of_failed {
+                if needed_by(index.as_ref(), other)?.contains(&cask.token) {
+                    keeping = Some(other.token.clone());
+                }
+            }
+            if let Some(other) = keeping.filter(|_| !force) {
+                let error = BrewError::Refused(format!("{other}, which is still there, needs it"));
+                failed.push((cask.token.clone(), error.into()));
+                continue;
+            }
             // What removes the others can change it too.
-            let runs = runs(cask).map_err(|error| match done.is_empty() {
-                true => error,
-                false => {
-                    let gone: Vec<&str> = done.iter().map(|done| &*done.name).collect();
-                    BrewError::Refused(format!("{error}. Removed already: {}", gone.join(", ")))
-                }
-            })?;
-            let version = cask.version.clone().unwrap_or_default();
-            let extra = match zap {
-                true => caskroom::zap(&context, cask),
-                false => Vec::new(),
-            };
-            // For it to come back.
-            if let Some(index) = index.as_ref().filter(|_| cask.is_published()) {
-                self.cask_keep_here(index, cask);
-            }
-            let undone = undoes.applications.get(&cask.token);
-            let before = Before::of_application(&ground.prefix, &cask.token);
-            let before = before.undoing(undone.is_some());
-            let id = self.brew_begin("brew-uninstall", (&cask.token, &version), &before)?;
-            let mut removed = match caskroom::uninstall(&context, cask) {
-                Ok(removed) => removed,
-                Err(error) => {
-                    let failed = TransactionStatus::Failed;
-                    self.db.finish(id, failed, Some(&error.to_string()))?;
-                    return Err(error.into());
-                }
-            };
-            self.brew_done(id, None, undone)?;
-            self.cask_forget(&cask.token);
-            self.brew_unkeep::<CaskEntry>(&cask.token);
-            for path in extra {
-                removed
-                    .notes
-                    .push(match caskroom::discard(&context, &path) {
-                        true => format!("{} is in the trash", path.display()),
-                        false => format!("{} could not be put in the trash", path.display()),
-                    });
-            }
-            done.push(CaskDone {
-                name: cask.token.clone(),
-                version,
-                replaces: None,
-                notes: removed.notes,
-                remaining: removed.remaining,
-                caveats: None,
-                runs,
+            let result = runs(cask).map_err(Error::from).and_then(|runs| {
+                let undone = undoes.applications.get(&cask.token);
+                self.cask_remove(index.as_ref(), &ground, cask, runs, undone)
             });
+            match result {
+                Ok(removed) => done.push(removed),
+                Err(error) => {
+                    failed.push((cask.token.clone(), error));
+                    if !goes_on {
+                        break;
+                    }
+                }
+            }
         }
-        Ok(done)
+        ended(done, failed, "removed")
     }
 
-    /// What `--zap` would put in the trash.
-    pub fn cask_leftovers(&self, name: &str) -> Result<Vec<PathBuf>, Error> {
-        let ground = self.cask_ground(CaskOptions::default())?;
-        Ok(caskroom::zap(&ground.context(), &self.cask_need(name)?))
+    fn cask_remove(
+        &mut self,
+        index: Option<&Index>,
+        ground: &Ground,
+        cask: &Cask,
+        runs: Vec<String>,
+        undone: Option<&Vec<i64>>,
+    ) -> Result<CaskDone, Error> {
+        let version = cask.version.clone().unwrap_or_default();
+        // For it to come back.
+        if let Some(index) = index.filter(|_| cask.is_published()) {
+            self.cask_keep_here(index, cask);
+        }
+        let before = Before::of_application(&ground.prefix, &cask.token);
+        let before = before.undoing(undone.is_some());
+        let id = self.brew_begin("brew-uninstall", (&cask.token, &version), &before)?;
+        let removed = match caskroom::uninstall(&ground.context(), cask) {
+            Ok(removed) => removed,
+            Err(error) => {
+                let failed = TransactionStatus::Failed;
+                self.db.finish(id, failed, Some(&error.to_string()))?;
+                return Err(error.into());
+            }
+        };
+        self.brew_done(id, None, undone)?;
+        self.cask_forget(&cask.token);
+        self.brew_unkeep::<CaskEntry>(&cask.token);
+        Ok(CaskDone {
+            name: cask.token.clone(),
+            version,
+            replaces: None,
+            notes: removed.notes,
+            remaining: removed.remaining,
+            caveats: None,
+            runs,
+        })
     }
 }
 
