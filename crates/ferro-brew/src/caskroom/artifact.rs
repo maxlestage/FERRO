@@ -313,7 +313,8 @@ impl<'a> Artifact<'a> {
                 None => PathBuf::new(),
             };
             let target = at(&directory, &target);
-            let inside = source != staged && source.starts_with(&staged);
+            // All that it has, moved as a whole, can only be taken away: see [`check`].
+            let inside = source.starts_with(&staged);
             if !target.is_absolute() || !(inside || source.starts_with(context.appdir())) {
                 return Err(odd(artifact));
             }
@@ -573,6 +574,9 @@ pub(super) fn check(
             target,
             kind,
         } => {
+            if *source == context.staged(token, order.version) {
+                return Err(unavailable("it would be moved as a whole".to_owned()));
+            }
             // The same place, to a disk that does not tell capitals apart.
             let is_here = |old: &PathBuf| old == target || same_place(old, target);
             if !replaced.iter().any(is_here) && present(target) && !order.adopt {

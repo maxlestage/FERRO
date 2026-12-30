@@ -10,7 +10,7 @@ use std::time::Instant;
 use ferro_brew::cask::{self, CaskEntry, CaskSystem};
 use ferro_brew::caskroom::{self, Context, Order, Places};
 use ferro_brew::plan::{self, System};
-use ferro_brew::{BrewError, Catalog, Index, Prefix, Tag, jws, leaving, version};
+use ferro_brew::{BrewError, Catalog, Index, Prefix, Tag, jws, leaving, survey, version};
 use ferro_model::{Arch, Os, Platform, RetiredState, format_date};
 use ferro_testkit::TempDir;
 
@@ -107,9 +107,22 @@ fn refused(catalog: &Catalog, tag: &Tag, macos: Option<(u32, u32)>, today: &str)
         let refusal = cask::refusal(c, &of_casks);
         (&c.token, refusal.or_else(|| refused_there(c, &of_casks)))
     });
+    // Control: what changes a place of the system.
+    let step = serde_json::json!({"type": "touch", "path": {"path": "/etc/x"}});
+    let bad = CaskEntry {
+        token: "bad".into(),
+        version: "1".into(),
+        artifacts: vec![serde_json::json!({"uninstall_postflight_steps": [{"steps": [step]}]})],
+        ..CaskEntry::default()
+    };
+    assert!(kept_there(&bad, &of_casks).is_some());
+    // What Homebrew disabled can be there already.
+    let here = (catalog.casks.iter()).filter(|c| !of_casks.linux || !cask::is_only_for_macos(c));
+    let kept = here.map(|c| (&c.token, kept_there(c, &of_casks)));
     for (kind, all) in [
         ("formulas", formulas.collect::<Vec<_>>()),
         ("casks", casks.collect()),
+        ("installed casks", kept.collect()),
     ] {
         let mut reasons: BTreeMap<String, Vec<&String>> = BTreeMap::new();
         for (name, refusal) in &all {
@@ -128,8 +141,34 @@ fn refused(catalog: &Catalog, tag: &Tag, macos: Option<(u32, u32)>, today: &str)
     }
 }
 
+/// Why a cask that is there could not be removed, with all that it leaves.
+fn kept_there(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError> {
+    let installed = survey::Cask {
+        token: cask.token.clone(),
+        version: Some(cask.version.clone()),
+        artifacts: cask.artifacts.clone(),
+        ..survey::Cask::default()
+    };
+    with_a_machine(system, |context| {
+        caskroom::can_be_removed(context, &installed).err()
+    })
+}
+
 /// Why a cask cannot be put on a new machine, by who accepts all that it does.
 fn refused_there(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError> {
+    let order = Order {
+        token: &cask.token,
+        version: &cask.version,
+        artifacts: &cask.artifacts,
+        rename: &cask.rename,
+        tap: "homebrew/cask",
+        arch: if system.arm { "arm64" } else { "x86_64" },
+        ..Order::default()
+    };
+    with_a_machine(system, |context| caskroom::check(context, &order).err())
+}
+
+fn with_a_machine<T>(system: &CaskSystem<'_>, work: impl FnOnce(&Context<'_>) -> T) -> T {
     let home = Path::new("/nowhere/ada");
     let places = Places::new(home, system.linux, None);
     let context = Context {
@@ -144,19 +183,10 @@ fn refused_there(cask: &CaskEntry, system: &CaskSystem<'_>) -> Option<BrewError>
         vendor_programs: true,
         leave_open: false,
         no_commands: false,
-        zap: false,
+        zap: true,
         host: None,
     };
-    let order = Order {
-        token: &cask.token,
-        version: &cask.version,
-        artifacts: &cask.artifacts,
-        rename: &cask.rename,
-        tap: "homebrew/cask",
-        arch: if system.arm { "arm64" } else { "x86_64" },
-        ..Order::default()
-    };
-    caskroom::check(&context, &order).err()
+    work(&context)
 }
 
 /// Every deprecated or disabled formula and cask is told in a sentence, in words rather than

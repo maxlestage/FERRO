@@ -111,3 +111,35 @@ fn an_application_that_was_there_is_put_aside_when_asked() {
         "{again:?}"
     );
 }
+
+/// `suite staged_path, target: "Vox"`: Homebrew moved the whole version, and left a link.
+#[test]
+fn what_was_moved_as_a_whole_goes_too() {
+    let world = World::new(false);
+    let staged = world.path("brew/Caskroom/x/1");
+    let suite = json!({"suite": [staged.to_str().unwrap(), {"target": "Vox"}]});
+    let artifacts = [suite.clone()];
+    let refused = check(&world.context(), &order("x", "1", &artifacts));
+    assert!(refused.is_err());
+
+    let place = world.path("Applications/Vox");
+    fs::create_dir_all(place.join("Vox.app")).unwrap();
+    fs::create_dir_all(staged.parent().unwrap().join(".metadata/1")).unwrap();
+    symlink(&place, &staged).unwrap();
+    let cask = Cask {
+        token: "x".into(),
+        version: Some("1".into()),
+        artifacts: vec![suite],
+        ..Cask::default()
+    };
+    let done = uninstall(&world.context(), &cask).unwrap();
+    assert!(
+        !place.exists() && !staged.parent().unwrap().exists(),
+        "{} {done:?}",
+        place.exists()
+    );
+    assert!(
+        world.path("Applications").exists() && done.notes.is_empty(),
+        "{done:?}"
+    );
+}

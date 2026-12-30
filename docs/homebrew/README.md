@@ -229,7 +229,8 @@ package; `--cask` and `--formula`, in `ferro brew …`, choose.
 - **How many that is.** On 30 December 2026, on macOS 26 with Apple silicon, 7,108 of the 7,986
   applications of Homebrew can be installed. It disabled 849 of the others itself, 26 are for
   another system, and the vendors of 3 want a form filled in. No package is refused that Homebrew
-  would install there.
+  would install there. Of those that are there already, whoever installed them, all 7,986 can be
+  removed, with what they leave (`--zap`).
 - **Refused with what it brings.** When everything is upgraded, an application that is
   refused does not keep the others back, and the packages and applications that only it
   needs are not installed.

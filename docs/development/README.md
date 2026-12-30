@@ -131,7 +131,8 @@ driver, a VPN or a firewall, as it could cut the machine off.
 ## What is refused of the whole catalog
 
 A test left out by default reads the whole catalogs that Homebrew publishes for macOS 26 and for Linux, and
-counts what a new machine would be refused, by reason. It installs nothing:
+counts, by reason, what a new machine would be refused, and the installed applications that could not be
+removed. It installs nothing:
 
 ```sh
 for system in arm64_tahoe x86_64_linux; do
