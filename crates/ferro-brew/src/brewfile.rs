@@ -542,22 +542,22 @@ impl Brewfile {
         all.map(|(_, kind, name)| (kind.to_owned(), name)).collect()
     }
 
-    /// Without what the variables of Homebrew say to leave out: `brew`, `cask`, `tap` and
-    /// `mas`, each with its names.
+    /// Without what the variables of Homebrew say to leave out: each kind with its names.
     pub fn leave_out(&mut self, skipped: impl Fn(&str) -> Option<String>) {
         let names = |kind: &str| -> Vec<String> {
             let names = skipped(&format!("HOMEBREW_BUNDLE_{kind}_SKIP")).unwrap_or_default();
             names.split_whitespace().map(str::to_lowercase).collect()
         };
-        let [brews, casks, taps, mas] = ["BREW", "CASK", "TAP", "MAS"].map(names);
+        let [brews, casks, taps] = ["BREW", "CASK", "TAP"].map(names);
         self.formulas.retain(|e| !brews.contains(&e.name));
         self.casks
             .retain(|e| !casks.contains(&e.token) && !casks.contains(&e.full_name()));
         self.taps.retain(|e| !taps.contains(&e.name));
         let number = |e: &OtherEntry| e.options.get("id").map(Value::to_string);
         self.others.retain(|e| {
-            let named = mas.contains(&e.name.to_lowercase());
-            e.kind != "mas" || !named && !number(e).is_some_and(|id| mas.contains(&id))
+            let left = names(&e.kind.to_uppercase());
+            !left.contains(&e.name.to_lowercase())
+                && !number(e).is_some_and(|id| left.contains(&id))
         });
     }
 }
@@ -947,7 +947,7 @@ fn split(name: &str) -> Option<(Option<String>, String)> {
 }
 
 /// A text as Ruby reads it back.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

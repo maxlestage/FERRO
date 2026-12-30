@@ -372,11 +372,12 @@ impl Ferro {
         let kept = self.kept_digests()?;
         for (digest, _, bytes) in cache.entries() {
             if all || kept.lets_go(&digest) {
+                if !dry_run && let Err(error) = cache.remove(&digest) {
+                    failed.get_or_insert(error.into());
+                    continue;
+                }
                 report.cache_files += 1;
                 report.bytes += bytes;
-                if !dry_run {
-                    cache.remove(&digest)?;
-                }
             }
         }
         report.bytes += self.let_go_attestations(dry_run, |digest| all || kept.lets_go(digest));

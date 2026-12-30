@@ -135,8 +135,15 @@ fn install(
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
     let file = to_follow(ferro, asked.path)?;
+    let newer = upgrades || asked.with.upgrade;
     let upgrade = upgrade(ferro, asked.with, upgrades);
-    brew::bundle_install(ferro, (asked.path, &file), &upgrade, asked.yes, out)
+    brew::bundle_install(
+        ferro,
+        (asked.path, &file),
+        (&upgrade, newer),
+        asked.yes,
+        out,
+    )
 }
 
 /// The entries that are neither packages nor applications of Homebrew, asked for by name.
@@ -178,13 +185,21 @@ impl Asked<'_> {
             "brew" => entries.no_formula,
             "cask" => entries.no_cask,
             "tap" => entries.no_tap,
+            "mas" => entries.no_mas,
+            "vscode" => entries.no_vscode,
+            "go" => entries.no_go,
+            "cargo" => entries.no_cargo,
+            "uv" => entries.no_uv,
+            "flatpak" => entries.no_flatpak,
+            "krew" => entries.no_krew,
+            "npm" => entries.no_npm,
             _ => false,
         };
         let kinds = self.kinds();
         !not && (entries.all || kinds.contains(&kind) || kinds.is_empty() && usual)
     }
 
-    /// What FERRO neither installs nor knows is left to those that do.
+    /// What other programs installed is only removed by them.
     fn only_of_homebrew(&self, verb: &str) -> Result<(), Error> {
         match others(&self.with.entries).first() {
             None => Ok(()),
@@ -217,14 +232,21 @@ fn dump(
     (no_describe, no_restart): (bool, bool),
     out: &Output,
 ) -> Result<ExitCode, Error> {
-    asked.only_of_homebrew("writes down")?;
-    let text = ferro.brew_bundle_dump(&BundleDump {
+    let mut text = ferro.brew_bundle_dump(&BundleDump {
         taps: asked.means("tap", true) && !is_set(ferro, "BUNDLE_DUMP_NO_TAP"),
         formulas: asked.means("brew", true) && !is_set(ferro, "BUNDLE_DUMP_NO_BREW"),
         casks: asked.means("cask", true) && !is_set(ferro, "BUNDLE_DUMP_NO_CASK"),
         services: !no_restart,
         describe: !no_describe && !ferro.brew_settings().is_true("BUNDLE_NO_DESCRIBE"),
     })?;
+    let (others, unknown) = ferro.brew_bundle_dump_others(|kind| {
+        asked.means(kind, true)
+            && !is_set(ferro, &format!("BUNDLE_DUMP_NO_{}", kind.to_uppercase()))
+    })?;
+    text.push_str(&others);
+    for why in unknown {
+        out.warning(&why);
+    }
     if out.json {
         out.json(&json!({ "brewfile": text }));
         return Ok(ExitCode::SUCCESS);

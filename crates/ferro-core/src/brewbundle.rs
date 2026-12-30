@@ -16,6 +16,7 @@ use crate::brew::{RUNTIME, home, today};
 use crate::brewaccess::NO_CATALOG;
 use crate::brewnear;
 use crate::brewneeds::Node;
+use crate::brewothers::{self, Here, OtherStep};
 use crate::othertap::full_name;
 use crate::{CaskOptions, CaskPlan, Error, Ferro, Kind, Look, ServiceAction};
 
@@ -399,23 +400,183 @@ impl Ferro {
                 needs.commands.push(command);
             }
         }
-        let node = place.prefix.root().join("lib/node_modules");
-        let others = file.others.iter().filter(|other| {
-            // The packages of npm are where the Node.js of Homebrew puts them.
-            other.kind != "npm" || !node.join(&other.name).join("package.json").is_file()
-        });
-        for other in others {
-            let how = theirs(other).map(|command| format!(": `{command}`"));
-            let how = how.unwrap_or_default();
-            let what = format!(
-                "{} {}: not a package of Homebrew{how}",
-                other.kind, other.name
-            );
-            gap(other.line, what, false);
+        // Those of other programs, and the packages that have these programs.
+        let (missing, _) = self.brew_others(file, false)?;
+        for (entry, step) in missing {
+            let what = format!("{} {}", entry.kind, entry.name);
+            let left = match step {
+                Ok(_) => None,
+                Err(Lacks::Why(why)) => Some(why),
+                Err(Lacks::Program) => self.brew_other_program(entry, file, &planner, &mut needs),
+            };
+            needs.gaps.push(match left {
+                None => BundleGap {
+                    line: entry.line,
+                    what: format!("{what} is not installed"),
+                    possible: true,
+                },
+                Some(why) => BundleGap {
+                    line: entry.line,
+                    what: format!("{what}: {why}"),
+                    possible: false,
+                },
+            });
         }
         // As the file is read.
         needs.gaps.sort_by_key(|gap| gap.line);
         Ok(needs)
+    }
+
+    /// Where the programs that install the other entries are looked for: those of the user, then
+    /// those that FERRO installed.
+    fn brew_other_path(&self) -> Result<Vec<PathBuf>, Error> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        path.push(self.brew_place()?.prefix.root().join("bin"));
+        path.push(self.paths.bin());
+        Ok(path)
+    }
+
+    /// The entries of `file` that other programs install, and that are not here: each with what
+    /// installs it. `newer`: those that are here too, to be brought up to date. Then what could
+    /// not be known.
+    fn brew_others<'a>(
+        &self,
+        file: &'a Brewfile,
+        newer: bool,
+    ) -> Result<(Vec<Other<'a>>, Vec<String>), Error> {
+        let path = self.brew_other_path()?;
+        let modules = self.brew_place()?.prefix.root().join("lib/node_modules");
+        let mut known: HashMap<&str, (Option<PathBuf>, Vec<Here>)> = HashMap::new();
+        let (mut all, mut said) = (Vec::new(), Vec::new());
+        for entry in &file.others {
+            let kind = entry.kind.as_str();
+            let (program, here) = known.entry(kind).or_insert_with(|| {
+                let program = brewothers::program(kind, &path);
+                let here = program.as_deref().map(|p| brewothers::installed(kind, p));
+                let mut here = match here {
+                    None => Vec::new(),
+                    Some(Ok(here)) => here,
+                    Some(Err(why)) => {
+                        said.push(format!("what {kind} has here is not known: {why}"));
+                        Vec::new()
+                    }
+                };
+                if kind == "npm" {
+                    // Where the Node.js of Homebrew puts them.
+                    here.extend(brewothers::modules(&modules));
+                }
+                (program, here)
+            });
+            let there = brewothers::is_there(entry, here);
+            if there && !newer {
+                continue;
+            }
+            let step = match (brewothers::ways(entry, there), program) {
+                (Err(why), _) => Err(Lacks::Why(why)),
+                (_, None) => Err(Lacks::Program),
+                (Ok(ways), Some(program)) => Ok(OtherStep {
+                    line: entry.line,
+                    kind: kind.to_owned(),
+                    name: entry.name.clone(),
+                    program: program.clone(),
+                    ways,
+                }),
+            };
+            all.push((entry, step));
+        }
+        Ok((all, said))
+    }
+
+    /// Has the program that installs `entry` installed with the packages of `file`; `Some`: why
+    /// it cannot be.
+    fn brew_other_program(
+        &self,
+        entry: &OtherEntry,
+        file: &Brewfile,
+        planner: &Planner<'_>,
+        needs: &mut BundleNeeds,
+    ) -> Option<String> {
+        let Some(package) = brewothers::package(&entry.kind) else {
+            // An application of the file may have it.
+            let has = |cask: &brewfile::CaskEntry| {
+                let editors = ["visual-studio-code", "vscodium", "cursor"];
+                let token = cask.token.split('@').next().unwrap_or_default();
+                entry.kind == "vscode" && editors.contains(&token)
+            };
+            return (!file.casks.iter().any(has)).then(|| brewothers::no_program(&entry.kind));
+        };
+        let listed = file.formulas.iter().map(|entry| entry.name.as_str());
+        let mut coming = listed.chain(needs.packages.iter().map(String::as_str));
+        if coming.any(|name| name == package) {
+            return None;
+        }
+        match self.brew_possible(planner, package) {
+            Ok(()) => needs.packages.push(package.to_owned()),
+            Err(error) => return Some(format!("{package}, which installs it, cannot be: {error}")),
+        }
+        None
+    }
+
+    /// What other programs have to install, once the packages and the applications of `file` are
+    /// here. `newer`: or to bring up to date. Then what is left to the user.
+    pub fn brew_bundle_others(
+        &self,
+        file: &Brewfile,
+        newer: bool,
+    ) -> Result<(Vec<OtherStep>, Vec<BundleGap>), Error> {
+        let (others, unknown) = self.brew_others(file, newer)?;
+        for why in unknown {
+            tracing::warn!("{why}");
+        }
+        let (mut steps, mut gaps): (Vec<OtherStep>, _) = (Vec::new(), Vec::new());
+        for (entry, step) in others {
+            let why = match (step, brewothers::remote(entry)) {
+                (Ok(step), Ok(first)) => {
+                    if let Some(first) = first {
+                        steps.push(OtherStep {
+                            ways: vec![first],
+                            ..step.clone()
+                        });
+                    }
+                    steps.push(step);
+                    continue;
+                }
+                (Err(Lacks::Why(why)), _) | (Ok(_), Err(why)) => why,
+                (Err(Lacks::Program), _) => brewothers::no_program(&entry.kind),
+            };
+            gaps.push(BundleGap {
+                line: entry.line,
+                what: format!("{} {}: {why}", entry.kind, entry.name),
+                possible: false,
+            });
+        }
+        Ok((steps, gaps))
+    }
+
+    /// The lines of a Brewfile for what other programs installed here, of these kinds. Then what
+    /// could not be known.
+    pub fn brew_bundle_dump_others(
+        &self,
+        kinds: impl Fn(&str) -> bool,
+    ) -> Result<(String, Vec<String>), Error> {
+        let path = self.brew_other_path()?;
+        let (mut text, mut said) = (String::new(), Vec::new());
+        for kind in brewothers::KINDS.into_iter().filter(|kind| kinds(kind)) {
+            let Some(program) = brewothers::program(kind, &path) else {
+                continue;
+            };
+            match brewothers::installed(kind, &program) {
+                Ok(here) => {
+                    for here in here {
+                        text.push_str(&brewothers::line(kind, &here, brewfile::quoted));
+                        text.push('\n');
+                    }
+                }
+                Err(why) => said.push(format!("what {kind} has here is not known: {why}")),
+            }
+        }
+        Ok((text, said))
     }
 
     /// Before a bundle is installed: what would be, and the packages to unlink because
@@ -760,6 +921,16 @@ impl Ferro {
     }
 }
 
+/// Why nothing installs an entry of another program.
+enum Lacks {
+    /// The program is not here.
+    Program,
+    Why(String),
+}
+
+/// An entry of another program, and what installs it.
+type Other<'a> = (&'a OtherEntry, Result<OtherStep, Lacks>);
+
 /// Why an entry is left out, its name being said once.
 fn refused(name: &str, refusal: &str) -> String {
     match refusal.strip_prefix(name) {
@@ -774,31 +945,6 @@ fn unknown(index: &Index, name: &str, what: &str) -> String {
     let meant = near.and_then(|near| near.sentence(name));
     let meant = meant.map(|meant| format!(". {meant}")).unwrap_or_default();
     format!("no {what} of Homebrew has this name{meant}")
-}
-
-/// The command that installs what another program has, when the entry says no more than its
-/// name: one that a shell would read as something else is not written.
-fn theirs(other: &OtherEntry) -> Option<String> {
-    let name = &other.name;
-    let plain = |c: char| c.is_ascii_alphanumeric() || "@/._-+".contains(c);
-    if other.kind == "mas" {
-        let id = other.options.get("id")?.as_i64()?;
-        return Some(format!("mas install {id}"));
-    }
-    if !other.options.is_empty() || name.starts_with('-') || !name.chars().all(plain) {
-        return None;
-    }
-    Some(match &*other.kind {
-        "vscode" => format!("code --install-extension {name}"),
-        "go" if name.contains('@') => format!("go install {name}"),
-        "go" => format!("go install {name}@latest"),
-        "npm" => format!("npm install -g {name}"),
-        "cargo" => format!("cargo install {name}"),
-        "uv" => format!("uv tool install {name}"),
-        "krew" => format!("kubectl krew install {name}"),
-        "flatpak" => format!("flatpak install {name}"),
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

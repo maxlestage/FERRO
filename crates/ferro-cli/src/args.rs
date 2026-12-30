@@ -2112,6 +2112,30 @@ pub struct BrewEntries {
     /// All but the sources
     #[arg(long, aliases = ["no-dump-tap", "no-cleanup-tap"], global = true)]
     pub no_tap: bool,
+    /// All but the applications of the App Store
+    #[arg(long, aliases = ["no-dump-mas", "no-cleanup-mas"], global = true)]
+    pub no_mas: bool,
+    /// All but the extensions of Visual Studio Code
+    #[arg(long, aliases = ["no-dump-vscode", "no-cleanup-vscode"], global = true)]
+    pub no_vscode: bool,
+    /// All but the programs of Go
+    #[arg(long, aliases = ["no-dump-go", "no-cleanup-go"], global = true)]
+    pub no_go: bool,
+    /// All but the programs of Cargo
+    #[arg(long, aliases = ["no-dump-cargo", "no-cleanup-cargo"], global = true)]
+    pub no_cargo: bool,
+    /// All but the tools of uv
+    #[arg(long, aliases = ["no-dump-uv", "no-cleanup-uv"], global = true)]
+    pub no_uv: bool,
+    /// All but the packages of Flatpak
+    #[arg(long, aliases = ["no-dump-flatpak", "no-cleanup-flatpak"], global = true)]
+    pub no_flatpak: bool,
+    /// All but the extensions of kubectl
+    #[arg(long, aliases = ["no-dump-krew", "no-cleanup-krew"], global = true)]
+    pub no_krew: bool,
+    /// All but the packages of npm
+    #[arg(long, aliases = ["no-dump-npm", "no-cleanup-npm"], global = true)]
+    pub no_npm: bool,
 }
 
 /// A command run with what a Brewfile lists.

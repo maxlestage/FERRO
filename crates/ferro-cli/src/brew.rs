@@ -437,12 +437,12 @@ fn bundle_words(mut arguments: Vec<OsString>, at: usize) -> Vec<OsString> {
         .skip(at)
         .position(|a| a == "exec" || a == "--");
     let end = end.map_or(arguments.len(), |end| at + end);
-    // It never writes down nor removes what others install, and has no file of versions.
+    // It has no file of versions, and nothing of Windows.
     let idle = |option: &str| {
         let what = option.strip_prefix("--no-").unwrap_or_default();
         let what = what.strip_prefix("dump-").unwrap_or(what);
         let what = what.strip_prefix("cleanup-").unwrap_or(what);
-        what == "lock" || ferro_core::homebrew::brewfile::OTHERS.contains(&what)
+        matches!(what, "lock" | "winget")
     };
     let mut kept: Vec<OsString> = arguments.drain(at..end).collect();
     kept.retain(|a| !a.to_str().is_some_and(idle));
@@ -3214,7 +3214,8 @@ fn setup(ferro: &mut Ferro, yes: bool, out: &mut Output) -> Result<ExitCode, Err
     if !setup.services.is_empty() || !setup.staying.is_empty() {
         for name in &setup.services {
             out.line(&format!(
-                "The service of {name} stops, and is not started again."
+                "The service of {name} stops: once it is there, `ferro brew services start \
+                 {name}` starts it again."
             ));
         }
         if !setup.staying.is_empty() {
@@ -3342,7 +3343,9 @@ fn after_a_bundle(file: &Brewfile, needs: &BundleNeeds) -> Vec<String> {
     let services = services.map(|entry| format!("the service of {}", entry.name));
     let commands = needs.commands.iter();
     let commands = commands.map(|(_, name, command)| format!("the command for {name}: {command}"));
-    services.chain(commands).collect()
+    let others = file.others.iter();
+    let others = others.map(|other| format!("{} {}", other.kind, other.name));
+    services.chain(commands).chain(others).collect()
 }
 
 /// Runs a command once `line`, that shows it, is written; what cannot be shown is not run.
@@ -3460,11 +3463,12 @@ pub fn bundle_check(
     })
 }
 
-/// Installs, or brings up to date, what a Brewfile lists.
+/// Installs, or brings up to date, what a Brewfile lists. `newer`: what other programs
+/// installed is brought up to date too.
 pub fn bundle_install(
     ferro: &mut Ferro,
     (path, file): (&std::path::Path, &Brewfile),
-    upgrade: &dyn Fn(&str) -> bool,
+    (upgrade, newer): (&dyn Fn(&str) -> bool, bool),
     yes: bool,
     out: &mut Output,
 ) -> Result<ExitCode, Error> {
@@ -3510,6 +3514,8 @@ pub fn bundle_install(
         out.note(&format!("  {line}"));
     }
     let mut left = needs.gaps;
+    // Looked at again, now that what installs them may be here.
+    left.retain(|gap| !file.others.iter().any(|other| other.line == gap.line));
     left.retain(|gap| {
         !gap.possible
             || agreed
@@ -3541,9 +3547,11 @@ pub fn bundle_install(
             });
         }
     }
+    let others = others_of_a_bundle(ferro, file, newer, &mut left, out)?;
+    left.sort_by_key(|gap| gap.line);
     if out.json {
         out.json(&json!({
-            "installed": done, "casks": casks, "settled": said, "left": left,
+            "installed": done, "casks": casks, "settled": said, "others": others, "left": left,
         }));
     } else {
         show_gaps(&left, out);
@@ -3556,6 +3564,43 @@ pub fn bundle_install(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Has the other programs install what `file` lists of theirs. What they could not goes to
+/// `left`.
+fn others_of_a_bundle(
+    ferro: &Ferro,
+    file: &Brewfile,
+    newer: bool,
+    left: &mut Vec<BundleGap>,
+    out: &mut Output,
+) -> Result<Vec<Value>, Error> {
+    if file.others.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (steps, gaps) = ferro.brew_bundle_others(file, newer)?;
+    left.extend(gaps);
+    let mut done = Vec::new();
+    for step in steps {
+        out.go_on()?;
+        out.line(&format!("Line {}: {}", step.line, step.typed()));
+        if step.run(out.json) {
+            done.push(json!({ "kind": step.kind, "name": step.name }));
+        } else {
+            left.push(BundleGap {
+                line: step.line,
+                what: format!(
+                    "{} {}: this command failed: {}",
+                    step.kind,
+                    step.name,
+                    step.typed()
+                ),
+                possible: false,
+            });
+        }
+    }
+    done.dedup();
+    Ok(done)
 }
 
 /// The same for a Brewfile. Refused, what works where the packages are is installed, and the

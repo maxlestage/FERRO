@@ -432,3 +432,93 @@ fn what_homebrew_does_not_compile_is_said_to_be_in_ferros_own_registry() {
         plan.warnings
     );
 }
+
+/// A world whose packages are in FERRO's own directory, and where they are to go.
+fn to_move(world: &World, formulas: Vec<BrewFormula>, asked: &[&str]) -> (Ferro, PathBuf, PathBuf) {
+    let mut ferro = world.ferro();
+    publish(&ferro, formulas, &[]);
+    let own = ferro.paths().root.clone();
+    ferro
+        .set_config("homebrew.prefix", &own.display().to_string())
+        .unwrap();
+    install(&mut ferro, asked, Mode::Install).unwrap();
+    (ferro, own, world.dir.path().join("there"))
+}
+
+fn asked_for(place: &Path) -> Vec<(String, bool)> {
+    let all = Prefix::new(place).all().into_iter();
+    all.map(|p| (p.keg.name.clone(), p.receipt.on_request()))
+        .collect()
+}
+
+#[test]
+fn a_move_that_stopped_does_not_ask_for_what_was_not() {
+    let Some(world) = World::new() else { return };
+    let formulas = || {
+        let names: [(&str, &[&str]); 3] = [("a", &["b"]), ("b", &[]), ("z", &[])];
+        names
+            .map(|(name, needs)| world.formula(name, "1", needs))
+            .to_vec()
+    };
+    let is = [("a", true), ("b", false), ("z", true)].map(|(name, asked)| (name.to_owned(), asked));
+    let (mut ferro, own, there) = to_move(&world, formulas(), &["a", "z"]);
+    // Something is where `z` goes.
+    fs::create_dir_all(there.join("Cellar")).unwrap();
+    fs::write(there.join("Cellar/z"), "theirs").unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap_err();
+    assert_eq!(asked_for(&own), is);
+    assert_eq!(asked_for(&there), is[..2]);
+    fs::remove_file(there.join("Cellar/z")).unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap();
+    assert_eq!(asked_for(&there), is);
+    assert!(asked_for(&own).is_empty());
+
+    // All was there, and here too.
+    ferro
+        .set_config("homebrew.prefix", &own.display().to_string())
+        .unwrap();
+    install(&mut ferro, &["a"], Mode::Install).unwrap();
+    ferro
+        .set_config("homebrew.prefix", &there.display().to_string())
+        .unwrap();
+    ferro.brew_move(&there, &mut Silent).unwrap();
+    assert_eq!(asked_for(&there), is);
+    assert!(asked_for(&own).is_empty());
+}
+
+#[test]
+fn a_place_that_was_chosen_is_not_left_for_another() {
+    let Some(world) = World::new() else { return };
+    let formulas = ["a", "c"].map(|name| world.formula(name, "1", &[]));
+    let (mut ferro, own, there) = to_move(&world, formulas.to_vec(), &["a"]);
+    let chosen = world.prefix().display().to_string();
+    ferro.set_config("homebrew.prefix", &chosen).unwrap();
+    install(&mut ferro, &["c"], Mode::Install).unwrap();
+    for error in [
+        ferro.brew_setup().unwrap_err(),
+        ferro.brew_move(&there, &mut Silent).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("they do not move"), "{error}");
+    }
+    assert_eq!(ferro.config().homebrew.prefix, chosen);
+    assert_eq!(
+        (listed(&ferro), asked_for(&own).len()),
+        (vec!["c".to_owned()], 1)
+    );
+}
+
+#[test]
+fn what_is_pinned_and_arrived_does_not_keep_the_move_from_ending() {
+    let Some(world) = World::new() else { return };
+    let formula = |version: &str| vec![world.formula("b", version, &[])];
+    let (mut ferro, own, there) = to_move(&world, formula("1"), &["b"]);
+    ferro.brew_pin("b", true).unwrap();
+    ferro
+        .set_config("homebrew.prefix", &there.display().to_string())
+        .unwrap();
+    install(&mut ferro, &["b"], Mode::Install).unwrap();
+    publish(&ferro, formula("2"), &[]);
+    ferro.brew_move(&there, &mut Silent).unwrap();
+    assert!(asked_for(&own).is_empty());
+    assert_eq!(Prefix::new(&there).pinned("b").as_deref(), Some("1"));
+}

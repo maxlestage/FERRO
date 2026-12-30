@@ -86,7 +86,7 @@ pub struct Setup {
     pub casks: Vec<String>,
     /// Services that run from there: they stop.
     pub services: Vec<String>,
-    /// Settings that were changed and data, which stay where they are.
+    /// Services that are started from there, or are to be at their time: they stop.
     pub staying: Vec<PathBuf>,
 }
 
@@ -99,7 +99,7 @@ pub struct Moved {
     pub left: Vec<String>,
 }
 
-/// The packages of `prefix` that run in the background.
+/// The packages of `prefix` that run in the background, now or at a time.
 fn running(prefix: &Prefix) -> Vec<String> {
     let manager = Manager::for_system(prefix, &home());
     let here = prefix.names();
@@ -109,8 +109,7 @@ fn running(prefix: &Prefix) -> Vec<String> {
         .map(|r| r.formula)
         .collect();
     names.dedup();
-    names
-        .retain(|name| here.contains(name) && matches!(manager.state(name), State::Running { .. }));
+    names.retain(|name| here.contains(name) && !manager.is_elsewhere(name));
     names
 }
 
@@ -744,6 +743,10 @@ impl Ferro {
     pub fn brew_setup(&self) -> Result<Option<Setup>, Error> {
         let place = self.brew_place()?;
         let default = PathBuf::from(place.tag.default_prefix());
+        if place.prefix.root() != default {
+            // What is in a place that was chosen would be left, and nothing would say it.
+            self.brew_movable(&place)?;
+        }
         let from = self.brew_moves_from(place.clone());
         if place.prefix.root() == default && from.prefix.root() == default {
             return Ok(None);
@@ -868,23 +871,13 @@ impl Ferro {
     ) -> Result<Moved, Error> {
         self.lock()?;
         self.brew_put_right()?;
-        let before = self.brew_moves_from(self.brew_place()?);
+        let place = self.brew_place()?;
+        if place.prefix.root() != prefix {
+            self.brew_movable(&place)?;
+        }
+        let before = self.brew_moves_from(place);
         self.brew_movable(&before)?;
         let packages = before.prefix.all();
-        let pinned = || packages.iter().filter(|p| p.pinned.is_some());
-        if pinned().next().is_some() {
-            let index = self.brew_index()?;
-            for package in pinned() {
-                let (name, version) = (&package.keg.name, &package.keg.version);
-                if index.get(name)?.is_none_or(|f| f.version != *version) {
-                    return Err(BrewError::Refused(format!(
-                        "{name} is pinned at {version}, which Homebrew no longer publishes: \
-                         `ferro unpin {name}` lets its current version take its place there"
-                    ))
-                    .into());
-                }
-            }
-        }
         // Written once all is there: until then, what is here is what is used.
         let there = prefix.display().to_string();
         let previous = std::mem::replace(&mut self.config.homebrew.prefix, there.clone());
@@ -896,6 +889,12 @@ impl Ferro {
         };
         self.set_config("homebrew.prefix", &there)?;
         let after = self.brew_place()?;
+        // Before they go from here, where it is said that they are.
+        for package in packages.iter().filter(|p| p.pinned.is_some()) {
+            if self.brew_installed(&package.keg.name)?.is_some() {
+                self.brew_pin(&package.keg.name, true)?;
+            }
+        }
         let alone = (self.brew_settle(&before)?, self.brew_alone(&after)?);
         let manager = Manager::for_system(&before.prefix, &home());
         for package in &packages {
@@ -908,9 +907,12 @@ impl Ferro {
                 continue;
             }
             // It is in its new place: what cannot go from here is only in the way.
-            let gone = manager
-                .stop(name)
-                .and_then(|_| ferro_brew::pour::remove(&before.prefix, name));
+            // The service may be the one of another place, which goes on.
+            let stopped = match manager.is_elsewhere(name) {
+                true => Ok(()),
+                false => manager.stop(name).map(drop),
+            };
+            let gone = stopped.and_then(|()| ferro_brew::pour::remove(&before.prefix, name));
             if let Err(error) = gone {
                 let root = before.prefix.root().display();
                 moved
@@ -931,11 +933,6 @@ impl Ferro {
             }
         }
         drop(alone);
-        for package in pinned() {
-            if self.brew_installed(&package.keg.name)?.is_some() {
-                self.brew_pin(&package.keg.name, true)?;
-            }
-        }
         Ok(moved)
     }
 
@@ -946,23 +943,46 @@ impl Ferro {
     ) -> Result<Vec<BrewDone>, Error> {
         // Each from its own source, those that were not asked for too: an application may need
         // them.
-        let names: Vec<String> = packages.iter().map(Installed::full_name).collect();
+        let there = self.brew_place()?.prefix;
+        let mut names: Vec<String> = Vec::new();
+        for package in packages {
+            let here = there.installed(&package.keg.name);
+            let arrived = here.is_some_and(|h| h.keg.version == package.keg.version);
+            if arrived && package.pinned.is_some() {
+                // Not brought up to date.
+                self.brew_pin(&package.keg.name, true)?;
+            } else {
+                names.push(package.full_name());
+            }
+        }
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let place = self.brew_place()?;
-        let there: HashSet<String> = place.prefix.names().into_iter().collect();
-        let plan = self.brew_plan(&names, Mode::Install)?;
-        let done = self.brew_install(&plan, false, progress)?;
-        for package in packages.iter().filter(|p| !p.receipt.on_request()) {
-            if let Some(mut here) = self.brew_installed(&package.keg.name)?
-                && !there.contains(&here.keg.name)
-            {
-                here.receipt.set_on_request(false);
-                here.receipt.write(&here.keg.path)?;
+        let mut plan = self.brew_plan(&names, Mode::Install)?;
+        for package in packages.iter().filter(|p| p.pinned.is_some()) {
+            let (name, version) = (&package.keg.name, &package.keg.version);
+            let mut steps = plan.steps.iter().map(|step| &step.formula);
+            if steps.any(|formula| formula.name == *name && formula.version != *version) {
+                return Err(BrewError::Refused(format!(
+                    "{name} is pinned at {version}, which is no longer published: \
+                     `ferro unpin {name}` lets its current version take its place there"
+                ))
+                .into());
             }
         }
-        Ok(done)
+        // They are named, and are there for others all the same: in the plan, so that an
+        // installation that stops does not leave them otherwise.
+        let asked = |name: &str| {
+            let mut own = packages.iter().filter(|p| p.keg.name == name);
+            own.all(|package| package.receipt.on_request())
+        };
+        for step in &mut plan.steps {
+            let name = &step.formula.name;
+            let here = there.installed(name);
+            step.on_request &= asked(name) || here.is_some_and(|h| h.receipt.on_request());
+        }
+        plan.to_keep.retain(|name| asked(name));
+        self.brew_install(&plan, false, progress)
     }
 
     // ----- Homebrew itself ---------------------------------------------------------------

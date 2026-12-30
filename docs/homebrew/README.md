@@ -109,12 +109,13 @@ December 2026). Of the 200 most asked for they are 97, 16 of which FERRO has in 
 `ferro brew setup` prepares the
 default place: it shows the one command that needs `sudo`, runs it if you accept, and
 moves the packages there, each from its own source, with the commands and the records of the
-applications. The services stop, and what the packages keep (a database in `var`, the settings that
+applications. The services stop (`ferro brew services start` starts them again from there), and what the packages keep (a database in `var`, the settings that
 you changed in `etc`) stays in FERRO's directory: it names them before it does anything, and asks.
 Stopped before the end, it loses nothing: until all is there, FERRO goes on with what it has, and
 `ferro brew setup` again does what is left. An installation that needs it proposes it, in a terminal, and goes on
 once it is accepted; without a terminal, or with `--yes`, it says so and changes nothing. A
-`Brewfile` leaves out what cannot be installed yet, and says it.
+`Brewfile` leaves out what cannot be installed yet, and says it. Packages that are in another
+prefix that you chose do not move: `setup` refuses, rather than leave them there without a word.
 
 `eval "$(ferro brew shellenv)"`, in the file of your shell, puts the commands on the
 `PATH`. When another program of the same name comes before one of them (`/usr/bin/git`, or the
@@ -276,17 +277,23 @@ eval "$(ferro brew bundle env)"         # the same in this shell
   your `PATH` follows: unlike Homebrew's, this environment does not hide what is not listed.
 - **What comes from other sources** (`someone/tools/app`) and is installed already is there for
   `check` and `install` too. What is missing is installed from there, under
-  [the same conditions](#what-comes-from-another-source) as by its name. What other programs install (`npm`,
-  `cargo`, App Store…) is left to you, with the command to type. A name
-  Homebrew does not have comes with what it may stand for, as for
-  [an installation](#which-package-a-name-is).
+  [the same conditions](#what-comes-from-another-source) as by its name. A name Homebrew does not
+  have comes with what it may stand for, as for [an installation](#which-package-a-name-is).
+- **What other programs install** (`mas`, `vscode`, `go`, `npm`, `cargo`, `uv`, `krew`, `flatpak`)
+  is installed by them, once the packages are there. FERRO shows each command and runs it without
+  asking: the line of the file is what asks for it. When Go, Rust, Node, `uv`, `mas` or `krew` is
+  missing, its package is installed too; an editor or `flatpak` that is missing is left to you.
+  What is there already is left as it is, unless with `upgrade` or `--upgrade`. As with Homebrew,
+  a package of `npm` is at least one day old and runs no script of its own. A command that fails
+  is told at the end, the others go on, and the exit code is 1. `winget` is for Windows: it is
+  not read.
 - **`dump`** says above each what it is, and which sources you trust (`brew trust`), as Homebrew
-  does. What other programs installed is not written; `--no-describe`, `--no-restart`,
-  `--formula`, `--cask`, `--tap` and `--no-…` say what it writes.
+  does, then what other programs installed. `--no-describe`, `--no-restart`, `--formula`,
+  `--cask`, `--tap`, `--npm`… and `--no-…` say what it writes.
 - The variables of Homebrew count: `HOMEBREW_BUNDLE_FILE`, `HOMEBREW_BUNDLE_FILE_GLOBAL`,
-  `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`),
+  `HOMEBREW_BUNDLE_NO_UPGRADE`, `HOMEBREW_BUNDLE_BREW_SKIP` (and `CASK`, `TAP`, `MAS`, `NPM`…),
   `HOMEBREW_BUNDLE_CLEANUP_NO_BREW` (and `CASK`), `HOMEBREW_BUNDLE_DUMP_NO_BREW` (and `CASK`,
-  `TAP`), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
+  `TAP`, `NPM`…), `HOMEBREW_BUNDLE_NO_DESCRIBE`, `HOMEBREW_BUNDLE_CHECK`.
 
 ### Your own words for `brew`
 

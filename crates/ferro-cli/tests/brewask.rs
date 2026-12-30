@@ -213,6 +213,11 @@ impl World {
             .env("HOME", self.dir.path())
             .env("NO_COLOR", "1")
             .env("SOME_TOKEN", "hidden")
+            // Not the programs of who runs these tests.
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.dir.path().join("tools").display()),
+            )
             .env_remove("CPPFLAGS")
             .env_remove("FERRO_HOMEBREW")
             .env_remove("HOMEBREW_PREFIX")
@@ -623,7 +628,7 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     let file = world.dir.path().join("Brewfile");
     let lines = "brew \"oo\"\nbrew \"base\"\ncask \"viewr\"\n\
                  vscode \"rust-lang.rust-analyzer\"\ngo \"example.com/tool\"\n\
-                 npm \"a;b\"\nuv \"ruff\", with: [\"x\"]\ncask \"base\"\n";
+                 npm \"a b\"\nwinget \"it\"\ncask \"base\"\n";
     std::fs::write(&file, lines).unwrap();
     let args = format!("bundle check --verbose --file={}", file.display());
     let [out, _] = world.said(&args, 1);
@@ -631,12 +636,11 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
     let said = [
         "line 1: oo: no package of Homebrew has this name. `oo` is a command of other, in Homebrew.",
         "line 3: viewr: no application of Homebrew has this name. Did you mean viewer?",
-        "line 4: vscode rust-lang.rust-analyzer: not a package of Homebrew: \
-         `code --install-extension rust-lang.rust-analyzer`",
-        "line 5: go example.com/tool: not a package of Homebrew: `go install example.com/tool@latest`",
-        // What a shell would read otherwise, or that asks for more, is not written.
-        "line 6: npm a;b: not a package of Homebrew",
-        "line 7: uv ruff: not a package of Homebrew",
+        "line 4: vscode rust-lang.rust-analyzer: none of `code`, `codium` and `cursor` is on the PATH",
+        "line 5: go example.com/tool: go, which installs it, cannot be: \
+         Homebrew's catalog does not have `go`",
+        "line 6: npm a b: this is not a name",
+        "line 7: winget it: FERRO does not know what installs a winget",
         "line 8: base: it is a package, not an application: `brew \"base\"`",
     ];
     for line in said {
@@ -663,6 +667,92 @@ fn what_a_brewfile_leaves_to_its_owner_is_told_with_what_to_do() {
         out.contains("line 1: other: compiled with HEAD, and"),
         "{out}"
     );
+}
+
+/// What other programs install is installed by them, with a Brewfile, and written down.
+#[test]
+fn what_other_programs_install_is_asked_of_them() {
+    let world = World::new();
+    let tools = world.dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    // Each knows what it was given, and refuses one.
+    let program = "#!/bin/sh\nname=${0##*/}\n[ \"$PWD\" = \"$HOME\" ] || exit 9\n\
+        case \"$*\" in\n\
+        'root -g') echo \"$HOME/modules\" ;;\n\
+        'install --list') cat \"$HOME/cargo.list\" 2>/dev/null; exit 0 ;;\n\
+        --list-extensions) cat \"$HOME/code.list\" 2>/dev/null; exit 0 ;;\n\
+        *bad*) echo \"$name $*\" >> \"$HOME/log\"; exit 1 ;;\n\
+        *) echo \"$name $*\" >> \"$HOME/log\"; echo working; for last; do :; done\n\
+           case $name in\n\
+           npm) mkdir -p \"$HOME/modules/$last\"; echo '{}' > \"$HOME/modules/$last/package.json\" ;;\n\
+           cargo) echo \"$last v1.0.0:\" >> \"$HOME/cargo.list\" ;;\n\
+           code) echo \"$2\" >> \"$HOME/code.list\" ;;\n\
+           esac ;;\nesac\n";
+    // Written by another process: nothing here has them open when they run.
+    for name in ["npm", "cargo", "code"] {
+        let file = tools.join(name);
+        let made = Command::new("sh")
+            .args([
+                "-c",
+                "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+                program,
+            ])
+            .arg(&file)
+            .status();
+        assert!(made.unwrap().success());
+    }
+    let file = world.dir.path().join("Brewfile");
+    let of = |args: &str| format!("bundle --file={} {args}", file.display());
+    let log = || {
+        let log = world.dir.path().join("log");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(log);
+        text
+    };
+    let lines =
+        "brew \"app\"\nnpm \"@acme/tool\"\ncargo \"bad\"\ncargo \"ripgrep\"\nvscode \"A.b\"\n";
+    std::fs::write(&file, lines).unwrap();
+    let [out, _] = world.said(&of("check"), 1);
+    for line in ["line 2: npm @acme/tool is not", "line 5: vscode A.b is not"] {
+        assert!(out.contains(line) && !out.contains("left to you"), "{out}");
+    }
+    assert_eq!(log(), "");
+
+    let [out, _] = world.said(&of("--json"), 1);
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said["others"].as_array().unwrap().len(), 3, "{said}");
+    assert_eq!(said["left"].as_array().unwrap().len(), 1, "{said}");
+    let line = "npm install --min-release-age=1 --ignore-scripts -g @acme/tool\n";
+    let all = format!(
+        "{line}cargo install --locked bad\ncargo install --locked ripgrep\n\
+         code --install-extension A.b\n"
+    );
+    assert_eq!(log(), all);
+    let [out, _] = world.said(&of(""), 1);
+    assert!(
+        out.contains("this command failed: cargo install --locked bad"),
+        "{out}"
+    );
+    assert_eq!(log(), "cargo install --locked bad\n");
+
+    // All is there. They are only brought up to date when it is asked for.
+    std::fs::write(&file, lines.replace("cargo \"bad\"\n", "")).unwrap();
+    world.said(&of("check"), 0);
+    world.said(&of(""), 0);
+    assert_eq!(log(), "");
+    world.said(&of("upgrade"), 0);
+    let all =
+        format!("{line}cargo install --locked ripgrep\ncode --install-extension A.b --force\n");
+    assert_eq!(log(), all);
+
+    let [out, _] = world.said("bundle dump --file=- --no-describe --no-cargo", 0);
+    assert!(
+        out.ends_with("vscode \"a.b\"\nnpm \"@acme/tool\"\n"),
+        "{out}"
+    );
+    let [out, _] = world.said("bundle dump --file=- --cargo", 0);
+    assert_eq!(out, "cargo \"ripgrep\"\n");
 }
 
 /// What a Brewfile does not list goes, and nothing that something it lists needs.

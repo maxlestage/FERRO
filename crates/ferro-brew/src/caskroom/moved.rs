@@ -20,8 +20,9 @@ pub fn any(prefix: &Prefix) -> bool {
     rooms.any(|room| !is_link(&room.path()) && is_real_dir(&room.path().join(".metadata")))
 }
 
-/// Takes the cask `token` of `from` to `to`. Its links are made first, then what they lead to
-/// moves, in one step: stopped before, all of it is still where it was, and this goes on.
+/// Takes the cask `token` of `from` to `to`. Its links are made first, and what it says of its
+/// place is written; then it moves, in one step. Stopped before, it is still among those of
+/// `from`, and this goes on.
 /// Returns what was in the way of a link there, which stays.
 pub fn relocate(from: &Prefix, to: &Prefix, token: &str) -> Result<Vec<PathBuf>, BrewError> {
     let (old, new) = (from.root(), to.root());
@@ -63,8 +64,8 @@ pub fn relocate(from: &Prefix, to: &Prefix, token: &str) -> Result<Vec<PathBuf>,
         ferro_platform::symlink(&target, &at).map_err(failed("link", &at))?;
     }
     fs::create_dir_all(rooms(to)).map_err(failed("create", &rooms(to)))?;
+    rewrite(&room, old, new)?;
     move_any(&room, &there).map_err(failed("move", &room))?;
-    rewrite(&there, old, new)?;
     for link in &links {
         // It leads nowhere now.
         let _ = fs::remove_file(link);
