@@ -672,18 +672,56 @@ fn the_commands_of_others_stay() {
     );
 }
 
-fn bundle(version: &str, id: &str) -> Vec<u8> {
-    let info = format!(
+fn bundle_info(version: &str, id: &str) -> String {
+    format!(
         "<plist version=\"1.0\"><dict>\n<key>CFBundleIdentifier</key>\n<string>{id}</string>\n\
          <key>CFBundleShortVersionString</key>\n<string>{version}</string>\n\
          <key>CFBundleVersion</key>\n<string>{version}.7</string></dict></plist>"
-    );
+    )
+}
+
+fn bundle(version: &str, id: &str) -> Vec<u8> {
     zip(&[
-        Entry::file("X.app/Contents/Info.plist", &info),
+        Entry::file("X.app/Contents/Info.plist", &bundle_info(version, id)),
         Entry::bin("X.app/Contents/MacOS/x", &format!("x {version}")),
         Entry::file(&format!("X.app/Contents/only-{version}"), ""),
         Entry::symlink("X.app/Contents/Current", "MacOS"),
     ])
+}
+
+#[test]
+fn an_application_that_is_there_is_told_apart_by_a_build_that_is_a_number() {
+    let world = World::new(false);
+    let app = |build: &str| {
+        let info = bundle_info("3.0", "com.example.x");
+        let info = info.replace("<string>3.0.7</string>", build);
+        zip(&[
+            Entry::file("X.app/Contents/Info.plist", &info),
+            Entry::bin("X.app/Contents/MacOS/x", "x"),
+        ])
+    };
+    let artifacts = [json!({"app": ["X.app"], "target": "/Applications/X.app"})];
+    let there = world.path("Applications/X.app/Contents");
+    fs::create_dir_all(there.join("MacOS")).unwrap();
+    let info = bundle_info("3.0", "com.example.x");
+    let info = info.replace("<string>3.0.7</string>", "<integer>41</integer>");
+    fs::write(there.join("Info.plist"), info).unwrap();
+    fs::write(there.join("MacOS/x"), "x").unwrap();
+    let adopting = Order {
+        adopt: true,
+        ..order("x", "3.0", &artifacts)
+    };
+    for (other, number) in [
+        ("<integer>42</integer>", "42"),
+        ("<real>41.5</real>", "41.5"),
+    ] {
+        let error = world.install(&adopting, &app(other)).unwrap_err();
+        let said = format!("it is build 41 of version 3.0, not build {number}");
+        assert!(error.to_string().ends_with(&said), "{error}");
+    }
+    world
+        .install(&adopting, &app("<integer> 41 </integer>"))
+        .unwrap();
 }
 
 fn app_artifacts() -> Vec<Value> {

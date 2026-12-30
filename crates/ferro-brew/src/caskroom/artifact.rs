@@ -1430,7 +1430,20 @@ fn info(context: &Context<'_>, bundle: &Path, key: &str) -> Option<String> {
     } else {
         String::from_utf8(bytes).ok()?
     };
-    uninstall::plist_string(&text, key)
+    uninstall::plist_string(&text, key).or_else(|| number(&text, key))
+}
+
+/// The number an `Info.plist` has in the place of a text, as some write their version.
+fn number(text: &str, key: &str) -> Option<String> {
+    let (_, value) = text.split_once(&format!("<key>{key}</key>"))?;
+    let value = value.trim_start();
+    if let Some(whole) = value.strip_prefix("<integer>") {
+        let (whole, _) = whole.split_once("</integer>")?;
+        return whole.trim().parse::<i64>().ok().map(|n| n.to_string());
+    }
+    let (real, _) = value.strip_prefix("<real>")?.split_once("</real>")?;
+    // `2` and `2.0` are the same one.
+    real.trim().parse::<f64>().ok().map(|n| format!("{n:?}"))
 }
 
 /// Whether what is at `target` is what `source` would put there; else why not.
@@ -1452,9 +1465,17 @@ fn same(
     let ((new, new_build), (old, old_build)) =
         (versions(context, source), versions(context, target));
     if let (Some(new), Some(old)) = (&new, &old) {
-        return match new == old && new_build == old_build {
+        if new != old {
+            return Err(format!("it is version {old}, not {new}"));
+        }
+        let build = |build: Option<String>| build.unwrap_or_else(|| "none".to_owned());
+        return match new_build == old_build {
             true => Ok(()),
-            false => Err(format!("it is version {old}, not {new}")),
+            false => Err(format!(
+                "it is build {} of version {old}, not build {}",
+                build(old_build),
+                build(new_build)
+            )),
         };
     }
     match differs(source, target) {
