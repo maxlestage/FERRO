@@ -754,6 +754,10 @@ impl Work<'_> {
     /// it fails says nothing.
     pub(super) fn later(&mut self, call: Call, quiet: bool) {
         let later = (call.root(true), quiet);
+        // Two packages can share a directory: it is empty once both are gone.
+        if removes_empty(&later.0) {
+            self.later.retain(|other| *other != later);
+        }
         // `uninstall` and `zap` can say the same.
         if !self.later.contains(&later) {
             self.later.push(later);
@@ -799,7 +803,8 @@ impl Work<'_> {
 
     /// Has the password asked while everything can still be as it was.
     pub(super) fn authorize(&self) -> Result<(), BrewError> {
-        if !self.context.administrator || self.later.iter().all(|(_, quiet)| *quiet) {
+        let mut all = self.older.iter().chain(&self.later);
+        if !self.context.administrator || all.all(|(_, quiet)| *quiet) {
             return Ok(());
         }
         let nothing = Call::new("/usr/bin/true").root(true);
@@ -812,12 +817,23 @@ impl Work<'_> {
         places.any(|place| target.starts_with(place))
     }
 
+    /// The same, for the new version to be put at `target`. Without the administrator, what
+    /// only it can remove elsewhere is left for the user to type.
+    pub(super) fn make_room(&mut self, target: &Path) -> Result<(), BrewError> {
+        let leaving = self.leaving.iter().any(|place| target.starts_with(place));
+        if self.context.administrator || self.older.is_empty() || leaving {
+            return self.settle();
+        }
+        self.throw_away_now();
+        Ok(())
+    }
+
     /// Removes the older version up to its end, as Homebrew does, before the new one
     /// has a program put its files in the same places. There is no way back from it, but
     /// for the links.
     pub(super) fn settle(&mut self) -> Result<(), BrewError> {
-        if !self.context.administrator && !self.later.is_empty() {
-            let commands = std::mem::take(&mut self.later);
+        if !self.context.administrator && !self.older.is_empty() {
+            let commands = std::mem::take(&mut self.older);
             return Err(BrewError::NeedsRoot {
                 reason: format!(
                     "the older version of {} has files that only an administrator can remove",
@@ -827,7 +843,7 @@ impl Work<'_> {
             });
         }
         self.authorize()?;
-        for (call, quiet) in std::mem::take(&mut self.later) {
+        for (call, quiet) in std::mem::take(&mut self.older) {
             let link = call
                 .args
                 .last()
@@ -862,11 +878,24 @@ impl Work<'_> {
         }
         self.leaving.clear();
         self.unlinked.clear();
+        self.throw_away_now();
+        Ok(())
+    }
+
+    /// As at the end, while the rest can still fail.
+    fn throw_away_now(&mut self) {
         for path in self.throw_away() {
             self.stays
                 .push(format!("{} was removed already", path.display()));
         }
-        Ok(())
+    }
+
+    /// What the older version left for the end comes before what the new one does.
+    pub(super) fn older_first(&mut self) {
+        let newer = std::mem::replace(&mut self.later, std::mem::take(&mut self.older));
+        for (call, quiet) in newer {
+            self.later(call, quiet);
+        }
     }
 
     /// Writes what is left to do once there is no way back, for an interruption to be told
@@ -890,9 +919,9 @@ impl Work<'_> {
     /// files of the user go to the trash and empty directories go away. Returns the
     /// commands left for the user to type.
     pub(super) fn finish(&mut self) -> Vec<String> {
-        let mut left = std::mem::take(&mut self.untold);
         loop {
-            // What is not done yet is in it: an interruption is told what is left.
+            // What is not done yet is in it, and what the user is to type: an interruption is
+            // told what is left.
             if let Err(error) = self.write_left() {
                 tracing::warn!("{error}");
             }
@@ -901,18 +930,18 @@ impl Work<'_> {
             }
             let (call, quiet) = self.later.remove(0);
             if !self.context.administrator {
-                left.push(call.typed());
+                self.untold.push(call.typed());
                 continue;
             }
             if let Err(error) = self.context.must(&call)
                 && !quiet
             {
                 self.notes.push(error.to_string());
-                left.push(call.typed());
+                self.untold.push(call.typed());
             }
         }
         self.throw_away();
-        left
+        std::mem::take(&mut self.untold)
     }
 
     /// Returns what went away.
@@ -976,6 +1005,11 @@ pub(crate) fn left(directory: &Path) -> Vec<String> {
 /// Whether a command removes files, or the empty directories of a package.
 fn removes(call: &Call) -> bool {
     call.program == Path::new(RM) || call.program == Path::new("/usr/bin/xargs")
+}
+
+/// Whether a command only removes directories, and those that are empty.
+fn removes_empty(call: &Call) -> bool {
+    call.program == Path::new("/usr/bin/xargs") && call.args.iter().any(|arg| arg == "/bin/rmdir")
 }
 
 pub(super) fn remove(path: &Path) -> Call {

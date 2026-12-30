@@ -3633,3 +3633,5 @@ fn a_cask_takes_its_new_name() {
     assert!(rename(&world.prefix, "x", "y").is_err());
     assert!(installed(&world.prefix, "x").is_some());
 }
+
+mod older;

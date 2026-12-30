@@ -611,9 +611,10 @@ pub(super) fn check(
 }
 
 /// Whether what is there is what the cask that has `source` moved there.
-pub(super) fn is_theirs(source: &Path, target: &Path) -> bool {
-    // Older versions of Homebrew linked an AppImage instead of moving it.
-    (is_link(target) && resolved(target) == *source)
+pub(super) fn is_theirs(context: &Context<'_>, source: &Path, target: &Path) -> bool {
+    // Older versions of Homebrew linked an AppImage instead of moving it. Its cask may have
+    // another name since.
+    (is_link(target) && context.current(&resolved(target)) == *source)
         || (is_link(source) && resolved(source) == *target)
 }
 
@@ -746,7 +747,7 @@ pub(super) fn foresee_removal(
     match artifact {
         Artifact::Moved { source, target, .. } => {
             if present(target)
-                && is_theirs(source, target)
+                && is_theirs(context, source, target)
                 && !context.protected(target)
                 && !keep.contains(target)
             {
@@ -793,15 +794,15 @@ impl Work<'_> {
         updates_itself: bool,
         kept: &[PathBuf],
     ) -> Result<(), BrewError> {
-        let early = match artifact {
-            Artifact::Pkg { .. } | Artifact::Installer(_) => true,
-            Artifact::Moved { target, .. } | Artifact::Linked { target, .. } => {
-                self.in_the_way(target)
+        match artifact {
+            _ if !self.upgrade => {}
+            Artifact::Pkg { .. } | Artifact::Installer(_) => self.settle()?,
+            Artifact::Moved { target, .. } | Artifact::Linked { target, .. }
+                if self.in_the_way(target) =>
+            {
+                self.make_room(target)?;
             }
-            _ => false,
-        };
-        if early && self.upgrade {
-            self.settle()?;
+            _ => {}
         }
         match artifact {
             Artifact::Moved {
@@ -1034,7 +1035,7 @@ impl Work<'_> {
         match found(self.context, self.token, source, target) {
             Found::Same if leaving => {
                 let removal = steps::unlinking(target);
-                self.later.retain(|(call, _)| *call != removal);
+                self.older.retain(|(call, _)| *call != removal);
                 self.unlinked.retain(|path| path != target);
                 return Ok(());
             }
@@ -1139,7 +1140,7 @@ impl Work<'_> {
                         .push(format!("{} was not there any more", target.display()));
                     return Ok(());
                 }
-                if !is_theirs(source, target) {
+                if !is_theirs(self.context, source, target) {
                     self.notes.push(format!(
                         "{} stays: it is not what {} put there",
                         target.display(),

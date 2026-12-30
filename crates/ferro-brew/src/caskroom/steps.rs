@@ -752,21 +752,24 @@ impl Work<'_> {
     /// What the older version still has to remove is removed before the new one writes there:
     /// it would go with it.
     fn make_way(&mut self, step: &Value, place: Option<&Path>) -> Attempt {
-        let waits = self.upgrade
-            && match place {
-                Some(place) => {
-                    self.in_the_way(place) || self.trash.iter().any(|old| old.starts_with(place))
-                }
-                // Nobody knows where a program writes.
-                None => kind(step) == "run" && !(self.trash.is_empty() && self.later.is_empty()),
-            };
-        // Without the administrator, what only it can remove is left for the user to type:
-        // but not what would then take away what a program is about to put.
-        let typed = !self.context.administrator && !self.later.is_empty();
-        if !waits || (typed && place.is_some()) {
+        if !self.upgrade {
             return Ok(());
         }
-        self.settle().map_err(|error| error.to_string())
+        let done = match place {
+            // Nobody knows where a program writes, but for what it prints.
+            _ if kind(step) == "run" => match self.trash.is_empty() && self.older.is_empty() {
+                true => Ok(()),
+                false => self.settle(),
+            },
+            Some(place)
+                if self.in_the_way(place)
+                    || self.trash.iter().any(|old| old.starts_with(place)) =>
+            {
+                self.make_room(place)
+            }
+            _ => Ok(()),
+        };
+        done.map_err(|error| error.to_string())
     }
 
     /// Prepares what a step writes at `path` to be as it was if the rest fails.

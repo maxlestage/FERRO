@@ -295,6 +295,8 @@ struct Work<'a> {
     trash: Vec<PathBuf>,
     empty: Vec<String>,
     later: Vec<(Call, bool)>,
+    /// The part of it that is of the older version: see [`Work::settle`].
+    older: Vec<(Call, bool)>,
     /// What takes the administrator too, but was not told before: it is left for the user.
     untold: Vec<String>,
     /// What `later` removes: files, and links.
@@ -520,7 +522,7 @@ fn removable(
             Artifact::Moved { source, target, .. }
                 if !context.administrator
                     && present(target)
-                    && artifact::is_theirs(source, target)
+                    && artifact::is_theirs(context, source, target)
                     && (artifact::is_held(target) || context.is_for_everyone(target)) =>
             {
                 return Err(of_the_administrator(site.token, target));
@@ -708,9 +710,7 @@ fn frees(context: &Context<'_>, old: &Old<'_>) -> Result<Vec<PathBuf>, BrewError
     removable(&before, old.site(), &removed)?;
     // Not what the user put there since.
     let theirs = removed.iter().filter(|artifact| match artifact {
-        Artifact::Moved { source, target, .. } => {
-            (is_link(source) && resolved(source) == *target) || resolved(target) == *source
-        }
+        Artifact::Moved { source, target, .. } => artifact::is_theirs(context, source, target),
         Artifact::Linked { source, target, .. } => {
             (is_link(target) && resolved(target) == *source)
                 || matches!(context.owner(target), Some((name, true)) if name == old.cask.token)
@@ -1016,6 +1016,7 @@ fn journaled<'a>(
         trash: Vec::new(),
         empty: Vec::new(),
         later: Vec::new(),
+        older: Vec::new(),
         untold: Vec::new(),
         leaving: Vec::new(),
         unlinked: Vec::new(),
@@ -1178,6 +1179,9 @@ impl<'a> Work<'a> {
                     .map_err(failed("remove", &path))?;
             }
         }
+        if self.upgrade {
+            self.older = std::mem::take(&mut self.later);
+        }
         self.context = new;
         Ok(kept)
     }
@@ -1235,6 +1239,7 @@ impl<'a> Work<'a> {
             }
             _ => None,
         };
+        self.older_first();
         record::receipt(context, order, versions, &mut self.journal)
     }
 }
